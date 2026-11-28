@@ -1129,6 +1129,21 @@ publicou de outro lugar e este repositório está desatualizado.
   Teste em `mining/cava2/cava-vertices-retos.test.cjs`. Projeto já salvo: as
   linhas são regeradas quando o desenho é aberto na aba Cava; a Recortada só
   muda recortando de novo.
+- **Aba Cava: descongelar a linha sem que ela volte.** Pedido de 28/11/2026:
+  "a linha descongelada fica onde está, mas deverá obedecer a nova linha que será
+  realizada, para assim ir ajustando todo o desenho; ela não deve nunca voltar à
+  posição inicial". Uma linha congelada (❄, "berma ✎") é uma junta com contorno
+  próprio; o ↺ a solta e devolve a berma ao padrão (a linha volta). O botão novo
+  — um **❄ riscado**, além do ↺, na linha que tem junta congelada — só marca a
+  junta como `solta`: o contorno fica (a linha não sai do lugar), a marca azul e
+  o rótulo somem, ela deixa de bloquear o arrasto das outras linhas ("passaria
+  por cima de uma linha fixada") e, quando outra linha é movida sem ❄, é levada
+  junto pelo mesmo deslocamento (`transportaParaDentro` com filtro; se não
+  couber, fica onde estava). Com um ❄ ligado noutra linha vale o de sempre: o
+  lado que anda leva as juntas dele. Editar de novo a própria linha com ❄ volta
+  a congelá-la. Uma junta ainda congelada entre a linha movida e a descongelada
+  segura o movimento (é o que congelar significa). Teste em
+  `mining/cava2/cava-descongela.test.cjs`.
 - **Aba Cava: lixeira da linha — apaga a linha selecionada e todas as
   posteriores.** Pedido de 28/11/2026: "a possibilidade de apagar uma linha de
   crista ou de pé e como consequência todas as linhas posteriores serão apagadas

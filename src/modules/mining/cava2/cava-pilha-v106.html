@@ -621,6 +621,7 @@ function invasaoDasFixadas(k, troca, d){
   const o=objs[k], an=d ? d.aneis : (o && o.design && o.design.aneis); if(!an) return 0;
   let pior=0;
   for(const t of travasFixas(k)){
+    if(t.solta) continue;                       // descongelada acompanha o movimento: não é obstáculo
     const i=an.length-1-t.g, a=an[i], f=an[i+1]; if(!a || !f) continue;
     const Pa=(troca && troca.idx===i) ? troca.P : a.P, Pf=(troca && troca.idx===i+1) ? troca.P : f.P;
     for(const q of Pf) if(dentroDe(Pa,q)) pior=Math.max(pior, distAoAnel(Pa,q));
@@ -755,8 +756,8 @@ function cruzamentosDoDesign(d){
 }
 // as juntas mais fundas que gDe acompanham o bloco que andou (❄ de fora): cada uma pelo campo da
 // borda de FORA da berma dela, da mais rasa para a mais funda
-function transportaParaDentro(k, gDe, D0){
-  for(const t of travasFixas(k).filter(q=>q.g>gDe).sort((a,b)=>a.g-b.g)){
+function transportaParaDentro(k, gDe, D0, soQuais){
+  for(const t of travasFixas(k).filter(q=>q.g>gDe && (!soQuais || soQuais(q))).sort((a,b)=>a.g-b.g)){
     let D1; try{ D1=geraDoBloco(k); }catch(e){ return false; }
     const r0=anelDaGeracao(D0,t.g-1), r1=anelDaGeracao(D1,t.g-1); if(!r0 || !r1) return false;
     const R0=r0.Sk||r0.P, R1=r1.Sk||r1.P, F=campoEntre(R0, R1);
@@ -957,6 +958,7 @@ function editaPorSementes(k, idxAnel, lado, op){
     const par=parDeBermaDoLado(D0.aneis, idxAnel, lado); if(par<0) return {ok:false, erro:"não há berma deste lado da linha"};
     const iIn=Math.min(idxAnel,par), gB=nA-1-iIn;
     if(!travasFixas(k).some(t=>t.g===gB) && !fixaAnel(k,iIn,lado==="fora")) return volta("não consegui separar os dois lados nesta berma");
+    { const tj=travasFixas(k).find(t=>t.g===gB); if(tj && tj.solta) delete tj.solta; }   // editada de novo com ❄: volta a ser congelada
     const iPe=lado==="dentro" ? juntaDoLado(D0.aneis, idxAnel, "dentro") : -1;      // contorno próprio para o lado livre
     if(iPe>=0 && !travasFixas(k).some(t=>t.g===nA-1-iPe)) fixaAnel(k,iPe,true);
     // e um contorno para cada banco de fora (a borda de dentro de cada berma): é o que deixa todas
@@ -1241,6 +1243,8 @@ function botoesDeLado(){
     divide: !ladoDaSelecao() && podeDividirNaSelecao() ? {x:sx+nx*d+tx*32, y:sy-ny*d-ty*32} : null,
     // lixeira da linha: apaga esta linha e todas as posteriores (do outro lado do ❄ de fora, para
     // não ficar junto do ✂); só sem lado congelado, pelo mesmo motivo do ✂
+    // descongelar: só na linha que tem junta ainda congelada; fica além do ↺, do mesmo lado
+    descongela: (()=>{ const t=travaDaSelecao(); if(!t || t.solta) return null; const kk=ladoDaSelecao()==="dentro" ? -1 : 1; return {x:sx+kk*nx*(d+68), y:sy-kk*ny*(d+68)}; })(),
     apaga: !ladoDaSelecao() && podeApagarDaSelecao() ? {x:sx+nx*d-tx*32, y:sy-ny*d+ty*32} : null,
     // ↺ (o R/Delete do teclado) devolve a berma ao nominal. Fica FORA da linha, além do ❄ do lado
     // congelado (sem lado, além do de fora): em cima dela cobria vértices e era tocado sem querer.
@@ -1394,6 +1398,16 @@ function desenhaBotoesDeLado(an){
     ctx.font="15px Signika, sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
     ctx.fillText("❄", b.x, b.y+1);
   }
+  if(B.descongela){
+    // floco riscado: descongela a linha sem tirá-la do lugar
+    const b=B.descongela;
+    ctx.beginPath(); ctx.arc(b.x,b.y,13,0,7); ctx.fillStyle="rgba(255,255,255,.96)"; ctx.fill();
+    ctx.strokeStyle="#b45309"; ctx.lineWidth=1.6; ctx.stroke();
+    ctx.fillStyle="#2c7fb8"; ctx.font="14px Signika, sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.fillText("❄", b.x, b.y+1);
+    ctx.strokeStyle="#b45309"; ctx.lineWidth=2.2; ctx.lineCap="round";
+    ctx.beginPath(); ctx.moveTo(b.x-8,b.y+8); ctx.lineTo(b.x+8,b.y-8); ctx.stroke(); ctx.lineCap="butt";
+  }
   if(B.apaga){
     // lixeira desenhada à mão (o emoji muda de cara em cada aparelho)
     const b=B.apaga;
@@ -1440,7 +1454,7 @@ function desenhaBotoesDeLado(an){
 // o desenho tem contorno próprio; o ↺ da linha devolve a berma ao nominal
 function desenhaLinhasFixadas(k, an){
   for(const t of travasFixas(k)){
-    const a=an[an.length-1-t.g]; if(!a || t.nova) continue;
+    const a=an[an.length-1-t.g]; if(!a || t.nova || t.solta) continue;   // descongelada: linha comum, sem marca
     if(!tracaLinhaPorCota(a.P,true,cotaAbsolutaDoDesign(a.z),{color:"#2c7fb8",weight:2})) tracaAnel(a.P,"#2c7fb8",2,false);
     if(t.segue) continue;                    // banco que só acompanhou a linha livre: a linha azul basta, sem rótulo
     const cum=cumulativo(a.P), p=pontoNoArco(a.P,cum,cum[cum.length-1]*0.38), [sx,sy]=W2S(p.x,p.y);
@@ -5428,6 +5442,7 @@ cv.addEventListener("pointerdown", e=>{
           if(Math.hypot(e.offsetX-B[lado].x, e.offsetY-B[lado].y)<=17){ alternaLadoCongelado(lado, B[lado].ok); return; }
         }
         if(B.volta && Math.hypot(e.offsetX-B.volta.x, e.offsetY-B.volta.y)<=16){ reverteSel(); redesenha(); return; }
+        if(B.descongela && Math.hypot(e.offsetX-B.descongela.x, e.offsetY-B.descongela.y)<=16){ descongelaSel(); return; }
         if(B.divide && Math.hypot(e.offsetX-B.divide.x, e.offsetY-B.divide.y)<=17){ divideNaSelecao(); return; }
         if(B.apaga && Math.hypot(e.offsetX-B.apaga.x, e.offsetY-B.apaga.y)<=17){
           const nL=sel.idx+1;
@@ -5807,7 +5822,7 @@ function atualizaDicaSel(){
   const ladoS=ladoDaSelecao();
   $("st_dica").innerHTML=`<b>EDITAR</b> — ${sel.alvo} · string #${sel.idx} (${a.tp} @ ${fmt(a.z,0)} m${a.ov?", berma editada ✎":""}) — `
     + (ladoS ? `<span style="color:#2c7fb8">❄ lado de ${ladoS==="fora"?"fora":"dentro"} congelado</span>: a linha <span style="color:#e67e22">laranja</span> é <b>livre</b> — arraste os vértices para qualquer lado, <b>+</b> cria e duplo toque apaga, só do lado de ${ladoS==="fora"?"dentro":"fora"}; o talude não muda, só a berma`
-             : `toque num <b>❄</b> para congelar aquele lado da linha e arrastar o outro · sem ❄, arraste os vértices`+(podeDividirNaSelecao()?` · <b>✂</b> divide o desenho nesta linha`:``)+(podeApagarDaSelecao()?` · a <b>lixeira</b> junto da linha apaga esta linha e as posteriores`:``)+(pendenciasDaSel()?` · <b>↺</b> (ou R/Delete) devolve a berma ao nominal e solta a fixação`:``)+` · <b>F</b> ${ehEsta?"solta":"congela"} esta string`)
+             : `toque num <b>❄</b> para congelar aquele lado da linha e arrastar o outro · sem ❄, arraste os vértices`+(podeDividirNaSelecao()?` · <b>✂</b> divide o desenho nesta linha`:``)+(podeApagarDaSelecao()?` · a <b>lixeira</b> junto da linha apaga esta linha e as posteriores`:``)+(pendenciasDaSel()?` · <b>↺</b> (ou R/Delete) devolve a berma ao nominal e solta a fixação`:``)+((()=>{const tt=travaDaSelecao();return tt&&!tt.solta;})()?` · o <b>❄ riscado</b> descongela esta linha sem tirá-la do lugar`:``)+` · <b>F</b> ${ehEsta?"solta":"congela"} esta string`)
     + (cg && !ehEsta ? ` &nbsp;·&nbsp; <span style="color:#2c7fb8">❄ limite: ${congelada.alvo} #${congelada.idx} (${cg.tp} @ ${fmt(cg.z,0)} m)</span>` : "")
     + (ultimaEdicao ? ` &nbsp;·&nbsp; <span style="color:#f0b429">${ultimaEdicao}</span>` : "");
 }
@@ -6351,15 +6366,24 @@ cv.addEventListener("pointerup", e=>{
         objs[editando.alvo].base=editando.work.map(p=>({...p}));
       }
     }
+    const D0solta=(objs[alvoEd] && objs[alvoEd].design) || null;
     editando=null; regen(); atualizaDicaSel();
     // LINHA FIXADA ❄ NÃO É ATROPELADA: se este arrasto fez a linha de fora entrar nela, é desfeito
     const marcou = histUndo.length!==nHist0 || histUndo[histUndo.length-1]!==topoHist0;
+    // ...e as DESCONGELADAS acompanham o que andou (o arrasto com ❄ já leva as juntas do lado livre)
+    if(marcou && !viaSementes && D0solta && travasFixas(alvoEd).some(t=>t.solta)){
+      const copiaT=JSON.stringify(travasFixas(alvoEd)), nAn=D0solta.aneis.length;
+      let ok=false; try{ ok=transportaParaDentro(alvoEd, -1, D0solta, t=>!!t.solta); }catch(_){ ok=false; }
+      if(ok){ regen(); ok=!objs[alvoEd].erro && !!objs[alvoEd].design && objs[alvoEd].design.aneis.length===nAn; }
+      if(!ok){ objs[alvoEd].bermas._travas=JSON.parse(copiaT); regen(); }      // não coube: as descongeladas ficam onde estavam
+      atualizaDicaSel();
+    }
     /* No arrasto por passos cada passo já foi conferido contra as MESMAS juntas (as dos bancos de
        fora nascem durante a edição; comparadas aqui com a medida de antes, que não as tinha, davam
        "arrasto desfeito" sem motivo e a escolha do lado era perdida). */
     if(marcou && !viaSementes && travasFixas(alvoEd).length && invasaoDasFixadas(alvoEd)>invasao0+0.3){
       desfaz(); histRedo.pop(); atualizaBotoesHist();
-      ultimaEdicao="<b>arrasto desfeito</b> — a linha passaria por cima de uma linha fixada ❄ (a azul). Puxe menos, ou solte a fixada no ↺.";
+      ultimaEdicao="<b>arrasto desfeito</b> — a linha passaria por cima de uma linha fixada ❄ (a azul). Puxe menos, ou descongele a fixada no ❄ riscado (ela fica onde está e passa a acompanhar).";
       if(sel) atualizaDicaSel(); else $("st_dica").innerHTML=`<b>EDITAR</b> — <span style="color:#f0b429">${ultimaEdicao}</span>`;
       redesenha();
     }
@@ -6475,6 +6499,30 @@ function pendenciasDaSel(){
   const r={g, berma:!!(o.bermas[g] && o.bermas[g].length), fixa:T.some(t=>t.g===g && !t.nova),
            g0, berma0:g0!==g && !!(o.bermas[g0] && o.bermas[g0].length)};
   return (r.berma||r.fixa||r.berma0) ? r : null;
+}
+/* DESCONGELAR SEM VOLTAR (pedido de 28/11/2026: "a linha descongelada fica onde está, mas deverá
+   obedecer a nova linha que será realizada, para assim ir ajustando todo o desenho; ela não deve
+   nunca voltar à posição inicial; depois que outra linha for selecionada ela deve obedecer o
+   movimento da linha nova"). Uma linha congelada (❄, marcada "berma ✎") é uma junta: tem contorno
+   próprio e, dali para dentro, o desenho não depende mais da linha de fora. Soltar a junta (↺)
+   devolve a berma ao padrão — a linha volta. Descongelar é outra coisa: a junta CONTINUA com o
+   contorno dela (a linha fica exatamente onde está), só deixa de ser um obstáculo:
+   · some a marca azul e o rótulo "berma ✎";
+   · quando outra linha é movida sem ❄ (a linha desenhada ou qualquer string), a descongelada é
+     levada junto pelo mesmo deslocamento, em vez de o arrasto ser desfeito por "passar por cima
+     de uma linha fixada";
+   · com um ❄ ligado noutra linha já valia o de sempre: o lado que anda leva as juntas dele.
+   Editar de novo a própria linha com um ❄ volta a marcá-la como congelada. */
+function travaDaSelecao(){
+  const r=pendenciasDaSel(); if(!r || !r.fixa) return null;
+  return travasFixas(sel.alvo).find(t=>t.g===r.g && !t.nova) || null;
+}
+function descongelaSel(){
+  const t=travaDaSelecao(); if(!t || t.solta) return false;
+  marcaHistorico();
+  t.solta=1; ladoCongelado=null;
+  ultimaEdicao="<b>linha descongelada</b> — ela fica onde está e passa a acompanhar a próxima linha que você mover. O desfazer volta a congelar.";
+  regen(); atualizaDicaSel(); redesenha(); return true;
 }
 function reverteSel(){   // devolve a berma da string selecionada ao nominal e solta as fixações dela
   const r=pendenciasDaSel(); if(!r) return;
