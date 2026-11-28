@@ -527,7 +527,7 @@ function fixaAnel(alvo, idx, refaz){
   if(!a || !a.Sk || a.Sk.length<4) return null;
   const g=an.length-1-idx, cop=a.Sk.map(q=>({x:q.x, y:q.y, si:q.si}));
   o.bermas=o.bermas||{};
-  const t={g, S:cop, Sin:cop.map(q=>({x:q.x, y:q.y, si:q.si})), P:a.P.map(q=>({...q})),
+  const t={g, S:cop, Sin:cop.map(q=>({x:q.x, y:q.y, si:q.si})), P:a.P.map(q=>({...q})), reto:1,
            projecaoEntrada:a.projecaoEntrada?JSON.parse(JSON.stringify(a.projecaoEntrada)):null,
            est:a.est?JSON.parse(JSON.stringify(a.est)):null};
   rotulaJunta(t);
@@ -687,11 +687,21 @@ function juntaDoLado(an, idx, lado){
 }
 // o desenho final da junta (com o corte da rampa) é refeito a partir do contorno e regravado no regen
 function soltaPinos(t){ t.P=null; t.projecaoEntrada=null; }
+/* DESENHO GRAVADO ANTES DA ABERTURA RETA (28/11/2026). O desenho final de uma junta (P) fica
+   gravado no projeto, ponto a ponto — e o de um projeto antigo traz as 13 amostras da curva em
+   cosseno que a abertura da rampa tinha. O contorno da junta (S), que é o que a mantém no
+   lugar, não tem curva nenhuma: o desenho antigo é solto e refeito a partir dele, uma vez, e
+   regravado com a marca `reto`. Fora da janela da rampa a linha fica onde estava. */
+function soltaDesenhoAntigo(t){
+  if(!t || !t.P || t.reto) return false;
+  soltaPinos(t); return true;
+}
 function repinaJuntas(k){
   const o=objs[k]; if(!o || !o.design) return;
   for(const t of travasFixas(k)) if(!t.P){
     const a=anelDaGeracao(o.design, t.g); if(!a) continue;
     t.P=a.P.map(q=>({...q})); t.projecaoEntrada=a.projecaoEntrada?JSON.parse(JSON.stringify(a.projecaoEntrada)):null;
+    t.reto=1;
   }
 }
 // campo de deslocamento entre duas formas da MESMA linha (antes → depois), avaliado em qualquer ponto
@@ -1574,29 +1584,26 @@ function offsetBermaVar(S, berma, edits){
     }
     const sV=wrapS(projPerto(e.V, e.fV*perS, S, cumS, perS, raio));
     const esc=perS/Math.max(1e-9, e.perO);
-    // piso da janela proporcional ao deslocamento: com transição suave a
-    // curvatura máxima é 6*|delta|/janela², e com janela >= 2*|delta| o raio
-    // resultante fica muito acima da face (dh), então o talude acima da berma
-    // editada continua sendo um paralelo exato.
+    // piso da janela proporcional ao deslocamento: com janela >= 2*|delta| a
+    // tenda não fica mais íngreme que 1:2 e o talude acima da berma editada
+    // continua sendo um paralelo exato.
     // berma que COMPENSA um movimento da linha desenhada não leva piso de
     // janela: ela tem de casar exatamente com a tenda do vértice movido
     const pis=e.lin ? 2 : Math.max(2, 2*Math.abs(e.delta));
     return {sV, dA:Math.max(pis, e.dAV*esc), dB:Math.max(pis, e.dVB*esc), delta:e.delta, lin:!!e.lin};
   });
-  // smoothstep: derivada nula nas duas pontas E no pico, ou seja nenhuma quina
-  // na largura da berma (a tenda linear criava bico e quebrava a face acima).
-  // EXCEÇÃO (lin): quando a berma existe para CANCELAR o deslocamento de um
-  // vértice da linha desenhada, o perfil tem de ser o MESMO da linha — e mover
-  // um vértice de polígono é uma tenda LINEAR. Com smoothstep contra tenda o
-  // cancelamento fechava no pico e escapava ~3 m nos flancos.
-  const suave=t=>t*t*(3-2*t);
+  /* PERFIL RETO (tenda linear) EM TODA BERMA EDITADA — 28/11/2026, print IMG_0306: "quando eu
+     edito, suavizado; sempre tem que ser com vértices retos". O alargamento vai de zero, num
+     vizinho, ao valor cheio no vértice arrastado e volta a zero no outro vizinho, em linha
+     reta: mover um vértice de polígono é exatamente isso. Antes só a berma que compensa a
+     linha desenhada (lin) era reta; as demais usavam um smoothstep, que arredondava a largura
+     nos vértices que caíssem dentro da janela. */
   const extra=sS=>{
     let d=0;
     for(const j of jan){
       const u=wrapS(sS-(j.sV-j.dA));
-      const f=j.lin ? (t=>t) : suave;
-      if(u<=j.dA) d+=j.delta*f(u/j.dA);
-      else if(u-j.dA<=j.dB) d+=j.delta*f(1-(u-j.dA)/j.dB);
+      if(u<=j.dA) d+=j.delta*(u/j.dA);
+      else if(u-j.dA<=j.dB) d+=j.delta*(1-(u-j.dA)/j.dB);
     }
     return d;
   };
@@ -2007,13 +2014,22 @@ function faixaCorredorInt(S, wideIn, dh, W, s0, L, dir, zIni, zFim, costura, LtA
   const cruza = costura!==undefined && costura>1e-6 && costura<L-1e-6;
   const ts=[]; for(let k=0;k<=nS;k++) ts.push(k*L/nS);
   if(cruza){ ts.push(costura-1e-6, costura+1e-6); ts.sort((a,b)=>a-b); }
-  // ABERTURA COSSENO na costura (mesmo perfil suave dos anéis)
+  /* ABERTURA RETA na costura — o mesmo perfil dos anéis (28/11/2026, print IMG_0306: "essas
+     suavizações aqui não devem aparecer… sempre tem que ser com vértices retos"). Era um
+     cosseno: a pista e as linhas das bancadas faziam um "S" antes da boca. Agora o passo de uma
+     largura é uma reta entre dois vértices: o começo da abertura e a costura. */
   const Lt=Math.max(LtA ? LtA*per : 4*W, 1);
-  const cunha=u=>{
-    const x=Math.min(1, Math.max(0,u)/Lt);
-    return (1-Math.cos(Math.PI*x))/2;
-  };
+  const cunha=u=>Math.min(1, Math.max(0,u)/Lt);
   const temC = costura!==undefined && costura>=0;
+  // o começo da abertura é um VÉRTICE: entra como amostra exata (a amostra vizinha anda até ele)
+  if(temC){
+    const t0=costura-Lt;
+    if(t0>1e-3 && t0<L-1e-3){
+      let iv=0; for(let i=1;i<ts.length;i++) if(Math.abs(ts[i]-t0)<Math.abs(ts[iv]-t0)) iv=i;
+      if(Math.abs(ts[iv]-t0)<0.25 && iv>0 && iv<ts.length-1 && !(cruza && Math.abs(ts[iv]-costura)<1e-5)) ts[iv]=t0;
+      else { ts.push(t0); ts.sort((a,b)=>a-b); }
+    }
+  }
   const cf=t=>{            // fator da travessia: 0 antes do flare, 1 depois da costura
     if(!temC) return 0;
     if(t>=costura) return 1;
@@ -2183,9 +2199,9 @@ function faixaCorredorInt(S, wideIn, dh, W, s0, L, dir, zIni, zFim, costura, LtA
           ancNova:{x:fimP.x,y:fimP.y}};
 }
 // anel final = anel liso do esqueleto deslocado W PARA DENTRO nos arcos já
-// percorridos pela estrada acima/atrás dele. A ENTRADA da janela abre em
-// flare cosseno (sem degrau); a CHEGADA (posição da estrada) mantém o corte
-// reto — mesma mecânica de sempre, espelhada para dentro.
+// percorridos pela estrada acima/atrás dele. A ENTRADA da janela abre numa
+// RETA (dois vértices; era um flare em cosseno, retirado em 28/11/2026); a
+// CHEGADA (posição da estrada) mantém o corte reto.
 function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFisica){
   // (voltas)·W uniformes para dentro na base (offsetU robusto); o flare da
   // travessia corrente entra como ABERTURA COSSENO e a janela corrente com W
@@ -2208,10 +2224,8 @@ function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFis
   const N=normais(baseA);
   const sc=wrap(sB);                 // arco EXATO do corte de chegada
   const uCw=uDe(sc);                 // azimute da chegada em u
-  const cunha=u=>{
-    const x=Math.min(1, Math.max(0,u)/Math.max(Lt,1));
-    return (1-Math.cos(Math.PI*x))/2;   // C1: sem quinas nas pontas
-  };
+  // abertura RETA (era um cosseno "sem quinas"): linha de bancada tem vértices, não curva
+  const cunha=u=>Math.min(1, Math.max(0,u)/Math.max(Lt,1));
   // d = -W*(flare + janela): o flare de aproximacao SOMA com a janela da
   // estrada — a estrada corta a parede ja flareada; tudo PARA DENTRO.
   // No LIMITE u==Lt (portal exatamente num vértice — acontece sempre que o R
@@ -2333,14 +2347,13 @@ function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFis
     if(distArc(s, sc)<margem) continue;      // libera espaço p/ o par do corte
     itens.push({a:s, p:ponto(uDe(s), baseA[i])});
   }
-  // amostras SÓ na zona do flare: a abertura do portal é curva e precisa de
-  // pontos próprios (fora dela a string fica com os vértices que já tem)
+  /* A abertura do portal é uma RETA: só os dois vértices dela — onde começa (na linha de fora)
+     e onde termina, na costura (já na linha de dentro). Eram 13 amostras de uma curva em
+     cosseno; fora dela a string fica com os vértices que já tem (28/11/2026, IMG_0306). */
   if(!projecaoEntrada){
-    const nf=14;
-    for(let k2=1;k2<nf;k2++){
-      const sF=wrap(se + dir*(k2*Lt/nf));
+    for(const sF of [se, seP]){
       if(distArc(sF, sc)<margem) continue;
-      itens.push({a:sF, p:ponto(uDe(sF), pontoNoArco(baseA,cum,sF))});
+      itens.push({a:wrap(sF), p:ponto(sF===se ? 0 : Lt, pontoNoArco(baseA,cum,sF))});
     }
   }
   if(projecaoEntrada){
@@ -3640,7 +3653,7 @@ function regen(){
     const o=objs[k];
     o.erro=null;
     o.bermas = o.bermas || {};
-    for(const t of travasFixas(k)){ saneiaJunta(t); rotulaJunta(t); }
+    for(const t of travasFixas(k)){ saneiaJunta(t); rotulaJunta(t); soltaDesenhoAntigo(t); }
     // Só a ESTRUTURA DE BANCOS invalida uma berma editada, porque a chave dela é
     // o índice do banco. Mexer na linha desenhada NÃO invalida: hoje a edição é
     // uma janela paramétrica (largura + âncora de arco), reancorada no esqueleto

@@ -1088,6 +1088,47 @@ publicou de outro lugar e este repositório está desatualizado.
   `validation/regua-pelo-traco.test.cjs`. Projeto já salvo: as linhas da
   camada Bruta são regeradas quando o desenho é aberto na aba Cava; a Recortada
   é um corte congelado e só muda recortando de novo.
+- **Linhas das bancadas sempre com vértices retos — nada de transição
+  suavizada.** Pedido de 28/11/2026, print IMG_0306 (aba Cava, dois pontos
+  circulados junto de uma "berma ✎"): "essas suavizações aqui não devem
+  aparecer; e quando eu edito, suavizado; sempre tem que ser com vértices
+  retos". O motor (`cava-pilha-v106.html`) fazia curva em dois lugares:
+  (1) **abertura da rampa na costura.** Quando a rampa completa uma volta, as
+  linhas das bancadas e a própria pista recuam uma largura de rampa antes da
+  boca. Esse recuo era um cosseno ("sem quinas"), desenhado em cada linha com
+  13 pontos extras: um "S" de dezenas de metros. Agora é **uma reta entre dois
+  vértices** — onde a abertura começa e a costura — em `anelComRampaInt` (linhas)
+  e em `faixaCorredorInt` (bordas e eixo da pista, com amostra exata no começo
+  da abertura). O comprimento da abertura não mudou; as linhas passaram de ~20
+  para ~8 vértices.
+  (2) **berma editada.** O alargamento de uma berma arrastada usava um perfil
+  suave (smoothstep) nos vértices que caíam dentro da janela da edição; agora é
+  sempre a tenda reta — zero num vizinho, o valor cheio no vértice arrastado,
+  zero no outro vizinho (`offsetBermaVar`).
+  (3) **linha congelada (❄, marcada "berma ✎") de projeto já gravado.** O
+  desenho final de cada junta fica guardado no projeto ponto a ponto
+  (`_travas[].P`), com as 13 amostras da curva antiga — sem tratar, justamente
+  as linhas do print continuariam curvas. Na regeneração, o desenho gravado sem
+  a marca `reto` é solto e refeito a partir do contorno da junta (`S`, que é o
+  que a mantém no lugar e não tem curva), uma vez, e regravado com a marca
+  (`soltaDesenhoAntigo`, `repinaJuntas`, `fixaAnel`). Medido num projeto com
+  quatro juntas gravado pela versão anterior: fora da abertura da rampa a linha
+  fica onde estava (maior diferença 6 cm); na abertura, até 1,3 m (a curva
+  contra a reta).
+  Não volte a amostrar curva nem a usar perfil suave em linha de bancada: canto
+  é vértice. Continuam curvos, de propósito: o retorno em gancho (arco com o
+  raio de curva pedido) e a linha de interseção com o terreno (é o terreno).
+  A inclinação da rampa continua constante no eixo (a auditoria foi repetida)
+  e o arrasto de vértices não mudou (120 arrastos do mesmo vértice, com os dois
+  ❄, deram o mesmo resultado antes e depois). Os dois vértices da abertura
+  passam a ser cantos de verdade: com um ❄ ligado aparecem como pontos de
+  arrastar, como os demais pontos da rampa. No topo de uma pilha em que a rampa
+  já não cabe, o último banco pode caber ou não de forma diferente da versão
+  anterior (o aviso "rampa não cabe" / "a linha exterior comporta só…" continua
+  dizendo o que ficou).
+  Teste em `mining/cava2/cava-vertices-retos.test.cjs`. Projeto já salvo: as
+  linhas são regeradas quando o desenho é aberto na aba Cava; a Recortada só
+  muda recortando de novo.
 - **Linhas da Cava/DCE pretas no 2D, iguais às da aba Cava.** Pedido de
   28/11/2026: "a representação no 2D também deve ser preta, nada de linha de
   outras cores; a mesma que eu vejo no modo Cava tem que ser no modo 2D". A aba
