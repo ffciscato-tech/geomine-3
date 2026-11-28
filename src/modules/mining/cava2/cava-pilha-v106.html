@@ -1820,7 +1820,16 @@ function offsetU(P, dist){ // offset PARALELO VERDADEIRO (dist<0 encolhe):
   const n=P.length, out=[];
   const sg=dist<0?-1:1, d=Math.abs(dist);
   for(let i=0;i<n;i++){
-    const a=P[i], pr=P[(i-1+n)%n], nx=P[(i+1)%n], si=a.si;
+    const a=P[i], si=a.si;
+    /* VÉRTICES COINCIDENTES SÃO UM CANTO SÓ (28/11/2026). Quando uma aresta some, os vértices
+       dela continuam existindo na linha, repostos no mesmo ponto (reporHandles). Entre dois
+       pontos iguais a "aresta" não tem direção: a paralela saía com um ângulo qualquer e a linha
+       seguinte deixava de ser paralela à de origem (até 6° e 1,5 m numa face de 14,8 m). As
+       direções vêm dos vizinhos DISTINTOS, e todos os coincidentes caem no mesmo ponto afastado. */
+    let ip=(i-1+n)%n, in2=(i+1)%n;
+    for(let c=0;c<n && Math.hypot(P[ip].x-a.x,P[ip].y-a.y)<1e-4;c++) ip=(ip-1+n)%n;
+    for(let c=0;c<n && Math.hypot(P[in2].x-a.x,P[in2].y-a.y)<1e-4;c++) in2=(in2+1)%n;
+    const pr=P[ip], nx=P[in2];
     let ux1=a.y-pr.y, uy1=-(a.x-pr.x); const l1=Math.hypot(ux1,uy1)||1e-9; ux1/=l1; uy1/=l1;
     let ux2=nx.y-a.y, uy2=-(nx.x-a.x); const l2=Math.hypot(ux2,uy2)||1e-9; ux2/=l2; uy2/=l2;
     const dot=Math.max(-1,Math.min(1,ux1*ux2+uy1*uy2));
@@ -1836,7 +1845,90 @@ function offsetU(P, dist){ // offset PARALELO VERDADEIRO (dist<0 encolhe):
   }
   // NUNCA densificar crista/pé. Vértices só sáem quando o offset passa do raio
   // local (laço/sanfona) — nada de pontos de enchimento, nada de suavização.
-  return removeLacos(desdobra(removeLacos(dedup(out))));
+  const bruto=dedup(out);
+  const limpo=limpaAfastamento(bruto, areaAssinada(P)>=0 ? 1 : -1);
+  if(limpo) return limpo;
+  return removeLacos(desdobra(removeLacos(bruto)));
+}
+/* AFASTAMENTO EXATO QUANDO A LINHA SE CRUZA (28/11/2026, prints IMG_0307/0308: "tem que ter
+   sempre a equivalência, o offset certinho, respeitando o ângulo de talude e os vértices; não
+   pode inventar nada"). Quando uma aresta curta some ou um braço estreito do contorno fecha, as
+   paralelas se cruzam e o afastamento bruto faz laços. A limpeza antiga cortava no primeiro
+   cruzamento que achasse e ficava com o pedaço de maior área: sobravam ganchos e trechos a uma
+   distância que não era a do talude (até 13 m a menos numa face de 14,8 m). Agora o contorno
+   bruto é dividido em TODOS os cruzamentos e só fica o laço que está de fato do lado certo
+   (número de voltas 1 em relação ao contorno bruto, mesmo sentido do original). Cada aresta que
+   sobra é um pedaço de uma paralela exata; cada vértice é um vértice afastado da linha de
+   origem (com a identidade si) ou o encontro de duas paralelas. Nada é criado além disso.
+   Devolve null quando não há cruzamento para tratar ou quando nada sobra (o chamador decide). */
+function limpaAfastamento(Q, sentido){
+  const n=Q.length; if(n<4) return null;
+  // 1) todos os cruzamentos próprios
+  const cortes=Array.from({length:n},()=>[]); let nx=0;
+  for(let i=0;i<n;i++) for(let j=i+2;j<n;j++){
+    if(i===0 && j===n-1) continue;
+    const a=Q[i], b=Q[(i+1)%n], c=Q[j], d=Q[(j+1)%n];
+    const rx=b.x-a.x, ry=b.y-a.y, sx=d.x-c.x, sy=d.y-c.y, den=rx*sy-ry*sx;
+    if(Math.abs(den)<1e-12) continue;
+    const t=((c.x-a.x)*sy-(c.y-a.y)*sx)/den, u=((c.x-a.x)*ry-(c.y-a.y)*rx)/den;
+    if(t<=1e-9||t>=1-1e-9||u<=1e-9||u>=1-1e-9) continue;
+    const id=nx++, X={x:a.x+t*rx, y:a.y+t*ry};
+    cortes[i].push({t, id, X}); cortes[j].push({t:u, id, X});
+  }
+  // ...e os toques: vértice que cai em cima de outra aresta (as paralelas de dois lados que
+  // passaram uma pela outra ficam sobrepostas, sem cruzamento próprio)
+  const noDoVertice=new Array(n).fill(-1);
+  for(let k=0;k<n;k++) for(let i=0;i<n;i++){
+    if(i===k || (i+1)%n===k || noDoVertice[k]>=0) continue;
+    const a=Q[i], b=Q[(i+1)%n], dx=b.x-a.x, dy=b.y-a.y, L2=dx*dx+dy*dy; if(L2<1e-12) continue;
+    const t=((Q[k].x-a.x)*dx+(Q[k].y-a.y)*dy)/L2; if(t<=1e-9||t>=1-1e-9) continue;
+    if(Math.hypot(Q[k].x-(a.x+t*dx), Q[k].y-(a.y+t*dy))>1e-7) continue;
+    const id=nx++; noDoVertice[k]=id; cortes[i].push({t, id, X:{x:Q[k].x, y:Q[k].y, si:Q[k].si}});
+  }
+  if(!nx) return null;
+  // 2) sequência de nós (vértices e cruzamentos) e decomposição em laços simples
+  const seq=[];
+  for(let i=0;i<n;i++){
+    seq.push({p:Q[i], id:noDoVertice[i]});
+    cortes[i].sort((x,y)=>x.t-y.t);
+    for(const c of cortes[i]) seq.push({p:{x:c.X.x, y:c.X.y, si:c.X.si}, id:c.id});
+  }
+  const lacos=[], pilha=[], onde=new Map();
+  for(const no of seq){
+    if(no.id>=0 && onde.has(no.id)){
+      const k=onde.get(no.id), laco=pilha.splice(k);
+      for(const q of laco) if(q.id>=0) onde.delete(q.id);
+      lacos.push(laco.map(q=>q.p));
+      onde.set(no.id, pilha.length); pilha.push(no);
+    }else{
+      if(no.id>=0) onde.set(no.id, pilha.length);
+      pilha.push(no);
+    }
+  }
+  if(pilha.length>=3) lacos.push(pilha.map(q=>q.p));
+  // 3) número de voltas do contorno bruto em torno de um ponto
+  const voltas=q=>{
+    let w=0;
+    for(let i=0;i<n;i++){
+      const a=Q[i], b=Q[(i+1)%n];
+      if(a.y<=q.y){ if(b.y>q.y && (b.x-a.x)*(q.y-a.y)-(q.x-a.x)*(b.y-a.y)>0) w++; }
+      else if(b.y<=q.y && (b.x-a.x)*(q.y-a.y)-(q.x-a.x)*(b.y-a.y)<0) w--;
+    }
+    return w;
+  };
+  let melhor=null, areaM=0;
+  for(const L0 of lacos){
+    const L=dedup(L0); if(L.length<3) continue;
+    const A=areaAssinada(L); if(A*sentido<=1e-6) continue;
+    // ponto de prova: logo para dentro do meio da maior aresta
+    let bi=0, bl=-1;
+    for(let i=0;i<L.length;i++){ const a=L[i], b=L[(i+1)%L.length], l=Math.hypot(b.x-a.x,b.y-a.y); if(l>bl){ bl=l; bi=i; } }
+    const a=L[bi], b=L[(bi+1)%L.length], e=Math.min(0.01, bl*0.01);
+    const q={x:(a.x+b.x)/2-(b.y-a.y)/bl*e*sentido, y:(a.y+b.y)/2+(b.x-a.x)/bl*e*sentido};
+    if(voltas(q)!==sentido) continue;
+    if(Math.abs(A)>areaM){ areaM=Math.abs(A); melhor=L; }
+  }
+  return melhor;
 }
 function despika(P){ // remove vértices que saem e voltam (espículas), preservando degraus reais
   let Q=P, mudou=true, passes=0;
@@ -1925,9 +2017,11 @@ function compEixo(am){
 function garanteDentro(S, Q, dMin){ // força Q a ficar >= dMin por DENTRO de S (nunca empurra para fora)
   const cum=cumulativo(S), m=S.length;
   const dSeg=Math.max(dMin, 0.05);
+  let mexeu=false;
   const empurra=q=>{ // projeta no segmento mais próximo e empurra pela normal DO SEGMENTO, para dentro
     const a=arcoMaisProximo(S,cum,q);
     if(dentroDe(S,q) && a.d>=dMin-1e-9) return q;
+    mexeu=true;
     const p=pontoNoArco(S,cum,a.s);
     const s1=S[p.i], s2=S[(p.i+1)%m];
     let nx=s2.y-s1.y, ny=-(s2.x-s1.x);
@@ -1936,7 +2030,12 @@ function garanteDentro(S, Q, dMin){ // força Q a ficar >= dMin por DENTRO de S 
   };
   // despika ANTES da subdivisão: depois dela removeria os próprios pontos
   // de contorno inseridos nos cantos (parecem espículas) e recriaria o corte
-  let out=despika(Q.map(empurra));
+  /* LINHA QUE JÁ ESTÁ CERTA NÃO É TOCADA (28/11/2026): se nenhum ponto precisou ser empurrado,
+     a linha é o afastamento exato e fica como veio. O "tira-bico" rodava sempre e apagava a
+     ponta de um braço estreito do contorno — um canto legítimo, com as duas arestas na distância
+     certa —, deixando no lugar uma aresta que não é paralela a nada. */
+  const Q1=Q.map(empurra);
+  let out=mexeu ? despika(Q1) : Q1;
   // subdivisão: corda que cruza S — ou passa mais perto que dMin (corte de canto) —
   // é dividida com o ponto médio projetado para dentro; o crescimento é
   // LIMITADO (3x e teto absoluto) — subdividir sem teto vira cascata de pontos
@@ -1967,7 +2066,7 @@ function garanteDentro(S, Q, dMin){ // força Q a ficar >= dMin por DENTRO de S 
   }
   // lacinhos que a subdivisão não resolve (região pinçada de verdade) são
   // recortados — removeLacos só apaga, não move ponto nenhum
-  return removeLacos(out);
+  return (mexeu || out.length!==Q.length) ? removeLacos(out) : Q;
 }
 
 /* ================= projeto (strings por dentro do limite) ================= */

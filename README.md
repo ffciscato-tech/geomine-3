@@ -1129,6 +1129,34 @@ publicou de outro lugar e este repositório está desatualizado.
   Teste em `mining/cava2/cava-vertices-retos.test.cjs`. Projeto já salvo: as
   linhas são regeradas quando o desenho é aberto na aba Cava; a Recortada só
   muda recortando de novo.
+- **Afastamento exato entre as linhas das bancadas (offset).** Pedido de
+  28/11/2026, prints IMG_0307/0308 ("está errado aqui"): "tem que ter sempre a
+  equivalência, o offset certinho, respeitando o ângulo de talude e os vértices;
+  não pode inventar nada, sair nada que não esteja coerente". Regra: **toda
+  aresta de uma linha é paralela a uma aresta da linha vizinha, na distância
+  exata da face (altura ÷ tangente do talude) ou da berma**; um vértice é um
+  vértice da linha de origem ou o encontro de duas paralelas. Três defeitos no
+  motor (`cava-pilha-v106.html`) quebravam isso em contornos irregulares, mesmo
+  sem rampa (65 arestas fora de paralelo nos casos de teste, até 13 m a menos
+  que a face pedida; agora zero):
+  (1) quando uma aresta curta some ou um braço estreito fecha, as paralelas se
+  cruzam; a limpeza cortava no primeiro cruzamento e ficava com "o pedaço de
+  maior área" — sobravam ganchos. `limpaAfastamento` divide o contorno em todos
+  os cruzamentos (e toques) e fica só com o laço do lado certo (número de
+  voltas);
+  (2) os vértices de uma aresta que sumiu continuam na linha, repostos no mesmo
+  ponto (`reporHandles`); o afastamento seguinte tratava dois pontos iguais como
+  uma aresta de direção qualquer. `offsetU` usa os vizinhos distintos: vértices
+  coincidentes são um canto só;
+  (3) `garanteDentro` rodava o "tira-bico" sempre e apagava a ponta legítima de
+  um braço estreito; agora a linha que já está certa não é tocada.
+  Consequência: em contorno que afunila, o topo pode comportar mais bancos do
+  que antes (a linha deixava de "caber" por causa do defeito), e o braço
+  estreito afina banco a banco até a ponta. Não troque essas rotinas por
+  simplificação, suavização ou escolha "pelo maior": o teste
+  `mining/cava2/cava-afastamento-exato.test.cjs` confere a paralela exata.
+  A janela da rampa e a berma editada continuam sendo as únicas exceções à
+  distância nominal.
 - **Linhas da Cava/DCE pretas no 2D, iguais às da aba Cava.** Pedido de
   28/11/2026: "a representação no 2D também deve ser preta, nada de linha de
   outras cores; a mesma que eu vejo no modo Cava tem que ser no modo 2D". A aba
