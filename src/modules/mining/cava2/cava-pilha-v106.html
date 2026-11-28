@@ -1670,6 +1670,99 @@ function aparaAberta(P){
   }
   return Q;
 }
+/* Tira os laços da paralela de dentro SEM perder o pareamento com a borda de fora (28/11/2026).
+   Num canto vivo virado para dentro, as amostras antes do canto passam do ponto de encontro e as
+   de depois começam antes dele: a linha dá um vai e volta e se cruza. Todas as amostras do laço
+   passam a valer o ponto do cruzamento (a quina de verdade da borda de dentro). A linha fica com
+   o mesmo número de pontos, sem dobra, e a pista vira um leque em torno da quina. `pula(i)` diz
+   que o segmento i→i+1 não é caminho (o passo lateral da costura da volta): não entra na busca e
+   nenhum laço passa por cima dele. Devolve quantos laços foram desfeitos. */
+function colapsaLacosPareada(P, pula){
+  const n=P.length; let feitos=0, passes=0, mudou=true;
+  const fora=i=>!!(pula && pula(i));
+  while(mudou && passes++<24){
+    mudou=false;
+    busca:
+    for(let i=0;i<n-2;i++){
+      if(fora(i)) continue;
+      // um laço de canto é curto: não se procura além de meia linha
+      const jMax=Math.min(n-2, i+Math.max(8, n>>1));
+      for(let j=i+2;j<=jMax;j++){
+        if(fora(j)) continue;
+        const X=segInt(P[i],P[i+1],P[j],P[j+1]);
+        if(!X) continue;
+        let cruzaSalto=false;
+        for(let k=i+1;k<j;k++) if(fora(k)){ cruzaSalto=true; break; }
+        if(cruzaSalto) continue;
+        for(let k=i+1;k<=j;k++){ P[k].x=X.x; P[k].y=X.y; }
+        feitos++; mudou=true; break busca;
+      }
+    }
+  }
+  return feitos;
+}
+/* BORDA DE DENTRO DA RAMPA SEM DOBRA, PAREADA COM A DE FORA (28/11/2026, auditoria da inclinação).
+   b2 chega como a paralela de b1 a W, amostra por amostra. Três defeitos saem daqui:
+   (1) CANTO VIVO virado para dentro: as amostras perto do canto não têm lugar na paralela — o
+       ponto delas cai a menos de W de outro pedaço da borda de fora. Todas passam a valer a QUINA
+       de verdade (o encontro das duas paralelas retas), e a pista vira um leque em torno dela.
+       Vale também quando o trecho começa ou termina dentro do canto, caso em que a linha nem
+       chega a se cruzar e o laço ficava aberto;
+   (2) ARESTA DE PARTIDA inclinada: as primeiras seções ficavam atrás dela e a linha voltava;
+   (3) o que sobrar de cruzamento é desfeito por colapsaLacosPareada.
+   Nenhum ponto é criado ou retirado: b1[k] continua par de b2[k]. `pula(i)` marca o segmento
+   i→i+1 que não é caminho (passo lateral da costura). Devolve quantas correções fez. */
+function limpaBordaDeDentro(b1, b2, W, pula){
+  const n=Math.min(b1.length, b2.length); if(n<4 || !(W>0)) return 0;
+  const fora=i=>!!(pula && pula(i));
+  const d2Seg=(q,a,b)=>{
+    const vx=b.x-a.x, vy=b.y-a.y, L2=vx*vx+vy*vy;
+    const t=L2>1e-18 ? clamp(((q.x-a.x)*vx+(q.y-a.y)*vy)/L2,0,1) : 0;
+    const dx=q.x-a.x-vx*t, dy=q.y-a.y-vy*t; return dx*dx+dy*dy;
+  };
+  const d2B1=q=>{ let m=Infinity; for(let i=0;i<n-1;i++){ if(fora(i)) continue; const d=d2Seg(q,b1[i],b1[i+1]); if(d<m) m=d; } return m; };
+  let feitos=0;
+  // (1) amostras sem lugar na paralela
+  const lim=W-Math.max(0.02, 0.004*W), lim2=lim*lim;
+  const ruim=[]; for(let k=0;k<n;k++) ruim.push(d2B1(b2[k])<lim2);
+  // reta paralela à borda de fora, a W para dentro, no segmento v→viz
+  const lado=(v,viz)=>{
+    if(v<0||viz<0||v>=n||viz>=n||fora(Math.min(v,viz))) return null;
+    let tx=b1[viz].x-b1[v].x, ty=b1[viz].y-b1[v].y; const l=Math.hypot(tx,ty); if(l<1e-6) return null;
+    tx/=l; ty/=l; let nx=-ty, ny=tx;
+    if(nx*(b2[v].x-b1[v].x)+ny*(b2[v].y-b1[v].y)<0){ nx=-nx; ny=-ny; }
+    return {x:b1[v].x+nx*W, y:b1[v].y+ny*W, tx, ty};
+  };
+  for(let a=0;a<n;a++){
+    if(!ruim[a]) continue;
+    let b=a; while(b+1<n && ruim[b+1]) b++;
+    const A = a>0 ? (lado(a-1,a-2)||lado(a-1,a)) : lado(0,1);
+    const B = b<n-1 ? (lado(b+1,b+2)||lado(b+1,b)) : lado(n-1,n-2);
+    if(A && B && !(a===0 && b===n-1)){
+      const den=A.tx*B.ty-A.ty*B.tx;
+      if(Math.abs(den)>0.05){                              // paralelas que se encontram: há canto
+        const s=((B.x-A.x)*B.ty-(B.y-A.y)*B.tx)/den, X={x:A.x+s*A.tx, y:A.y+s*A.ty};
+        let perto=true;
+        for(let k=a;k<=b && perto;k++) if(Math.hypot(X.x-b1[k].x, X.y-b1[k].y)>3.5*W) perto=false;
+        if(perto && d2B1(X)>=0.81*W*W){                    // a quina está na paralela (≥ 0,9·W da borda de fora)
+          for(let k=a;k<=b;k++){ b2[k].x=X.x; b2[k].y=X.y; }
+          feitos++;
+        }
+      }
+    }
+    a=b;
+  }
+  // (2) seção que ficou atrás da anterior: fica na anterior
+  for(let k=1;k<n;k++){
+    if(fora(k-1)) continue;
+    const p=b1[Math.max(0,k-1)], q=b1[Math.min(n-1,k+1)];
+    let tx=q.x-p.x, ty=q.y-p.y; const l=Math.hypot(tx,ty); if(l<1e-6) continue;
+    const dx=b2[k].x-b2[k-1].x, dy=b2[k].y-b2[k-1].y;
+    if((dx*tx+dy*ty)/l < -0.001){ b2[k].x=b2[k-1].x; b2[k].y=b2[k-1].y; feitos++; }
+  }
+  // (3) rede de segurança
+  return feitos+colapsaLacosPareada(b2, pula);
+}
 
 function desdobra(P){ // remove grampos: vértice onde o caminho REVERTE (>150°)
   // offset além do raio local dobra o anel em sanfonas que NÃO se cruzam
@@ -1969,6 +2062,7 @@ function faixaCorredorInt(S, wideIn, dh, W, s0, L, dir, zIni, zFim, costura, LtA
     centro.push({x:(p1.x+p2.x)/2, y:(p1.y+p2.y)/2, z});
   }
 
+  let partidaColinear=!!(niIni && !(tapEnt>0));
   // LARGURA PERPENDICULAR EXATA: a borda interna é a PARALELA de verdade da
   // externa — deslocada na NORMAL À TANGENTE local, não num par de pontos a W.
   // Emparelhar pontos a W deixava a faixa cisalhada: o par media 20,00 m mas a
@@ -2012,7 +2106,15 @@ function faixaCorredorInt(S, wideIn, dh, W, s0, L, dir, zIni, zFim, costura, LtA
     // k=0 é a aresta colinear da junção — com chanfro ela também entra, senão
     // o primeiro ponto fica com largura cheia e o segundo já chanfrado: a boca
     // sai estrangulada em vez de aberta
-    const ini = (niIni && !(tapEnt>0)) ? 1 : 0;
+    /* Com um canto entre o fim do trecho anterior e o começo deste, a aresta de chegada dele
+       aponta quase na direção de viagem deste: a partida "colinear" deitava sobre a pista (3·W
+       adiante, a 3 m da borda de fora) e as seções seguintes voltavam até 40 m para trás.
+       Acima de 60° de inclinação a partida é a seção reta comum (28/11/2026). */
+    if(partidaColinear && nB>1){
+      const nx2=novo[1].x-borda1[1].x, ny2=novo[1].y-borda1[1].y, l2=Math.hypot(nx2,ny2);
+      if(l2>1e-9 && (niIni.x*nx2+niIni.y*ny2)/l2 < 0.5) partidaColinear=false;
+    }
+    const ini = partidaColinear ? 1 : 0;
     for(let k=ini;k<nB;k++){
       borda2[k]=novo[k];
       centro[k]={x:(borda1[k].x+novo[k].x)/2, y:(borda1[k].y+novo[k].y)/2, z:centro[k].z};
@@ -2023,7 +2125,7 @@ function faixaCorredorInt(S, wideIn, dh, W, s0, L, dir, zIni, zFim, costura, LtA
   // com chanfro, o k=0 NÃO pode ser reposto na largura cheia: seria 20 m no
   // primeiro ponto e 12,5 no segundo — boca estrangulada, e o cheque de raio
   // acusa a quina na hora (12,5 m medidos)
-  if(niIni && !(tapEnt>0)){
+  if(partidaColinear){
     // a direção vem do trecho ANTERIOR, uma berma atrás e noutra string: sem
     // dividir pelo cosseno a boca sai com W·cos β (medido 4,84 m de 20 numa
     // junta de 70°)
@@ -2040,11 +2142,44 @@ function faixaCorredorInt(S, wideIn, dh, W, s0, L, dir, zIni, zFim, costura, LtA
   }
   // (o antigo clamp contra wideIn foi removido: ele reencostava a borda interna
   // na string e voltava a estreitar a faixa — a largura vem antes)
+  /* SEM DOBRA NO CANTO (28/11/2026, auditoria da inclinação). A paralela com junta de canto se
+     cruza quando o canto vira para o lado dela; o eixo (ponto médio) herdava o vai e volta — 2 a
+     14 m de caminho que não existe, contados no comprimento do trecho. Com isso o eixo real era
+     mais curto que o medido e a rampa, mais íngreme que o nominal justamente no canto. */
+  const saltoEm=k=>(ts[k+1]-ts[k])<1e-5;          // o passo lateral da costura não é caminho
+  if(limpaBordaDeDentro(borda1, borda2, W, saltoEm)){
+    for(let k=0;k<centro.length;k++){
+      centro[k].x=(borda1[k].x+borda2[k].x)/2; centro[k].y=(borda1[k].y+borda2[k].y)/2;
+    }
+  }
+  /* INCLINAÇÃO CONSTANTE AO LONGO DO EIXO (28/11/2026, print IMG_0303: 14,2 % medidos numa curva
+     de uma rampa de 12 % — "não é a média da inclinação, é a inclinação toda; não pode ter pontos
+     com 18 % e outros com 8 %"). As cotas eram distribuídas pelo avanço t sobre a linha-guia da
+     bancada, mas o eixo da rampa não anda no mesmo passo que ela: migra entre afastamentos e, nos
+     cantos, percorre mais ou menos chão por unidade de t. A média do trecho fechava no nominal e a
+     inclinação local ia de 9 % a 20 % em janelas de 10 m. Agora a cota de cada seção é proporcional
+     ao comprimento REAL do eixo até ela: a inclinação no eixo é a mesma em qualquer pedaço do
+     trecho. A seção continua nivelada (borda1, eixo e borda2 com a mesma cota). O passo lateral da
+     costura da volta (duas amostras coladas em t) não é caminho e não ganha cota. */
+  let eixoL=0;
+  {
+    const n=centro.length, sC=[0];
+    for(let k=1;k<n;k++){
+      const salto=(ts[k]-ts[k-1])<1e-5;
+      sC.push(sC[k-1]+(salto ? 0 : Math.hypot(centro[k].x-centro[k-1].x, centro[k].y-centro[k-1].y)));
+    }
+    const Lc=sC[n-1]; eixoL=Lc;
+    if(Lc>1e-6) for(let k=0;k<n;k++){
+      const z=zIni+(zFim-zIni)*sC[k]/Lc;
+      borda1[k].z=z; borda2[k].z=z; centro[k].z=z;
+    }
+  }
   // o contorno pintado usa a borda interna APARADA (sem os laços do bico),
   // enquanto borda1/borda2/centro ficam pareados para o resto do app
   const poly=borda1.concat(aparaAberta(borda2).slice().reverse());
   const fimP=pontoNoArco(S,cum,s0+dir*L);
-  return {corr:{poly, centro, borda1, borda2, zIni, zFim, s0, L, dir},
+  // eixoL: comprimento REAL do eixo (o caminho em que a cota foi distribuída)
+  return {corr:{poly, centro, borda1, borda2, zIni, zFim, s0, L, dir, eixoL},
           ancNova:{x:fimP.x,y:fimP.y}};
 }
 // anel final = anel liso do esqueleto deslocado W PARA DENTRO nos arcos já
@@ -2789,7 +2924,7 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
        Math.abs(areaAssinada(SkP))>=Math.abs(areaAssinada(Sk))){
       truncou=true; gargalo=achaGargalo(Sk); break; }
     const zB=z+sinal*h;
-    let corr=null;
+    let corr=null, avisoTrecho=null;   // o aviso só vale se a bancada (e o trecho) ficar no desenho
     if(rampaOn){
       // trecho DESTE banco: voltas FECHADAS já dão -W uniforme na base; a
       // travessia corrente entra como flare+janela em faixaCorredorInt
@@ -2815,30 +2950,45 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
       let f=faixaCorredorInt(Sbase, wideIn, dh, p.rampaL, s0, L, p.dir, z, zB, costura, LtA, niIni);
       // corretivo iterativo: o gradiente vale no EIXO ROLADO, não no arco da base.
       // Eram 3 iterações com 2% de tolerância e um trecho não convergia — ficava
-      // com 92 m de 100 (10,83% em vez de 10%). Agora 8 iterações a 0,3% e o
-      // MELHOR resultado é guardado, não o último.
+      // com 92 m de 100 (10,83% em vez de 10%). Agora o MELHOR resultado é
+      // guardado, não o último.
+      /* 28/11/2026 (auditoria da inclinação): o comprimento é o que o próprio trecho mediu no
+         eixo (eixoL), o mesmo caminho em que a cota foi distribuída. A conta antiga (compEixo)
+         descartava o maior segmento quando ele destoava do passo — feita para um salto de costura
+         que hoje não existe — e jogava fora um pedaço legítimo de 6 a 7 m depois de um canto:
+         o trecho saía 6 % mais comprido (9,4 % numa rampa de 10 %) ou batia no teto sem precisar
+         (13 % numa de 12 %). Tolerância de 0,1 % no comprimento: 12 % fica entre 11,99 e 12,01. */
+      const compTrecho=q=>(q.corr.eixoL>0 ? q.corr.eixoL : compEixo(q.corr.centro));
       {
-        let melhorL=L, melhorF=f, melhorErr=Math.abs(compEixo(f.corr.centro)-Lalvo);
-        for(let it=0; it<8; it++){
-          const Lc=compEixo(f.corr.centro);
+        let melhorL=L, melhorF=f, melhorErr=Math.abs(compTrecho(f)-Lalvo);
+        for(let it=0; it<10; it++){
+          const Lc=compTrecho(f);
           if(!(Lc>1)) break;
           const err=Math.abs(Lc-Lalvo);
           if(err<melhorErr){ melhorErr=err; melhorL=L; melhorF=f; }
-          if(err/Lalvo<=0.003) break;
+          if(err/Lalvo<=0.001) break;
           // teto duplo: o arco disponível E um limite sobre o comprimento
           // nominal. Descontar o salto da costura deixou a correção alongar o
           // trecho sem freio e, em cava pequena, ele invadia a região pinçada
           // (24 cruzamentos na suíte). Se precisa de mais que isso, a rampa
           // realmente não cabe — e é o aviso que tem de aparecer, não o alongamento.
           const L2=Math.min(L*Lalvo/Lc, 0.9*per, 1.35*Lalvo);
-          if(Math.abs(L2-L)<=0.05) break;
+          if(Math.abs(L2-L)<=0.01) break;
           L=L2;
           f=faixaCorredorInt(Sbase, wideIn, dh, p.rampaL, s0, L, p.dir, z, zB, costura, LtA, niIni);
         }
-        if(Math.abs(compEixo(f.corr.centro)-Lalvo)>melhorErr){ L=melhorL; f=melhorF; }
+        if(Math.abs(compTrecho(f)-Lalvo)>melhorErr){ L=melhorL; f=melhorF; }
       }
-      if(compEixo(f.corr.centro) < 0.98*Lalvo)
-        avisos.push("rampa não cabe no perímetro — trecho encurtado, mais íngreme que o nominal");
+      {
+        // o aviso diz QUAL trecho e QUANTO: é o número que decide se o equipamento sobe
+        const Lr=compTrecho(f), gReal=Lr>1e-6 ? 100*h/Lr : 0;
+        if(Lr < 0.98*Lalvo)
+          avisoTrecho=`rampa não cabe no perímetro — trecho da cota ${fmt(z,0)} à ${fmt(zB,0)} encurtado: `+
+                      `${fmt(gReal,1)}% no eixo (pedido ${fmt(p.rampaG,1)}%)`;
+        else if(Math.abs(gReal-p.rampaG)>0.2)
+          avisoTrecho=`rampa fora da inclinação pedida — trecho da cota ${fmt(z,0)} à ${fmt(zB,0)}: `+
+                      `${fmt(gReal,1)}% no eixo (pedido ${fmt(p.rampaG,1)}%)`;
+      }
       corr=f.corr;
       if(acessoExterno&&!entradaFisica&&corr.centro.length>1){
         const a=corr.centro[0],b=corr.centro[1],B=corr.borda2[0],A=corr.borda1[0],
@@ -2912,7 +3062,7 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
     Pb=reporHandles(Pb);
     if(!anelOK(Pb) || cruzaMuito(Pb, prevAnel) || vazaFora(Pb) || foraDe(Pb, prevAnel)){ truncou=true; gargalo=gargalo||achaGargalo(SkP); break; }
     aneis.push({P:Pb, z:zB, tp:tpIn, ov:false, Sk:SkP,projecaoEntrada:projecaoPe});
-    if(corr) corredores.push(corr);
+    if(corr){ corredores.push(corr); if(avisoTrecho) avisos.push(avisoTrecho); }
     // só agora a âncora avança: os cortes de anel deste banco já usaram o fim real
     if(ancProx){ anc=ancProx; ancProx=null; }
     z=zB; rest-=h; Hef+=h;
@@ -3195,7 +3345,9 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
     const inicioOriginal=c.entradaExterna?.indiceJuncao||0,
       ord=seg.slice(inicioOriginal).sort((a,b)=>a-b),med=ord[Math.floor(ord.length/2)]||0;
     const maiorSeg=ord[ord.length-1]||0;
-    const pulaCostura = ord.length>3 && med>1e-9 && maiorSeg>2*med;
+    // trecho que mediu o próprio eixo (eixoL) não tem salto: descartar o maior segmento
+    // jogava fora um pedaço legítimo depois de um canto e inflava o gradiente informado
+    const pulaCostura = !(c.eixoL>0) && ord.length>3 && med>1e-9 && maiorSeg>2*med;
     let jaPulou=false;
     for(let i=1;i<c.centro.length;i++){
       const a=c.centro[i-1], b=c.centro[i];
@@ -3206,6 +3358,42 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
     }
     rampaQueda+=Math.abs(c.zFim-c.zIni);
   }
+  /* AUDITORIA DA INCLINAÇÃO (28/11/2026): a rampa é conferida no que foi gerado, ponto a ponto, e
+     não pela média. No eixo, a inclinação local em janelas de 5 m ao longo do caminho; nas bordas,
+     em janelas de 10 m (num canto vivo a borda de dentro percorre menos chão para o mesmo
+     desnível — é geometria, e o número fica à vista em vez de escondido na média). */
+  const rampaAud=(()=>{
+    const janelas=(P,w)=>{
+      const n=P.length; if(n<2) return null;
+      const sA=[0]; for(let i=1;i<n;i++) sA.push(sA[i-1]+Math.hypot(P[i].x-P[i-1].x, P[i].y-P[i-1].y));
+      const Lt=sA[n-1]; if(!(Lt>w)) return Lt>0.5 ? [100*Math.abs(P[n-1].z-P[0].z)/Lt, 100*Math.abs(P[n-1].z-P[0].z)/Lt] : null;
+      let i=1, j=1, mn=Infinity, mx=-Infinity;
+      const zEm=(q,k)=>{ const f=(q-sA[k-1])/Math.max(1e-9, sA[k]-sA[k-1]); return P[k-1].z+(P[k].z-P[k-1].z)*f; };
+      for(let q=0;q+w<=Lt+1e-9;q+=1){
+        while(i<n-1 && sA[i]<q) i++;
+        while(j<n-1 && sA[j]<q+w) j++;
+        const g=100*Math.abs(zEm(q+w,j)-zEm(q,i))/w;
+        if(g<mn) mn=g; if(g>mx) mx=g;
+      }
+      return isFinite(mn) ? [mn,mx] : null;
+    };
+    let eMin=Infinity, eMax=-Infinity, bMin=Infinity, bMax=-Infinity, nT=0;
+    for(const c of corredores){
+      if(c.gancho || c.entrada || c.boca) continue;
+      const e=janelas(c.centro||[], 5); if(!e) continue;
+      nT++; eMin=Math.min(eMin,e[0]); eMax=Math.max(eMax,e[1]);
+      for(const B of [c.borda1, c.borda2]){
+        const b=janelas(B||[], 10); if(!b) continue;
+        bMin=Math.min(bMin,b[0]); bMax=Math.max(bMax,b[1]);
+      }
+    }
+    return nT ? {trechos:nT, eixoMin:eMin, eixoMax:eMax,
+                 bordaMin:isFinite(bMin)?bMin:null, bordaMax:isFinite(bMax)?bMax:null} : null;
+  })();
+  if(rampaAud && rampaAud.bordaMax!=null && rampaAud.bordaMax>rampaAud.eixoMax+2)
+    avisos.push(`nos cantos a borda de dentro da rampa chega a ${fmt(rampaAud.bordaMax,1)}% (medida em 10 m); `+
+                `o eixo segue com ${fmt(rampaAud.eixoMax,1)}%. É o caminho mais curto por dentro da curva: `+
+                `para suavizar, arredonde o canto do desenho`);
   // RAIO DE CURVA DA RAMPA. O contorno da cava aperta a rampa conforme ela
   // desce, e no fundo ela pode fechar num raio que caminhão nenhum faz. Mede
   // pelo círculo que passa por três pontos do eixo, reamostrado a ~8 m para o
@@ -3242,7 +3430,7 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
     areaFinal:Math.abs(areaAssinada(aneis[aneis.length-1].P)),
     nBancos:Math.ceil(Hef/p.banco-1e-9),
     gargalo,          // onde a parede quase fechou (ponto p/ abrir a crista)
-    rampaDesenv,
+    rampaDesenv, rampaAud,
     gradEfetivo: rampaHoriz>0 ? 100*rampaQueda/rampaHoriz : 0,
     limiteExterior:E,
     contornoExterior:baseDerivadaEntrada?{
@@ -3728,6 +3916,8 @@ function atualizaResultados(){
       ${linhasVolume(d.vol,nome.startsWith('Pilha')?'pilha':'cava')}
       ${d.rampaDesenv?lin("Rampa (desenv. real)", fmt(d.rampaDesenv,0)+" m"):""}
       ${d.rampaDesenv?lin("Gradiente efetivo", fmt(d.gradEfetivo,1)+"%"):""}
+      ${d.rampaAud?lin("Inclinação no eixo (mín–máx)", fmt(d.rampaAud.eixoMin,2)+" – "+fmt(d.rampaAud.eixoMax,2)+"%"):""}
+      ${d.rampaAud&&d.rampaAud.bordaMax!=null?lin("Nas bordas (mín–máx em 10 m)", fmt(d.rampaAud.bordaMin,1)+" – "+fmt(d.rampaAud.bordaMax,1)+"%"):""}
       ${d.avisos.map(a=>`<div class="aviso">⚠ ${a}</div>`).join("")}
     </div>`;
   };

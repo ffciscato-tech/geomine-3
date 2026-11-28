@@ -1029,6 +1029,65 @@ publicou de outro lugar e este repositório está desatualizado.
   lixeira só cancela o traçado; o motor informa por `__api.drawingInProgress`),
   sem camada gerada, sem interseção e sem Recortada. O nome do botão acompanha:
   "Limpar desenho" / "Excluir este desenho vazio". Testes no mesmo arquivo.
+- **Rampa da Cava/DCE: a inclinação pedida vale em todo o trajeto, não na
+  média.** Pedido de 28/11/2026, print IMG_0303 (régua marcando +14,20 % entre
+  dois pontos de uma rampa de 12 %): "não é a média da inclinação, é a
+  inclinação toda; não pode ter pontos com 18 % e outros com 8 %. Podemos
+  admitir 12,1, 11,99, 12,2, 11,98". A auditoria do motor
+  (`cava-pilha-v106.html`) achou cinco causas, todas corrigidas:
+  (1) **cota pelo eixo.** A cota de cada seção era proporcional ao avanço sobre
+  a linha-guia da bancada; o eixo da rampa não anda no mesmo passo que ela
+  (migra entre afastamentos e, nos cantos, percorre mais ou menos chão). A
+  média do trecho fechava e a inclinação local ia de 9 % a 22 % em janelas de
+  5 m. Agora a cota é proporcional ao comprimento **real do eixo** até a seção
+  (`faixaCorredorInt`).
+  (2) **sem dobra no canto.** Em canto vivo virado para o lado de dentro, a
+  paralela da borda se cruzava (vai e volta de 2 a 14 m) e o eixo, ponto médio,
+  herdava a dobra: caminho que não existe, contado no comprimento. As amostras
+  do canto passam a valer a **quina de verdade** da borda de dentro e a pista
+  vira um leque em torno dela (`limpaBordaDeDentro`: vale com o canto no meio,
+  no começo ou no fim do trecho; o par borda de fora/borda de dentro é
+  mantido, nenhum ponto é criado ou retirado).
+  (3) **partida reta quando há canto entre dois trechos.** A aresta de partida
+  "colinear com a chegada do trecho anterior" deitava sobre a pista (3·W
+  adiante) e as seções seguintes voltavam até 40 m. Acima de 60° de inclinação
+  a partida é a seção reta comum.
+  (4) **comprimento do trecho medido de verdade.** A iteração que acerta o
+  comprimento usava `compEixo`, que descarta o maior segmento quando ele destoa
+  do passo — feita para um salto de costura que hoje não existe — e jogava
+  fora 6 a 7 m legítimos depois de um canto: o trecho saía com 9,4 % numa rampa
+  de 10 %, ou batia no teto e ficava com 13 % numa de 12 %. Agora vale o
+  comprimento que o próprio trecho mediu (`corr.eixoL`), com tolerância de
+  0,1 % (12 % fica entre 11,99 e 12,01).
+  (5) **o aviso diz o trecho e o número**, e só para trecho que ficou no
+  desenho: "rampa não cabe no perímetro — trecho da cota 60 à 70 encurtado:
+  14,5 % no eixo (pedido 12 %)". Isso continua acontecendo onde a rampa
+  realmente não cabe (último banco de uma pilha de topo pequeno); antes as
+  dobras escondiam o número (aparecia 12,1 %).
+  O painel de resultados da aba Cava mostra a auditoria do que foi gerado:
+  "Inclinação no eixo (mín–máx)", em janelas de 5 m, e "Nas bordas (mín–máx
+  em 10 m)". **O que não muda:** cada seção da pista é uma linha de
+  nível (borda de fora, eixo e borda de dentro na mesma cota) — o corte pelo
+  MDT depende disso (`cava2-terrain-contact.js`). Por isso, num canto vivo, a
+  borda de dentro sobe o mesmo desnível num caminho mais curto e fica mais
+  íngreme que o eixo (e a de fora, mais suave): é geometria, não erro, e
+  aparece no painel e num aviso; para suavizar, arredonda-se o canto do
+  desenho. A inclinação de projeto é a do **eixo**. Não troque a regra por
+  "cada linha sobe no próprio ritmo": a seção deixaria de ser nivelada (até
+  1,3 m de desnível transversal num canto de 90°).
+  **Régua › 2 pontos sobre linhas:** dois pontos da mesma linha medem **pelo
+  traço**. `measDistAoLongo` comparava o objeto da feição, que muda quando a
+  camada é regravada entre os dois toques (as camadas da Cava/DCE são
+  republicadas a cada alteração e no salvamento automático): a medida caía na
+  corda reta, que numa curva encurta a distância e infla a declividade (28 %
+  no caso de teste, onde o traço dá 12,0 %). Agora vale mesma camada, mesmo
+  índice de feição e mesmo anel, com a geometria atual da camada.
+  Testes: `mining/cava2/cava-rampa-inclinacao.test.cjs` (qualquer janela de
+  5 m do eixo com a inclinação pedida, em reta, canto no meio, no começo e no
+  fim do trecho, duas quinas e partida depois de canto) e
+  `validation/regua-pelo-traco.test.cjs`. Projeto já salvo: as linhas da
+  camada Bruta são regeradas quando o desenho é aberto na aba Cava; a Recortada
+  é um corte congelado e só muda recortando de novo.
 - **A aba selecionada fica destacada, nos dois temas.** Pedido de 28/11/2026,
   print IMG_0298, com a aba Cava circulada: "a aba que eu estiver selecionada
   tem que estar destacado". No tema claro a regra das abas

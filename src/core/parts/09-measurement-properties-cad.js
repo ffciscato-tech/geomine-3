@@ -386,15 +386,46 @@ function redrawMeas(){
 function measHitZ(hit){
   return GeoMineRuler.hitZ(hit);
 }
-function measDistAoLongo(A,B){
-  if(!A||!B||A.L!==B.L||A.f!==B.f||A.ringIndex!==B.ringIndex)return NaN;
-  const f=A.f,L=A.L,rings=(f.multi&&Array.isArray(f.geom[0]&&f.geom[0][0]))?f.geom:[f.geom];
-  const ring=rings[A.ringIndex||0];if(!ring||ring.length<2)return NaN;
-  const p=ring.map(q=>{const w=toWGS(L.crs,q[0],q[1]);return fromWGS(S.workCRS,w[0],w[1]);});
+/* Distância entre dois pontos medida PELO TRAÇO de uma polilinha (p: vértices no SRC de trabalho).
+   Cada ponto vem com o segmento e a fração guardados no toque (segIndex, t) e, quando a feição
+   foi regravada depois do toque (confia:false), com a coordenada tocada (xy): aí vale o ponto do
+   traço mais próximo dela. Função pura — testada em validation/regua-pelo-traco.test.cjs. */
+function measCaminhoNoTraco(p,A,B){
+  if(!Array.isArray(p)||p.length<2)return NaN;
   const cum=[0];for(let i=1;i<p.length;i++)cum[i]=cum[i-1]+Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);
-  const pos=R=>{const i=Math.max(0,Math.min(p.length-2,R.segIndex||0));
-    return cum[i]+(isFinite(R.t)?R.t:0)*Math.hypot(p[i+1][0]-p[i][0],p[i+1][1]-p[i][1]);};
+  const pos=R=>{
+    if(!R)return NaN;
+    if(R.confia!==false||!Array.isArray(R.xy)){
+      const i=Math.max(0,Math.min(p.length-2,R.segIndex||0));
+      return cum[i]+(isFinite(R.t)?R.t:0)*(cum[i+1]-cum[i]);
+    }
+    let melhor=NaN,dMin=Infinity;
+    for(let i=0;i<p.length-1;i++){
+      const vx=p[i+1][0]-p[i][0],vy=p[i+1][1]-p[i][1],L2=vx*vx+vy*vy;
+      const t=L2>0?Math.max(0,Math.min(1,((R.xy[0]-p[i][0])*vx+(R.xy[1]-p[i][1])*vy)/L2)):0;
+      const d=Math.hypot(R.xy[0]-p[i][0]-vx*t,R.xy[1]-p[i][1]-vy*t);
+      if(d<dMin){dMin=d;melhor=cum[i]+t*(cum[i+1]-cum[i]);}
+    }
+    return melhor;
+  };
   return Math.abs(pos(B)-pos(A));
+}
+function measDistAoLongo(A,B){
+  /* Mesma linha = mesma camada, mesma feição (pelo índice) e mesmo anel. Comparar o OBJETO da
+     feição falhava quando a camada era regravada entre os dois toques — as camadas geradas da
+     Cava/DCE são republicadas a cada alteração e no salvamento automático: os dois pontos eram
+     da mesma "feição 51" e a régua caía na corda reta, que numa curva encurta a distância e
+     infla a declividade (28/11/2026, print IMG_0303: 14,2 % numa rampa de 12 %). */
+  if(!A||!B||!A.L||!B.L)return NaN;
+  const mesmaCamada=A.L===B.L||(A.L.id!=null&&A.L.id===B.L.id);
+  if(!mesmaCamada||A.idx!==B.idx||(A.ringIndex||0)!==(B.ringIndex||0))return NaN;
+  const L=B.L,f=(Array.isArray(L.features)&&L.features[B.idx])||B.f;if(!f||!f.geom)return NaN;
+  const rings=(f.multi&&Array.isArray(f.geom[0]&&f.geom[0][0]))?f.geom:[f.geom];
+  const ring=rings[B.ringIndex||0];if(!ring||ring.length<2)return NaN;
+  const p=ring.map(q=>{const w=toWGS(L.crs,q[0],q[1]);return fromWGS(S.workCRS,w[0],w[1]);});
+  const ponto=R=>({segIndex:R.segIndex,t:R.t,confia:R.f===f&&R.L===L,
+    xy:R.latlng?fromWGS(S.workCRS,R.latlng.lng,R.latlng.lat):null});
+  return measCaminhoNoTraco(p,ponto(A),ponto(B));
 }
 function measLineClick(latlng){
   if((S.meas.lineRefs||[]).length>=2) clearMeas();
