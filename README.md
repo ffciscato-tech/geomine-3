@@ -1129,6 +1129,16 @@ publicou de outro lugar e este repositório está desatualizado.
   Teste em `mining/cava2/cava-vertices-retos.test.cjs`. Projeto já salvo: as
   linhas são regeradas quando o desenho é aberto na aba Cava; a Recortada só
   muda recortando de novo.
+- **Apagar a camada de um desenho da Cava pergunta antes.** Apagar a camada
+  "… — Bruta" na árvore de Camadas apaga também o desenho editável inteiro
+  (limite, bancadas, rampa, edições e a aba), de propósito — senão o motor
+  republicaria a camada. Em 28/11/2026 uma cava bruta foi perdida assim, durante
+  uma exclusão de camadas marcadas, e o projeto foi salvo em seguida (o desfazer
+  só vale até recarregar). Agora `deleteVectorLayer` pergunta antes, dizendo o
+  nome do desenho e o que sai; com "Cancelar" nada é apagado, e na exclusão de
+  várias marcadas a camada do desenho fica e é informada como mantida. A
+  Recortada continua com a pergunta própria. Teste em
+  `validation/cava-pergunta-ao-apagar-camada.test.cjs`.
 - **Aba Cava: descongelar a linha sem que ela volte.** Pedido de 28/11/2026:
   "a linha descongelada fica onde está, mas deverá obedecer a nova linha que será
   realizada, para assim ir ajustando todo o desenho; ela não deve nunca voltar à

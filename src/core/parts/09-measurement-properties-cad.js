@@ -2139,11 +2139,23 @@ document.addEventListener('keydown',e=>{
     e.preventDefault(); doUndo();
   }
 });
-function deleteVectorLayer(L){
+function deleteVectorLayer(L,op){
   if(!L) return;
   if(typeof canEditLayer==='function'&&!canEditLayer(L,false)){canEditLayer(L,true);return;}
   let cava2Delete=null;
   try{cava2Delete=window.CCMGISCava2?.beforeLayerDelete?.(L)||null;}catch(e){console.warn('snapshot Cava/DCE',e);}
+  /* APAGAR A CAMADA DE UM DESENHO DA CAVA APAGA O DESENHO INTEIRO — pergunta antes (28/11/2026:
+     a cava bruta de um projeto foi perdida assim, apagando camadas na árvore, e o projeto foi
+     salvo em seguida; o desfazer só vale até recarregar a página). A camada publicada e o
+     desenho editável (limite, bancadas, rampa, edições, aba) saem juntos; sem a resposta "OK"
+     nada é apagado. op.semPergunta: exclusões que o próprio módulo da Cava já confirmou. */
+  if(cava2Delete&&cava2Delete.kind!=='output'&&cava2Delete.design&&!(op&&op.semPergunta)){
+    const nome=cava2Delete.design.nome||'desenho';
+    if(!confirm('Apagar a camada “'+L.name+'” apaga também o desenho editável “'+nome+'” inteiro na aba Cava: limite, bancadas, rampa e edições.\n\nDepois de salvar e recarregar não há como desfazer. Apagar mesmo assim?')){
+      try{cmdLog('camada “'+L.name+'” mantida — o desenho “'+nome+'” não foi apagado','info');}catch(_){}
+      return false;
+    }
+  }
   undoPush({t:'layer', L, idx:S.layers.indexOf(L),cava2Delete});
   if(L.llayer) map.removeLayer(L.llayer);
   S.layers=S.layers.filter(l=>l.id!==L.id);

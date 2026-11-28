@@ -436,8 +436,9 @@ function layerMultiDelete(){
   const sobrevivente=id=>{const vistos=new Set();while(id!=null&&grupos.has(id)&&!vistos.has(id)){vistos.add(id);id=(S.groups||[]).find(g=>g.id===id)?.parentId??null;}return id;};
   escolhidas.forEach(n=>{if(n.o.groupId!=null&&grupos.has(n.o.groupId))n.o.groupId=sobrevivente(n.o.groupId);});
   S._layerMulti.clear();S._layerMultiOn=false;
+  let mantidas=0;
   escolhidas.forEach(n=>{
-    if(n.t==='L')deleteVectorLayer(n.o);
+    if(n.t==='L'){if(deleteVectorLayer(n.o)===false)mantidas++;}   // desenho da Cava: o usuário respondeu "não" à pergunta
     else if(n.t==='R')deleteRaster(n.o);
     else if(n.t==='I'){
       undoPush({t:'image',img:n.o,stackIdx:(S.stack||[]).indexOf('I:0')});
@@ -453,7 +454,7 @@ function layerMultiDelete(){
     if(typeof layoutSeVisivel==='function')layoutSeVisivel();
   }
   refreshUI();layerMultiSync();
-  toast(`${escolhidas.length} camada(s)`+(grupos.size?` e ${grupos.size} grupo(s)`:'')+' excluída(s)');
+  toast(`${escolhidas.length-mantidas} camada(s)`+(grupos.size?` e ${grupos.size} grupo(s)`:'')+' excluída(s)'+(mantidas?` · ${mantidas} mantida(s)`:''));
 }
 function containerCountLayerRole(L){
   if(!L)return '';
