@@ -1129,6 +1129,20 @@ publicou de outro lugar e este repositório está desatualizado.
   Teste em `mining/cava2/cava-vertices-retos.test.cjs`. Projeto já salvo: as
   linhas são regeradas quando o desenho é aberto na aba Cava; a Recortada só
   muda recortando de novo.
+- **Aba Cava: lixeira da linha — apaga a linha selecionada e todas as
+  posteriores.** Pedido de 28/11/2026: "a possibilidade de apagar uma linha de
+  crista ou de pé e como consequência todas as linhas posteriores serão apagadas
+  também". Com uma linha selecionada (ferramenta de editar, sem ❄ ligado) aparece
+  uma lixeira vermelha junto dos ❄, do lado oposto ao ✂. Ela pergunta antes e
+  então o bloco passa a terminar na linha anterior (`apagaDaSelecaoEmDiante`, a
+  mesma conta de altura do ✂); as continuações (blocos depois dele), as bermas
+  editadas e as linhas congeladas das bancadas apagadas saem junto; as linhas
+  anteriores não mudam; um desfazer devolve tudo. "Posteriores" = geradas depois
+  dela (para cima na pilha, para baixo na cava). Quando a linha que sobraria é a
+  borda de dentro de uma berma, ela sai também: o desenho termina na linha do
+  banco. A pergunta é feita pela página, porque o quadro da aba Cava não tem
+  permissão de abrir janelas (`confirm` dentro dele devolve "não" calado).
+  Teste em `mining/cava2/cava-apaga-linha.test.cjs`.
 - **GEOMEC: camada de seção apagada continua apagada.** Pedido de 28/11/2026
   (print IMG_0310): "eu apago essas camadas com as seções geotécnicas, mas
   quando atualizo a página elas aparecem novamente". Desde 23/11 toda seção

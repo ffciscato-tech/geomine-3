@@ -1239,6 +1239,9 @@ function botoesDeLado(){
     // sem lado congelado: com um ❄ aceso a pessoa está alargando a berma e os vértices da linha
     // livre (a vizinha) ficam por ali — o botão não pode ganhar o toque deles.
     divide: !ladoDaSelecao() && podeDividirNaSelecao() ? {x:sx+nx*d+tx*32, y:sy-ny*d-ty*32} : null,
+    // lixeira da linha: apaga esta linha e todas as posteriores (do outro lado do ❄ de fora, para
+    // não ficar junto do ✂); só sem lado congelado, pelo mesmo motivo do ✂
+    apaga: !ladoDaSelecao() && podeApagarDaSelecao() ? {x:sx+nx*d-tx*32, y:sy-ny*d+ty*32} : null,
     // ↺ (o R/Delete do teclado) devolve a berma ao nominal. Fica FORA da linha, além do ❄ do lado
     // congelado (sem lado, além do de fora): em cima dela cobria vértices e era tocado sem querer.
     volta: pendenciasDaSel() ? (ladoDaSelecao()==="dentro" ? {x:sx-nx*(d+34), y:sy+ny*(d+34)} : {x:sx+nx*(d+34), y:sy-ny*(d+34)}) : null};
@@ -1290,6 +1293,45 @@ function divideNaSelecao(){
   ultimaEdicao=`<b>desenho dividido na cota ${fmt(cotaAbsolutaDoDesign(z),0)} m</b> — o trecho que vinha antes termina nesta linha, com a rampa dele. O que vem depois é um bloco novo (${nk}), já selecionado: mude o <b>ângulo do talude</b>, a <b>berma</b> e a <b>rampa</b> dele no painel. `+
     (partida ? `A rampa dele começa <b>no ponto da linha que você tocou</b> (R); para mudar, use <b>Início da rampa</b>.`
              : `Marque onde a rampa dele começa com <b>Início da rampa</b>.`)+` O desfazer junta de novo.`;
+  atualizaDicaSel(); redesenha(); return true;
+}
+/* APAGAR A LINHA SELECIONADA E TODAS AS POSTERIORES (pedido de 28/11/2026: "a possibilidade de
+   apagar uma linha de crista ou de pé e como consequência todas as linhas posteriores serão
+   apagadas também"). "Posteriores" são as geradas depois dela: para dentro, no sentido em que o
+   desenho avança (para cima na pilha, para baixo na cava). O bloco passa a terminar na linha
+   anterior à selecionada — é a mesma conta do ✂ (a altura do bloco vira a cota dessa linha) —, as
+   continuações (blocos encadeados depois dele) saem junto, e as bermas editadas e linhas
+   congeladas das bancadas apagadas são descartadas. As linhas que ficam não mudam. Um desfazer
+   devolve tudo. Quando a linha que sobra é a borda de dentro de uma berma, ela sai também: o
+   desenho termina sempre na linha do banco (crista na pilha, pé na cava), sem berma solta. */
+function podeApagarDaSelecao(){
+  if(!sel) return false;
+  const o=objs[sel.alvo], an=o && o.design && o.design.aneis;
+  return !!(an && an[sel.idx] && sel.idx<an.length-1);
+}
+function apagaDaSelecaoEmDiante(){
+  if(!podeApagarDaSelecao()) return false;
+  const k=sel.alvo, o=objs[k], T=tipoDe(k), an=o.design.aneis, a=an[sel.idx], fica=an[sel.idx+1];
+  const P0=parametrosDe(k), usado=Math.abs(fica.z-(o.z0||0)), nLinhas=sel.idx+1, gSel=an.length-1-sel.idx;
+  const filhos=[]; { let achou=true; const pais=new Set([k]); while(achou){ achou=false; for(const [ck,c] of Object.entries(objs)) if(c && c.paiDe && pais.has(c.paiDe) && !pais.has(ck)){ pais.add(ck); filhos.push(ck); achou=true; } } }
+  marcaHistorico();
+  ladoCongelado=null; limpaJuntasNovas();
+  congelaParametros(T);
+  o.prm=Object.assign({}, P0, {H:usado});
+  if(o.ovMeta) o.ovMeta={...o.ovMeta, H:usado};
+  // última geração que continua no desenho: a linha anterior fica, a não ser que seja a borda de
+  // dentro de uma berma (cota diferente da selecionada), que sai junto
+  const ficaNoDesenho=Math.abs(a.z-fica.z)<1e-9 || sel.idx+1===an.length-1, gMax=ficaNoDesenho ? gSel-1 : gSel-2;
+  if(o.bermas){
+    for(const key of Object.keys(o.bermas)) if(key!=="_travas" && +key>gMax) delete o.bermas[key];
+    if(Array.isArray(o.bermas._travas)){ o.bermas._travas=o.bermas._travas.filter(t=>t.g<=gMax); if(!o.bermas._travas.length) delete o.bermas._travas; }
+  }
+  for(const ck of filhos) delete objs[ck];
+  blocoAtivo=k; sel=null; blocoParaPainel(); regen();
+  const ficou=objs[k].design ? objs[k].design.aneis.length : 0;
+  ultimaEdicao=`<b>${nLinhas} linha(s) apagada(s)</b> — a da cota ${fmt(cotaAbsolutaDoDesign(a.z),0)} m e as posteriores`+
+    (filhos.length ? `, com ${filhos.length} continuação(ões)` : ``)+`. O desenho agora termina na cota ${fmt(cotaAbsolutaDoDesign(fica.z),0)} m`+
+    ` (${ficou} linha(s)). O desfazer devolve.`;
   atualizaDicaSel(); redesenha(); return true;
 }
 function alternaLadoCongelado(lado, ok){
@@ -1351,6 +1393,20 @@ function desenhaBotoesDeLado(an){
     ctx.fillStyle = on ? "#fff" : b.ok ? "#2c7fb8" : "#9a9a9a";
     ctx.font="15px Signika, sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
     ctx.fillText("❄", b.x, b.y+1);
+  }
+  if(B.apaga){
+    // lixeira desenhada à mão (o emoji muda de cara em cada aparelho)
+    const b=B.apaga;
+    ctx.strokeStyle="rgba(185,28,28,.5)"; ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.moveTo(B.fora.x,B.fora.y); ctx.lineTo(b.x,b.y); ctx.stroke();
+    ctx.beginPath(); ctx.arc(b.x,b.y,13,0,7); ctx.fillStyle="rgba(255,255,255,.96)"; ctx.fill();
+    ctx.strokeStyle="#b91c1c"; ctx.lineWidth=1.6; ctx.stroke();
+    ctx.lineWidth=1.6; ctx.lineCap="round"; ctx.lineJoin="round";
+    ctx.beginPath(); ctx.moveTo(b.x-6,b.y-4.5); ctx.lineTo(b.x+6,b.y-4.5);                      // tampa
+    ctx.moveTo(b.x-2,b.y-4.5); ctx.lineTo(b.x-2,b.y-6.8); ctx.lineTo(b.x+2,b.y-6.8); ctx.lineTo(b.x+2,b.y-4.5);
+    ctx.moveTo(b.x-4.6,b.y-4.5); ctx.lineTo(b.x-3.6,b.y+6.6); ctx.lineTo(b.x+3.6,b.y+6.6); ctx.lineTo(b.x+4.6,b.y-4.5);   // corpo
+    ctx.moveTo(b.x-1.5,b.y-1.6); ctx.lineTo(b.x-1.5,b.y+3.8); ctx.moveTo(b.x+1.5,b.y-1.6); ctx.lineTo(b.x+1.5,b.y+3.8); ctx.stroke();
+    ctx.lineCap="butt"; ctx.lineJoin="miter";
   }
   if(B.divide){
     // tesoura desenhada à mão: o caractere ✂ vira emoji colorido no iPad e muda de cara em cada aparelho
@@ -5373,6 +5429,13 @@ cv.addEventListener("pointerdown", e=>{
         }
         if(B.volta && Math.hypot(e.offsetX-B.volta.x, e.offsetY-B.volta.y)<=16){ reverteSel(); redesenha(); return; }
         if(B.divide && Math.hypot(e.offsetX-B.divide.x, e.offsetY-B.divide.y)<=17){ divideNaSelecao(); return; }
+        if(B.apaga && Math.hypot(e.offsetX-B.apaga.x, e.offsetY-B.apaga.y)<=17){
+          const nL=sel.idx+1;
+          // a aba Cava roda num quadro sem permissão de abrir janelas: a pergunta é feita pela página
+          let pergunta=window.confirm; try{ if(window.parent && window.parent!==window && typeof window.parent.confirm==="function") pergunta=m=>window.parent.confirm(m); }catch(_){}
+          if(pergunta(`Apagar esta linha e todas as posteriores (${nL} linha${nL>1?"s":""})?\n\nAs linhas anteriores ficam como estão. O desfazer devolve.`)) apagaDaSelecaoEmDiante();
+          return;
+        }
       }
     }
     // 0) vértices das LINHAS DESENHADAS (quadrados magenta) — procurados ANTES
@@ -5744,7 +5807,7 @@ function atualizaDicaSel(){
   const ladoS=ladoDaSelecao();
   $("st_dica").innerHTML=`<b>EDITAR</b> — ${sel.alvo} · string #${sel.idx} (${a.tp} @ ${fmt(a.z,0)} m${a.ov?", berma editada ✎":""}) — `
     + (ladoS ? `<span style="color:#2c7fb8">❄ lado de ${ladoS==="fora"?"fora":"dentro"} congelado</span>: a linha <span style="color:#e67e22">laranja</span> é <b>livre</b> — arraste os vértices para qualquer lado, <b>+</b> cria e duplo toque apaga, só do lado de ${ladoS==="fora"?"dentro":"fora"}; o talude não muda, só a berma`
-             : `toque num <b>❄</b> para congelar aquele lado da linha e arrastar o outro · sem ❄, arraste os vértices`+(podeDividirNaSelecao()?` · <b>✂</b> divide o desenho nesta linha`:``)+(pendenciasDaSel()?` · <b>↺</b> (ou R/Delete) devolve a berma ao nominal e solta a fixação`:``)+` · <b>F</b> ${ehEsta?"solta":"congela"} esta string`)
+             : `toque num <b>❄</b> para congelar aquele lado da linha e arrastar o outro · sem ❄, arraste os vértices`+(podeDividirNaSelecao()?` · <b>✂</b> divide o desenho nesta linha`:``)+(podeApagarDaSelecao()?` · a <b>lixeira</b> junto da linha apaga esta linha e as posteriores`:``)+(pendenciasDaSel()?` · <b>↺</b> (ou R/Delete) devolve a berma ao nominal e solta a fixação`:``)+` · <b>F</b> ${ehEsta?"solta":"congela"} esta string`)
     + (cg && !ehEsta ? ` &nbsp;·&nbsp; <span style="color:#2c7fb8">❄ limite: ${congelada.alvo} #${congelada.idx} (${cg.tp} @ ${fmt(cg.z,0)} m)</span>` : "")
     + (ultimaEdicao ? ` &nbsp;·&nbsp; <span style="color:#f0b429">${ultimaEdicao}</span>` : "");
 }
