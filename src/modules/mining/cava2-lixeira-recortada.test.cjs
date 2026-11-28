@@ -56,8 +56,41 @@ test('na Recortada a lixeira não é desligada e o clique nela nunca chega ao "L
   assert.match(lista[2],/'b_limpar'/,'lixeira ligada na Recortada de um desenho com Bruta');
   assert.doesNotMatch(lista[1],/'b_limpar'/,'e desligada no projeto que só tem a Recortada');
   assert.match(v,/e\.target\.closest\('#b_limpar'\)\)\{e\.preventDefault\(\);e\.stopImmediatePropagation\(\);apagaRecortadaAtual\(\);\}/);
-  assert.match(v,/desenhoAtual\(\)\?\.variante!=='recortada'\)return;\s*if\(e\.target\.closest\('#b_dxf'\)/,'a interceptação só vale na Recortada');
-  assert.match(v,/'Apagar a Recortada \(linhas e MDT recortado\)':'Limpar desenho'/,'o nome do botão diz o que ele faz em cada subaba');
+  /* fora da Recortada o clique só é interceptado quando o desenho está vazio; senão segue para o motor */
+  assert.match(v,/if\(atual\?\.variante!=='recortada'\)\{[^}]*desenhoSemNada\(atual\)\)\{e\.preventDefault\(\);e\.stopImmediatePropagation\(\);removeDesenhoVazio\(atual\);\}\s*return;\s*\}/);
+  assert.match(v,/cut\?'Apagar a Recortada \(linhas e MDT recortado\)':desenhoSemNada\(d\)\?'Excluir este desenho vazio':'Limpar desenho'/,'o nome do botão diz o que ele faz em cada situação');
+});
+
+/* Lixeira num desenho vazio (print IMG_0301: subaba "Bruta DCE 2", "e aqui não está funcionando"):
+   sem limite não há o que limpar, e sem camada na árvore não havia por onde excluir a aba. */
+function vazio(op){
+  const reg={avisos:[],aplicado:null,limpou:0};
+  const outro={id:'a',nome:'DCE 1',tipo:'pilha',variante:'recortada'},d=Object.assign({id:'b',nome:'DCE 2',tipo:'pilha',variante:'bruta'},op.desenho||{});
+  const estado={desenhos:op.unico?[d]:[outro,d],desenhoId:op.outroAtivo?'a':'b',busyCut:!!op.cortando,cutHashes:{b:'x'},syncTimer:0,outputKey:'k'};
+  const ctx={estado,S:{},window:{},clearTimeout:()=>{},
+    api:()=>op.semMotor?null:{objs:{cava:{base:null},pilha:{base:op.limite?[1,2,3]:null}},drawingInProgress:!!op.tracando},
+    camadaDoDesenho:()=>op.camada?{id:1}:null,camadaCorteDoDesenho:()=>op.intersecao?{id:2}:null,resultadoCavaDisponivel:()=>!!op.recortada,
+    cava2RemoveGruposVazios:()=>[],aplicaDesenho:q=>{reg.aplicado=q.nome;},limpaMotorSemDesenho:()=>{reg.limpou++;},atualizaContexto:()=>{},
+    renderAbas:()=>{},salvaRegistroLocal:()=>{},refreshUI:()=>{},status:m=>reg.avisos.push(m),toast:m=>reg.avisos.push(m)};
+  vm.createContext(ctx);
+  vm.runInContext(corpo('desenhoSemNada','function arquivoCava(')+';this.sem=()=>desenhoSemNada(estado.desenhos.at(-1));this.tira=()=>removeDesenhoVazio(estado.desenhos.at(-1));this.nomes=()=>estado.desenhos.map(q=>q.nome).join(",");this.ativo=()=>estado.desenhoId;',ctx);
+  return {ctx,reg};
+}
+test('desenho vazio: só o que não tem limite, traçado em curso, camada, interseção nem Recortada',()=>{
+  assert.equal(vazio({}).ctx.sem(),true);
+  for(const op of [{limite:true},{tracando:true},{camada:true},{intersecao:true},{recortada:true},{cortando:true},{semMotor:true},{outroAtivo:true},{desenho:{somenteRecortada:true}}])
+    assert.equal(vazio(op).ctx.sem(),false,JSON.stringify(op));
+});
+test('a lixeira num desenho vazio exclui o desenho e abre o vizinho; com conteúdo não exclui nada',()=>{
+  const a=vazio({});
+  assert.equal(a.ctx.tira(),true); assert.equal(a.ctx.nomes(),'DCE 1'); assert.equal(a.ctx.ativo(),'a'); assert.equal(a.reg.aplicado,'DCE 1');
+  assert.ok(a.reg.avisos.some(m=>/Desenho “DCE 2” excluído: estava vazio\./.test(m)));
+  const b=vazio({limite:true});
+  assert.equal(b.ctx.tira(),false); assert.equal(b.ctx.nomes(),'DCE 1,DCE 2'); assert.equal(b.reg.avisos.length,0);
+  /* último desenho do projeto: o motor é esvaziado e o aviso diz como criar outro */
+  const u=vazio({unico:true});
+  assert.equal(u.ctx.tira(),true); assert.equal(u.ctx.nomes(),''); assert.equal(u.ctx.ativo(),null); assert.equal(u.reg.limpou,1);
+  assert.ok(u.reg.avisos.some(m=>/Crie outro em ＋ Nova/.test(m)));
 });
 
 test('a subaba Recortada só existe enquanto o resultado existe',()=>{

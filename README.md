@@ -1017,6 +1017,18 @@ publicou de outro lugar e este repositório está desatualizado.
   só tem a Recortada (`somenteRecortada`, o pacote exportado do desenho) a
   lixeira continua desligada: não há Bruta para onde voltar, e a exclusão segue
   pela árvore de camadas. Teste em `mining/cava2-lixeira-recortada.test.cjs`.
+- **Lixeira num desenho vazio exclui o desenho.** Pedido de 28/11/2026, print
+  IMG_0301, subaba "Bruta DCE 2" com a dica "Limpar desenho" à vista: "e aqui
+  não está funcionando". Um desenho sem limite não tem o que limpar e, como
+  também não tem camada na árvore, não havia por onde excluí-lo: a aba vazia
+  ficava para sempre. Agora, com o desenho **já vazio**, a lixeira exclui o
+  próprio desenho (a aba) e abre o vizinho, sem pergunta (`removeDesenhoVazio`).
+  Com limite ou bancadas ela continua sendo o "Limpar desenho" de sempre — a aba
+  fica, o aviso diz que um segundo toque a exclui. Vazio é sem nada mesmo
+  (`desenhoSemNada`): sem limite no motor, sem limite sendo desenhado (aí a
+  lixeira só cancela o traçado; o motor informa por `__api.drawingInProgress`),
+  sem camada gerada, sem interseção e sem Recortada. O nome do botão acompanha:
+  "Limpar desenho" / "Excluir este desenho vazio". Testes no mesmo arquivo.
 - **A aba selecionada fica destacada, nos dois temas.** Pedido de 28/11/2026,
   print IMG_0298, com a aba Cava circulada: "a aba que eu estiver selecionada
   tem que estar destacado". No tema claro a regra das abas

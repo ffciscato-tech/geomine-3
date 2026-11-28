@@ -6331,7 +6331,7 @@ function setGridVisible(v){
   const b=$("b_grade");if(b){b.classList.toggle("ativa",mostraGrade);b.setAttribute("aria-pressed",String(mostraGrade));b.title=b.dataset.tooltip=b.ariaLabel=mostraGrade?"Ocultar quadrícula":"Mostrar quadrícula";}
   redesenha();return mostraGrade;
 }
-window.__api={get gridVisible(){return mostraGrade;},setGridVisible,objs, geraDesign, offsetU, cotaEm, cotaTotal, parametros, parametrosDe, exemplo,
+window.__api={get gridVisible(){return mostraGrade;},get drawingInProgress(){return !!(desenho&&desenho.pts&&desenho.pts.length);},setGridVisible,objs, geraDesign, offsetU, cotaEm, cotaTotal, parametros, parametrosDe, exemplo,
               setVolumeSummary(value){volumeResumo=value;atualizaResultados();},
               regen, removeLacos, resample, faixaCorredorInt,
               anelComRampaInt, areaAssinada,

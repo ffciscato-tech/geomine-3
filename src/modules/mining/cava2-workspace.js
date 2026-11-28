@@ -2450,7 +2450,7 @@ function limpaCamadasDoDesenho(){
   const removidas=[camadaDoDesenho(d.id),camadaPreenchimentoDoDesenho(d.id),camadaCorteDoDesenho(d.id),
     camadaPreenchimentoCorteDoDesenho(d.id)].filter(Boolean);
   removidas.forEach(removeCamadaGerada);salvaRegistroLocal();if(typeof refreshUI==='function')refreshUI();atualizaContexto();
-  status(`${d.nome}: desenho e ${removidas.length} camada(s) gerada(s) removidos.`);
+  status(`${d.nome}: desenho e ${removidas.length} camada(s) gerada(s) removidos.`+(desenhoSemNada(d)?' A aba ficou vazia: toque de novo na lixeira para excluí-la.':''));
   try{if(S._view==='v3d'&&typeof v3Auto==='function')v3Auto();}catch(e){}return true;
 }
 function renomeiaAtual(nome){
@@ -2540,7 +2540,7 @@ function aplicaVarianteCava(d){
   /* a lixeira fica ligada nas duas subabas: na Bruta limpa o desenho, na Recortada apaga a Recortada */
   const lixeira=D.getElementById('b_limpar');
   if(lixeira){
-    const texto=cut?'Apagar a Recortada (linhas e MDT recortado)':'Limpar desenho';
+    const texto=cut?'Apagar a Recortada (linhas e MDT recortado)':desenhoSemNada(d)?'Excluir este desenho vazio':'Limpar desenho';
     lixeira.title=texto;lixeira.setAttribute('aria-label',texto);lixeira.dataset.tooltip=texto;
     if(!d.somenteRecortada&&lixeira.dataset.cutDisabled!=null){lixeira.disabled=lixeira.dataset.cutDisabled==='1';delete lixeira.dataset.cutDisabled;}
   }
@@ -2561,7 +2561,12 @@ function aplicaVarianteCava(d){
       if(e.key!=='Tab'){e.preventDefault();e.stopImmediatePropagation();}
     },true);
     D.addEventListener('click',e=>{
-      if(desenhoAtual()?.variante!=='recortada')return;
+      const atual=desenhoAtual();
+      if(atual?.variante!=='recortada'){
+        // Bruta sem nada desenhado: não há o que limpar — a lixeira exclui o próprio desenho (a aba)
+        if(atual&&e.target.closest('#b_limpar')&&desenhoSemNada(atual)){e.preventDefault();e.stopImmediatePropagation();removeDesenhoVazio(atual);}
+        return;
+      }
       if(e.target.closest('#b_dxf')){e.preventDefault();e.stopImmediatePropagation();exportaDxfRecortado();}
       // o "Limpar desenho" do motor apagaria a Bruta: nesta subaba a lixeira apaga só a Recortada
       else if(e.target.closest('#b_limpar')){e.preventDefault();e.stopImmediatePropagation();apagaRecortadaAtual();}
@@ -2589,6 +2594,34 @@ function apagaRecortadaAtual(){
   if(R)deleteRaster(R);
   status(`${nome}: Recortada apagada. O desenho Bruta continua; o Recortar refaz o corte quando quiser.`);
   if(typeof toast==='function')toast(`${nome}: Recortada apagada. O desenho Bruta continua.`);
+  return true;
+}
+/* LIXEIRA NUM DESENHO VAZIO (28/11/2026, print IMG_0301, subaba "Bruta DCE 2" com a dica "Limpar
+   desenho" à vista: "e aqui não está funcionando"). Um desenho sem limite não tem o que limpar, e
+   como também não tem camada na árvore não havia por onde excluí-lo: a aba vazia ficava para
+   sempre. Agora, com o desenho já vazio, a lixeira exclui o próprio desenho (a aba). Com limite
+   ou bancadas ela continua limpando o desenho, como sempre — um segundo toque exclui a aba.
+   "Vazio" é sem nada mesmo: sem limite no motor, sem limite sendo desenhado, sem camada gerada e
+   sem Recortada. */
+function desenhoSemNada(d){
+  const A=api();if(!d||!A||d.somenteRecortada||estado.busyCut||d.id!==estado.desenhoId)return false;
+  if(Object.values(A.objs||{}).some(o=>o?.base?.length)||A.drawingInProgress)return false;
+  return !(camadaDoDesenho(d.id)||camadaCorteDoDesenho(d.id)||resultadoCavaDisponivel(d));
+}
+function removeDesenhoVazio(d){
+  const idx=estado.desenhos.indexOf(d);if(idx<0||!desenhoSemNada(d))return false;
+  clearTimeout(estado.syncTimer);estado.syncTimer=0;
+  const nome=d.nome;
+  cava2RemoveGruposVazios(d);
+  estado.desenhos.splice(idx,1);delete estado.cutHashes[d.id];
+  const proximo=estado.desenhos[Math.min(idx,estado.desenhos.length-1)]||null;
+  estado.desenhoId=proximo?.id||null;estado.outputKey=null;
+  if(proximo)aplicaDesenho(proximo,false);else{limpaMotorSemDesenho();atualizaContexto();}
+  renderAbas();salvaRegistroLocal();if(typeof refreshUI==='function')refreshUI();
+  try{window.GeoMineSessionAutosave?.markDirty('desenho vazio excluído');}catch(e){}
+  try{window.GeoMineWorkspaceResume?.request();}catch(e){}
+  const msg=`Desenho “${nome}” excluído: estava vazio.`+(proximo?'':' Crie outro em ＋ Nova.');
+  status(msg);if(typeof toast==='function')toast(msg);
   return true;
 }
 function arquivoCava(d){return String(d.nome||'Cava').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_')+'.ccmgis';}
@@ -2714,7 +2747,7 @@ window.CCMGISCava2={open:abre,close:fecha,importSelected:importaSelecionada,
   syncTheme:aplicaTemaNoMotor,syncStyles:agendaContexto,
   rulerActive:()=>!!estado.regua,rulerSync:sincronizaReguaDaCava,rulerClosed:reguaDaCavaFechada,rulerHint:instrucaoDaReguaNaCava,rulerLeave:reguaAoSairDaCava,
   editGeometry:editaGeometriaCava,vectorCommand:comandoVetorialCava,
-  deleteCutResult:apagaRecortadaAtual,
+  deleteCutResult:apagaRecortadaAtual,deleteEmptyDesign:()=>removeDesenhoVazio(desenhoAtual()),isEmptyDesign:()=>desenhoSemNada(desenhoAtual()),
   beforeLayerDelete:preparaExclusaoCamada,onLayerDeleted:removeDesenhoDaCamada,
   restoreLayerDeletion:restauraExclusaoCamada,chooseWorkMdt:selecionaMdtTrabalho,
   beforeRasterDelete:preparaExclusaoRaster,onRasterDeleted:(R,snapshot)=>registraExclusaoSaida(snapshot),
