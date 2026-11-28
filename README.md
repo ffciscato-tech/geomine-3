@@ -1088,6 +1088,26 @@ publicou de outro lugar e este repositório está desatualizado.
   `validation/regua-pelo-traco.test.cjs`. Projeto já salvo: as linhas da
   camada Bruta são regeradas quando o desenho é aberto na aba Cava; a Recortada
   é um corte congelado e só muda recortando de novo.
+- **Linhas da Cava/DCE pretas no 2D, iguais às da aba Cava.** Pedido de
+  28/11/2026: "a representação no 2D também deve ser preta, nada de linha de
+  outras cores; a mesma que eu vejo no modo Cava tem que ser no modo 2D". A aba
+  Cava já desenhava em preto tudo o que fica abaixo do MDT e usava as cores das
+  categorias no resto; no 2D a pilha saía com crista cinza-azulada, pé cinza e
+  rampa azul, e a cava em tons de marrom. Agora **todas as categorias das
+  camadas de linha da Cava/DCE são pretas** (`cava2DefinicoesLinha`, em
+  `cava2-workspace.js`): Limite exterior, Crista, Pé, Rampa, Retorno e
+  Interseção, na Bruta, na Interseção e na Recortada, com o rótulo de cota
+  também preto. Como o estilo da aba Cava vem dessas mesmas categorias
+  (`estilosDoDesenho`), os dois modos ficam iguais. O que distingue as linhas é
+  o traço: limite exterior grosso, crista cheia, pé tracejado e fino, rampa
+  fina. Projeto já gravado: ao abrir, as cores antigas dessas camadas são
+  trocadas por preto antes mesmo de a aba Cava carregar (`cava2LinhasPretas`,
+  chamada em `aplicaEstadoProjeto`); só troca cor que era padrão de versão
+  anterior — uma cor escolhida de propósito numa categoria fica. Não crie
+  categoria de linha da Cava com outra cor. Não é linha da Cava, e continua
+  com a cor própria: realce da régua e da seleção, o marcador e o rótulo "R" da
+  rampa dentro da aba Cava, e o aviso vermelho de "fecha aqui". Teste em
+  `mining/cava2-linhas-pretas.test.cjs`.
 - **A aba selecionada fica destacada, nos dois temas.** Pedido de 28/11/2026,
   print IMG_0298, com a aba Cava circulada: "a aba que eu estiver selecionada
   tem que estar destacado". No tema claro a regra das abas

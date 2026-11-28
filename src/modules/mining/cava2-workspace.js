@@ -1560,7 +1560,8 @@ function migraCamadasAntigas(){
 function aplicaEstadoProjeto(st){
   /* projeto gravado antes de 28/11/2026: as camadas de preenchimento saem já na abertura,
      sem esperar a aba Cava ser carregada */
-  if(cava2RetiraPreenchimentos()&&typeof refreshUI==='function')setTimeout(()=>{try{refreshUI();}catch(_){}} ,0);
+  const retirou=cava2RetiraPreenchimentos(),pretas=cava2LinhasPretas();   // idem: linhas da Cava/DCE em preto já no 2D
+  if((retirou||pretas)&&typeof refreshUI==='function')setTimeout(()=>{try{refreshUI();}catch(_){}} ,0);
   if(!estado.ready){estado.projetoPendente=clone(st);return false;}
   estado.outputKey=null;
   estado.fundoMapa=nomeFundoCavaValido(st?.fundoMapa)?st.fundoMapa:null;fundoCavaKey='';fundoCavaOrtoState=[];
@@ -1771,14 +1772,47 @@ function feicoesPreenchimentoDoDesign(design,baseZ,meta){
   return out;
 }
 
+/* LINHAS PRETAS, NO 2D COMO NA ABA CAVA (28/11/2026: "a representação no 2D também deve ser
+   preta, nada de linha de outras cores; a mesma que eu vejo no modo Cava tem que ser no modo
+   2D"). A aba Cava já desenhava em preto tudo o que fica abaixo do MDT e usava as cores das
+   categorias no resto; no 2D saía crista em cinza-azulado, pé cinza, rampa azul (pilha) ou tudo
+   em marrom (cava). Agora todas as categorias são pretas nos dois modos — o estilo da aba Cava
+   vem destas mesmas categorias (estilosDoDesenho). O que distingue as linhas é o traço:
+   limite exterior grosso, crista cheia, pé tracejado e fino, rampa fina. */
+const CAVA2_PRETO='#000000';
+/* cores que as versões anteriores gravavam nas camadas: ao abrir um projeto, viram preto */
+const CAVA2_CORES_ANTIGAS=new Set(['#101010','#111111','#333c48','#8a93a0','#2c3e70','#1f6fb2',
+  '#8a4b1e','#c08a52','#b3541e','#d06b24']);
 function cava2DefinicoesLinha(tipo){
   return tipo==='pilha'?
-    [['Limite exterior','#101010','',2.6,0],['Crista','#333c48','',1.8,.35],
-      ['Pé','#8a93a0','6 4',1.1,.18],['Rampa','#2c3e70','',1.2,.28],['Retorno','#1f6fb2','',1.4,.36],
-      ['Interseção','#000000','',1.2,0]]:
-    [['Limite exterior','#101010','',2.6,0],['Crista','#8a4b1e','',1.8,.35],
-      ['Pé','#c08a52','6 4',1.1,.18],['Rampa','#b3541e','',1.2,.32],['Retorno','#d06b24','',1.4,.4],
-      ['Interseção','#000000','',1.2,0]];
+    [['Limite exterior',CAVA2_PRETO,'',2.6,0],['Crista',CAVA2_PRETO,'',1.8,.35],
+      ['Pé',CAVA2_PRETO,'6 4',1.1,.18],['Rampa',CAVA2_PRETO,'',1.2,.28],['Retorno',CAVA2_PRETO,'',1.4,.36],
+      ['Interseção',CAVA2_PRETO,'',1.2,0]]:
+    [['Limite exterior',CAVA2_PRETO,'',2.6,0],['Crista',CAVA2_PRETO,'',1.8,.35],
+      ['Pé',CAVA2_PRETO,'6 4',1.1,.18],['Rampa',CAVA2_PRETO,'',1.2,.32],['Retorno',CAVA2_PRETO,'',1.4,.4],
+      ['Interseção',CAVA2_PRETO,'',1.2,0]];
+}
+/* Camadas de linha da Cava/DCE já gravadas no projeto (Bruta, Interseção e Recortada): as cores
+   antigas das categorias e dos rótulos passam a preto. Só troca cor que era padrão de versão
+   anterior — uma cor que a pessoa tenha escolhido de propósito fica. Devolve quantas camadas
+   mudaram. */
+function cava2EhLinhaDaCava(L){
+  return !!L&&L.gtype==='line'&&!!(L._cava2DesignId||L._cava2CutOf||L._cava2CutSnapshotOf);
+}
+function cava2LinhasPretas(){
+  if(typeof S==='undefined'||!Array.isArray(S.layers))return 0;
+  const antiga=c=>typeof c==='string'&&CAVA2_CORES_ANTIGAS.has(c.trim().toLowerCase());
+  let mudou=0;
+  for(const L of S.layers){
+    if(!cava2EhLinhaDaCava(L))continue;
+    let m=false;
+    const troca=(o,k)=>{if(o&&antiga(o[k])){o[k]=CAVA2_PRETO;m=true;}};
+    troca(L,'color');troca(L.sym,'color');troca(L.sym,'stroke');troca(L.lbl,'color');
+    for(const c of L.sym?.cats||[]){troca(c,'color');troca(c,'stroke');}
+    for(const c of L.sym?.classes||[]){troca(c,'color');troca(c,'stroke');}
+    if(m){mudou++;try{if(typeof drawLayer==='function')drawLayer(L);}catch(_){}}
+  }
+  return mudou;
 }
 function categorias(feats,tipo){
   return cava2DefinicoesLinha(tipo).map(([value,color,dash,weight,fill])=>({value,label:value,
@@ -1793,14 +1827,14 @@ function cava2MesclaVisibilidade(cats,antigas){
 }
 function estiloCamada(L,feats){
   const cats=cava2MesclaVisibilidade(categorias(feats,L._cava2Kind),L.sym?.cats);
-  L.color='#111111';L.weight=1.5;L.fill=0;
+  L.color=CAVA2_PRETO;L.weight=1.5;L.fill=0;
   L.fields=['FID','DESENHO','DESIGN_ID','PROJETO','ELEMENTO','COTA','ROTULO','ORDEM','BANCO','MDT','ORIGEM'];
-  L.sym={mode:'cat',color:'#111111',stroke:'#111111',hatch:'solid',hatchScale:1,weight:1.5,
+  L.sym={mode:'cat',color:CAVA2_PRETO,stroke:CAVA2_PRETO,hatch:'solid',hatchScale:1,weight:1.5,
     fill:0,dash:'',field:'ELEMENTO',classes:[],cats,ramp:'amber'};
   L.labelField='ROTULO';L.lbl={...(L.lbl||defaultLabelCfg()),font:'Signika, sans-serif',style:'normal',
-    size:9.5,color:L._cava2Kind==='pilha'?'#333c48':'#8a4b1e',halo:'#f6f4ee',haloW:1.4,
+    size:9.5,color:CAVA2_PRETO,halo:'#f6f4ee',haloW:1.4,
     place:'curva',anchor:'middle',onMap:true,unique:false,rep:0};
-  L.clsOpen=true;L._cava2Managed=true;L._cava2StyleVersion=2;
+  L.clsOpen=true;L._cava2Managed=true;L._cava2StyleVersion=3;
 }
 function estiloCamadaPreenchimento(L,feats){
   const pilha=L._cava2Kind==='pilha',defs=pilha?
@@ -2755,5 +2789,6 @@ window.CCMGISCava2={open:abre,close:fecha,importSelected:importaSelecionada,
   canDraw:()=>!!rasterDoDesenho(desenhoAtual()),
   startDrawing:iniciaDesenho,
   cutCurrent:()=>cortaMdtAtual(true),clearActiveCut:removeCorteMdt,requireWorkMdt:exigeMdt,
+  blackLines:cava2LinhasPretas,lineDefinitions:cava2DefinicoesLinha,
   _featuresFromDesign:feicoesDoDesign,_fillFeaturesFromDesign:feicoesPreenchimentoDoDesign,_intersectionFeaturesFromDesign:feicoesFechadasParaIntersecao,getFillLayer:id=>camadaPreenchimentoDoDesenho(id),getCutFillLayer:id=>camadaPreenchimentoCorteDoDesenho(id),_reduceContextPath:reduzCaminhoPreservandoForma};
 })();
