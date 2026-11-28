@@ -1000,6 +1000,23 @@ publicou de outro lugar e este repositório está desatualizado.
   `canPerformActionForWebView` (`WKContentViewInteraction.mm`) só habilita
   Colar, Selecionar, Selecionar Tudo e Formatar com cursor ou seleção viva —
   sem eles o menu não tem o que mostrar.
+- **Lixeira ligada na subaba Recortada da Cava.** Pedido de 28/11/2026, print
+  IMG_0300, com a lixeira da barra circulada, desligada: "botão não está apto,
+  tenho que poder apagar aqui também quando quiser". Na Recortada o módulo
+  desliga os botões do motor fora de uma lista curta (`liberados`, em
+  `aplicaVarianteCava`), porque o corte é um resultado congelado; a lixeira
+  entrou na lista. (1) Ali ela **apaga a Recortada daquele desenho** — as linhas
+  recortadas e o MDT recortado — depois de uma pergunta, pelo caminho comum
+  (`deleteVectorLayer`/`deleteRaster`), então o Desfazer do app (na aba 2D) traz
+  tudo de volta e um novo Recortar refaz o corte. (2) **A Bruta não é tocada**: o
+  clique é interceptado antes de chegar ao "Limpar desenho" do motor, que
+  apagaria o desenho inteiro. O nome do botão muda com a subaba ("Limpar
+  desenho" / "Apagar a Recortada"). (3) A subaba Recortada só existe enquanto o
+  resultado existe (`renderAbas` usa `resultadoCavaDisponivel`); antes, apagado
+  o resultado pela árvore, ficava uma aba que não abria nada. (4) No projeto que
+  só tem a Recortada (`somenteRecortada`, o pacote exportado do desenho) a
+  lixeira continua desligada: não há Bruta para onde voltar, e a exclusão segue
+  pela árvore de camadas. Teste em `mining/cava2-lixeira-recortada.test.cjs`.
 - **A aba selecionada fica destacada, nos dois temas.** Pedido de 28/11/2026,
   print IMG_0298, com a aba Cava circulada: "a aba que eu estiver selecionada
   tem que estar destacado". No tema claro a regra das abas

@@ -686,7 +686,10 @@ function renderAbas(){
   if(novo)novo.disabled=!estado.ready;
   if(lista){lista.replaceChildren(new Option('▾',''));lista.disabled=!estado.desenhos.length;}
   estado.desenhos.forEach(d=>{
-   for(const variante of d.somenteRecortada?['recortada']:['bruta',...(d.resultadoCorte?['recortada']:[])]){
+   /* a subaba Recortada existe enquanto o resultado existe: apagadas as linhas e o MDT recortado
+      (pela lixeira da subaba ou pela árvore), ela sai — antes ficava uma aba que não abria nada.
+      O Desfazer e um novo Recortar a trazem de volta. */
+   for(const variante of d.somenteRecortada?['recortada']:['bruta',...(resultadoCavaDisponivel(d)?['recortada']:[])]){
     const b=document.createElement('button');b.type='button';b.className='cava2-design-tab';
     b.classList.toggle('on',d.id===estado.desenhoId&&(d.variante||'bruta')===variante);b.dataset.designId=d.id;b.dataset.variant=variante;
     const versao=variante==='bruta'?'Bruta':'Recortada';
@@ -2534,7 +2537,16 @@ function aplicaVarianteCava(d){
     if(cut){A.sel=null;A.setTool('mover');S.activeId=camadasResultadoCava(d).line?.id??S.activeId;}
   }
   D.body.classList.toggle('ccmgis-cut-preview',cut);
-  const liberados=new Set(['t_mover','t_cava','t_pilha','b_ajustar','b_grade','b_png','b_dxf','ccmgisPainelCorner','ccmgisEmpolamento',...(!d.somenteRecortada?['ccmgis_cortar_cava']:[])]);
+  /* a lixeira fica ligada nas duas subabas: na Bruta limpa o desenho, na Recortada apaga a Recortada */
+  const lixeira=D.getElementById('b_limpar');
+  if(lixeira){
+    const texto=cut?'Apagar a Recortada (linhas e MDT recortado)':'Limpar desenho';
+    lixeira.title=texto;lixeira.setAttribute('aria-label',texto);lixeira.dataset.tooltip=texto;
+    if(!d.somenteRecortada&&lixeira.dataset.cutDisabled!=null){lixeira.disabled=lixeira.dataset.cutDisabled==='1';delete lixeira.dataset.cutDisabled;}
+  }
+  // projeto que só tem a Recortada (pacote exportado do desenho): não há Bruta para onde voltar,
+  // então ali a lixeira continua desligada e a exclusão segue sendo pela árvore de camadas
+  const liberados=new Set(['t_mover','t_cava','t_pilha','b_ajustar','b_grade','b_png','b_dxf','ccmgisPainelCorner','ccmgisEmpolamento',...(!d.somenteRecortada?['ccmgis_cortar_cava','b_limpar']:[])]);
   for(const el of D.querySelectorAll('button,input,select,textarea')){
     if(liberados.has(el.id)||el.closest('.cava-number')?.querySelector('#ccmgisEmpolamento'))continue;
     if(cut){if(el.dataset.cutDisabled==null)el.dataset.cutDisabled=el.disabled?'1':'0';el.disabled=true;}
@@ -2551,8 +2563,33 @@ function aplicaVarianteCava(d){
     D.addEventListener('click',e=>{
       if(desenhoAtual()?.variante!=='recortada')return;
       if(e.target.closest('#b_dxf')){e.preventDefault();e.stopImmediatePropagation();exportaDxfRecortado();}
+      // o "Limpar desenho" do motor apagaria a Bruta: nesta subaba a lixeira apaga só a Recortada
+      else if(e.target.closest('#b_limpar')){e.preventDefault();e.stopImmediatePropagation();apagaRecortadaAtual();}
     },true);
   }
+}
+/* LIXEIRA NA RECORTADA (28/11/2026, print IMG_0300, com a lixeira desligada circulada: "botão não
+   está apto, tenho que poder apagar aqui também quando quiser"). Na Recortada o motor fica
+   travado — o corte é um resultado congelado — e a lixeira ia junto com os demais botões. Agora
+   ela fica ligada e apaga a Recortada deste desenho: as linhas recortadas e o MDT recortado,
+   pelo mesmo caminho da árvore de camadas (deleteVectorLayer/deleteRaster), para o Desfazer do
+   app trazer tudo de volta. O desenho Bruta não é tocado: o "Limpar desenho" do motor, que
+   apagaria a Bruta, nunca roda nesta subaba (o clique é interceptado em aplicaVarianteCava). */
+function apagaRecortadaAtual(){
+  const d=desenhoAtual();if(!d||d.variante!=='recortada'||d.somenteRecortada)return false;
+  const res=camadasResultadoCava(d),camadas=[res.line,res.fill].filter(Boolean),
+    R=(S.rasters||[]).find(r=>r.id===d.resultadoCorte?.surfaceId)||null;
+  if(!camadas.length&&!R){status(`${d.nome}: não há Recortada para apagar.`,true);return false;}
+  const presa=camadas.find(L=>typeof canEditLayer==='function'&&!canEditLayer(L,false));
+  if(presa){canEditLayer(presa,true);return false;}        // camada bloqueada: o app diz como liberar
+  const oque=[camadas.length?'as linhas recortadas':'',R?'o MDT recortado':''].filter(Boolean).join(' e ');
+  if(typeof confirm==='function'&&!confirm(`Apagar a Recortada de “${d.nome}”?\n\nSaem ${oque}. O desenho Bruta continua como está.\nPara trazer de volta: Desfazer, na aba 2D.`))return false;
+  const nome=d.nome;
+  for(const L of camadas)deleteVectorLayer(L);
+  if(R)deleteRaster(R);
+  status(`${nome}: Recortada apagada. O desenho Bruta continua; o Recortar refaz o corte quando quiser.`);
+  if(typeof toast==='function')toast(`${nome}: Recortada apagada. O desenho Bruta continua.`);
+  return true;
 }
 function arquivoCava(d){return String(d.nome||'Cava').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_')+'.ccmgis';}
 function comandoVetorialCava(command){
@@ -2677,6 +2714,7 @@ window.CCMGISCava2={open:abre,close:fecha,importSelected:importaSelecionada,
   syncTheme:aplicaTemaNoMotor,syncStyles:agendaContexto,
   rulerActive:()=>!!estado.regua,rulerSync:sincronizaReguaDaCava,rulerClosed:reguaDaCavaFechada,rulerHint:instrucaoDaReguaNaCava,rulerLeave:reguaAoSairDaCava,
   editGeometry:editaGeometriaCava,vectorCommand:comandoVetorialCava,
+  deleteCutResult:apagaRecortadaAtual,
   beforeLayerDelete:preparaExclusaoCamada,onLayerDeleted:removeDesenhoDaCamada,
   restoreLayerDeletion:restauraExclusaoCamada,chooseWorkMdt:selecionaMdtTrabalho,
   beforeRasterDelete:preparaExclusaoRaster,onRasterDeleted:(R,snapshot)=>registraExclusaoSaida(snapshot),
