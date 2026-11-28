@@ -1129,6 +1129,22 @@ publicou de outro lugar e este repositório está desatualizado.
   Teste em `mining/cava2/cava-vertices-retos.test.cjs`. Projeto já salvo: as
   linhas são regeradas quando o desenho é aberto na aba Cava; a Recortada só
   muda recortando de novo.
+- **Recomeçar um desenho a partir de uma linha.** Pedido de 28/11/2026: "eu devo
+  poder selecionar qual linha eu quero usar … começar uma nova cava, e tudo que
+  foi desenhado antes vai apagado; eu devo poder recomeçar sempre que eu
+  quiser". Dois caminhos:
+  (1) **na aba Cava**, com uma linha selecionada (ferramenta de editar, sem ❄
+  ligado), a **seta roxa** junto do ❄ de dentro: depois da pergunta, a linha
+  vira a linha de partida do desenho, na cota e com o papel (crista ou pé) que
+  tinha; bancadas, rampa, continuações, bermas editadas e linhas congeladas são
+  apagadas e as bancadas são geradas de novo a partir dela com os parâmetros do
+  painel (`recomecaDaSelecao`); um desfazer devolve;
+  (2) **no "＋ Nova"**, as opções "Nova cava/DCE da linha selecionada no 2D": a
+  feição selecionada na aba 2D (linha ou polígono, inclusive uma linha da
+  Recortada) vira o limite de um desenho novo, na cota dela
+  (`novoDesenhoDaFeicao`; a importação existia sem botão). Linha aberta é
+  fechada por uma reta entre as pontas. Sem feição selecionada, avisa e não
+  cria aba vazia. Teste em `mining/cava2/cava-recomeca.test.cjs`.
 - **Apagar a camada de um desenho da Cava pergunta antes.** Apagar a camada
   "… — Bruta" na árvore de Camadas apaga também o desenho editável inteiro
   (limite, bancadas, rampa, edições e a aba), de propósito — senão o motor

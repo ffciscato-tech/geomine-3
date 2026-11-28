@@ -71,6 +71,7 @@ function criaInterface(){
   host.innerHTML=`<nav class="cava2-design-nav" aria-label="Cavas e DCEs">
     <select id="cava2NewDesign" aria-label="Criar cava ou DCE" title="Criar cava ou DCE" disabled>
       <option value="">＋ Nova</option><option value="cava">Nova cava</option><option value="pilha">Nova DCE</option>
+      <option value="cava:feicao">Nova cava da linha selecionada no 2D</option><option value="pilha:feicao">Nova DCE da linha selecionada no 2D</option>
     </select>
     <button id="cava2TabsPrev" type="button" aria-label="Rolar abas para a esquerda" title="Abas anteriores" disabled>‹</button>
     <div class="cava2-design-tabs" id="cava2DesignTabs" role="tablist" aria-label="Desenhos da cava"></div>
@@ -84,7 +85,7 @@ function criaInterface(){
   const abas=document.getElementById('cava2DesignTabs'),novo=document.getElementById('cava2NewDesign'),listaAbas=document.getElementById('cava2DesignList');
   document.getElementById('cava2Basemap').value=fundoCava();
   document.getElementById('cava2Basemap').onchange=e=>selecionaFundoCava(e.target.value);
-  novo.onchange=()=>{const tipo=novo.value;novo.value='';if(tipo)criaNovoDesenho(tipo);};
+  novo.onchange=()=>{const v=novo.value;novo.value='';if(!v)return;const [tipo,de]=v.split(':');if(de==='feicao')novoDesenhoDaFeicao(tipo);else criaNovoDesenho(tipo);};
   document.getElementById('cava2RestoreDeleted').onclick=restauraApagadas;
   listaAbas.onchange=()=>{const opt=listaAbas.selectedOptions[0];if(opt?.dataset.designId)trocaDesenho(opt.dataset.designId,opt.dataset.variant);};
   for(const [id,sentido] of [['cava2TabsPrev',-1],['cava2TabsNext',1]])document.getElementById(id).onclick=()=>{
@@ -774,6 +775,22 @@ function anelDaFeicao(f){
 function zDaFeicao(f){
   const z=Array.isArray(f?.zg)&&Array.isArray(f.zg[0])?f.zg[0][0]:Array.isArray(f?.zg)?f.zg[0]:f?.zg;
   return Number.isFinite(+z)?+z:null;
+}
+/* DESENHO NOVO A PARTIR DE UMA LINHA QUE JÁ EXISTE NO 2D (pedido de 28/11/2026: "eu devo poder
+   selecionar qual linha eu quero usar … não consigo começar uma cava nova com as linhas que tem
+   ali"). A importação da feição selecionada existia sem botão nenhum. No "＋ Nova" há agora as
+   duas opções "da linha selecionada no 2D": a feição selecionada na aba 2D (linha ou polígono —
+   inclusive uma linha da Recortada) vira o limite de um desenho novo, na cota dela. Nada é
+   apagado nos outros desenhos. Sem feição selecionada, ou sem MDT, avisa e não cria aba vazia. */
+function novoDesenhoDaFeicao(tipo){
+  if(!estado.ready||estado.busyCut)return null;
+  const it=feicaoSelecionada(),P=it&&anelDaFeicao(it.f);
+  if(!it||!P){status('Selecione antes, na aba 2D, a linha ou o polígono que vai ser o limite (toque nela com a seta de selecionar) e volte aqui.',true);
+    if(typeof toast==='function')toast('Selecione no 2D a linha que vai ser o limite');return null;}
+  const d=criaNovoDesenho(tipo==='pilha'?'pilha':'cava');if(!d)return null;
+  if(!rasterDoDesenho(d)){exigeMdt();return d;}
+  importaSelecionada();
+  return d;
 }
 function importaSelecionada(){
   if(!rasterDoDesenho(desenhoAtual()))return exigeMdt();

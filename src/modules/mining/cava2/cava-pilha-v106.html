@@ -1245,6 +1245,8 @@ function botoesDeLado(){
     // não ficar junto do ✂); só sem lado congelado, pelo mesmo motivo do ✂
     // descongelar: só na linha que tem junta ainda congelada; fica além do ↺, do mesmo lado
     descongela: (()=>{ const t=travaDaSelecao(); if(!t || t.solta) return null; const kk=ladoDaSelecao()==="dentro" ? -1 : 1; return {x:sx+kk*nx*(d+68), y:sy-kk*ny*(d+68)}; })(),
+    // recomeçar o desenho a partir desta linha: do lado de DENTRO, deslocado ao longo da linha
+    recomeca: !ladoDaSelecao() && podeRecomecarDaSelecao() ? {x:sx-nx*d+tx*32, y:sy+ny*d-ty*32} : null,
     apaga: !ladoDaSelecao() && podeApagarDaSelecao() ? {x:sx+nx*d-tx*32, y:sy-ny*d+ty*32} : null,
     // ↺ (o R/Delete do teclado) devolve a berma ao nominal. Fica FORA da linha, além do ❄ do lado
     // congelado (sem lado, além do de fora): em cima dela cobria vértices e era tocado sem querer.
@@ -1308,6 +1310,33 @@ function divideNaSelecao(){
    congeladas das bancadas apagadas são descartadas. As linhas que ficam não mudam. Um desfazer
    devolve tudo. Quando a linha que sobra é a borda de dentro de uma berma, ela sai também: o
    desenho termina sempre na linha do banco (crista na pilha, pé na cava), sem berma solta. */
+/* RECOMEÇAR DA LINHA SELECIONADA (pedido de 28/11/2026: "eu devo poder selecionar qual linha eu
+   quero usar … selecionar essa para começar uma nova cava, e tudo que foi desenhado antes vai
+   apagado; eu devo poder recomeçar sempre que eu quiser"). A linha selecionada vira a linha
+   desenhada de um desenho novo, na cota e com o papel (crista ou pé) que ela tem; todo o resto
+   — bancadas, rampa, continuações, bermas editadas, linhas congeladas — é apagado, e as bancadas
+   são geradas de novo a partir dela com os parâmetros do painel. Um desfazer devolve tudo. */
+function podeRecomecarDaSelecao(){
+  if(!sel) return false;
+  const o=objs[sel.alvo], an=o && o.design && o.design.aneis, a=an && an[sel.idx];
+  return !!(a && a.P && a.P.length>=3);
+}
+function recomecaDaSelecao(){
+  if(!podeRecomecarDaSelecao()) return false;
+  const k=sel.alvo, T=tipoDe(k), a=objs[k].design.aneis[sel.idx], z=+a.z||0, pe=a.tp==="pe", partida=pontoTocadoNaSelecao();
+  const R=removeLacos(dedup(a.P.map(q=>({x:+q.x.toFixed(3), y:+q.y.toFixed(3)}))));
+  if(!R || R.length<3 || !R.every(q=>isFinite(q.x)&&isFinite(q.y))){ ultimaEdicao="esta linha não serve de limite (menos de três vértices)"; atualizaDicaSel(); return false; }
+  marcaHistorico();
+  ladoCongelado=null; limpaCadeia();
+  const n=objs[T];
+  n.base=R.map(q=>({x:q.x, y:q.y})); n.anc=partida ? {x:partida.x, y:partida.y} : null;
+  n.z0=z; n.comoPe=pe; n.comoCrista=!pe;
+  blocoAtivo=T; blocoParaPainel(); defineTool("editar"); vistaManual=true; regen();
+  const nL=objs[T].design ? objs[T].design.aneis.length : 0;
+  ultimaEdicao=`<b>desenho recomeçado</b> a partir da linha da cota ${fmt(cotaAbsolutaDoDesign(z),0)} m (${pe?"pé":"crista"}): o que havia antes foi apagado`+
+    (objs[T].erro ? ` — <b>erro</b>: ${objs[T].erro}` : ` e ${Math.max(0,nL-1)} linha(s) foram geradas a partir dela com os parâmetros do painel`)+`. O desfazer devolve o desenho anterior.`;
+  atualizaDicaSel(); redesenha(); return true;
+}
 function podeApagarDaSelecao(){
   if(!sel) return false;
   const o=objs[sel.alvo], an=o && o.design && o.design.aneis;
@@ -1407,6 +1436,20 @@ function desenhaBotoesDeLado(an){
     ctx.fillText("❄", b.x, b.y+1);
     ctx.strokeStyle="#b45309"; ctx.lineWidth=2.2; ctx.lineCap="round";
     ctx.beginPath(); ctx.moveTo(b.x-8,b.y+8); ctx.lineTo(b.x+8,b.y-8); ctx.stroke(); ctx.lineCap="butt";
+  }
+  if(B.recomeca){
+    // seta de recomeço (meia-volta com ponta), desenhada à mão
+    const b=B.recomeca;
+    ctx.strokeStyle="rgba(109,40,217,.5)"; ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.moveTo(B.dentro.x,B.dentro.y); ctx.lineTo(b.x,b.y); ctx.stroke();
+    ctx.beginPath(); ctx.arc(b.x,b.y,13,0,7); ctx.fillStyle="rgba(255,255,255,.96)"; ctx.fill();
+    ctx.strokeStyle="#6d28d9"; ctx.lineWidth=1.6; ctx.stroke();
+    ctx.lineWidth=1.8; ctx.lineCap="round"; ctx.lineJoin="round";
+    ctx.beginPath(); ctx.arc(b.x,b.y,6.2,-0.35*Math.PI,1.25*Math.PI); ctx.stroke();
+    const ax=b.x+6.2*Math.cos(-0.35*Math.PI), ay=b.y+6.2*Math.sin(-0.35*Math.PI);
+    ctx.beginPath(); ctx.moveTo(ax-4.6,ay-0.6); ctx.lineTo(ax,ay); ctx.lineTo(ax+0.8,ay-4.8); ctx.stroke();
+    ctx.fillStyle="#6d28d9"; ctx.beginPath(); ctx.arc(b.x,b.y,1.9,0,7); ctx.fill();
+    ctx.lineCap="butt"; ctx.lineJoin="miter";
   }
   if(B.apaga){
     // lixeira desenhada à mão (o emoji muda de cara em cada aparelho)
@@ -5444,6 +5487,11 @@ cv.addEventListener("pointerdown", e=>{
         if(B.volta && Math.hypot(e.offsetX-B.volta.x, e.offsetY-B.volta.y)<=16){ reverteSel(); redesenha(); return; }
         if(B.descongela && Math.hypot(e.offsetX-B.descongela.x, e.offsetY-B.descongela.y)<=16){ descongelaSel(); return; }
         if(B.divide && Math.hypot(e.offsetX-B.divide.x, e.offsetY-B.divide.y)<=17){ divideNaSelecao(); return; }
+        if(B.recomeca && Math.hypot(e.offsetX-B.recomeca.x, e.offsetY-B.recomeca.y)<=17){
+          let pergunta=window.confirm; try{ if(window.parent && window.parent!==window && typeof window.parent.confirm==="function") pergunta=m=>window.parent.confirm(m); }catch(_){}
+          if(pergunta("Recomeçar o desenho a partir desta linha?\n\nEla vira a linha de partida e tudo o mais deste desenho (bancadas, rampa, edições) é apagado e gerado de novo a partir dela. O desfazer devolve.")) recomecaDaSelecao();
+          return;
+        }
         if(B.apaga && Math.hypot(e.offsetX-B.apaga.x, e.offsetY-B.apaga.y)<=17){
           const nL=sel.idx+1;
           // a aba Cava roda num quadro sem permissão de abrir janelas: a pergunta é feita pela página
@@ -5822,7 +5870,7 @@ function atualizaDicaSel(){
   const ladoS=ladoDaSelecao();
   $("st_dica").innerHTML=`<b>EDITAR</b> — ${sel.alvo} · string #${sel.idx} (${a.tp} @ ${fmt(a.z,0)} m${a.ov?", berma editada ✎":""}) — `
     + (ladoS ? `<span style="color:#2c7fb8">❄ lado de ${ladoS==="fora"?"fora":"dentro"} congelado</span>: a linha <span style="color:#e67e22">laranja</span> é <b>livre</b> — arraste os vértices para qualquer lado, <b>+</b> cria e duplo toque apaga, só do lado de ${ladoS==="fora"?"dentro":"fora"}; o talude não muda, só a berma`
-             : `toque num <b>❄</b> para congelar aquele lado da linha e arrastar o outro · sem ❄, arraste os vértices`+(podeDividirNaSelecao()?` · <b>✂</b> divide o desenho nesta linha`:``)+(podeApagarDaSelecao()?` · a <b>lixeira</b> junto da linha apaga esta linha e as posteriores`:``)+(pendenciasDaSel()?` · <b>↺</b> (ou R/Delete) devolve a berma ao nominal e solta a fixação`:``)+((()=>{const tt=travaDaSelecao();return tt&&!tt.solta;})()?` · o <b>❄ riscado</b> descongela esta linha sem tirá-la do lugar`:``)+` · <b>F</b> ${ehEsta?"solta":"congela"} esta string`)
+             : `toque num <b>❄</b> para congelar aquele lado da linha e arrastar o outro · sem ❄, arraste os vértices`+(podeDividirNaSelecao()?` · <b>✂</b> divide o desenho nesta linha`:``)+(podeApagarDaSelecao()?` · a <b>lixeira</b> junto da linha apaga esta linha e as posteriores`:``)+(podeRecomecarDaSelecao()?` · a <b>seta roxa</b> recomeça o desenho a partir desta linha`:``)+(pendenciasDaSel()?` · <b>↺</b> (ou R/Delete) devolve a berma ao nominal e solta a fixação`:``)+((()=>{const tt=travaDaSelecao();return tt&&!tt.solta;})()?` · o <b>❄ riscado</b> descongela esta linha sem tirá-la do lugar`:``)+` · <b>F</b> ${ehEsta?"solta":"congela"} esta string`)
     + (cg && !ehEsta ? ` &nbsp;·&nbsp; <span style="color:#2c7fb8">❄ limite: ${congelada.alvo} #${congelada.idx} (${cg.tp} @ ${fmt(cg.z,0)} m)</span>` : "")
     + (ultimaEdicao ? ` &nbsp;·&nbsp; <span style="color:#f0b429">${ultimaEdicao}</span>` : "");
 }
