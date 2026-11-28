@@ -956,7 +956,8 @@
      grupo "Seções geotécnicas": a linha da seção (rótulo com o nome e o FS) e, por cima, o
      trecho entre a entrada e a saída da ruptura crítica, na cor da classe do fator de
      segurança. Desde 23/11/2026 toda seção cortada no mapa tem sempre a sua camada (ver
-     sincronizaMapa): a que falta é criada de novo. Excluir a seção leva a camada junto. A camada
+     sincronizaMapa): a que nunca existiu é criada; a que o usuário apagou fica apagada (28/11/2026)
+     até ele pedir "Ver no mapa". Excluir a seção leva a camada junto. A camada
      única de antes ("Seções geomecânicas") dá lugar a uma camada por seção. */
   const NOME_CAMADA='Seções geomecânicas', NOME_GRUPO='Seções geotécnicas';
   const nomeCamadaSecao=s=>'Seção geotécnica '+s.nome;
@@ -1003,13 +1004,21 @@
       if(antiga){ removeCamada(antiga); mexeu=true; }     /* a camada única de antes dá lugar a uma por seção */
       for(const s of lista){
         let L=camadaDaSecao(s);
+        /* CAMADA APAGADA PELO USUÁRIO FICA APAGADA (28/11/2026, print IMG_0310: "eu apago essas
+           camadas com as seções geotécnicas, mas quando atualizo a página elas aparecem
+           novamente"). A seção guarda que a camada dela já existiu (camadaNoMapa, gravado com o
+           projeto): se já existiu e não está mais lá, foi apagada de propósito e não é recriada
+           sozinha. A seção continua no GEOMEC; "Ver no mapa" (ou uma seção nova/duplicada)
+           cria a camada de novo. Seção que nunca teve camada continua ganhando a sua. */
+        const pedida=op.criar===s.id||op.zoom===s.id||(op.zoom===true&&s===sec());
+        if(!L&&s.camadaNoMapa&&!pedida) continue;
         const feats=feicoesDaSecao(s);
         if(!L){
           L=addLayer({name:nomeCamadaSecao(s), gtype:'line', crs:s.crs||S.workCRS, features:feats, fields:CAMPOS, color:'#7c3aed', labelField:'ROTULO'});
           L.groupId=grupoSecoes().id;
           S.activeId=ativa;                               /* a camada de apoio não rouba a camada ativa do desenho */
         } else { L.features=feats; L.fields=CAMPOS; L.name=nomeCamadaSecao(s); }
-        L._geomecSecao=s.id; mexeu=true;
+        L._geomecSecao=s.id; s.camadaNoMapa=true; mexeu=true;
         const cat=(value,color,weight)=>({value, color, stroke:color, weight, count:feats.filter(f=>f.props.CLASSE===value).length});
         L.sym=Object.assign({},L.sym,{mode:'cat', field:'CLASSE', weight:2, cats:[cat('seção','#7c3aed',2),cat('ruptura',GM.corClasse.ruptura,6),cat('baixo',GM.corClasse.baixo,6),cat('atencao',GM.corClasse.atencao,6),cat('ok',GM.corClasse.ok,6)]});
         drawLayer(L);

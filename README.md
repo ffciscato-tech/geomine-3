@@ -1129,6 +1129,17 @@ publicou de outro lugar e este repositório está desatualizado.
   Teste em `mining/cava2/cava-vertices-retos.test.cjs`. Projeto já salvo: as
   linhas são regeradas quando o desenho é aberto na aba Cava; a Recortada só
   muda recortando de novo.
+- **GEOMEC: camada de seção apagada continua apagada.** Pedido de 28/11/2026
+  (print IMG_0310): "eu apago essas camadas com as seções geotécnicas, mas
+  quando atualizo a página elas aparecem novamente". Desde 23/11 toda seção
+  cortada no mapa ganhava a sua camada sempre que as camadas eram conferidas —
+  inclusive a que o usuário tinha acabado de apagar. Agora a seção guarda que a
+  camada dela já existiu (`camadaNoMapa`, gravado com o projeto): a que já
+  existiu e não está mais lá foi apagada de propósito e **não é recriada
+  sozinha**. A seção continua no GEOMEC, com o cálculo; **Ver no mapa** recria a
+  camada, e seção nova ou duplicada nasce com a sua. Seção de projeto antigo que
+  nunca teve camada continua ganhando uma. Teste em
+  `geotech/geomec-camada-apagada.test.cjs`.
 - **Afastamento exato entre as linhas das bancadas (offset).** Pedido de
   28/11/2026, prints IMG_0307/0308 ("está errado aqui"): "tem que ter sempre a
   equivalência, o offset certinho, respeitando o ângulo de talude e os vértices;
