@@ -2190,6 +2190,12 @@ mapa a aba oferece criar um paramétrico com os materiais dela (`parametricoDe`)
   não muda com a berma: é o teto do ganho de alargar berma.
 - Meta inalcançável na faixa: diz isso e mostra o maior FS, sem forçar número.
 - A configuração (`s.ensaio`) vai com o projeto; o resultado, não.
+- **Os materiais são os do card 2 da seção, e só eles** (print IMG_0336:
+  "os testes que saem no ensaio não podem ser com outras litologias").
+  `GM.fsGeometria` copia a seção inteira e só troca a geometria; o teste
+  confere que, na geometria da seção, o ensaio dá o mesmo FS que o cálculo
+  dela, e que mudar um material da seção muda o ensaio. O resultado lista os
+  materiais e o método com que foi calculado; mudar um material apaga o ensaio.
 - No teste: 5 bancadas de 10 m a 34°, estéril compactado, FS mínimo 1,50 →
   berma 8,8 m (FS 1,509; com 8,5 m, 1,493). Cerca de 4 s no desktop; a tabela
   de duas grandezas, 12 s.

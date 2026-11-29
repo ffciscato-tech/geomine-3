@@ -539,3 +539,26 @@ test('ensaio de geometria: altura total fixa, FS por geometria sem tocar na seç
   assert.equal(GM.melhorEnsaio(P,1.3).x,6); assert.equal(GM.melhorEnsaio(P,2),null); assert.equal(GM.melhorEnsaio(P,1).x,2);
   assert.equal(GM.arredondaEnsaio('berma',5.23,Infinity),5.3); assert.equal(GM.arredondaEnsaio('angulo',36.78,-Infinity),36.7); assert.equal(GM.arredondaEnsaio('altura',7.1429,Infinity),7.1429);
 });
+
+test('ensaio de geometria usa os materiais, a água e o método da própria seção — nada de fora',()=>{
+  /* pedido de 29/11/2026, print IMG_0336: "certifique-se que isso é para os parâmetros que estão
+     carregados ao lado… os testes que saem no ensaio não podem ser com outras litologias" */
+  const {GM}=carrega();
+  const s=GM.novaSecaoTalude({bancadas:4, altura:10, angulo:34, berma:8});
+  GM.aplicaLitologia(s.materiais.m1,'esteril-compactado');
+  const f=GM.novaCamadaCota(s,0); GM.aplicaLitologia(s.materiais[f.mat],'residual-maduro');
+  /* na geometria da seção, o ensaio dá o mesmo FS que o cálculo da seção */
+  const r=GM.calcula(s), e=GM.fsGeometria(s,{});
+  assert.ok(r.ok&&e.ok); assert.ok(Math.abs(e.FS-r.critica.FS)<1e-9,'mesmo FS: '+e.FS+' × '+r.critica.FS); assert.equal(e.metodo,r.critica.metodo);
+  /* e em outra geometria, o mesmo que a seção daria se fosse regerada com ela */
+  const c=JSON.parse(JSON.stringify(s)); c.id='copia'; c.parametros=GM.geometriaEnsaio(s.parametros,{berma:11}); GM.regeraTalude(c);
+  assert.ok(Math.abs(GM.fsGeometria(s,{berma:11}).FS-GM.calcula(c).critica.FS)<1e-9);
+  /* mudar um material da seção muda o ensaio; o material muda só na seção */
+  const base=e.FS; s.materiais.m1.phi=20; s.materiais.m1.c=2;
+  const fraco=GM.fsGeometria(s,{}); assert.ok(fraco.FS<base-0.2,'material mais fraco, FS menor: '+fraco.FS);
+  s.materiais.m1.phi=27; s.materiais.m1.c=15; s.materiais[f.mat].phi=12; s.materiais[f.mat].c=0;
+  assert.ok(GM.fsGeometria(s,{}).FS<base-0.05,'a fundação da seção também entra');
+  s.materiais[f.mat].phi=30; s.materiais[f.mat].c=10; assert.ok(Math.abs(GM.fsGeometria(s,{}).FS-base)<1e-9,'de volta aos mesmos materiais, o mesmo FS');
+  /* método da seção */
+  s.busca.metodo='bishop'; assert.equal(GM.fsGeometria(s,{}).metodo,'bishop');
+});

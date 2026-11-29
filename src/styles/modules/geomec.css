@@ -223,3 +223,6 @@ body.gm-touch-ui.gm-geomec-view .gm-touch-actions{display:none!important}
 .gmg-ens-lista tr[data-a]{cursor:pointer}
 .gmg-ens-lista tr.on td{background:color-mix(in srgb,var(--cyan) 14%,transparent)}
 @media(pointer:coarse){#gmGeomecWorkspace .gmg-ens-l input{min-height:36px}.gmg-ens-cad{min-height:36px}}
+.gmg-ens-mats{display:flex;flex-direction:column;gap:2px;padding:6px 8px;border:1px solid var(--line);border-radius:7px;font-size:11.5px;color:var(--ink)}
+.gmg-ens-mats span{display:flex;align-items:center;gap:6px;overflow-wrap:anywhere}
+.gmg-ens-mats small{color:var(--ink-dim)}

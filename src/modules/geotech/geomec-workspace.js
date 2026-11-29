@@ -611,6 +611,7 @@
         const k=R.livres[0];
         saida+=`<table class="gmg-tab gmg-ens-lista"><thead><tr><th>${h(GM.ENSAIO[k].nome)}</th><th>FS</th><th>ângulo geral</th><th>bancadas</th></tr></thead><tbody>${R.pontos.map((p,i)=>({p,i})).sort((a,b)=>a.p.x-b.p.x).map(({p,i})=>`<tr data-a="ens-escolhe" data-i="${i}" class="${p===m?'on':''}"><td>${valEns(k,p.x)}</td><td>${p.ok?`<b style="color:${GM.corFS(p.FS,meta)}">${fmt(p.FS,3)}</b>`:'—'}</td><td>${fmt(p.geral,1)}°</td><td>${p.bancadas}</td></tr>`).join('')}</tbody></table>`;
       }
+      if(R.mats&&R.mats.length) saida+=`<div class="gmg-ens-mats"><b>Calculado com os materiais desta seção</b>${R.metodo?' · '+h(R.metodo):''}${R.mats.map(q=>`<span><i class="gmg-cor" style="background:${h(q.cor||'#999')}"></i>${h(q.nome)} — ${h(q.resumo)}</span>`).join('')}<small>Mudou um material no card 2? O ensaio é apagado e precisa ser calculado de novo.</small></div>`;
       if(m) saida+=`<div class="gmg-bts"><button type="button" class="mini" data-a="ens-aplica">Aplicar: criar uma seção com esta geometria</button></div>`;
     }
     return `<div class="gmg-ens"><div class="gmg-ens-form">${linhas}
@@ -629,7 +630,9 @@
       if(!q.livre){ const v=num(q.v,NaN); if(!Number.isFinite(v)){ aviso(GM.ENSAIO[k].nome+': informe o valor.'); return; } fixo[k]=v; }
       else if(!(Number.isFinite(num(q.de,NaN))&&Number.isFinite(num(q.ate,NaN)))){ aviso(GM.ENSAIO[k].nome+': informe a faixa (de … a …).'); return; }
     }
-    const minha=rodada, R={livres, meta, pontos:[], melhor:null, todos:false};
+    /* os materiais do ensaio são os do card 2 desta seção, na ordem das camadas: ficam escritos no resultado */
+    const mats=s.camadas.map(c=>s.materiais[c.mat]).filter(Boolean).map(m=>({nome:m.nome, cor:m.cor, resumo:GM.resumoMaterial(m)}));
+    const minha=rodada, R={livres, meta, pontos:[], melhor:null, todos:false, mats, metodo:GM.METODOS[(s.busca||{}).metodo||'mp']||''};
     const lista=livres.map(k=>GM.valoresEnsaio(s.parametros,k,c.g[k].de,c.g[k].ate,livres.length===2?6:7));
     if(lista.some(v=>!v.length)){ aviso('Confira a faixa das grandezas livres.'); return; }
     const total=livres.length===0?1:livres.length===1?lista[0].length+(livres[0]==='altura'?0:5):lista[0].length*lista[1].length;
