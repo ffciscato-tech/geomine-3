@@ -1390,6 +1390,12 @@ publicou de outro lugar e este repositório está desatualizado.
   está no próprio teste: toda aresta é paralela a um lado da linha desenhada, no
   afastamento do banco mais um número inteiro de larguras de rampa, ou é um
   degrau reto entre duas dessas paralelas).
+- **Salvar mostra o tempo de cada etapa.** Ao terminar (gravado ou não), o
+  painel Comandos recebe uma linha "Salvar — tempo de cada etapa" com: preparar
+  o Drive, conferir os rasters, montar o arquivo (MB), enviar ao Google Drive
+  (MB, Mbps, nº de partes, retomadas, parte mais lenta) e cópia de recuperação
+  no aparelho. Serve para dizer onde a demora está antes de mexer em qualquer
+  coisa (`alagis-130-gravacao-por-partes.js`, `drive-project-save.js`).
 - **Aba Cava: o limite de um bloco de continuação é uma linha congelada — e
   descongelado acompanha o trecho anterior.** Pedido de 29/11/2026 (print
   IMG_0326, desenho dividido em dois blocos, ferramenta de selecionar linhas

@@ -202,9 +202,10 @@ async function received(session,total,signal){
 async function send(token,plan,blob,onProgress,signal,again){
   const session=await openSession(token,plan,blob,signal);
   let offset=0,file=null,failures=0;
+  const stats={partes:0,retomadas:0,maisLenta:0};      // só para o relatório de tempo do Salvar
   onProgress?.(0,blob.size);
   while(!file){
-    const end=Math.min(blob.size,offset+CHUNK);
+    const end=Math.min(blob.size,offset+CHUNK),t0=performance.now();
     try{
       const r=await fetch(session,{method:'PUT',signal,credentials:'omit',referrerPolicy:'no-referrer',
         headers:{'Content-Range':'bytes '+offset+'-'+(end-1)+'/'+blob.size},body:blob.slice(offset,end)});
@@ -213,7 +214,9 @@ async function send(token,plan,blob,onProgress,signal,again){
       else if(r.status>=500&&failures<4)throw new TypeError('HTTP '+r.status);
       else throw await failure(r,plan.mode==='update'?'neste arquivo':'nesta pasta');
       failures=0;onProgress?.(offset,blob.size);
+      stats.partes++;stats.maisLenta=Math.max(stats.maisLenta,performance.now()-t0);
     }catch(error){
+      stats.retomadas++;
       if(error?.name==='AbortError'||!(error instanceof TypeError)||++failures>4)throw error instanceof TypeError
         ?Error('A conexão caiu durante a gravação no Google Drive. O arquivo que estava no Drive não foi trocado.'):error;
       await new Promise(r=>setTimeout(r,1200*failures));
@@ -222,14 +225,14 @@ async function send(token,plan,blob,onProgress,signal,again){
     }
   }
   if(!ID.test(file.id||'')||Number(file.size)!==blob.size)throw Error('O Google Drive não confirmou o arquivo inteiro. '+again);
-  return normal(file);
+  return Object.assign(normal(file),{stats});
 }
 async function commit(plan,blob,onProgress,signal){
   const p=provider(),token=await p.driveAccess(false,{write:true});
   if(!(blob instanceof Blob)||!blob.size)throw Error('O projeto ficou vazio; nada foi gravado.');
   const saved=await send(token,plan,blob,onProgress,signal,'Salve de novo.');
   try{root.GeoMineDriveProject.rememberFolder?.(saved.parent);}catch(_){}
-  return {kind:'drive',id:saved.id,resourceKey:saved.resourceKey,name:saved.name,version:saved.version,lastModified:saved.lastModified,size:saved.size};
+  return {kind:'drive',id:saved.id,resourceKey:saved.resourceKey,name:saved.name,version:saved.version,lastModified:saved.lastModified,size:saved.size,stats:saved.stats};
 }
 /* ---- Exportações direto na pasta do projeto (ver o cabeçalho) ---- */
 const EXPORT_TYPES={pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',svg:'image/svg+xml',zip:'application/zip',

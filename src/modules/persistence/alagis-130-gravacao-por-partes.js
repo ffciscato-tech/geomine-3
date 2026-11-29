@@ -167,6 +167,17 @@ window.saveProject=async function(salvarComo,opcoes){
      forma de o projeto sair por download onde o Salvar grava no Google Drive. */
   const copiaLocal=!!(opcoes&&opcoes.copiaLocal===true);
   if(copiaLocal)salvarComo=true;
+  /* TEMPO DE CADA ETAPA NO PAINEL COMANDOS (29/11/2026: "mais de 10 minutos para um arquivo de
+     200 MB"). Só mede e escreve; não muda o arquivo nem a ordem do Salvar. */
+  const etapas=[];let marcaT=performance.now();
+  const etapa=(nome,extra)=>{const agora=performance.now();etapas.push([nome,agora-marcaT,extra||'']);marcaT=agora;};
+  const seg=ms=>ms>=60000?Math.floor(ms/60000)+' min '+Math.round(ms%60000/1000)+' s':(ms/1000).toFixed(1).replace('.',',')+' s';
+  const relataEtapas=ok=>{try{
+    if(typeof cmdLog!=='function'||!etapas.length)return;
+    const total=etapas.reduce((t,e)=>t+e[1],0);
+    cmdLog('Salvar — tempo de cada etapa ('+(ok?'gravado':'não gravado')+', total '+seg(total)+'): '+
+      etapas.map(e=>e[0]+' '+seg(e[1])+(e[2]?' ('+e[2]+')':'')).join(' · '),'info');
+  }catch(_){}};
   /* Navegador sem seletor de arquivos para escrita (iPad, Safari, Firefox):
      não há como vincular o arquivo escolhido pelo seletor do aparelho. O Salvar
      grava direto no Google Drive (abaixo); o aviso de vínculo só vale onde o
@@ -221,6 +232,7 @@ window.saveProject=async function(salvarComo,opcoes){
       return false;
     }
     if(!mesmoProjeto()){toast('O projeto mudou; salvamento cancelado.');return false;}
+    etapa('preparar o Drive');
   }
   if(!planoDrive&&salvarComo&&seletorDeGravacao){
     const opt={suggestedName:fname,excludeAcceptAllOption:true,
@@ -245,6 +257,7 @@ window.saveProject=async function(salvarComo,opcoes){
       if(sync&&!sync.ok&&!planoDrive&&!copiaLocal)
         toast('Projeto será salvo com a prévia interna; a cópia GeoTIFF nativa aguarda uma pasta de projeto.');
     }catch(e){ console.warn('[130] sync nativo',e); }
+    etapa('conferir os rasters');
   }
   if(!mesmoProjeto()){hideLoad();toast('O projeto mudou; salvamento cancelado.');return false;}
 
@@ -301,6 +314,7 @@ window.saveProject=async function(salvarComo,opcoes){
     }
     snapshotContext={project:projectIdAtual,generation:geracaoAtual,
       version:window.GeoMineSessionAutosave?.state?.version,owner:donoCopia};
+    etapa('montar o arquivo',snapshotBlob?(snapshotBlob.size/1048576).toFixed(0)+' MB':'');
   }
   catch(e){
     hideLoad();if(mesmoProjeto())S._saveTargetCell=null;
@@ -321,6 +335,10 @@ window.saveProject=async function(salvarComo,opcoes){
       bytes=snapshotBlob.size;
       const origem=await GeoMineDriveSave.commit(planoDrive,snapshotBlob,
         (feito,total)=>showLoad('Gravando no Google Drive… '+Math.round(100*feito/Math.max(1,total))+'% de '+(total/1048576).toFixed(1)+' MB'));
+      { const ms=performance.now()-marcaT,st=origem.stats||{};
+        etapa('enviar ao Google Drive',(bytes/1048576).toFixed(0)+' MB a '+(bytes*8/1e6/Math.max(ms/1000,0.001)).toFixed(1).replace('.',',')+' Mbps'+
+          (st.partes?', '+st.partes+' partes':'')+(st.retomadas?', '+st.retomadas+' retomada(s) por falha de rede':'')+(st.maisLenta?', parte mais lenta '+seg(st.maisLenta):''));
+        delete origem.stats; }
       if(mesmoProjeto())startAutosave(origem.name||fname,null,origem);
       toast((planoDrive.mode==='create'?'Projeto salvo no Google Drive como ':'Projeto atualizado no Google Drive: ')+(origem.name||fname)+' ('+(bytes/1048576).toFixed(1)+' MB)');
     } else if(destinoNovo&&await (async()=>{
@@ -384,7 +402,10 @@ window.saveProject=async function(salvarComo,opcoes){
     }
   }finally{
     if(mesmoProjeto())S._saveTargetCell=null;
-    await guardaCopiaManual(d,chaveCopia,donoCopia,fname,bytes,snapshotBlob);
+    if(etapas.length&&etapas[etapas.length-1][0]!=='enviar ao Google Drive')etapa('gravar o arquivo');else marcaT=performance.now();
+    const copiou=await guardaCopiaManual(d,chaveCopia,donoCopia,fname,bytes,snapshotBlob);
+    etapa('cópia de recuperação no aparelho',copiou?'':'não feita');
+    relataEtapas(salvo);
     hideLoad();
   }
   return salvo;
