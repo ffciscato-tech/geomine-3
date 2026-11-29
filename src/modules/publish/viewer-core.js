@@ -157,8 +157,13 @@ C.perfil=function(sups,a,b,maxPontos){
   return {dh, d, series};
 };
 
-/* Cores por cota (do vale ao topo), no espírito da hipsometria do GeoMine. t em 0..1 → [r,g,b] 0..1 */
-const RAMPA=[[0,[0.36,0.60,0.33]],[0.25,[0.62,0.74,0.38]],[0.5,[0.86,0.80,0.46]],[0.72,[0.76,0.56,0.33]],[0.9,[0.62,0.45,0.36]],[1,[0.93,0.91,0.88]]];
+/* Cores por cota (do vale ao topo): a MESMA escala hipsométrica do GeoMine (HIPSO em
+   20-raster-dem.js) — pedido de 29/11/2026: "o terreno pode sair do padrão de cores que o GeoMine
+   usa hoje". t em 0..1 → [r,g,b] 0..1 */
+C.HIPSO=[[0,'#1a6b3c'],[0.22,'#7fbc41'],[0.45,'#e8e07a'],[0.65,'#c98d4e'],[0.85,'#8d6e63'],[1,'#f2efe9']];
+/* Obra (cava, pilha, DCE): cinza neutro; a luz faz a escala de cinza do relevo. */
+C.COR_OBRA='#b4b4b4';
+const RAMPA=C.HIPSO.map(q=>[q[0],[1,3,5].map(i=>parseInt(q[1].slice(i,i+2),16)/255)]);
 C.rampa=function(t){
   t=t!==t?0:Math.max(0,Math.min(1,t));
   for(let i=1;i<RAMPA.length;i++) if(t<=RAMPA[i][0]){

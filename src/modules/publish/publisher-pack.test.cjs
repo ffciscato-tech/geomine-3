@@ -136,3 +136,11 @@ test('ortofoto com transparência: máscara do que não tem foto, lida de volta 
   assert.equal(C.semImagem(a,0,1),true); assert.equal(C.semImagem(a,1,0),true); assert.equal(C.semImagem(a,0,0),false);
   assert.equal(C.semImagem(null,0.5,0.5),false); assert.equal(C.alfa(null),null); assert.equal(C.alfa({w:0,h:3,bits:'AA=='}),null);
 });
+
+test('a publicação abre em guia nova, nunca num quadro dentro do GeoMine; a obra vai sem cor própria',()=>{
+  const pub=le('publisher.js');
+  assert.ok(!/iframe/i.test(pub),'sem quadro de prévia dentro do app');
+  assert.match(pub,/window\.open\('','_blank'\)/);
+  assert.match(pub,/id="gpubAbre">Abrir em nova guia</);
+  assert.match(pub,/const cor=null;/);
+});

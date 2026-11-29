@@ -64,7 +64,7 @@ function monta(){
         <div><label class="field" for="gpubLado">Imagem da ortofoto</label><select id="gpubLado">${ORTOS.map(q=>`<option value="${q[0]}">${h(q[1])}</option>`).join('')}</select></div></div>
         <p class="gpub-nota" id="gpubResumo"></p></div>
     </div>
-    <div class="gpub-f"><span id="gpubPeso"></span><button class="tbtn" id="gpubCancela">Cancelar</button><button class="tbtn on" id="gpubGera">Gerar e ver</button></div>
+    <div class="gpub-f"><span id="gpubPeso"></span><button class="tbtn" id="gpubCancela">Cancelar</button><button class="tbtn on" id="gpubGera">Gerar</button></div>
   </div>`;
   document.body.appendChild(m);
   const fecha=()=>{ if(!ocupado) m.classList.remove('on'); };
@@ -125,7 +125,7 @@ function tamanhoDaOrto(q){
   const url=q&&q.o&&(q.o._workPreviewURL||q.o.url); if(!url) return null;
   if(ladosDaOrto.has(url)) return ladosDaOrto.get(url);
   ladosDaOrto.set(url,null);
-  const im=new Image(); im.onload=()=>{ ladosDaOrto.set(url,[im.naturalWidth,im.naturalHeight]); if($('gpubModal')&&$('gpubModal').classList.contains('on')) resumo(); }; im.src=url;
+  const im=new Image(); im.onload=()=>{ ladosDaOrto.set(url,[im.naturalWidth,im.naturalHeight]); if($('gpubModal')&&$('gpubModal').classList.contains('on')&&!($('gpubPrevia')&&$('gpubPrevia').classList.contains('on'))) resumo(); }; im.src=url;
   return null;
 }
 function contaVertices(g){ if(!Array.isArray(g)) return 0; if(typeof g[0]==='number') return 1; let n=0; for(const q of g) n+=contaVertices(q); return n; }
@@ -144,7 +144,9 @@ async function leSuperficie(r,limiteCelulas,avisa){
     const pt=(c,l)=>src.toWork(src.cellPoint?src.cellPoint(c,l):[g.xll+(c+.5)*g.cs,v3RasterCellY(g,l)]);
     const a=pt(0,0), b=pt(nc-1,0), c=pt(0,nr-1), p1=pt(1,0), q1=pt(0,1), dx=p1[0]-a[0], dy=a[1]-q1[1];
     const torta=Math.abs(b[1]-a[1])>Math.abs(dx)*0.02*(nc-1)||Math.abs(c[0]-a[0])>Math.abs(dy)*0.02*(nr-1)||!(dx>0)||!(dy>0);
-    const cor=(r._v3&&r._v3.cor)||(r.style&&r.style.solidColor)||null;
+    /* Obra sempre em cinza (pedido de 29/11/2026: "o DCE pode sair em escala de cinza"): a cor
+       marrom que a Visão 3D dá por padrão a toda superfície não vai para o arquivo. */
+    const cor=null;
     const comum={id:r.id, nome:r.name, papel:papelDe(r), cor, nativa:src.nativeResolution!==false&&!src.displayStride, celulaNativa:n.cs};
     if(!torta){
       /* Malha reduzida: a última coluna e a última linha são as da borda do MDT, que nem sempre caem
@@ -253,33 +255,55 @@ async function gera(e){
   const html=P.html({esqueleto:PECAS[0][1], titulo:e.titulo, dados, scripts:PECAS.slice(1).map(p=>({nome:p[0],codigo:p[1]}))});
   const blob=new Blob([html],{type:'text/html;charset=utf-8'});
   const nome=(e.titulo.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\w.\- ]+/g,' ').trim().replace(/\s+/g,'_')||'publicacao').slice(0,80)+'.html';
-  return {blob, nome, bytes:blob.size, avisos, resumo:{superficies:sups.map(s=>({nome:s.nome,nc:s.nc,nr:s.nr,celula:s.celula,nativa:s.nativa,papel:s.papel})), orto:orto?orto.nome:null, vetores:vets.map(v=>({nome:v.nome,partes:v.tam.length,vertices:v.vertices}))}};
+  return {blob, html, nome, bytes:blob.size, avisos, resumo:{superficies:sups.map(s=>({nome:s.nome,nc:s.nc,nr:s.nr,celula:s.celula,nativa:s.nativa,papel:s.papel})), orto:orto?orto.nome:null, vetores:vets.map(v=>({nome:v.nome,partes:v.tam.length,vertices:v.vertices}))}};
 }
 
-/* ---------- prévia e gravação ---------- */
+/* ---------- pronto: abrir em nova guia e gravar ---------- */
+/* Pedido de 29/11/2026: "quando for testar a publicação, ela não pode abrir na aba que o GeoMine
+   está aberto, tem que abrir numa nova guia". A prévia dentro do GeoMine (um quadro por cima do
+   app) saiu. A guia nova só pode ser aberta dentro de um toque — o navegador recusa abrir guia
+   depois de uma espera —, por isso gerar termina num aviso com o botão "Abrir em nova guia". */
 function previa(){
   let p=$('gpubPrevia');
   if(!p){
-    p=document.createElement('div'); p.id='gpubPrevia';
-    p.innerHTML='<div class="barra"><button class="tbtn" id="gpubVolta">← Voltar</button><span id="gpubInfo"></span><button class="tbtn on" id="gpubGrava">Gravar o HTML</button></div><iframe title="Prévia da publicação"></iframe>';
+    p=document.createElement('div'); p.id='gpubPrevia'; p.className='modal-bg';
+    p.innerHTML='<div class="modal gpub gpub-pronto" role="dialog" aria-label="Publicação pronta"><div class="modal-h"><b>Publicação pronta</b><span class="tag">HTML</span><div style="flex:1"></div><button class="tbtn" id="gpubVolta" aria-label="Voltar">✕</button></div>'+
+      '<div class="modal-b"><p id="gpubInfo"></p><p class="gpub-nota">A publicação abre numa guia nova do navegador, do jeito que o cliente vai ver. O GeoMine continua aberto nesta guia.</p><p class="gpub-nota" id="gpubBloqueio" hidden>O navegador não deixou abrir a guia. Libere pop-ups para este site ou use “Gravar o HTML” e abra o arquivo.</p></div>'+
+      '<div class="gpub-f"><span></span><button class="tbtn" id="gpubGrava">Gravar o HTML</button><button class="tbtn on" id="gpubAbre">Abrir em nova guia</button></div></div>';
     document.body.appendChild(p);
     $('gpubVolta').onclick=fechaPrevia; $('gpubGrava').onclick=()=>{ void grava(); };
+    $('gpubAbre').onclick=()=>{ $('gpubBloqueio').hidden=abreNovaGuia(); };
+    p.addEventListener('click',e=>{ if(e.target===p) fechaPrevia(); });
   }
   return p;
 }
-function fechaPrevia(){ const p=$('gpubPrevia'); if(!p) return; p.classList.remove('on'); const f=p.querySelector('iframe'); if(f._url){ URL.revokeObjectURL(f._url); f._url=null; } f.removeAttribute('src'); }
+function fechaPrevia(){ const p=$('gpubPrevia'); if(p) p.classList.remove('on'); }
+/* Tem de ser chamada dentro do toque. A guia nasce vazia e recebe a página escrita por aqui: não
+   depende de o navegador aceitar endereço de arquivo em memória numa guia nova (no iPad nem
+   sempre aceita). Se a escrita falhar, tenta pelo endereço. */
+function abreNovaGuia(){
+  if(!gerado) return false;
+  let w=null; try{ w=window.open('','_blank'); }catch(_){}
+  if(!w) return false;
+  try{ w.document.open(); w.document.write(gerado.html); w.document.close(); }
+  catch(_){
+    try{ if(!gerado.url) gerado.url=URL.createObjectURL(gerado.blob); w.location.href=gerado.url; }catch(__){ return false; }
+  }
+  try{ cmdLog('Publicação aberta em nova guia: '+gerado.nome,'info'); }catch(_){}
+  return true;
+}
+function solta(g){ if(g&&g.url){ try{ URL.revokeObjectURL(g.url); }catch(_){} g.url=null; } }
 async function geraEVe(){
   if(ocupado) return false;
   const e=escolha(); if(!e.superficies.length){ toast('Escolha ao menos uma superfície para publicar.'); return false; }
   ocupado=true; lembra({assinatura:e.assinatura, malha:e.malha, lado:e.lado});
   try{
-    gerado=await gera(e); hideLoad();
+    const antes=gerado; gerado=await gera(e); solta(antes); hideLoad();
     gerado.avisos.forEach(a=>{ try{ cmdLog('Publicar: '+a,'avisa'); }catch(_){} });
     if(gerado.avisos.length) toast(gerado.avisos[0]);
-    const p=previa(), f=p.querySelector('iframe');
-    if(f._url) URL.revokeObjectURL(f._url);
-    f._url=URL.createObjectURL(gerado.blob); f.src=f._url;
-    $('gpubInfo').innerHTML='<b>'+h(gerado.nome)+'</b> · '+P.tamanho(gerado.bytes)+' · é assim que o cliente vai ver';
+    const p=previa();
+    $('gpubInfo').innerHTML='<b>'+h(gerado.nome)+'</b> · '+P.tamanho(gerado.bytes);
+    $('gpubBloqueio').hidden=true;
     p.classList.add('on');
     try{ cmdLog('Publicação gerada: '+gerado.nome+' ('+P.tamanho(gerado.bytes)+')','info'); }catch(_){}
     return true;
@@ -300,6 +324,6 @@ function open(){
   if(!superficies().length) toast('Publicar precisa de ao menos um MDT no projeto.');
   return true;
 }
-root.GeoMinePublisher={open, gera:()=>gera(escolha()), geraEVe, grava, fechaPrevia, get ultimo(){ return gerado; },
+root.GeoMinePublisher={open, gera:()=>gera(escolha()), geraEVe, grava, fechaPrevia, abreNovaGuia, get ultimo(){ return gerado; },
   __teste:{escolha, resumo, partesDaCamada, superficies, vetores, ortofotos, programa:PROGRAMA}};
 })(window);

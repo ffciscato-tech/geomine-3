@@ -87,3 +87,13 @@ test('superfície de cima no ponto e rampa de cores',()=>{
   for(const t of [0,0.3,0.7,1,NaN,-2,5]){ const k=C.rampa(t); assert.equal(k.length,3); assert.ok(k.every(v=>v>=0&&v<=1)); }
   assert.equal(C.fmt(1234.5678,2),'1.234,57'); assert.equal(C.fmt(NaN,1),'—'); assert.equal(C.fmt(Infinity,1),'∞');
 });
+
+test('terreno na escala hipsométrica do GeoMine; obra em cinza',()=>{
+  const {C}=carrega(), fs=require('fs'), path=require('path');
+  const app=fs.readFileSync(path.join(__dirname,'../../core/parts/20-raster-dem.js'),'utf8');
+  const m=/const HIPSO=(\[\[.*?\]\]);/.exec(app); assert.ok(m,'HIPSO do GeoMine');
+  assert.equal(JSON.stringify(C.HIPSO),JSON.stringify(eval(m[1])),'a publicação usa a mesma escala do mapa');
+  const hex=k=>'#'+k.map(v=>Math.round(v*255).toString(16).padStart(2,'0')).join('');
+  for(const [t,cor] of C.HIPSO) assert.equal(hex(C.rampa(t)),cor);
+  const g=[1,3,5].map(i=>parseInt(C.COR_OBRA.slice(i,i+2),16)); assert.ok(g[0]===g[1]&&g[1]===g[2],'cinza neutro');
+});

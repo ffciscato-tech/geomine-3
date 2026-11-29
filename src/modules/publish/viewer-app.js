@@ -75,12 +75,12 @@ if(orto){
   matOrto=new THREE.MeshLambertMaterial({map:texOrto,side:THREE.DoubleSide});
   matOrtoT=new THREE.MeshLambertMaterial(Object.assign({map:texOrto,side:THREE.DoubleSide},recuo));
 }
-const COR_OBRA='#b9a58c';
+const COR_OBRA=C.COR_OBRA, HIPSO_CSS=C.HIPSO.map(q=>q[1]+' '+Math.round(q[0]*100)+'%').join(',');
 const hexRGB=h=>{ const c=new THREE.Color(h||'#8fae6b'); return [c.r,c.g,c.b]; };
 function malha(s){
   const nc=s.nc, nr=s.nr, n=nc*nr, pos=new Float32Array(n*3), cor=new Float32Array(n*3), nor=new Float32Array(n*3);
   const comOrto=!!orto&&s.papel!=='projeto', uv=comOrto?new Float32Array(n*2):null, U=orto?orto.uv:null;
-  const solida=s.papel==='projeto'?hexRGB(s.cor||'#c9a26b'):null, daObra=s.obra?hexRGB(s.cor||COR_OBRA):null, faixa=Math.max(1e-6,Z1-Z0), z=s.z;
+  const solida=s.papel==='projeto'?hexRGB(s.cor||COR_OBRA):null, daObra=s.obra?hexRGB(s.cor||COR_OBRA):null, faixa=Math.max(1e-6,Z1-Z0), z=s.z;
   const obra=i=>C.bit(s.obra,i), oculta=i=>C.bit(s.oculta,i);
   for(let r=0;r<nr;r++) for(let c=0;c<nc;c++){
     const i=r*nc+c, v=z[i], x=s.x0+c*s.dx, y=s.y0-r*s.dy, tem=v===v;
@@ -187,7 +187,7 @@ const traco=(cor,tracejado)=>{ const i=document.createElement('i'); i.className=
   const pai=$('camadas');
   malhas.forEach(m=>{
     const s=m.userData.sup;
-    linha(pai,s.nome,true,quadro(s.papel==='projeto'?(s.cor||'#c9a26b'):s.papel==='recorte'?'linear-gradient(90deg,#5c9954 0 45%,'+(s.cor||COR_OBRA)+' 45% 100%)':'linear-gradient(90deg,#5c9954,#dbcc75,#c28f54)'),v=>{ m.visible=v; },
+    linha(pai,s.nome,true,quadro(s.papel==='projeto'?(s.cor||COR_OBRA):s.papel==='recorte'?'linear-gradient(90deg,#7fbc41 0 45%,'+(s.cor||COR_OBRA)+' 45% 100%)':'linear-gradient(90deg,'+HIPSO_CSS+')'),v=>{ m.visible=v; },
       s.papel==='projeto'?'projeto':s.papel==='recorte'?'terreno + obra':'terreno');
   });
   if(orto) linha(pai,'Ortofoto sobre o terreno',true,quadro('linear-gradient(135deg,#3f6b3a,#9a8a62)'),v=>{ ortoLigada=v; aplicaOrto(); },'imagem');

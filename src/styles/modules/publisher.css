@@ -23,12 +23,12 @@
 .gpub-f{display:flex;align-items:center;gap:8px;padding:10px 14px;border-top:1px solid var(--line)}
 .gpub-f>span{flex:1;min-width:0;color:var(--ink-dim)}
 .gpub-f>span b{color:var(--ink-bright)}
-#gpubPrevia{position:fixed;inset:0;z-index:14500;background:var(--bg);display:none;flex-direction:column}
-#gpubPrevia.on{display:flex}
-#gpubPrevia .barra{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
-#gpubPrevia .barra b{color:var(--ink-bright)}
-#gpubPrevia .barra span{flex:1;min-width:0;color:var(--ink-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#gpubPrevia iframe{flex:1;border:0;width:100%;background:#fff}
+/* aviso "Publicação pronta": por cima da janela do publicador; a publicação abre em guia nova */
+#gpubPrevia{z-index:14500}
+.modal.gpub-pronto{width:min(400px,100%)}
+.gpub-pronto #gpubInfo{margin:0;overflow-wrap:anywhere}
+.gpub-pronto #gpubInfo b{color:var(--ink-bright)}
+.gpub-pronto .gpub-nota[hidden]{display:none}
 /* Baixar satélite */
 .gsat-marca{display:flex;align-items:center;gap:8px;margin-top:7px;cursor:pointer;min-height:26px}
 .gsat-marca input{flex:none;width:16px;height:16px;margin:0}

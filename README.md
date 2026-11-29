@@ -2238,8 +2238,8 @@ medidas de inclinação, sempre no estilo cards".
 
 **O que faz.** GIS › Publicar › **Publicar HTML** abre uma janela compacta em
 cinco cards (Publicação, Superfícies, Ortofoto, Linhas e pontos, Qualidade e
-tamanho), gera **um arquivo `.html` com tudo dentro** e mostra a prévia ("é
-assim que o cliente vai ver") antes de gravar. O arquivo abre em qualquer
+tamanho) e gera **um arquivo `.html` com tudo dentro**. Ao terminar, o aviso
+"Publicação pronta" oferece **Abrir em nova guia** e **Gravar o HTML**. O arquivo abre em qualquer
 navegador, **sem internet, sem login e sem o GeoMine**, em telefone, tablet ou
 computador.
 
@@ -2259,6 +2259,15 @@ arquivo no computador, pasta do projeto no Google Drive no iPad.
 
 **Regras que não podem regredir**
 
+- **A publicação abre em guia nova, nunca dentro da guia do GeoMine** (pedido de
+  29/11/2026). Não há mais quadro de prévia por cima do app. A guia só pode ser
+  aberta dentro de um toque, por isso gerar termina no aviso com o botão; a
+  guia nasce vazia e recebe a página escrita pelo GeoMine (`abreNovaGuia`),
+  sem depender de endereço de arquivo em memória, que o iPad nem sempre abre.
+- **Cores** (mesmo pedido): o terreno sai na escala hipsométrica do GeoMine
+  (`C.HIPSO`, conferida em teste contra `HIPSO` de `20-raster-dem.js`), com a
+  luz fazendo o relevo sombreado; a obra (cava, pilha, DCE) sai em cinza
+  (`C.COR_OBRA`) — a cor marrom padrão da Visão 3D não vai para o arquivo.
 - **O arquivo não busca nada fora dele.** Nenhum `src`/`href` externo, nenhuma
   fonte, nenhum mapa de fundo. (O "Publicar" antigo de INÍCIO, em
   `17-layout-printing.js`, depende de CDN e continua existindo; não foi mexido.)
