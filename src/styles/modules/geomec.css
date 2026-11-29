@@ -106,7 +106,13 @@ body.gm-touch-ui.gm-geomec-view .gm-touch-actions{display:none!important}
 
 /* resultados */
 .gmg-res{flex:0 0 clamp(190px,38%,330px);display:flex;flex-direction:column;border-top:1px solid var(--line);background:var(--panel);min-height:0}
-.gmg-tabs{display:flex;gap:2px;padding:4px 6px 0;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none;flex:none}
+.gmg-res-h{display:flex;align-items:flex-end;gap:4px;border-bottom:1px solid var(--line);flex:none;padding-right:6px}
+.gmg-tabs{display:flex;gap:2px;padding:4px 6px 0;overflow-x:auto;scrollbar-width:none;flex:1 1 0;min-width:0}
+.gmg-res-rec{flex:none;align-self:center;min-width:30px;min-height:26px;padding:0 6px;font-size:13px;line-height:1}
+#gmGeomecWorkspace.sem-res .gmg-res{flex:0 0 auto!important}
+#gmGeomecWorkspace.sem-res .gmg-res-b{display:none}
+#gmGeomecWorkspace.sem-res .gmg-res-h{border-bottom:0}
+@media(pointer:coarse){.gmg-res-rec{min-width:38px;min-height:34px}}
 .gmg-tabs::-webkit-scrollbar{display:none}
 .gmg-tabs button{flex:none;border:1px solid transparent;border-bottom:0;border-radius:5px 5px 0 0;background:none;color:var(--ink-dim);padding:5px 10px;font-size:11.5px;min-height:28px;white-space:nowrap}
 .gmg-tabs button.on{background:var(--bg);border-color:var(--line);color:var(--ink);font-weight:600}

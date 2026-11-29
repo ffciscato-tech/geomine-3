@@ -46,8 +46,8 @@
             <div class="gmg-vazio" id="gmgVazio" hidden></div>
           </div>
           <div class="gmg-res" id="gmgRes">
-            <nav class="gmg-tabs" id="gmgTabs" role="tablist"></nav>
-            <div class="gmg-res-b"><div class="gmg-graf" id="gmgGrafBox"><canvas id="gmgGraf" aria-label="Gráfico do resultado"></canvas></div><div class="gmg-tab-html" id="gmgHtml"></div></div>
+            <div class="gmg-res-h"><nav class="gmg-tabs" id="gmgTabs" role="tablist"></nav><button type="button" class="mini gmg-res-rec" id="gmgResRec" data-a="recolhe-res" aria-expanded="true" aria-controls="gmgResB" title="Recolher os resultados" aria-label="Recolher os resultados">▾</button></div>
+            <div class="gmg-res-b" id="gmgResB"><div class="gmg-graf" id="gmgGrafBox"><canvas id="gmgGraf" aria-label="Gráfico do resultado"></canvas></div><div class="gmg-tab-html" id="gmgHtml"></div></div>
           </div>
         </div>
       </div>`;
@@ -59,7 +59,7 @@
     for(const el of [$('main'),$('cmdBox'),document.querySelector('.readout'),$('gmgWrap'),$('gmgRes')]) if(el) ro.observe(el);
     if($('cmdBox')) new MutationObserver(scheduleFit).observe($('cmdBox'),{attributes:true,attributeFilter:['style']});
     root.addEventListener('resize',scheduleFit);
-    w.addEventListener('click',noClique);
+    w.addEventListener('click',noClique); pintaRecolheRes();
     w.addEventListener('input',naEntrada);
     w.addEventListener('change',naMudanca);
     ligaCanvas($('gmgCanvas'));
@@ -83,6 +83,22 @@
     estreito=e;
     w.classList.toggle('gmg-estreito',e);
     w.classList.toggle('sem-cards',recolhido||!sec()||!!pendente);
+  }
+  /* PAINEL DE RESULTADOS RECOLHÍVEL (pedido de 29/11/2026, print IMG_0334, com o fim da fileira
+     de abas circulado: "inclua um botão de recolher… para que essa aba seja recolhida também").
+     Recolhido, fica só a fileira de abas e a seção ocupa a altura toda. Vale para o aparelho. */
+  const CHAVE_RES='geomine.geomec.resRecolhido';
+  let resRecolhido=false; try{ resRecolhido=localStorage.getItem(CHAVE_RES)==='1'; }catch(_){}
+  function pintaRecolheRes(){
+    const w=$('gmGeomecWorkspace'), b=$('gmgResRec'); if(!w||!b) return;
+    w.classList.toggle('sem-res',resRecolhido);
+    b.textContent=resRecolhido?'▴':'▾'; b.setAttribute('aria-expanded',String(!resRecolhido));
+    const t=resRecolhido?'Mostrar os resultados':'Recolher os resultados'; b.title=t; b.setAttribute('aria-label',t);
+  }
+  function recolheRes(v){
+    resRecolhido=!!v; try{ localStorage.setItem(CHAVE_RES,resRecolhido?'1':'0'); }catch(_){}
+    pintaRecolheRes(); scheduleFit();
+    requestAnimationFrame(()=>{ try{ desenha(); if(!resRecolhido) pintaAba(); }catch(_){} });
   }
   function scheduleFit(){
     if(fitFrame) return;
@@ -780,6 +796,8 @@
     if(a==='exemplo'){ exemplo(); return; }
     if(a==='cria-pendente'){ criaPendente(); return; }
     if(a==='cancela-pendente'){ pendente=null; renderTudo(); return; }
+    if(a==='recolhe-res'){ recolheRes(!resRecolhido); return; }
+    if(a==='aba'&&resRecolhido) recolheRes(false);       /* tocar numa aba abre o painel */
     if(a==='painel'){ recolhido=!recolhido; $('gmGeomecWorkspace').classList.toggle('sem-cards',recolhido||!s||!!pendente); return; }
     if(a==='ativa'){ if(GM.ativar(b.dataset.id)!==s) trocaSecao(); return; }
     if(a==='calcular-todas'){ calculaTodas(); return; }

@@ -2151,6 +2151,13 @@ desenhado; 1,30 para crítico e saturado (editáveis), como a NBR 13029:2017
 para pilhas — 1,50 com o NA normal no contato pilha/fundação e 1,30 com o NA
 elevado no maciço. Tocar no nome de uma condição passa a calcular só ela.
 
+**Painel de resultados recolhível (29/11/2026, print IMG_0334).** Pedido, com o
+fim da fileira de abas circulado: "inclua um botão de recolher… para que essa
+aba seja recolhida também". O botão ▾ no fim da fileira (`#gmgResRec`) esconde
+o corpo do painel e a seção ocupa a altura toda; ▴ devolve. Tocar numa aba com
+o painel recolhido abre-o. O estado fica no aparelho
+(`geomine.geomec.resRecolhido`).
+
 **Três cliques na camada da seção abrem a seção no GEOMEC (29/11/2026, print
 IMG_0333).** Pedido: "quando eu der 3 cliques sobre a camada da seção
 geomecânica, a seção deve abrir aqui na aba de geomecânica… se estiver na aba
