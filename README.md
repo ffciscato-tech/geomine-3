@@ -2347,6 +2347,14 @@ arquivo no computador, pasta do projeto no Google Drive no iPad.
   Sem o site (arquivo solto) ou sem banco local, vale o modo antigo
   (`abreNovaGuia`). Para testar o `dist/`, ponha `public/publicacao.html` ao
   lado dele.
+- **Arquivo para celular e WhatsApp** (pedido de 29/11/2026: "quando eu envio
+  o HTML no WhatsApp não abre no celular… deve ter menos de 10 MB"). O limite
+  é do aplicativo que abre o arquivo no telefone. A opção "Para celular e
+  WhatsApp: arquivo abaixo de 10 MB" (card 5, lembrada no aparelho) gera do
+  ajuste mais rico ao mais leve (`PASSOS_CEL`: pontos da malha, lado da imagem,
+  qualidade do JPEG) e fica com o primeiro que couber em 9,5 MB; o aviso final
+  diz a célula e o lado usados. Se nem o mais leve couber, avisa para publicar
+  menos superfícies ou camadas — o programa da página sozinho pesa cerca de 1 MB.
 - **Gravar o HTML diz o que aconteceu** no próprio aviso (`#gpubEstado`): onde
   gravou, download iniciado, cancelado ou o motivo da falha.
 - **Cores** (mesmo pedido): o terreno sai na escala hipsométrica do GeoMine

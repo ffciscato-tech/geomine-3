@@ -62,6 +62,7 @@ function monta(){
       <div class="gm-work-card gpub-card"><div class="gm-card-heading"><span class="gm-card-step" aria-hidden="true">5</span><b>Qualidade e tamanho</b></div>
         <div class="gpub-g2"><div><label class="field" for="gpubMalha">Malha do MDT</label><select id="gpubMalha">${MALHAS.map(q=>`<option value="${q[0]}">${h(q[1])}</option>`).join('')}</select></div>
         <div><label class="field" for="gpubLado">Imagem da ortofoto</label><select id="gpubLado">${ORTOS.map(q=>`<option value="${q[0]}">${h(q[1])}</option>`).join('')}</select></div></div>
+        <label class="gsat-marca gpub-cel"><input type="checkbox" id="gpubCelular"><span>Para celular e WhatsApp: arquivo abaixo de 10 MB</span></label>
         <p class="gpub-nota" id="gpubResumo"></p></div>
     </div>
     <div class="gpub-f"><span id="gpubPeso"></span><button class="tbtn" id="gpubCancela">Cancelar</button><button class="tbtn on" id="gpubGera">Gerar</button></div>
@@ -78,6 +79,7 @@ function monta(){
 function preenche(){
   const L=lembrado();
   $('gpubTitulo').value=nomeDoProjeto(); $('gpubCliente').value=''; $('gpubAssina').value=L.assinatura||'';
+  $('gpubCelular').checked=!!L.celular;
   $('gpubMalha').value=MALHAS.some(q=>q[0]===L.malha)?L.malha:'normal'; $('gpubLado').value=ORTOS.some(q=>q[0]===+L.lado)?String(L.lado):'4096';
   const sups=superficies();
   /* o corte esconde o MDT de origem no mapa; na publicação ele dá o entorno, então já vem marcado */
@@ -96,7 +98,7 @@ function escolha(){
   const sup=new Set(ids('[data-sup]')), vet=new Set(ids('[data-vet]'));
   return {titulo:$('gpubTitulo').value.trim()||nomeDoProjeto(), cliente:$('gpubCliente').value.trim(), assinatura:$('gpubAssina').value.trim(),
     superficies:superficies().filter(r=>sup.has(String(r.id))), vetores:vetores().filter(l=>vet.has(String(l.id))),
-    orto:ortofotos().find(q=>q.id===$('gpubOrto').value)||null, malha:$('gpubMalha').value, limite:limite(), lado:+$('gpubLado').value||4096};
+    orto:ortofotos().find(q=>q.id===$('gpubOrto').value)||null, malha:$('gpubMalha').value, limite:limite(), lado:+$('gpubLado').value||4096, celular:!!($('gpubCelular')||{}).checked};
 }
 /* resumo do card 5 e peso estimado no rodapé: muda a cada escolha, antes de gerar */
 function resumo(){
@@ -117,7 +119,9 @@ function resumo(){
   }
   $('gpubSupN').textContent=e.superficies.length?e.superficies.length+' escolhida'+(e.superficies.length>1?'s':''):'';
   $('gpubResumo').innerHTML=linhas.length?linhas.join('<br>')+'<br>As medidas de inclinação do cliente são feitas sobre esta malha.':'Escolha ao menos uma superfície.';
-  $('gpubPeso').innerHTML=e.superficies.length?'arquivo de cerca de <b>'+P.tamanho(P.estimativa({celulas,ortoPixels:px,vertices,programa:PROGRAMA}))+'</b>':'';
+  const cel=e.celular; $('gpubMalha').disabled=cel; $('gpubLado').disabled=cel;
+  if(cel&&linhas.length) $('gpubResumo').innerHTML='A malha e a imagem são reduzidas até o arquivo caber em 10 MB, o limite de alguns celulares para abrir um arquivo recebido. As medidas de inclinação do cliente são feitas sobre a malha reduzida; o aviso final diz a célula usada.';
+  $('gpubPeso').innerHTML=!e.superficies.length?'':cel?'arquivo de <b>até 10 MB</b>':'arquivo de cerca de <b>'+P.tamanho(P.estimativa({celulas,ortoPixels:px,vertices,programa:PROGRAMA}))+'</b>';
   $('gpubGera').disabled=!e.superficies.length;
 }
 const ladosDaOrto=new Map();
@@ -187,7 +191,7 @@ function partesDaCamada(L){
   }
   return partes;
 }
-async function leOrtofoto(fonte,lado,origem,sups){
+async function leOrtofoto(fonte,lado,origem,sups,qualidade){
   const info=v3OrthoTextureInfo(fonte.o,S.workCRS); if(!info) return {erro:'a ortofoto está sem georreferência válida'};
   const terreno=sups.filter(s=>s.papel!=='projeto'); if(!terreno.length) return {erro:'não há superfície de terreno para receber a ortofoto'};
   let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
@@ -209,7 +213,7 @@ async function leOrtofoto(fonte,lado,origem,sups){
     const d=mx.getImageData(0,0,mw,mh).data, a=new Uint8Array(mw*mh); for(let i=0;i<a.length;i++) a[i]=d[4*i+3];
     alfa=P.semImagem(a,mw,mh);
     if(alfa){ const x=cv.getContext('2d'); x.globalCompositeOperation='destination-over'; x.fillStyle='#8c9088'; x.fillRect(0,0,cv.width,cv.height); x.globalCompositeOperation='source-over'; }
-    img=cv.toDataURL('image/jpeg',0.86);
+    img=cv.toDataURL('image/jpeg',qualidade>0?qualidade:0.86);
   }catch(e){ return {erro:'o navegador não liberou os pixels desta ortofoto'}; }
   if(!/^data:image\/jpeg/.test(img)) return {erro:'o navegador não gerou a imagem da ortofoto'};
   return {nome:fonte.o.name||'Ortofoto', img, uv:fit.uv, alfa, erro:null, desvio:fit.erro, largura:cv.width, altura:cv.height};
@@ -239,7 +243,7 @@ async function gera(e){
   let orto=null;
   if(e.orto){
     avisa('Preparando a ortofoto…'); await cede();
-    const o=await leOrtofoto(e.orto,e.lado,origem,lidas);
+    const o=await leOrtofoto(e.orto,e.lado,origem,lidas,e.qualidade);
     if(o.erro) avisos.push('Ortofoto fora da publicação: '+o.erro); else{ orto={nome:o.nome,img:o.img,uv:o.uv}; if(o.alfa) orto.alfa={w:o.alfa.w,h:o.alfa.h,bits:o.alfa.bits}; }
   }
   const vets=[];
@@ -258,6 +262,26 @@ async function gera(e){
   return {blob, html, nome, bytes:blob.size, avisos, resumo:{superficies:sups.map(s=>({nome:s.nome,nc:s.nc,nr:s.nr,celula:s.celula,nativa:s.nativa,papel:s.papel})), orto:orto?orto.nome:null, vetores:vets.map(v=>({nome:v.nome,partes:v.tam.length,vertices:v.vertices}))}};
 }
 
+/* ARQUIVO PARA CELULAR E WHATSAPP (pedido de 29/11/2026: "quando eu envio o HTML gerado pelo
+   publisher no WhatsApp não abre no celular… o celular está dando que deve ter menos de 10 MB").
+   O limite é do aplicativo que abre o arquivo no telefone, não da página. Com a opção marcada, o
+   publicador gera do ajuste mais rico ao mais leve e fica com o primeiro que couber em 9,5 MB
+   (folga para o que o envio acrescenta). Malha e imagem escolhidas na janela ficam sem efeito. */
+const TETO_CEL=9.5*1048576;
+const PASSOS_CEL=[[300000,2048,0.82],[200000,1536,0.78],[120000,1280,0.72],[70000,1024,0.66],[40000,768,0.6]];
+async function geraCabendo(e,teto){
+  teto=teto>0?teto:TETO_CEL;
+  let g=null, usado=null;
+  for(const [lim,lado,q] of PASSOS_CEL){
+    g=await gera(Object.assign({},e,{limite:lim, lado, qualidade:q})); usado=[lim,lado];
+    if(g.bytes<=teto) break;
+    showLoad('Ficou com '+P.tamanho(g.bytes)+': reduzindo para caber em 10 MB…'); await cede();
+  }
+  const cel=g.resumo.superficies.map(s=>fmt(s.celula,2)+' m').join(' e ');
+  g.ajuste='Ajustado para celular: malha com célula de '+cel+(g.resumo.orto?' · imagem de até '+usado[1].toLocaleString('pt-BR')+' px':'')+'.';
+  if(g.bytes>teto) g.avisos.push('Mesmo no ajuste mais leve o arquivo ficou com '+P.tamanho(g.bytes)+', acima de 10 MB. Publique menos superfícies ou camadas de linhas.');
+  return g;
+}
 /* ---------- pronto: abrir em nova guia e gravar ---------- */
 /* Pedido de 29/11/2026: "quando for testar a publicação, ela não pode abrir na aba que o GeoMine
    está aberto, tem que abrir numa nova guia". E de novo, no mesmo dia: "ele ainda está abrindo no
@@ -326,9 +350,9 @@ function solta(g){ if(g&&g.url){ try{ URL.revokeObjectURL(g.url); }catch(_){} g.
 async function geraEVe(){
   if(ocupado) return false;
   const e=escolha(); if(!e.superficies.length){ toast('Escolha ao menos uma superfície para publicar.'); return false; }
-  ocupado=true; lembra({assinatura:e.assinatura, malha:e.malha, lado:e.lado});
+  ocupado=true; lembra({assinatura:e.assinatura, malha:e.malha, lado:e.lado, celular:e.celular});
   try{
-    const antes=gerado; gerado=await gera(e); solta(antes);
+    const antes=gerado; gerado=e.celular?await geraCabendo(e):await gera(e); solta(antes);
     gerado.chave=null;
     if(comSite()){ showLoad('Preparando a guia da publicação…'); try{ gerado.chave=await guardaPagina(gerado); }catch(err){ console.warn('publicador: banco local',err); try{ cmdLog('Publicar: o navegador não guardou a publicação para a guia nova ('+(err&&err.message||err)+'); usando o modo direto.','avisa'); }catch(_){} } }
     hideLoad();
@@ -336,7 +360,7 @@ async function geraEVe(){
     if(gerado.avisos.length) toast(gerado.avisos[0]);
     const p=previa(), a=$('gpubAbre');
     if(gerado.chave) a.setAttribute('href',new URL('publicacao.html?p='+gerado.chave,location.href).href); else a.removeAttribute('href');
-    $('gpubInfo').innerHTML='<b>'+h(gerado.nome)+'</b> · '+P.tamanho(gerado.bytes);
+    $('gpubInfo').innerHTML='<b>'+h(gerado.nome)+'</b> · '+P.tamanho(gerado.bytes)+(gerado.ajuste?'<br><small>'+h(gerado.ajuste)+'</small>':'');
     $('gpubBloqueio').hidden=true; estadoGrava('','');
     p.classList.add('on');
     try{ cmdLog('Publicação gerada: '+gerado.nome+' ('+P.tamanho(gerado.bytes)+')','info'); }catch(_){}
@@ -375,5 +399,5 @@ function open(){
   return true;
 }
 root.GeoMinePublisher={open, gera:()=>gera(escolha()), geraEVe, grava, fechaPrevia, abreNovaGuia, get ultimo(){ return gerado; },
-  __teste:{escolha, resumo, partesDaCamada, superficies, vetores, ortofotos, programa:PROGRAMA}};
+  __teste:{geraCabendo:(teto)=>geraCabendo(escolha(),teto), escolha, resumo, partesDaCamada, superficies, vetores, ortofotos, programa:PROGRAMA}};
 })(window);

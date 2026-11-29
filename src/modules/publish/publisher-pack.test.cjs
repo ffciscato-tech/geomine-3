@@ -148,3 +148,12 @@ test('a publicação abre em guia nova, nunca num quadro dentro do GeoMine; a ob
   assert.ok(!/(src|href)\s*=\s*["']https?:/i.test(guia),'a página da guia não busca nada de fora');
   assert.match(pub,/const cor=null;/);
 });
+
+test('arquivo para celular: do ajuste mais rico ao mais leve, sempre abaixo de 10 MB',()=>{
+  const pub=le('publisher.js');
+  const teto=/const TETO_CEL=([\d.]+)\*1048576;/.exec(pub), passos=/const PASSOS_CEL=(\[\[.*?\]\]);/.exec(pub);
+  assert.ok(teto&&+teto[1]<10&&+teto[1]>=9,'teto com folga abaixo de 10 MB'); assert.ok(passos);
+  const P=eval(passos[1]); assert.ok(P.length>=4);
+  for(let i=1;i<P.length;i++) assert.ok(P[i][0]<P[i-1][0]&&P[i][1]<=P[i-1][1]&&P[i][2]<=P[i-1][2],'cada passo é mais leve que o anterior');
+  assert.match(pub,/id="gpubCelular"/); assert.match(pub,/gerado=e\.celular\?await geraCabendo\(e\):await gera\(e\)/);
+});
