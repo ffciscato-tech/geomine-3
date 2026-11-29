@@ -1129,6 +1129,61 @@ publicou de outro lugar e este repositório está desatualizado.
   Teste em `mining/cava2/cava-vertices-retos.test.cjs`. Projeto já salvo: as
   linhas são regeradas quando o desenho é aberto na aba Cava; a Recortada só
   muda recortando de novo.
+- **O 2D mostra as mesmas linhas da aba Cava.** Print IMG_0312 de 29/11/2026:
+  "linhas não aparecem — somente no modo 2D; no modo Cava elas aparecem". A
+  camada "… — Bruta" recebia cada crista e cada pé **cortado** onde passava por
+  dentro de um trecho de rampa, e da rampa só as duas bordas e o eixo; a aba
+  Cava traça o anel inteiro e o contorno fechado de cada trecho. No 2D a rampa
+  parecia começar no ar, no meio da berma (147 m de linha a menos num desenho de
+  teste de 6 bancadas). Agora `feicoesCartograficasDoDesign` publica o anel
+  **inteiro e fechado** — só o de fora de cada bloco é aberto, e só na boca da
+  entrada externa, como a aba Cava desenha — e, para cada trecho, as travessas
+  do começo e do fim que nenhum anel já desenha (`cava2ArestasDeRampa`, as mesmas
+  da Recortada; chaves `L|rampa|bloco|trecho|inicio` e `…|fim`). Com o anel
+  inteiro no 2D, selecionar uma crista ou um pé para "Nova … da linha
+  selecionada" pega a linha toda. Quem tinha apagado **pedaços** de um anel no
+  esquema antigo: na primeira publicação o registro é convertido
+  (`cava2ConverteApagadasDeAnel`, marca `aneisInteiros` no desenho) — o anel só
+  continua apagado se todos os pedaços dele estavam; se sobrava algum, volta
+  inteiro. Teste em `mining/cava2-linhas-2d-iguais.test.cjs`.
+- **Linhas sem bico ("spikes não podem aparecer").** Mesmo print. Três causas:
+  (1) **afastamento** — uma aresta curta ao lado de um canto some antes da
+  distância pedida e saía ao contrário: a linha passava do canto e voltava (3 a
+  6 m). Com um vértice quase alinhado antes do canto (os vértices repostos sobre
+  a linha ficam assim) nada se cruza, e desde o afastamento exato de 28/11 o
+  "desdobra" não rodava mais quando a linha tinha outro cruzamento. Agora
+  `afastaExato` retira a aresta que inverte, na ordem em que elas somem, e põe
+  o canto no encontro das paralelas vizinhas (`resolveInversoes`); o chanfro de
+  canto muito agudo vale só para o canto que o afastamento contorna por fora;
+  e as contas são feitas perto da origem (em UTM o arredondamento escondia o
+  defeito que num desenho perto da origem não aparecia). **Conferência dentro
+  do próprio `offsetU`**: o resultado exato só vale se toda aresta for paralela
+  exata de uma aresta da origem, nada ficar a menos da distância pedida e o
+  contorno encolher de fato (`defeitosDoAfastamento`); senão vale o cálculo
+  publicado até então, guardado sem mudança em `afastaComoAntes` — num anel
+  quase fechando o desenho sai igual ao de antes. Medido em 3.498 afastamentos
+  de 46 desenhos: 16,9 km de aresta fora da paralela exata → 4,8 km; melhor em
+  363 casos, pior em nenhum.
+  (2) **degrau da chegada da rampa** — as pontas do degrau vinham prontas e a
+  linha era emendada nelas pela ordem do arco, largando os vértices a menos de
+  uma "margem" do corte. Com a chegada inclinada (perto de um canto do
+  contorno), a linha passava da reta do degrau e voltava, e um canto de verdade
+  do contorno virava uma corda de dezenas de metros. Agora as pontas do degrau
+  são os **encontros** da reta com a linha recuada e com a intocada
+  (`encaixaCorte`, dentro de `anelComRampaInt`); o que passa da reta sai, o
+  canto largado volta com a identidade; se a reta dada não encontra as linhas
+  do anel, vale o corte natural; e se a área do anel mudar mais de 20–25 %,
+  fica o de antes.
+  (3) **rampa que quase fecha a volta** — o comprimento da janela na linha
+  recuada era a diferença entre duas projeções e dava ~0 em vez da volta
+  inteira: o anel saía com poucos m² e o desenho era truncado com o aviso de
+  que "a parede fecha" (`voltaCerta`).
+  Em 62 desenhos de teste (inclusive 48 sorteados em UTM) os bicos caíram de 158
+  para 49; os que restam estão no último anel ou no último trecho de rampa,
+  onde a rampa não cabe, e numa cunha legítima do contorno. Nenhum desenho perde
+  bancada; quatro ganham uma. Inclinação da rampa idêntica. Auditorias no
+  rascunho: `bicos-audit.cjs`, `offs-compara.cjs`. Testes em
+  `mining/cava2/cava-sem-bicos.test.cjs`.
 - **A Interseção apagada volta quando o limite muda.** Pedido de 29/11/2026:
   "agora não está aparecendo a linha de interseção", na aba Cava e no 2D, depois
   de o DCE ter sido redesenhado. Apagar a camada "Interseção — …" marca a saída

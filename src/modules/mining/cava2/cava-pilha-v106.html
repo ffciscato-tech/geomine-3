@@ -1931,6 +1931,51 @@ function offsetU(P, dist){ // offset PARALELO VERDADEIRO (dist<0 encolhe):
   // permitido. O campo si (índice do vértice de origem) viaja junto: é o que
   // permite editar o vértice i de qualquer string mexendo no vértice i da base.
   if(Math.abs(dist)<1e-9) return P.slice();
+  /* DOIS CÁLCULOS E UMA CONFERÊNCIA (29/11/2026, print IMG_0312: "spikes não podem aparecer").
+     O cálculo exato (afastaExato) trata a aresta que inverte e os cruzamentos; o de antes
+     (afastaComoAntes) é o que estava publicado. O exato só vale se passar na conferência: toda
+     aresta é paralela exata de uma aresta da linha de origem (ou chanfro de canto), nada fica a
+     menos da distância pedida, do lado certo, e o contorno encolhe (ou cresce) de fato. Num anel
+     quase fechando, onde ele pode sair do previsto, continua valendo exatamente o cálculo de
+     antes; se nenhum dos dois passa, fica o que tem menos metros de linha com defeito. */
+  if(P.length<3) return afastaComoAntes(P, dist);
+  const exato=afastaExato(P, dist);
+  const dE=exato ? defeitosDoAfastamento(P, exato, dist) : Infinity;
+  if(dE===0) return exato;
+  const antes=afastaComoAntes(P, dist);
+  return dE<defeitosDoAfastamento(P, antes, dist) ? exato : antes;
+}
+/* Metros de linha com defeito num afastamento O da linha P: aresta que não é paralela exata (mesma
+   direção, distância pedida) de uma aresta de P nem chanfro de um canto de P; aresta que passa a
+   menos da distância pedida de P; aresta do lado errado. Infinity se O não é um contorno do lado
+   certo (vazio, virado, ou que não encolheu/cresceu). Zero = afastamento exato. */
+function defeitosDoAfastamento(P, O, dist){
+  const m=O.length, n=P.length, D=Math.abs(dist), tol=1e-3;
+  if(m<3) return Infinity;
+  const aP=areaAssinada(P), aO=areaAssinada(O);
+  if(!(aP*aO>0)) return Infinity;
+  const encolhe=(dist<0)===(aP>0);
+  if(encolhe ? Math.abs(aO)>=Math.abs(aP) : Math.abs(aO)<=Math.abs(aP)) return Infinity;
+  let ruim=0;
+  for(let j=0;j<m;j++){
+    const a=O[j], b=O[(j+1)%m], L=Math.hypot(b.x-a.x, b.y-a.y); if(L<0.05) continue;
+    const ux=(b.x-a.x)/L, uy=(b.y-a.y)/L, mx=(a.x+b.x)/2, my=(a.y+b.y)/2;
+    let ok=false, perto=Infinity;
+    for(let q=0;q<n;q++){
+      const c=P[q], e=P[(q+1)%n], dx=e.x-c.x, dy=e.y-c.y, l=Math.hypot(dx,dy); if(l<1e-6) continue;
+      const t=Math.max(0, Math.min(1, ((mx-c.x)*dx+(my-c.y)*dy)/(l*l))), dm=Math.hypot(mx-c.x-t*dx, my-c.y-t*dy);
+      if(dm<perto) perto=dm;
+      if(!ok && (ux*dx+uy*dy)/l>=1-1e-7 && Math.abs(Math.abs((mx-c.x)*dy-(my-c.y)*dx)/l-D)<=tol) ok=true;
+    }
+    if(!ok) for(const c of P){
+      if(Math.abs(Math.hypot(a.x-c.x,a.y-c.y)-D)<=tol && Math.abs(Math.hypot(b.x-c.x,b.y-c.y)-D)<=tol){ ok=true; break; }
+    }
+    if(!ok || perto<D-tol || dentroDe(P,{x:mx,y:my})!==encolhe) ruim+=L;
+  }
+  return ruim;
+}
+function afastaComoAntes(P, dist){ // o cálculo publicado até 29/11/2026, sem tirar nem pôr
+  if(Math.abs(dist)<1e-9) return P.slice();
   const n=P.length, out=[];
   const sg=dist<0?-1:1, d=Math.abs(dist);
   for(let i=0;i<n;i++){
@@ -1964,6 +2009,151 @@ function offsetU(P, dist){ // offset PARALELO VERDADEIRO (dist<0 encolhe):
   if(limpo) return limpo;
   return removeLacos(desdobra(removeLacos(bruto)));
 }
+function afastaExato(P, dist){ // devolve null quando a linha fecha antes da distância pedida
+  /* CONTAS EM COORDENADAS LOCAIS (29/11/2026). Com coordenadas UTM (7,5 milhões de metros) o
+     arredondamento das contas chega a 1e-8 m, e os testes de "vértice em cima de outra aresta"
+     e de alinhamento deixavam de reconhecer o que num desenho perto da origem reconheciam: o
+     mesmo contorno dava linhas diferentes conforme o lugar do mapa. A linha é levada para perto
+     da origem, afastada, e devolvida ao lugar. */
+  const P0=P, ox=P0[0].x, oy=P0[0].y;
+  P=P0.map(q=>({x:q.x-ox, y:q.y-oy, si:q.si}));
+  const volta=Q=>Q.map(q=>({x:q.x+ox, y:q.y+oy, z:q.z, si:q.si}));
+  const n=P.length, out=[], nos=[];
+  const sg=dist<0?-1:1, d=Math.abs(dist);
+  const sentido=areaAssinada(P)>=0 ? 1 : -1;
+  for(let i=0;i<n;i++){
+    const a=P[i], si=a.si;
+    /* VÉRTICES COINCIDENTES SÃO UM CANTO SÓ (28/11/2026). Quando uma aresta some, os vértices
+       dela continuam existindo na linha, repostos no mesmo ponto (reporHandles). Entre dois
+       pontos iguais a "aresta" não tem direção: a paralela saía com um ângulo qualquer e a linha
+       seguinte deixava de ser paralela à de origem (até 6° e 1,5 m numa face de 14,8 m). As
+       direções vêm dos vizinhos DISTINTOS, e todos os coincidentes caem no mesmo ponto afastado. */
+    let ip=(i-1+n)%n, in2=(i+1)%n;
+    for(let c=0;c<n && Math.hypot(P[ip].x-a.x,P[ip].y-a.y)<1e-4;c++) ip=(ip-1+n)%n;
+    for(let c=0;c<n && Math.hypot(P[in2].x-a.x,P[in2].y-a.y)<1e-4;c++) in2=(in2+1)%n;
+    const pr=P[ip], nx=P[in2];
+    let ux1=a.y-pr.y, uy1=-(a.x-pr.x); const l1=Math.hypot(ux1,uy1)||1e-9; ux1/=l1; uy1/=l1;
+    let ux2=nx.y-a.y, uy2=-(nx.x-a.x); const l2=Math.hypot(ux2,uy2)||1e-9; ux2/=l2; uy2/=l2;
+    const dot=Math.max(-1,Math.min(1,ux1*ux2+uy1*uy2));
+    let mx=ux1+ux2, my=uy1+uy2; const lm=Math.hypot(mx,my)||1e-9; mx/=lm; my/=lm;
+    const co=Math.sqrt(Math.max(1e-12,(1+dot)/2));               // cos(θ/2)
+    // direção de viagem das duas arestas do canto (para saber, depois, qual aresta inverteu)
+    const e1={x:-uy1, y:ux1}, e2={x:-uy2, y:ux2};
+    /* O CHANFRO É SÓ PARA O CANTO QUE O AFASTAMENTO CONTORNA POR FORA (29/11/2026). É ali que o
+       encontro das duas paralelas vira um espigão comprido. No canto que fecha para o lado do
+       afastamento (canto saliente afastado para dentro) o encontro das paralelas É a linha
+       afastada, por mais agudo que o canto seja; as duas perpendiculares do chanfro caíam fora
+       do contorno, uma de cada lado da ponta, e a aresta entre elas — que não é paralela a nada —
+       podia sobrar no resultado. (Só uma agulha de menos de 0,02° continua com o chanfro, para
+       as contas não irem a milhares de quilômetros.) */
+    const porFora=(e1.x*e2.y-e1.y*e2.x)*sentido*sg>0;
+    if(1/co<=MITER_LIM || (!porFora && 1/co<=1e4)){
+      const q={x:a.x+mx*(d/co)*sg, y:a.y+my*(d/co)*sg, si};
+      out.push(q);
+      nos.push({x:q.x, y:q.y, x0:a.x, y0:a.y, si, ein:e1, eout:e2});
+    }else{
+      // chanfro: uma perpendicular por aresta, as duas na distância exata d
+      const q1={x:a.x+ux1*d*sg, y:a.y+uy1*d*sg, si}, q2={x:a.x+ux2*d*sg, y:a.y+uy2*d*sg, si};
+      out.push(q1); out.push(q2);
+      let cx=q2.x-q1.x, cy=q2.y-q1.y; const lc=Math.hypot(cx,cy)||1e-9; cx/=lc; cy/=lc;
+      nos.push({x:q1.x, y:q1.y, x0:a.x, y0:a.y, si, ein:e1, eout:{x:cx,y:cy}});
+      nos.push({x:q2.x, y:q2.y, x0:a.x, y0:a.y, si, ein:{x:cx,y:cy}, eout:e2});
+    }
+  }
+  // NUNCA densificar crista/pé. Vértices só sáem quando o offset passa do raio
+  // local (laço/sanfona) — nada de pontos de enchimento, nada de suavização.
+  // 1) arestas que inverteram: o canto passa a ser o encontro das paralelas vizinhas
+  const frente=resolveInversoes(nos, d, sentido);
+  if(!frente) return null;                      // a linha fecha antes da distância pedida
+  const bruto=dedup(frente.P);
+  // 2) partes do contorno que se cruzam (braço que fecha): fica o laço do lado certo
+  const info={};
+  const limpo=limpaAfastamento(bruto, sentido, info);
+  if(limpo) return volta(limpo);
+  // 3) nada inverteu e nada se cruza: a linha já é o afastamento exato, e fica como está
+  if(!frente.restou && !info.cruzamentos) return volta(bruto);
+  return volta(removeLacos(desdobra(removeLacos(bruto))));
+}
+/* ARESTA QUE INVERTE NO AFASTAMENTO (29/11/2026, print IMG_0312: "spikes não podem aparecer").
+   Afastar um contorno encurta as arestas junto dos cantos que fecham; uma aresta curta ao lado de
+   um canto some antes de a linha chegar à distância pedida. O vértice-a-vértice não sabe disso: as
+   duas pontas da aresta passam uma pela outra e ela sai AO CONTRÁRIO. Entre dois cantos que fecham
+   isso faz um lacinho cruzado, que a limpeza de cruzamentos tira. Mas ao lado de um vértice quase
+   alinhado (os vértices repostos sobre a linha ficam exatamente assim) NADA se cruza: a linha passa
+   do canto, volta pela aresta invertida e segue — um bico de vários metros, sem cruzamento para
+   limpar. Até 28/11 o "desdobra" apagava a ponta do bico (e deixava uma aresta que não é paralela
+   a nada); com o afastamento exato ele deixou de rodar quando a linha tinha outro cruzamento, e o
+   bico ficou à vista.
+   Aqui a aresta que inverte é RETIRADA e o canto passa a ser o encontro das duas paralelas
+   vizinhas (retas, não segmentos) — é o que a linha afastada é de fato naquele ponto. As arestas
+   saem na ordem em que somem conforme a distância cresce (a que some primeiro sai primeiro), porque
+   tirar uma muda o comprimento das vizinhas. Cada nó guarda onde está na distância pedida (x,y) e
+   na distância zero (x0,y0): o comprimento de uma aresta varia em linha reta entre os dois, e daí
+   sai a distância em que ela some. Vizinhas paralelas (braço que fecha) não têm encontro: a aresta
+   fica, e quem resolve é a limpeza de cruzamentos.
+   Quando o contorno inteiro fecha antes da distância pedida (a área chega a zero no instante em
+   que uma aresta some), não há linha afastada: devolve null e quem chamou decide.
+   Devolve {P, restou} — restou: ficou aresta invertida sem solução — ou null se tudo some. */
+function resolveInversoes(nos, d, sentido){
+  // vértices repetidos da linha são um canto só: um nó
+  const N=[];
+  for(const q of nos){
+    const u=N[N.length-1];
+    if(u && Math.hypot(q.x-u.x,q.y-u.y)<1e-9 && Math.hypot(q.x0-u.x0,q.y0-u.y0)<1e-4){ if(u.si==null) u.si=q.si; continue; }
+    N.push({x:q.x, y:q.y, x0:q.x0, y0:q.y0, si:q.si, ein:q.ein, eout:q.eout});
+  }
+  while(N.length>1){
+    const a=N[0], u=N[N.length-1];
+    if(Math.hypot(a.x-u.x,a.y-u.y)<1e-9 && Math.hypot(a.x0-u.x0,a.y0-u.y0)<1e-4){ if(a.si==null) a.si=u.si; N.pop(); } else break;
+  }
+  if(N.length<3) return null;
+  // aresta k: do nó k ao nó k+1; a reta dela não muda mais (direção + um ponto em d e um em zero)
+  const E=N.map(q=>({ux:q.eout.x, uy:q.eout.y, px:q.x, py:q.y, p0x:q.x0, p0y:q.y0, fica:false}));
+  const vira=q=>Math.abs(q.ein.x*q.eout.y-q.ein.y*q.eout.x);
+  const encontro=(ax,ay,ux,uy,bx,by,vx,vy)=>{
+    const cr=ux*vy-uy*vx, t=((bx-ax)*vy-(by-ay)*vx)/cr;
+    return {x:ax+t*ux, y:ay+t*uy};
+  };
+  let guarda=N.length+2, restou=false;
+  while(guarda-->0){
+    const m=N.length;
+    if(m<3) return null;
+    let k=-1, tMin=Infinity, lMin=0;
+    for(let i=0;i<m;i++){
+      const e=E[i]; if(e.fica) continue;
+      const a=N[i], b=N[(i+1)%m];
+      const Ld=(b.x-a.x)*e.ux+(b.y-a.y)*e.uy;
+      if(Ld>=-1e-9) continue;
+      const L0=(b.x0-a.x0)*e.ux+(b.y0-a.y0)*e.uy;
+      const t=L0<=0 ? 0 : d*L0/(L0-Ld);
+      if(t<tMin-1e-12 || (Math.abs(t-tMin)<=1e-12 && Ld<lMin)){ tMin=t; lMin=Ld; k=i; }
+    }
+    if(k<0) break;
+    // área do contorno no instante em que esta aresta some: zero (ou virada) = fechou tudo
+    {
+      const f=Math.min(1, Math.max(0, tMin/d)); let A2=0;
+      for(let i=0;i<m;i++){
+        const a=N[i], b=N[(i+1)%m];
+        const ax=a.x0+(a.x-a.x0)*f, ay=a.y0+(a.y-a.y0)*f, bx=b.x0+(b.x-b.x0)*f, by=b.y0+(b.y-b.y0)*f;
+        A2+=ax*by-bx*ay;
+      }
+      if(A2*(sentido||1)<=2e-6) return null;
+    }
+    const i=(k-1+m)%m, j=(k+1)%m, ei=E[i], ej=E[j];
+    const cr=ei.ux*ej.uy-ei.uy*ej.ux;
+    if(m<4 || Math.abs(cr)<1e-9){ E[k].fica=true; restou=true; continue; }
+    const X=encontro(ei.px,ei.py,ei.ux,ei.uy, ej.px,ej.py,ej.ux,ej.uy);
+    const X0=encontro(ei.p0x,ei.p0y,ei.ux,ei.uy, ej.p0x,ej.p0y,ej.ux,ej.uy);
+    const a=N[k], b=N[j];
+    // a identidade fica com o vértice que é canto de verdade (o que mais vira)
+    const si=(vira(a)>=vira(b)) ? (a.si!=null ? a.si : b.si) : (b.si!=null ? b.si : a.si);
+    const novo={x:X.x, y:X.y, x0:X0.x, y0:X0.y, si, ein:{x:ei.ux,y:ei.uy}, eout:{x:ej.ux,y:ej.uy}};
+    if(k===m-1){ N[0]=novo; N.pop(); E.pop(); }
+    else{ N[k]=novo; N.splice(k+1,1); E.splice(k,1); }
+  }
+  if(N.length<3) return null;
+  return {P:N.map(q=>({x:q.x, y:q.y, si:q.si})), restou};
+}
 /* AFASTAMENTO EXATO QUANDO A LINHA SE CRUZA (28/11/2026, prints IMG_0307/0308: "tem que ter
    sempre a equivalência, o offset certinho, respeitando o ângulo de talude e os vértices; não
    pode inventar nada"). Quando uma aresta curta some ou um braço estreito do contorno fecha, as
@@ -1975,7 +2165,7 @@ function offsetU(P, dist){ // offset PARALELO VERDADEIRO (dist<0 encolhe):
    sobra é um pedaço de uma paralela exata; cada vértice é um vértice afastado da linha de
    origem (com a identidade si) ou o encontro de duas paralelas. Nada é criado além disso.
    Devolve null quando não há cruzamento para tratar ou quando nada sobra (o chamador decide). */
-function limpaAfastamento(Q, sentido){
+function limpaAfastamento(Q, sentido, info){
   const n=Q.length; if(n<4) return null;
   // 1) todos os cruzamentos próprios
   const cortes=Array.from({length:n},()=>[]); let nx=0;
@@ -1999,6 +2189,7 @@ function limpaAfastamento(Q, sentido){
     if(Math.hypot(Q[k].x-(a.x+t*dx), Q[k].y-(a.y+t*dy))>1e-7) continue;
     const id=nx++; noDoVertice[k]=id; cortes[i].push({t, id, X:{x:Q[k].x, y:Q[k].y, si:Q[k].si}});
   }
+  if(info) info.cruzamentos=nx;      // quem chama sabe se era "nada a tratar" ou "nada sobrou"
   if(!nx) return null;
   // 2) sequência de nós (vértices e cruzamentos) e decomposição em laços simples
   const seq=[];
@@ -2494,7 +2685,20 @@ function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFis
   }
   const arco1=(a,b)=>dir===1 ? wrap1(b-a) : wrap1(a-b);
   const L1f=Math.max(arco1(w_se,w_seP), 1e-6);   // flare em wide1
-  const L1j=Math.max(arco1(w_seP,w_sc), 1e-6);   // janela em wide1
+  /* A JANELA DÁ NA LINHA RECUADA A MESMA VOLTA QUE DÁ NA BASE (29/11/2026). O arco da janela na
+     base (Rfis) é medido pelo caminho de fato percorrido; na recuada era só a diferença entre as
+     projeções do começo e do fim. Com a rampa quase fechando a volta, as duas projeções caem
+     juntas (ou trocam de ordem) e a diferença dava ~0 em vez da volta inteira: todos os vértices
+     da janela iam para o mesmo ponto e o anel saía com 8 m² — o desenho era truncado ali com o
+     aviso de que "a parede fecha", sem fechar. O contrário (janela curta medida como volta
+     inteira) recebe o mesmo cuidado. */
+  const voltaCerta=(arco, per)=>{
+    const fB=Rfis/perB, fW=arco/per;
+    if(fB>0.75 && fW<0.25) return per-1e-6;
+    if(fB<0.25 && fW>0.75) return 1e-6;
+    return arco;
+  };
+  const L1j=voltaCerta(Math.max(arco1(w_seP,w_sc), 1e-6), per1);   // janela em wide1
   // posição em wide1 correspondente ao arco u da base (mapa por fração)
   const w1De=u=>{
     if(u<Lt) return wrap1(w_se + dir*(u/Math.max(Lt,1e-6))*L1f);
@@ -2512,7 +2716,7 @@ function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFis
     const raioArc2=Math.max(3*W, 0.15*per2);
     w2_seP=wrap2(projPerto(pontoNoArco(baseA,cum,seP), seP/perB*per2, wide2, cum2, per2, raioArc2));
     w2_sc =wrap2(projPerto(pontoNoArco(baseA,cum,sc),  sc/perB*per2,  wide2, cum2, per2, raioArc2));
-    L2j=Math.max(dir===1 ? wrap2(w2_sc-w2_seP) : wrap2(w2_seP-w2_sc), 1e-6);
+    L2j=voltaCerta(Math.max(dir===1 ? wrap2(w2_sc-w2_seP) : wrap2(w2_seP-w2_sc), 1e-6), per2);
     return true;
   };
   // a soma flare+janela só existe quando a janela dá a VOLTA e invade a zona
@@ -2555,10 +2759,18 @@ function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFis
   const margem=Math.max(2, passoDe(baseA)*1.2);
   const distArc=(a,b)=>{const d=wrap(a-b); return Math.min(d, perB-d);};
   const itens=[];
+  // cada item sabe ONDE o ponto está: sobre a linha recuada (w = arco em wide1) ou intocado
+  // sobre a base (b = arco na base). É o que deixa encaixar o corte da chegada nas duas linhas.
+  const item=(a,u,pos)=>{
+    const it={a, p:ponto(u,pos)};
+    if(Math.hypot(it.p.x-pos.x, it.p.y-pos.y)<1e-9) it.b=a;
+    else if(jan(u)){ const w=w1De(u), q=em1(w); if(Math.hypot(it.p.x-q.x, it.p.y-q.y)<1e-6) it.w=w; }
+    return it;
+  };
   for(let i=0;i<baseA.length;i++){
     const s=cum[i];
     if(distArc(s, sc)<margem) continue;      // libera espaço p/ o par do corte
-    itens.push({a:s, p:ponto(uDe(s), baseA[i])});
+    itens.push(item(s, uDe(s), baseA[i]));
   }
   /* A abertura do portal é uma RETA: só os dois vértices dela — onde começa (na linha de fora)
      e onde termina, na costura (já na linha de dentro). Eram 13 amostras de uma curva em
@@ -2566,7 +2778,7 @@ function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFis
   if(!projecaoEntrada){
     for(const sF of [se, seP]){
       if(distArc(sF, sc)<margem) continue;
-      itens.push({a:wrap(sF), p:ponto(sF===se ? 0 : Lt, pontoNoArco(baseA,cum,sF))});
+      itens.push(item(wrap(sF), sF===se ? 0 : Lt, pontoNoArco(baseA,cum,sF)));
     }
   }
   if(projecaoEntrada){
@@ -2581,7 +2793,7 @@ function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFis
     const u=uDe(sBase);
     if(!jan(u)) continue;
     if(distArc(sBase, sc)<margem) continue;
-    itens.push({a:sBase, p:ponto(u, pontoNoArco(baseA,cum,sBase))});
+    itens.push(item(sBase, u, pontoNoArco(baseA,cum,sBase)));
   }
   // corte da chegada com PONTOS EXATOS (cantos do corredor quando dados);
   // fallback: os próprios pontos do mapa (lado da janela / lado livre)
@@ -2593,12 +2805,118 @@ function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFis
   const pHi = corte ? corte.hi : pHiN;
   const pLo = corte ? corte.lo : pLoN;
   const eps=1e-4;
-  if(dir===1){ itens.push({a:wrap(sc-eps), p:{x:pHi.x,y:pHi.y}});
-               itens.push({a:wrap(sc+eps), p:{x:pLo.x,y:pLo.y}}); }
-  else       { itens.push({a:wrap(sc-eps), p:{x:pLo.x,y:pLo.y}});
-               itens.push({a:wrap(sc+eps), p:{x:pHi.x,y:pHi.y}}); }
+  const itHi={a:wrap(sc-dir*eps), p:{x:pHi.x,y:pHi.y}}, itLo={a:wrap(sc+dir*eps), p:{x:pLo.x,y:pLo.y}};
+  itens.push(itHi, itLo);
   itens.sort((x,y)=>x.a-y.a);
-  const candidato=removeLacos(dedup(itens.map(it=>it.p))),
+  /* O CORTE DA CHEGADA ENCAIXA NAS DUAS LINHAS (29/11/2026, print IMG_0312: "spikes não podem
+     aparecer"). O degrau da chegada é um pedaço da reta da aresta de chegada da rampa. As pontas
+     dele vinham prontas (cantos do corredor; na linha da berma, a mesma reta prolongada pela
+     berma) e a linha era emendada nelas pela ordem do arco, largando os vértices a menos de uma
+     "margem" do corte. Quando a chegada não é perpendicular à linha — sempre que cai perto de um
+     canto do contorno — isso dava três defeitos: as pontas prontas não ficavam sobre a linha
+     recuada nem sobre a intocada (até 1 m de diferença); um vértice que pela conta do arco "ainda
+     era da janela" caía DEPOIS da reta, e a linha passava do degrau, voltava e só então dobrava
+     (bico de 3 m); e um canto de verdade do contorno, largado por estar dentro da margem, virava
+     uma corda reta até o vértice seguinte (linha que não é paralela a nada, com 60 m).
+     Agora as pontas do degrau são os ENCONTROS da reta com as duas linhas deste anel — a recuada,
+     do lado que a rampa já percorreu, e a intocada, do outro. De cada lado ficam os vértices que
+     estão antes do encontro, entram os cantos da própria linha que tinham sido largados, e sai o
+     que passou da reta. Tudo o que sobra é pedaço da linha recuada, da intocada ou da reta do
+     degrau. Se a reta dada não encontra as linhas deste anel perto das pontas (rampa que chega
+     onde o anel já fechou), vale o corte natural do próprio anel, como quando não há reta dada. */
+  // o anel com o corte de antes (pontas dadas, emenda pela ordem do arco): é a referência
+  const legado=removeLacos(dedup(itens.map(it=>it.p)));
+  let ordem=null, natural=false;
+  if(corte && !sobrepoe){
+    ordem=encaixaCorte();
+    if(ordem===false){ itHi.p={x:pHiN.x, y:pHiN.y}; itLo.p={x:pLoN.x, y:pLoN.y}; ordem=null; natural=true; }
+  }
+  function encaixaCorte(){
+    const m=itens.length, iHi=itens.indexOf(itHi), iLo=itens.indexOf(itLo);
+    let tx=pHi.x-pLo.x, ty=pHi.y-pLo.y; const lt=Math.hypot(tx,ty); if(lt<1e-6 || m<6) return null;
+    tx/=lt; ty/=lt;
+    const dist0=q=>(q.x-pLo.x)*(-ty)+(q.y-pLo.y)*tx;      // distância à reta do degrau (sinal ainda sem sentido)
+    const viz=3*W+margem, perto=Math.max(2, W);
+    // encontro de um anel com a reta, o mais perto de um ponto dado (só na vizinhança do corte)
+    const encontro=(R,cumR,perR,aC,alvo)=>{
+      let melhor=null, dM=perto;
+      for(let i=0;i<R.length;i++){
+        const a=R[i], b=R[(i+1)%R.length], comp=cumR[i+1]-cumR[i];
+        let da=Math.abs(cumR[i]+comp/2-aC); da=Math.min(da, perR-da); if(da>viz+comp/2) continue;
+        const fa=dist0(a), fb=dist0(b);
+        if((fa>1e-9 && fb>1e-9) || (fa<-1e-9 && fb<-1e-9) || Math.abs(fa-fb)<1e-9) continue;
+        const t=Math.max(0, Math.min(1, fa/(fa-fb)));
+        const X={x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t}, dd=Math.hypot(X.x-alvo.x, X.y-alvo.y);
+        if(dd<=dM){ dM=dd; melhor={X, a:cumR[i]+t*comp, sobe:fb-fa}; }
+      }
+      return melhor;
+    };
+    const eN=encontro(baseA, cum, perB, sc, pLo), eW=encontro(wide1, cum1, per1, w_sc, pHi);
+    if(!eN || !eW) return false;
+    // a frente é o lado para onde a linha intocada segue depois do encontro
+    const sinal=(eN.sobe>0 ? 1 : -1)*dir;
+    if((eW.sobe>0 ? 1 : -1)*dir!==sinal) return false;      // a recuada cruza a reta ao contrário: não é este o degrau
+    const lado=q=>dist0(q)*sinal;
+    const adiante=sB=>dir===1 ? wrap(sB-eN.a) : wrap(eN.a-sB);       // arco da base depois do encontro
+    const atras=w=>dir===1 ? wrap1(eW.a-w) : wrap1(w-eW.a);          // arco da linha recuada antes do encontro
+    const idW=k=>(((iHi-dir*k)%m)+m)%m, idN=k=>(((iLo+dir*k)%m)+m)%m;
+    // lado da janela, do corte para trás: o primeiro item sobre a linha recuada e antes do encontro
+    // (um item que não é da linha recuada — abertura, entrada — fica como está: não se mexe nesse corte)
+    let jw=1, wj=null;
+    for(;jw<m-2;jw++){
+      const it=itens[idW(jw)]; if(it===itLo || it.w==null) return null;
+      const longe=distArc(it.a, sc)>=viz;
+      if(atras(it.w)>1e-9 && atras(it.w)<per1/2 && (longe || lado(it.p)<=1e-6)){ wj=it; break; }
+      if(longe) return null;
+    }
+    // lado livre, do corte para a frente: o primeiro item intocado sobre a base e depois do encontro
+    let jn=1, nj=null;
+    for(;jn<m-2;jn++){
+      const it=itens[idN(jn)]; if(it===itHi || it.b==null) return null;
+      const longe=distArc(it.a, sc)>=viz;
+      if(adiante(it.b)>1e-9 && adiante(it.b)<perB/2 && (longe || lado(it.p)>=-1e-6)){ nj=it; break; }
+      if(longe) return null;
+    }
+    if(!wj || !nj || jw+jn>=m-2) return null;
+    // cantos das duas linhas entre o item que fica e o encontro (os que a margem tinha largado)
+    const cantosW=[], cantosN=[];
+    for(let i=0;i<wide1.length;i++){ const r=atras(cum1[i]); if(r>1e-6 && r<atras(wj.w)-1e-6) cantosW.push({r, v:wide1[i]}); }
+    for(let i=0;i<baseA.length;i++){ const f=adiante(cum[i]); if(f>1e-6 && f<adiante(nj.b)-1e-6) cantosN.push({f, v:baseA[i]}); }
+    cantosW.sort((x,y)=>y.r-x.r); cantosN.sort((x,y)=>x.f-y.f);
+    // lado da janela até o encontro, no sentido de viagem: … wj, cantos da recuada, encontro
+    const ladoW=[wj];
+    for(const c of cantosW) ladoW.push({p:{x:c.v.x, y:c.v.y}});          // sem identidade, como os demais cantos da recuada
+    ladoW.push({p:{x:eW.X.x, y:eW.X.y}});
+    // lado livre a partir do encontro: encontro, cantos da base (com a identidade deles), nj …
+    const ladoN=[{p:{x:eN.X.x, y:eN.X.y}}];
+    const usados=new Set(); for(const it of itens) if(it.p.si!=null) usados.add(it.p.si);
+    for(let k=1;k<jw;k++){ const q=itens[idW(k)].p; if(q.si!=null) usados.delete(q.si); }   // saíram: a identidade fica livre
+    for(let k=1;k<jn;k++){ const q=itens[idN(k)].p; if(q.si!=null) usados.delete(q.si); }
+    for(const c of cantosN){
+      const livre=c.v.si!=null && !usados.has(c.v.si);
+      if(livre) usados.add(c.v.si);
+      ladoN.push({p:{x:c.v.x, y:c.v.y, si:livre ? c.v.si : undefined}});
+    }
+    ladoN.push(nj);
+    /* O anel recomeça NO DEGRAU (entre os dois encontros), onde nunca há dois pontos no mesmo
+       lugar: se a lista começasse no meio de um par coincidente — o vértice da linha e o canto
+       da recuada caem juntos —, a limpeza de repetidos tirava justamente o que tem identidade. */
+    const resto=[];
+    if(dir===1){           // ordem do arco = ordem de viagem: encontro livre … nj, resto, … wj … encontro da janela
+      for(let i=(idN(jn)+1)%m; i!==idW(jw); i=(i+1)%m) resto.push(itens[i]);
+      return ladoN.concat(resto, ladoW);
+    }
+    for(let i=(idW(jw)+1)%m; i!==idN(jn); i=(i+1)%m) resto.push(itens[i]);
+    return ladoW.reverse().concat(resto, ladoN.reverse());
+  }
+  /* rede de segurança: o encaixe só mexe na vizinhança do corte, então a área do anel quase não
+     muda; se mudar muito (anel pequeno, quase fechado), algo saiu do previsto e vale o de antes */
+  let encaixado=(ordem || natural) ? removeLacos(dedup((ordem||itens).map(it=>it.p))) : legado;
+  if(encaixado!==legado){
+    const aN=Math.abs(areaAssinada(encaixado)), aA=Math.abs(areaAssinada(legado));
+    if(encaixado.length<4 || !(aN>0.8*aA && aN<1.25*aA)) encaixado=legado;
+  }
+  const candidato=encaixado,
     original=projecaoEntrada?anelComRampaInt(Sk,W,anc,ancIni,voltas,dir,corte,LtA).P:candidato;
   return {P:original, ent:entLo,
     projecaoEntrada:projecaoEntrada?{inicio:projecaoEntrada.P,fim:projecaoEntrada.Q,

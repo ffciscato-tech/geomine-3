@@ -1725,14 +1725,22 @@ function cava2ArestasDeRampa(design){
   return out;
 }
 
-/* Linhas cartográficas: anéis com os mesmos recortes da aba Cava, rampa e,
-   por último, o limite exterior preto sobre todas as demais linhas. */
+/* Linhas cartográficas: as MESMAS linhas que a aba Cava desenha — anéis, rampa e, por último, o
+   limite exterior preto sobre todas as demais.
+   29/11/2026 (print IMG_0312, "linhas não aparecem — somente no modo 2D; no modo Cava elas
+   aparecem"): até aqui cada crista e cada pé chegava ao 2D cortado onde passava por dentro de um
+   trecho de rampa, e da rampa só vinham as duas bordas e o eixo. A aba Cava traça o anel inteiro
+   e o contorno fechado de cada trecho; no 2D faltavam os pedaços do anel dentro da pista e as
+   travessas do começo e do fim de cada trecho (a rampa parecia começar no ar, no meio da berma).
+   Agora: o anel sai inteiro e fechado (só o de fora de cada bloco é aberto na boca da entrada
+   externa, exatamente como na aba Cava), e cada trecho ganha as travessas que nenhum anel já
+   desenha (cava2ArestasDeRampa — as mesmas da camada Recortada). */
 function feicoesCartograficasDoDesign(design,baseZ,meta){
   if(!design)return [];
   meta=meta||{};const out=[];let fid=1;
   const corredores=design.corredores||[],A=api(),
-    rampPolys=corredores.filter(c=>!c?.gancho).map(c=>c.poly).filter(P=>Array.isArray(P)&&P.length>=3),
-    rotulados=new Set();
+    blocos=new Map(cava2BlocosDoDesign(design).map(q=>[q.key||'',q.design])),
+    rotulados=new Set(),chaveDoTrecho=[];
   /* _cava2Key identifica a MESMA linha entre uma publicação e outra (ver
      "feições apagadas pelo usuário", adiante). Os anéis são contados de FORA
      para dentro dentro do seu bloco, como o motor faz com as bermas editadas:
@@ -1743,11 +1751,15 @@ function feicoesCartograficasDoDesign(design,baseZ,meta){
   (design.aneis||[]).forEach((a,i)=>{
     const bloco=a._bloco||'',posicao=aneisVistos.get(bloco)||0,deFora=aneisPorBloco.get(bloco)-1-posicao;
     aneisVistos.set(bloco,posicao+1);
-    const recorte=A&&typeof A.recortaLinhaForaRampas==='function'
-      ?A.recortaLinhaForaRampas(a.P,rampPolys,a.cortesRampa):{partes:[a.P],cortado:false};
-    (a.partesEntrada||recorte.partes||[]).forEach((parte,j)=>{
-      let geom=limpaPontos(parte);if(!recorte.cortado)geom=fechaAnel(geom);
-      if(geom.length<(recorte.cortado?2:4))return;
+    // só o anel de fora do bloco é aberto, e só na boca da entrada externa — como na aba Cava
+    const dB=blocos.get(bloco)||design,
+      entrada=deFora===0&&dB?.contornoExterior?(dB.corredores||[]).find(c=>c?.entradaExterna):null,
+      recorte=entrada?.poly?.length>=3&&A&&typeof A.recortaLinhaForaRampas==='function'
+        ?A.recortaLinhaForaRampas(a.P,[entrada.poly]):null,
+      cortado=!!recorte?.cortado;
+    (cortado?recorte.partes:[a.P]).forEach((parte,j)=>{
+      let geom=limpaPontos(parte);if(!cortado)geom=fechaAnel(geom);
+      if(geom.length<(cortado?2:4))return;
       const z=n(baseZ)+n(a.z),elemento=classe(a.tp),ordem=(i+1)*100+j,
         deveRotular=(a.tp==='crista'||i===0)&&!rotulados.has(i);
       if(deveRotular)rotulados.add(i);
@@ -1758,7 +1770,7 @@ function feicoesCartograficasDoDesign(design,baseZ,meta){
   });
   corredores.forEach((c,i)=>{
     const cm=cava2MetaCorredor(c,corredores,i),bloco=c._bloco||'',trecho=rampasVistas.get(bloco)||0;
-    rampasVistas.set(bloco,trecho+1);
+    rampasVistas.set(bloco,trecho+1);chaveDoTrecho[i]=`${bloco}|${trecho}`;
     [['borda1','Borda esquerda'],['centro','Eixo'],['borda2','Borda direita']].forEach(([chave,papel],j)=>{
       const P=c[chave]||[],geom=limpaPontos(P);if(geom.length<2)return;
       const zg=P.map(p=>n(baseZ)+n(p.z)),grad=n(c.gradEfetivo??design.gradEfetivo,NaN);
@@ -1767,6 +1779,13 @@ function feicoesCartograficasDoDesign(design,baseZ,meta){
         ORDEM:i*3+j+1,BANCO:cm.banco,CLASSE:cm.classe,ORIGEM:`Área 2D · Cava2 · ${papel}`})}});
     });
   });
+  // travessas do começo e do fim de cada trecho (as que nenhum anel já desenha)
+  for(const t of cava2ArestasDeRampa(design)){
+    const zg=t.P.map(p=>n(baseZ)+n(p.z)),fim=t.ponta==='fim';
+    out.push({geom:t.P.map(p=>[p.x,p.y]),multi:false,zg,_cava2Key:`L|rampa|${chaveDoTrecho[t.trecho]??`|${t.trecho}`}|${fim?'fim':'inicio'}`,
+      props:{FID:fid++,...cava2Props(meta,{ELEMENTO:'Rampa',COTA:zg[0],ROTULO:'',ORDEM:50000+t.trecho*2+(fim?1:0),
+        BANCO:t.banco,CLASSE:'rb31-rampa',ORIGEM:`Área 2D · Cava2 · ${fim?'Fim':'Início'} do trecho`})}});
+  }
   (design.limites||[]).forEach((lim,i)=>{
     const aberta=lim.aberta===true,P=lim.P||[],geom=aberta?limpaPontos(P):cava2GeomFechada(P);
     if(geom.length<(aberta?2:4))return;
@@ -1778,6 +1797,31 @@ function feicoesCartograficasDoDesign(design,baseZ,meta){
       CLASSE:'rb31-limite',ORIGEM:'Área 2D · Cava2 · limite exterior'})}});
   });
   return out;
+}
+/* FEIÇÕES APAGADAS ANTES DE O ANEL SAIR INTEIRO (29/11/2026). Até aqui um anel cortado pelas rampas
+   chegava ao 2D em pedaços (chaves L|anel|bloco|n|0, |1, |2…) e a pessoa podia ter apagado só um
+   deles. Agora o anel é uma feição só, com a chave do antigo pedaço 0. Sem cuidado, quem apagou o
+   pedaço 0 e deixou os outros veria o anel inteiro sumir. Na primeira publicação de cada desenho
+   depois da mudança o registro é convertido: o anel continua apagado só se TODOS os pedaços que
+   ele tinha estavam apagados; se sobrava algum, o anel volta inteiro (nada do que estava à vista
+   some — a pessoa apaga de novo se quiser). Devolve true se o registro mudou. */
+function cava2ConverteApagadasDeAnel(d,design){
+  if(!d||d.aneisInteiros)return false;
+  d.aneisInteiros=true;
+  if(!Array.isArray(d.apagadas)||!d.apagadas.some(k=>String(k).startsWith('L|anel|')))return false;
+  const A=api();if(!A||typeof A.recortaLinhaForaRampas!=='function')return false;
+  const rampPolys=(design?.corredores||[]).filter(c=>!c?.gancho).map(c=>c.poly).filter(P=>Array.isArray(P)&&P.length>=3),
+    apagadas=new Set(d.apagadas),porBloco=new Map(),vistos=new Map();let mudou=false;
+  (design?.aneis||[]).forEach(a=>{const b=a?._bloco||'';porBloco.set(b,(porBloco.get(b)||0)+1);});
+  (design?.aneis||[]).forEach(a=>{
+    const bloco=a._bloco||'',posicao=vistos.get(bloco)||0,deFora=porBloco.get(bloco)-1-posicao;vistos.set(bloco,posicao+1);
+    const antes=Math.max(1,(A.recortaLinhaForaRampas(a.P,rampPolys).partes||[]).length),
+      chaves=Array.from({length:antes},(_,j)=>`L|anel|${bloco}|${deFora}|${j}`),
+      todas=chaves.every(k=>apagadas.has(k));
+    for(const k of [...apagadas])if(k.startsWith(`L|anel|${bloco}|${deFora}|`)&&!(todas&&k===chaves[0])){apagadas.delete(k);mudou=true;}
+  });
+  if(mudou)d.apagadas=[...apagadas];
+  return mudou;
 }
 
 /* Mantém a API histórica usada por exportação/testes, agora com o produto
@@ -2249,7 +2293,9 @@ function publicaDesenho(d,design,silencioso){
   let feats=feicoesCartograficasDoDesign(design,n(d.baseZ),d);
   const retirou=cava2RetiraPreenchimentos(d.id);
   const ativo=S.activeId;let L=camadaDoDesenho(d.id);
+  // primeiro o que a pessoa apagou na camada como ela está; depois a conversão das chaves antigas
   const antes=d.apagadas?.length||0,mudouL=cava2ReconciliaApagadas(d,L);
+  if(cava2ConverteApagadasDeAnel(d,design))cava2AtualizaBotaoApagadas();
   if(d.apagadas?.length){
     const fora=new Set(d.apagadas);feats=feats.filter(f=>!fora.has(f._cava2Key));
   }
