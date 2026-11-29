@@ -1129,6 +1129,19 @@ publicou de outro lugar e este repositório está desatualizado.
   Teste em `mining/cava2/cava-vertices-retos.test.cjs`. Projeto já salvo: as
   linhas são regeradas quando o desenho é aberto na aba Cava; a Recortada só
   muda recortando de novo.
+- **Aba Cava: linha de fora como limite.** Pedido de 29/11/2026: o DCE "inicia em
+  uma linha de pé; faça a linha de crista, para fora, e essa linha eu usarei
+  como limite … crista da bancada de baixo, pois é um DCE". Botão novo na barra
+  da aba Cava (quadrado com seta para fora, antes da lixeira): cria, por
+  afastamento exato de **uma berma para fora e na mesma cota**, a linha do tipo
+  contrário — crista de baixo no DCE, pé de cima na cava — e ela passa a ser a
+  linha desenhada do bloco (`abreLinhaDeFora`). O gerador abre a berma para
+  dentro e o primeiro pé cai em cima da linha antiga: as linhas que já existiam
+  não saem do lugar (se saíssem mais de 0,25 m, é desfeito e avisado). Bermas
+  editadas e linhas congeladas passam para a geração seguinte. Só no primeiro
+  bloco e uma vez. O seletor CRISTA/PÉ do painel está aposentado (escondido):
+  não oriente o usuário a usá-lo. Teste em
+  `mining/cava2/cava-linha-de-fora.test.cjs`.
 - **Recomeçar um desenho a partir de uma linha.** Pedido de 28/11/2026: "eu devo
   poder selecionar qual linha eu quero usar … começar uma nova cava, e tudo que
   foi desenhado antes vai apagado; eu devo poder recomeçar sempre que eu

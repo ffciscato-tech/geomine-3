@@ -435,6 +435,7 @@
     <button type="button" id="b_reverter" class="ccmgis-tool" title="Restaurar berma selecionada" aria-label="Restaurar berma selecionada" data-tooltip="Restaurar berma selecionada"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h5v5h7v5h6M3 19h12"/><path class="accent" d="M21 4a7 7 0 0 0-12 1m0-4v4h4"/><path class="muted" d="M8 9h7" stroke-width="3"/></svg></button>
     <button type="button" id="b_desfazer" class="ccmgis-tool" title="Desfazer (Ctrl+Z)" aria-label="Desfazer (Ctrl+Z)" data-tooltip="Desfazer (Ctrl+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 3-6 6 6 6M3 9h10a7 7 0 0 1 7 7v4"/></svg></button>
     <button type="button" id="b_refazer" class="ccmgis-tool" title="Refazer (Ctrl+Shift+Z)" aria-label="Refazer (Ctrl+Shift+Z)" data-tooltip="Refazer (Ctrl+Shift+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 3 6 6-6 6m6-6h-10a7 7 0 0 0-7 7v4"/></svg></button>
+    <button type="button" id="b_linha_fora" class="ccmgis-tool" title="Abrir a linha de fora (uma berma): crista de baixo no DCE, pé de cima na cava — ela passa a ser o limite" aria-label="Abrir a linha de fora" data-tooltip="Linha de fora (uma berma) como limite"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="soft" d="M8 8h8v8H8Z"/><path d="M3 3h18v18H3Z"/><path class="accent" d="M12 8V3m-2.5 2.5L12 3l2.5 2.5"/></svg></button>
     <button type="button" id="b_limpar" class="ccmgis-tool ccmgis-clear-tool" title="Limpar desenho" aria-label="Limpar desenho" data-tooltip="Limpar desenho"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></button>
     <label class="ccmgis-toggle" title="Limites em preto" aria-label="Limites em preto" data-tooltip="Limites em preto">
       <input id="chk_lim_preto" type="checkbox" checked aria-label="Limites em preto">
@@ -5279,6 +5280,58 @@ $("b_limpar").onclick=()=>{
   vistaManual=false; regen(); atualizaDicaSel();
   window.dispatchEvent(new CustomEvent("cava2:cleared",{detail:{at:Date.now()}}));
 };
+/* LINHA DE FORA COMO LIMITE (pedido de 29/11/2026: o DCE "inicia em uma linha de pé; faça a linha
+   de crista, para fora, e essa linha eu usarei como limite … crista da bancada de baixo, pois é
+   um DCE"). A linha desenhada de um DCE é um pé; a crista da bancada de baixo fica na mesma cota,
+   uma berma para fora. O botão cria essa linha por afastamento exato e ela passa a ser a linha
+   desenhada do bloco, valendo como o tipo contrário (crista no DCE, pé na cava): o gerador abre a
+   berma para dentro e o primeiro pé cai em cima da linha antiga — as linhas que já existiam não
+   saem do lugar, só ganham uma por fora. As bermas editadas e as linhas congeladas mudam de
+   índice (uma geração a mais). Só no primeiro bloco e só quando a linha ainda é do tipo padrão;
+   se o resultado deslocasse as linhas existentes, é desfeito e avisado. Um desfazer devolve. */
+function podeAbrirLinhaDeFora(k){
+  const o=objs[k]; if(!o || !o.base || o.base.length<3 || o.paiDe || !o.design) return false;
+  const tpE=tipoDe(k)==="cava" ? "crista" : "pe";
+  return (parametrosDe(k).tpLinha||tpE)===tpE && (+parametrosDe(k).berma||0)>0.01;
+}
+function abreLinhaDeFora(){
+  const k=blocoAtivo, o=objs[k];
+  if(!podeAbrirLinhaDeFora(k)){
+    ultimaEdicao = (o && o.base && o.base.length>=3)
+      ? "a linha de fora só é aberta no primeiro bloco do desenho, e uma vez: a linha desenhada já vale como o tipo contrário ou este bloco é uma continuação."
+      : "desenhe ou escolha o limite antes de abrir a linha de fora.";
+    $("st_dica").innerHTML=`<span style="color:#f0b429">${ultimaEdicao}</span>`; return false;
+  }
+  const T=tipoDe(k), P0=parametrosDe(k), berma=+P0.berma, antes=o.design.aneis.map(a=>a.P.map(q=>({x:q.x,y:q.y})));
+  const horario=areaAssinada(o.base)<0, E=garanteCCW(dedup(o.base.map(q=>({x:q.x,y:q.y}))));
+  let Fora=offsetU(E, berma);
+  if(!Fora || Fora.length<3 || Math.abs(areaAssinada(Fora))<=Math.abs(areaAssinada(E))){ ultimaEdicao="não consegui abrir a linha de fora a partir deste limite."; $("st_dica").innerHTML=`<span style="color:#f0b429">${ultimaEdicao}</span>`; return false; }
+  if(horario) Fora=Fora.slice().reverse();
+  marcaHistorico();
+  ladoCongelado=null; sel=null; limpaJuntasNovas();
+  congelaParametros(T);
+  o.base=Fora.map(q=>({x:+q.x.toFixed(3), y:+q.y.toFixed(3)}));
+  o.comoCrista=(T!=="cava"); o.comoPe=(T==="cava");
+  if(o.bermas){                       // tudo o que era da geração g passa a ser da g+1
+    const nb={}; for(const [key,v] of Object.entries(o.bermas)){ if(key==="_travas") continue; nb[String(+key+1)]=v; }
+    if(Array.isArray(o.bermas._travas)) nb._travas=o.bermas._travas.map(t=>Object.assign({}, t, {g:t.g+1, P:null, projecaoEntrada:null}));
+    o.bermas=nb;
+  }
+  regen();
+  const d=objs[k].design, novo=d ? d.aneis : null;
+  let pior=1e9;
+  if(novo && novo.length===antes.length+1){
+    pior=0; for(let i=0;i<antes.length;i++){ const A=antes[i], B=novo[i].P; for(const q of A) pior=Math.max(pior, distAoAnel(B,q)); for(const q of B) pior=Math.max(pior, distAoAnel(A,q)); }
+  }
+  if(objs[k].erro || !novo || pior>0.25){
+    desfaz(); histRedo.pop(); atualizaBotoesHist();
+    ultimaEdicao="<b>linha de fora não aberta</b> — com ela as linhas que já existem sairiam do lugar"+(pior<1e8?` (até ${fmt(pior,1)} m)`:"")+". Nada foi alterado.";
+    $("st_dica").innerHTML=`<span style="color:#f0b429">${ultimaEdicao}</span>`; redesenha(); return false;
+  }
+  ultimaEdicao=`<b>linha de fora aberta</b> — ${T==="cava"?"pé de cima":"crista de baixo"}, a ${fmt(berma,1)} m (uma berma) para fora, na mesma cota. Ela é agora o limite do desenho; as linhas que já existiam não saíram do lugar. O desfazer devolve.`;
+  $("st_dica").innerHTML=ultimaEdicao; atualizaDicaSel(); redesenha(); return true;
+}
+$("b_linha_fora").onclick=abreLinhaDeFora;
 $("b_ajustar").onclick=()=>{vistaManual=false; redesenha();};
 $("chk_lim_preto").onchange=()=>redesenha();
 $("b_dxf").onclick=exportaDXF;
