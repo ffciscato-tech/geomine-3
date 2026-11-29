@@ -518,3 +518,24 @@ test('sobrecarga no card: início + comprimento + carga, sempre dentro da seçã
   assert.deepEqual(puro(GM.defineCarga({ini:23.7,comp:-3},lim)),{x1:23.7,x2:23.7});
   assert.equal(typeof GM.passoCarga,'undefined','as setas de passo foram retiradas a pedido');
 });
+
+test('ensaio de geometria: altura total fixa, FS por geometria sem tocar na seção, cruzamento e arredondamento seguro',()=>{
+  const {GM}=carrega();
+  const s=GM.novaSecaoTalude({bancadas:5, altura:10, angulo:34, berma:6}); GM.aplicaLitologia(s.materiais.m1,'esteril-compactado');
+  const antes=JSON.stringify(s);
+  /* altura total 50 m: bancada de 12 m vira 4 bancadas de 12,5 m */
+  const g=GM.geometriaEnsaio(s.parametros,{altura:12}); assert.equal(g.bancadas,4); assert.equal(g.altura,12.5); assert.equal(GM.terrenoTalude(g).altura,50);
+  assert.equal(GM.geometriaEnsaio(s.parametros,{berma:-3}).berma,0); assert.equal(GM.geometriaEnsaio(s.parametros,{}).angulo,34);
+  assert.equal(JSON.stringify(GM.valoresEnsaio(s.parametros,'altura',5,25,7)),JSON.stringify([5,5.5556,7.1429,8.3333,10,16.6667,25]));
+  assert.equal(JSON.stringify(GM.valoresEnsaio(s.parametros,'berma',12,4,5)),JSON.stringify([4,6,8,10,12]));
+  const a=GM.fsGeometria(s,{berma:4}), b=GM.fsGeometria(s,{berma:10}), c=GM.fsGeometria(s,{angulo:40});
+  assert.ok(a.ok&&b.ok&&c.ok); assert.ok(b.FS>a.FS+0.1,'berma maior, FS maior'); assert.ok(b.geral<a.geral,'e ângulo geral menor');
+  assert.ok(c.FS<GM.fsGeometria(s,{}).FS,'face mais íngreme, FS menor'); assert.ok(a.local>0,'traz o FS da bancada');
+  assert.equal(JSON.stringify(s),antes,'a seção não muda'); assert.equal(GM.resultado(s),null,'nem ganha resultado');
+  assert.equal(GM.fsGeometria({id:'x',parametros:null},{}).ok,false);
+  const P=[{x:2,ok:true,FS:1.15,geral:31},{x:4,ok:true,FS:1.26,geral:29},{x:6,ok:true,FS:1.36,geral:27},{x:8,ok:true,FS:1.47,geral:25}];
+  const par=GM.cruzamentoEnsaio(P,1.3); assert.equal(par[0].x,4); assert.equal(par[1].x,6);
+  assert.equal(GM.cruzamentoEnsaio(P,1.0),null); assert.equal(GM.cruzamentoEnsaio(P,2.0),null);
+  assert.equal(GM.melhorEnsaio(P,1.3).x,6); assert.equal(GM.melhorEnsaio(P,2),null); assert.equal(GM.melhorEnsaio(P,1).x,2);
+  assert.equal(GM.arredondaEnsaio('berma',5.23,Infinity),5.3); assert.equal(GM.arredondaEnsaio('angulo',36.78,-Infinity),36.7); assert.equal(GM.arredondaEnsaio('altura',7.1429,Infinity),7.1429);
+});

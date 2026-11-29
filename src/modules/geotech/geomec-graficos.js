@@ -113,6 +113,17 @@
   GM.grafSensibilidade=(s,legenda)=>({titulo:'Sensibilidade — um parâmetro por vez', x:{rotulo:'variação do parâmetro (%)', dec:0}, y:{rotulo:'fator de segurança', dec:2}, legenda:!!legenda,
     series:s.itens.map((it,k)=>({nome:it.rotulo+' · '+it.nome, x:it.x.map(v=>100*(v/it.valor-1)), y:it.FS, cor:PALETA[k%PALETA.length], marcas:true})),
     hmarcas:[{y:1, rotulo:'FS = 1', cor:'#dc2626'}]});
+  /* Ensaio de geometria com uma grandeza livre: FS × grandeza, a meta e o valor escolhido. */
+  GM.grafEnsaio=R=>{
+    if(!R||!R.livres||R.livres.length!==1) return null;
+    const k=R.livres[0], L=GM.ENSAIO[k], P=R.pontos.filter(p=>p.ok).slice().sort((a,b)=>a.x-b.x); if(P.length<2) return null;
+    const m=R.escolhido!=null?R.pontos[R.escolhido]:R.melhor, loc=P.filter(p=>p.local>0);
+    const series=[{nome:'FS do talude', x:P.map(p=>p.x), y:P.map(p=>p.FS), cor:'#2563eb', marcas:true}];
+    if(loc.length>1) series.push({nome:'FS de uma bancada isolada', x:loc.map(p=>p.x), y:loc.map(p=>p.local), cor:'#64748b', tracejado:true});
+    return {titulo:'Ensaio de geometria — fator de segurança × '+L.nome.toLowerCase(), x:{rotulo:L.nome.toLowerCase()+' ('+L.un+')', dec:1}, y:{rotulo:'fator de segurança', dec:2}, legenda:series.length>1,
+      series, hmarcas:[{y:R.meta, rotulo:'FS mínimo '+fmt(R.meta,2), cor:'#1e8e3e'}],
+      pontos:m&&m.ok?[{x:m.x, y:m.FS, rotulo:fmt(m.x,k==='altura'?2:1)+' '+L.un+' → FS '+fmt(m.FS,3), cor:'#111827'}]:[]};
+  };
   GM.grafHistograma=(mc,adm)=>{
     const v=Array.from(mc.FS).filter(f=>f>0), n=Math.max(12,Math.min(40,Math.round(Math.sqrt(v.length)))), a=mc.min, b=mc.max, dx=(b-a)/n||1, cont=new Array(n).fill(0);
     for(const f of v) cont[Math.min(n-1,Math.floor((f-a)/dx))]++;

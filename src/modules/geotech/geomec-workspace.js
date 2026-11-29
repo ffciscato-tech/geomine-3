@@ -451,7 +451,7 @@
   }
 
   /* ------------------------------ resultados ------------------------------ */
-  const ABAS=[['resumo','Resumo'],['gle','FS × λ'],['tensoes','Tensões'],['forcas','Forças'],['fatia','Fatia'],['porte','Porte'],['sens','Sensibilidade'],['mc','Probabilidade'],['sismo','Sismo'],['retro','Retroanálise'],['env','Envoltória'],['lito','Litologias'],['todas','Seções']];
+  const ABAS=[['resumo','Resumo'],['gle','FS × λ'],['tensoes','Tensões'],['forcas','Forças'],['fatia','Fatia'],['porte','Porte'],['ens','Ensaios'],['sens','Sensibilidade'],['mc','Probabilidade'],['sismo','Sismo'],['retro','Retroanálise'],['env','Envoltória'],['lito','Litologias'],['todas','Seções']];
   const analiseAtual=()=>modo==='manual'?manualRes:(res()&&res().critica);
   const supDe=an=>an.sup.tipo==='circulo'?{tipo:'circulo', xc:an.sup.xc, zc:an.sup.zc, r:an.sup.r}:{tipo:'poli', pts:an.sup.pts};
   function comCurvas(s,an){
@@ -484,6 +484,8 @@
       else { box.hidden=true; el.hidden=false; el.classList.add('sozinha'); el.classList.remove('gmg-embaixo'); }
       filtraLito(); return;
     }
+    /* o ensaio não depende da superfície calculada desta seção */
+    if(aba==='ens'){ const cfg=E.ens&&GM.grafEnsaio(E.ens); if(cfg) grafico(cfg,htmlEnsaio(s,E.ens)); else mostra(false,htmlEnsaio(s,E.ens)); return; }
     if(modo!=='manual'&&(!r||!r.ok)){ msg(r&&!r.ok?h(r.motivo||'Sem solução.'):s.auto===false&&!GM.ocupado()?'Toque em Calcular para procurar a superfície crítica.':'Calculando…'); return; }
     if(aba==='resumo'){ mostra(false,htmlResumo(s,r,an)); return; }
     if(!an||!an.ok){ msg(h(an&&an.motivo||'Sem solução nesta superfície.')); return; }
@@ -553,6 +555,114 @@
       return `<tr data-a="ativa" data-id="${h(s.id)}" class="${s===at?'on':''}"><td>${i+1}</td><td>${h(s.nome)}</td><td>${r?`<b style="color:${GM.corFS(r.FS,adm)}">${fmt(r.FS,3)}</b>`:'—'}</td><td>${r?h(GM.METODOS[r.metodo]||''):''}</td><td>${r?(r.tipo==='circulo'?'circular':'não circular'):''}</td><td>${p('local')}</td><td>${p('intermediaria')}</td><td>${p('global')}</td><td>${fmt(adm,2)} ${r?(r.FS>=adm?'✓':'✗'):''}</td></tr>`; }).join('')}</tbody></table>
       <button type="button" class="mini" data-a="calcular-todas">Calcular todas as seções</button></div>`;
   }
+  /* ------------------------------ ensaios de geometria ------------------------------ */
+  /* Pedido de 29/11/2026 (ver GM.fsGeometria). Cada grandeza tem um cadeado: fechado = valor
+     fixo; aberto = faixa a ensaiar. Uma aberta → o valor que atinge o FS mínimo, com a curva;
+     duas → tabela de FS; nenhuma → o FS daquela geometria. O que foi configurado fica na seção
+     (s.ensaio) e vai com o projeto; o resultado, não. */
+  function cfgEnsaio(s){
+    const p=s.parametros, n=v=>num(v,0);
+    if(!s.ensaio||!s.ensaio.g){
+      const H=GM.terrenoTalude(p).altura;
+      s.ensaio={meta:String(GM.admEfetivo(s)||1.5).replace('.',','), g:{
+        angulo:{livre:false, v:p.angulo, de:Math.max(10,Math.round(n(p.angulo)-6)), ate:Math.min(80,Math.round(n(p.angulo)+6))},
+        altura:{livre:false, v:p.altura, de:+Math.max(2,n(p.altura)/2).toFixed(1), ate:+Math.min(H,n(p.altura)*2).toFixed(1)},
+        berma:{livre:true, v:p.berma, de:2, ate:Math.max(12,Math.round(n(p.berma)+6))}}};
+    }
+    return s.ensaio;
+  }
+  const valEns=(k,x)=>fmt(x,k==='altura'?2:1)+(k==='angulo'?'°':' m');
+  function htmlEnsaio(s,R){
+    if(!s.parametros) return `<div class="gmg-msg"><p>O ensaio de geometria varia ângulo da face, altura da bancada e berma, e por isso vale para talude paramétrico. Esta seção foi ${s.origem==='mapa'?'cortada no mapa':'desenhada'}: o terreno dela não tem essas três grandezas.</p><button type="button" class="tbtn gmg-calc" data-a="ens-parametrico">Criar talude paramétrico com os materiais desta seção</button></div>`;
+    const c=cfgEnsaio(s), t=GM.terrenoTalude(s.parametros), livres=GM.ORDEM_ENSAIO.filter(k=>c.g[k].livre);
+    const inp=(k,attr,v)=>`<input data-ens="${k}.${attr}" value="${h(String(v??'').replace('.',','))}" inputmode="decimal" autocomplete="off" aria-label="${h(GM.ENSAIO[k].nome+' — '+(attr==='v'?'valor':attr==='de'?'de':'até'))}">`;
+    const linhas=GM.ORDEM_ENSAIO.map(k=>{ const q=c.g[k], L=GM.ENSAIO[k];
+      return `<div class="gmg-ens-l"><button type="button" class="mini gmg-ens-cad${q.livre?' livre':''}" data-a="ens-cadeado" data-k="${k}" aria-pressed="${q.livre}" title="${q.livre?'Livre: o ensaio varia esta grandeza na faixa. Toque para fixar.':'Fixo: o ensaio usa este valor. Toque para liberar.'}">${q.livre?'🔓 livre':'🔒 fixo'}</button><span>${h(L.nome)} (${L.un})</span>${q.livre?inp(k,'de',q.de)+'<i>a</i>'+inp(k,'ate',q.ate):inp(k,'v',q.v)}</div>`; }).join('');
+    const oQue=livres.length===0?'Calcula o FS desta geometria.':livres.length===1?`Procura ${livres[0]==='berma'?'a menor berma':livres[0]==='angulo'?'o maior ângulo da face':'a maior altura de bancada'} que atinge o FS mínimo.`:livres.length===2?'Monta a tabela de FS das duas grandezas livres e aponta a geometria de maior ângulo geral que atinge o FS mínimo.':'Deixe no máximo duas grandezas livres.';
+    let saida='';
+    if(R&&R.pontos&&R.pontos.length){
+      const m=R.escolhido!=null?R.pontos[R.escolhido]:R.melhor, meta=R.meta, bons=R.pontos.filter(p=>p.ok), maior=bons.reduce((a,p)=>!a||p.FS>a.FS?p:a,null);
+      if(m){
+        saida+=`<div class="gmg-fsbox" style="--gmg-cor:${GM.corFS(m.FS,meta)}"><b>${fmt(m.FS,3)}</b><span>${GM.ORDEM_ENSAIO.map(k=>valEns(k,m.g[k])).join(' · ')}</span><span>${m.bancadas} bancada${m.bancadas>1?'s':''} · ângulo geral ${fmt(m.geral,1)}°</span><small>${m.FS>=meta?'atende ao FS mínimo '+fmt(meta,2):'abaixo do FS mínimo '+fmt(meta,2)}</small></div>`;
+        if(R.livres.length===1&&R.melhor===m&&m.FS>=meta) saida+=`<p class="gmg-nota"><b>${h(GM.ENSAIO[R.livres[0]].nome)}: ${valEns(R.livres[0],m.g[R.livres[0]])}</b> — ${R.todos?'toda a faixa ensaiada atende; este é o extremo de maior ângulo geral.':'o valor que atinge o FS mínimo, arredondado para o lado seguro.'}</p>`;
+      } else saida+=`<p class="gmg-nota gmg-ens-nao"><b>O FS mínimo ${fmt(meta,2)} não é atingido nesta faixa.</b>${maior?' O maior FS foi '+fmt(maior.FS,3)+', com '+GM.ORDEM_ENSAIO.map(k=>valEns(k,maior.g[k])).join(' · ')+'.':' Nenhuma geometria teve solução.'}</p>`;
+      const ref=m||maior;
+      if(ref&&ref.local>0) saida+=`<p class="gmg-nota">FS de uma bancada isolada: <b style="color:${GM.corFS(ref.local,meta)}">${fmt(ref.local,3)}</b>. Depende só do ângulo e da altura da bancada — alargar a berma não o muda${ref.local<meta?', e aqui ele está abaixo do FS mínimo':''}.</p>`;
+      if(R.livres.length===2){
+        const [kx,ky]=R.livres, xs=[...new Set(R.pontos.map(p=>p.x))].sort((a,b)=>a-b), ys=[...new Set(R.pontos.map(p=>p.y))].sort((a,b)=>a-b);
+        saida+=`<table class="gmg-tab gmg-ens-mapa"><thead><tr><th>${h(GM.ENSAIO[ky].curto)} ↓ · ${h(GM.ENSAIO[kx].curto)} →</th>${xs.map(x=>`<th>${valEns(kx,x)}</th>`).join('')}</tr></thead><tbody>${ys.map(y=>`<tr><th>${valEns(ky,y)}</th>${xs.map(x=>{ const i=R.pontos.findIndex(p=>p.x===x&&p.y===y), p=R.pontos[i]; return p&&p.ok?`<td data-a="ens-escolhe" data-i="${i}" class="${p===m?'on':''}" style="--gmg-cor:${GM.corFS(p.FS,meta)}" title="ângulo geral ${fmt(p.geral,1)}°">${fmt(p.FS,2)}</td>`:'<td>—</td>'; }).join('')}</tr>`).join('')}</tbody></table><p class="gmg-nota">Toque num valor para escolher essa geometria.</p>`;
+      } else if(R.livres.length===1){
+        const k=R.livres[0];
+        saida+=`<table class="gmg-tab gmg-ens-lista"><thead><tr><th>${h(GM.ENSAIO[k].nome)}</th><th>FS</th><th>ângulo geral</th><th>bancadas</th></tr></thead><tbody>${R.pontos.map((p,i)=>({p,i})).sort((a,b)=>a.p.x-b.p.x).map(({p,i})=>`<tr data-a="ens-escolhe" data-i="${i}" class="${p===m?'on':''}"><td>${valEns(k,p.x)}</td><td>${p.ok?`<b style="color:${GM.corFS(p.FS,meta)}">${fmt(p.FS,3)}</b>`:'—'}</td><td>${fmt(p.geral,1)}°</td><td>${p.bancadas}</td></tr>`).join('')}</tbody></table>`;
+      }
+      if(m) saida+=`<div class="gmg-bts"><button type="button" class="mini" data-a="ens-aplica">Aplicar: criar uma seção com esta geometria</button></div>`;
+    }
+    return `<div class="gmg-ens"><div class="gmg-ens-form">${linhas}
+      <div class="gmg-ens-l"><span class="gmg-ens-meta">FS mínimo</span><input data-ens="meta" value="${h(String(c.meta??'').replace('.',','))}" inputmode="decimal" autocomplete="off" aria-label="FS mínimo"></div>
+      <button type="button" class="tbtn gmg-calc" id="gmgEnsBt" data-a="ens-calcula"${emEstudo||livres.length>2?' disabled':''}>${emEstudo?'Calculando…':'Calcular o ensaio'}</button>
+      <p class="gmg-nota">${oQue}<br>Altura total fixa em ${fmt(t.altura,1)} m: mudando a altura da bancada, muda o número de bancadas. Materiais, água, cargas e sismo são os da seção.</p></div>${saida?`<div class="gmg-ens-res">${saida}</div>`:''}</div>`;
+  }
+  async function rodaEnsaio(){
+    const s=sec(); if(!s||!s.parametros) return;
+    if(GM.ocupado()||emEstudo){ aviso('Aguarde o cálculo em andamento terminar.'); return; }
+    const c=cfgEnsaio(s), meta=num(c.meta,NaN); if(!(meta>0)){ aviso('Informe o FS mínimo.'); return; }
+    const livres=GM.ORDEM_ENSAIO.filter(k=>c.g[k].livre); if(livres.length>2){ aviso('Deixe no máximo duas grandezas livres.'); return; }
+    const fixo={};
+    for(const k of GM.ORDEM_ENSAIO){
+      const q=c.g[k];
+      if(!q.livre){ const v=num(q.v,NaN); if(!Number.isFinite(v)){ aviso(GM.ENSAIO[k].nome+': informe o valor.'); return; } fixo[k]=v; }
+      else if(!(Number.isFinite(num(q.de,NaN))&&Number.isFinite(num(q.ate,NaN)))){ aviso(GM.ENSAIO[k].nome+': informe a faixa (de … a …).'); return; }
+    }
+    const minha=rodada, R={livres, meta, pontos:[], melhor:null, todos:false};
+    const lista=livres.map(k=>GM.valoresEnsaio(s.parametros,k,c.g[k].de,c.g[k].ate,livres.length===2?6:7));
+    if(lista.some(v=>!v.length)){ aviso('Confira a faixa das grandezas livres.'); return; }
+    const total=livres.length===0?1:livres.length===1?lista[0].length+(livres[0]==='altura'?0:5):lista[0].length*lista[1].length;
+    let feitos=0;
+    const pede=async(g,x,y)=>{
+      const r=await GM.pede('fsGeometria',s,[Object.assign({},fixo,g)]);
+      if(minha!==rodada||sec()!==s) throw Object.assign(new Error('Ensaio interrompido.'),{cancelado:true});
+      r.x=x; r.y=y; R.pontos.push(r); feitos++;
+      estado('ensaio: '+feitos+' de até '+total+'…','calc'); const b=$('gmgEnsBt'); if(b) b.textContent='Calculando… '+feitos+' de até '+total;
+      return r;
+    };
+    aba='ens'; emEstudo=true; estado('ensaio em andamento…','calc'); pintaAba();
+    try{
+      if(!livres.length){ const r=await pede({}); R.melhor=r.ok&&r.FS>=meta?r:null; if(r.ok&&!R.melhor) R.escolhido=0; }
+      else if(livres.length===1){
+        const k=livres[0];
+        for(const x of lista[0]) await pede({[k]:x},x);
+        const par=k==='altura'?null:GM.cruzamentoEnsaio(R.pontos,meta);
+        if(par){
+          let [ruim,bom]=par;
+          for(let i=0;i<4;i++){ const xm=+((ruim.x+bom.x)/2).toFixed(4), r=await pede({[k]:xm},xm); if(r.ok&&r.FS>=meta) bom=r; else ruim=r; }
+          const xr=GM.arredondaEnsaio(k,bom.x,bom.x>ruim.x?Infinity:-Infinity);
+          if(Math.abs(xr-bom.x)>1e-6){ const r=await pede({[k]:xr},xr); if(r.ok&&r.FS>=meta) bom=r; }
+          R.melhor=bom;
+        } else { R.melhor=GM.melhorEnsaio(R.pontos,meta); R.todos=!!R.melhor; }
+      } else {
+        const [kx,ky]=livres;
+        for(const y of lista[1]) for(const x of lista[0]) await pede({[kx]:x,[ky]:y},x,y);
+        R.melhor=GM.melhorEnsaio(R.pontos,meta);
+      }
+      emEstudo=false;
+      const E=estudos.get(s.id)||{}; E.ens=R; estudos.set(s.id,E);
+      estado('',''); pintaAba();
+    }catch(err){
+      emEstudo=false;
+      if(err&&err.cancelado){ if(sec()===s){ estado('',''); pintaAba(); } return; }
+      console.error('GEOMEC',err); aviso('Ensaio interrompido: '+(err&&err.message||err)); estado('',''); pintaAba();
+    }
+  }
+  /* Seção cortada no mapa ou desenhada → talude paramétrico de partida, com os materiais dela. */
+  function parametricoDe(s){
+    const L=GM.limites(s), H=Math.max(1,L.zTerrenoMax-L.zTerrenoMin), n=Math.max(1,Math.round(H/10));
+    const mTopo=JSON.parse(JSON.stringify(s.materiais[s.camadas[0].mat])), ult=s.camadas.length>1?JSON.parse(JSON.stringify(s.materiais[s.camadas[s.camadas.length-1].mat])):null;
+    const metodo=(s.busca||{}).metodo, adm=s.fsAdm, sismo=s.sismo?JSON.parse(JSON.stringify(s.sismo)):null;
+    const nv=GM.novaSecaoTalude({bancadas:n, altura:+(H/n).toFixed(2), angulo:34, berma:8, cota:+L.zTerrenoMin.toFixed(2)});
+    nv.nome=s.nome+' — paramétrico'; nv.materiais.m1=mTopo; if(metodo) nv.busca.metodo=metodo; if(adm) nv.fsAdm=adm; if(sismo) nv.sismo=sismo;
+    if(ult){ try{ const cm=GM.novaCamadaCota(nv,L.zTerrenoMin); nv.materiais[cm.mat]=ult; }catch(_){} }
+    return nv;
+  }
   function rodaEstudo(e){
     const s=sec(), an=analiseAtual(); if(!s) return;
     if(GM.ocupado()||emEstudo){ aviso('Aguarde o cálculo em andamento terminar.'); return; }
@@ -611,8 +721,14 @@
       else { const v=num(t.value,NaN); if(!Number.isFinite(v)) return; const a=GM.vistaCarga(q); a[k]=v; Object.assign(q,GM.defineCarga(a,GM.limites(s))); camposDaCarga(i); }
       mudou(); return;
     }
+    if(t.dataset.ens&&s.parametros){
+      const c=cfgEnsaio(s), [k,attr]=t.dataset.ens.split('.');
+      if(k==='meta') c.meta=t.value; else if(c.g[k]) c.g[k][attr]=t.value;
+      sujoProjeto(); return;
+    }
     if(t.dataset.p&&s.parametros){
       s.parametros[t.dataset.p]=t.value; GM.regeraTalude(s);
+      if(s.ensaio&&s.ensaio.g&&s.ensaio.g[t.dataset.p]) s.ensaio.g[t.dataset.p].v=t.value;   /* o valor fixo do ensaio acompanha o card */
       const n=$('gmgTaludeNota'), tt=GM.terrenoTalude(s.parametros); if(n) n.textContent='altura total '+fmt(tt.altura,1)+' m · ângulo geral '+fmt(tt.geral,1)+'°';
       saiDoModo(); vista=null; vistaManual=false; mudou();
     }
@@ -694,6 +810,15 @@
     if(a==='remove-carga'){ s.cargas.splice(+b.dataset.i,1); mudou(true); return; }
     if(a==='manual'){ if(modo==='manual') saiDoModo(); else { saiDoModo(); modo='manual'; atualizaManual(false); } estudos.delete(s.id); renderCards(); pintaTopo(); desenha(); pintaAba(); return; }
     if(a==='estudo'){ rodaEstudo(b.dataset.e); return; }
+    if(a==='ens-calcula'){ void rodaEnsaio(); return; }
+    if(a==='ens-cadeado'){ if(emEstudo||!s.parametros) return; const q=cfgEnsaio(s).g[b.dataset.k]; if(q){ q.livre=!q.livre; const E=estudos.get(s.id); if(E) delete E.ens; sujoProjeto(); pintaAba(); } return; }
+    if(a==='ens-escolhe'){ const E=estudos.get(s.id), R=E&&E.ens, i=+b.dataset.i; if(R&&R.pontos[i]&&R.pontos[i].ok){ R.escolhido=i; pintaAba(); } return; }
+    if(a==='ens-aplica'){
+      const E=estudos.get(s.id), R=E&&E.ens, m=R&&(R.escolhido!=null?R.pontos[R.escolhido]:R.melhor); if(!m||emEstudo||GM.ocupado()) return;
+      const c=GM.duplica(s); c.nome=s.nome+' — ensaio (FS '+fmt(m.FS,2)+')'; c.parametros=GM.geometriaEnsaio(s.parametros,m.g); GM.regeraTalude(c); c.ensaio=null;   /* o ensaio da seção nova parte da geometria dela */
+      aba='resumo'; sujoProjeto(); trocaSecao(); aviso('Seção criada com a geometria do ensaio. A original continua na lista.'); return;
+    }
+    if(a==='ens-parametrico'){ if(emEstudo||GM.ocupado()) return; parametricoDe(s); aba='ens'; sujoProjeto(); trocaSecao(); aviso('Talude paramétrico criado. Ângulo de 34° e berma de 8 m são de partida: ajuste no card 1.'); return; }
     if(a==='fatia'){ const an=analiseAtual(); if(an&&an.ok){ sel=Math.max(0,Math.min(an.fatias.length-1,(sel||0)+(+b.dataset.d))); desenha(); pintaAba(); } return; }
     if(a==='png'){ exportaPNG(); return; }
     if(a==='relatorio'){ exportaRelatorio(); return; }

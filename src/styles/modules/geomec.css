@@ -190,3 +190,30 @@ body.gm-touch-ui.gm-geomec-view .gm-touch-actions{display:none!important}
 .gmg-lito .gmg-tab td+td{text-align:left}
 .gmg-lito .gmg-tab td:last-child{text-align:right;width:56px}
 .gmg-lito tr.gmg-lito-g td{font-weight:700;color:var(--amber);padding-top:8px;background:transparent;text-align:left;width:auto}
+
+/* aba Ensaios: grandezas com cadeado, FS mínimo e resultado */
+.gmg-tab-html:not(.sozinha):has(>.gmg-ens){flex:0 0 min(430px,52%);max-width:none}
+#gmGeomecWorkspace.gmg-estreito .gmg-tab-html:not(.sozinha):has(>.gmg-ens){flex:0 1 auto}
+.gmg-tab-html.sozinha>.gmg-ens{display:grid;grid-template-columns:minmax(250px,320px) minmax(0,1fr);gap:8px 16px;align-items:start}
+#gmGeomecWorkspace.gmg-estreito .gmg-tab-html.sozinha>.gmg-ens{display:flex}
+.gmg-ens-res{display:flex;flex-direction:column;gap:6px;min-width:0}
+/* com o gráfico ao lado a coluna é estreita: o resultado vem antes do formulário */
+.gmg-tab-html:not(.sozinha)>.gmg-ens>.gmg-ens-res{order:-1}
+.gmg-ens{display:flex;flex-direction:column;gap:8px;min-width:0}
+.gmg-ens-form{display:flex;flex-direction:column;gap:5px}
+.gmg-ens-l{display:flex;align-items:center;gap:6px;min-height:30px}
+.gmg-ens-l>span{flex:1 1 0;min-width:0;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gmg-ens-l>i{font-style:normal;color:var(--ink-dim);flex:none}
+#gmGeomecWorkspace .gmg-ens-l input{width:66px;flex:0 0 66px;text-align:right}
+.gmg-ens-cad{flex:none;min-width:76px;min-height:28px;white-space:nowrap}
+.gmg-ens-cad.livre{border-color:var(--amber);color:var(--amber)}
+.gmg-ens .gmg-calc{align-self:flex-start;min-height:32px}
+.gmg-ens .gmg-nota{margin:0}
+.gmg-ens-res>.gmg-fsbox{display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:8px 14px;border-radius:9px;background:var(--gmg-cor);color:#fff}
+.gmg-ens-nao b{color:#d93025}
+.gmg-ens-mapa td,.gmg-ens-mapa th{text-align:center;padding:5px 3px;white-space:nowrap}
+.gmg-ens-mapa td[data-a]{cursor:pointer;font-weight:700;color:var(--gmg-cor);background:color-mix(in srgb,var(--gmg-cor) 13%,transparent)}
+.gmg-ens-mapa td.on{outline:2px solid var(--ink-bright);outline-offset:-2px}
+.gmg-ens-lista tr[data-a]{cursor:pointer}
+.gmg-ens-lista tr.on td{background:color-mix(in srgb,var(--cyan) 14%,transparent)}
+@media(pointer:coarse){#gmGeomecWorkspace .gmg-ens-l input{min-height:36px}.gmg-ens-cad{min-height:36px}}

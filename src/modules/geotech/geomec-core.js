@@ -591,6 +591,73 @@
     try{ return SL().analisa(SL().modelo(def),sup,rapido?{metodo, metodos:[metodo], curvas:false, fatias:40}:{metodo, fatias:100}); }
     catch(e){ return {ok:false, motivo:e.message}; }
   };
+  /* --------------------------- ensaios de geometria --------------------------- */
+  /* Pedido de 29/11/2026: "ir alterando os ângulos de talude, a largura da berma e a altura do
+     talude para chegar numa otimização do fator de segurança… eu quero deixar fixo o ângulo de
+     talude e a altura da bancada; aí você me dá a berma que permita o fator de segurança mínimo
+     que eu digito". Vale para talude paramétrico. A ALTURA TOTAL NÃO MUDA (é o desnível a
+     vencer): mudando a altura da bancada, muda o número de bancadas, e a altura usada é a total
+     dividida por ele. Materiais, água, cargas e sismo ficam como estão na seção. */
+  GM.ENSAIO={angulo:{nome:'Ângulo da face', curto:'ângulo', un:'°', min:5, max:89, passo:0.1},
+    altura:{nome:'Altura da bancada', curto:'bancada', un:'m', min:0.5, max:1e4, passo:0},
+    berma:{nome:'Largura da berma', curto:'berma', un:'m', min:0, max:1e3, passo:0.1}};
+  GM.ORDEM_ENSAIO=['angulo','altura','berma'];
+  GM.geometriaEnsaio=(base,g)=>{
+    g=g||{};
+    const H=GM.terrenoTalude(base).altura, h=Math.max(0.5,Math.min(H,num(g.altura,num(base.altura,H)))), n=Math.min(40,Math.max(1,Math.round(H/h)));
+    return Object.assign({},base,{bancadas:n, altura:+(H/n).toFixed(4), angulo:Math.min(89,Math.max(5,num(g.angulo,num(base.angulo,35)))), berma:Math.max(0,num(g.berma,num(base.berma,0)))});
+  };
+  /* FS de uma geometria. Não toca na seção nem no resultado guardado dela. */
+  GM.fsGeometria=(sec,g)=>{
+    if(!sec||!sec.parametros) return {ok:false, motivo:'O ensaio de geometria vale para talude paramétrico.'};
+    const s=JSON.parse(JSON.stringify(sec)); s.id=sec.id+'#ensaio'; s.parametros=GM.geometriaEnsaio(sec.parametros,g); GM.regeraTalude(s);
+    const t=GM.terrenoTalude(s.parametros);
+    let r; try{ r=GM.calcula(s); }catch(e){ r={ok:false, motivo:e.message}; }
+    resultados.delete(s.id);
+    const o={ok:!!(r&&r.ok), par:s.parametros, g:{angulo:s.parametros.angulo, altura:s.parametros.altura, berma:s.parametros.berma}, bancadas:s.parametros.bancadas, geral:t.geral, comprimento:t.comprimento};
+    if(!o.ok){ o.motivo=(r&&r.motivo)||'sem solução'; return o; }
+    o.FS=r.critica.FS; o.metodo=r.critica.metodo; o.condicao=r.condicao||null;
+    const loc=((r.busca&&r.busca.porte)||[]).find(q=>q.classe==='local'); o.local=loc?loc.FS:null;
+    return o;
+  };
+  /* Faixa de uma grandeza livre → valores a ensaiar. A altura da bancada só existe nos valores que
+     dividem a altura total em bancadas iguais. */
+  GM.valoresEnsaio=(base,k,a,b,n)=>{
+    a=num(a,NaN); b=num(b,NaN); if(!(Number.isFinite(a)&&Number.isFinite(b))) return [];
+    if(a>b){ const t=a; a=b; b=t; }
+    const L=GM.ENSAIO[k]; a=Math.max(L.min,a); b=Math.min(L.max,b); n=Math.max(2,n||7);
+    if(k==='altura'){
+      const H=GM.terrenoTalude(base).altura, n0=Math.max(1,Math.round(H/Math.min(b,H))), n1=Math.min(40,Math.max(n0,Math.round(H/Math.max(a,0.5))));
+      let ns=[]; for(let i=n0;i<=n1;i++) ns.push(i);
+      if(ns.length>n){ const f=(ns.length-1)/(n-1), q=[]; for(let i=0;i<n;i++) q.push(ns[Math.round(i*f)]); ns=[...new Set(q)]; }
+      return ns.map(i=>+(H/i).toFixed(4)).sort((x,y)=>x-y);
+    }
+    if(b-a<1e-9) return [a];
+    const v=[]; for(let i=0;i<n;i++) v.push(+(a+(b-a)*i/(n-1)).toFixed(4));
+    return v;
+  };
+  /* Entre os pontos que atendem a meta, o de maior ângulo geral (mais volume na mesma área). */
+  GM.melhorEnsaio=(pontos,meta)=>{
+    let m=null; for(const p of pontos||[]) if(p&&p.ok&&p.FS>=meta-1e-9&&(!m||p.geral>m.geral+1e-9)) m=p;
+    return m;
+  };
+  /* Uma grandeza livre: entre dois valores vizinhos, um que atende e outro que não, onde o FS
+     cruza a meta. Devolve o par [não atende, atende] ou null. */
+  GM.cruzamentoEnsaio=(pontos,meta)=>{
+    const P=(pontos||[]).filter(p=>p&&p.ok).slice().sort((a,b)=>a.x-b.x); let melhor=null;
+    for(let i=1;i<P.length;i++){
+      const a=P[i-1], b=P[i], oa=a.FS>=meta, ob=b.FS>=meta; if(oa===ob) continue;
+      const par=oa?[b,a]:[a,b];
+      if(!melhor||par[1].geral>melhor[1].geral) melhor=par;
+    }
+    return melhor;
+  };
+  /* Arredonda para o lado seguro (o do valor que atende). */
+  GM.arredondaEnsaio=(k,x,seguro)=>{
+    const p=GM.ENSAIO[k].passo; if(!(p>0)) return x;
+    const v=seguro>=x?Math.ceil(x/p-1e-9)*p:Math.floor(x/p+1e-9)*p;
+    return +v.toFixed(4);
+  };
   /* Classe de segurança do FS frente ao admissível. */
   GM.classe=(fs,adm)=>{ adm=adm>0?adm:1.5; return !(fs>0)?'nd':fs<1?'ruptura':fs<Math.min(adm,1.3)?'baixo':fs<adm?'atencao':'ok'; };
   GM.corClasse={ruptura:'#d93025', baixo:'#e8710a', atencao:'#d9a406', ok:'#1e8e3e', nd:'#7a8794'};

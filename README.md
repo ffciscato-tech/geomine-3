@@ -2151,6 +2151,32 @@ desenhado; 1,30 para crítico e saturado (editáveis), como a NBR 13029:2017
 para pilhas — 1,50 com o NA normal no contato pilha/fundação e 1,30 com o NA
 elevado no maciço. Tocar no nome de uma condição passa a calcular só ela.
 
+**Aba Ensaios — geometria que atinge o FS mínimo (29/11/2026).** Pedido: "ir
+alterando os ângulos de talude, a largura da berma e a altura do talude para
+chegar numa otimização do fator de segurança… deixar fixo o ângulo de talude e
+a altura da bancada; aí você me dá a berma que permita o fator de segurança
+mínimo que eu digito". Vale para talude paramétrico; numa seção cortada no
+mapa a aba oferece criar um paramétrico com os materiais dela (`parametricoDe`).
+
+- Cada grandeza (ângulo da face, altura da bancada, berma) tem um cadeado:
+  fechado = valor fixo; aberto = faixa. **Uma aberta**: 7 valores na faixa,
+  depois 4 bisseções onde o FS cruza a meta e o arredondamento **para o lado
+  seguro** (berma para cima, ângulo para baixo, 0,1), recalculado; curva
+  FS × grandeza com a linha da meta. **Duas abertas**: tabela 6 × 6 de FS; a
+  apontada é a de **maior ângulo geral** entre as que atendem; tocar numa
+  célula escolhe outra. **Nenhuma**: o FS daquela geometria. Três: recusado.
+- **A altura total não muda.** Mudando a altura da bancada muda o número de
+  bancadas, e a altura usada é a total dividida por ele (`GM.geometriaEnsaio`).
+- **O ensaio não toca na seção** nem no resultado dela (`GM.fsGeometria`
+  calcula numa cópia). "Aplicar" cria outra seção; a original fica.
+- Mostra também o **FS de uma bancada isolada** (classe "local" da busca), que
+  não muda com a berma: é o teto do ganho de alargar berma.
+- Meta inalcançável na faixa: diz isso e mostra o maior FS, sem forçar número.
+- A configuração (`s.ensaio`) vai com o projeto; o resultado, não.
+- No teste: 5 bancadas de 10 m a 34°, estéril compactado, FS mínimo 1,50 →
+  berma 8,8 m (FS 1,509; com 8,5 m, 1,493). Cerca de 4 s no desktop; a tabela
+  de duas grandezas, 12 s.
+
 **Rochas por nome fora da escolha (29/11/2026, print IMG_0332).** Pedido: "faz
 sentido ter essa análise do maciço rochoso, considerando que para fazer uma
 análise de estabilidade tem que ter medição da direção, dos mergulhos, das
