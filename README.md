@@ -1324,6 +1324,72 @@ publicou de outro lugar e este repositório está desatualizado.
   são percorridas por caixas de 48 pontos. A régua continua com o "Grudar"
   próprio do painel; as guias de vértices (paralela/perpendicular) ainda não
   existem na aba Cava. Teste em `mining/cava2/cava-ima.test.cjs`.
+- **Começo e chegada da rampa: degrau reto, e só afastamentos exatos.** Pedido de
+  29/11/2026 (print IMG_0315, aba Cava junto do R): "ainda offsets errados" — a
+  crista e o pé ao lado do 1º trecho fora do paralelo, com um degrau atravessado.
+  Medido com o gerador rodando sem tela, em 2.205 posições do R (cinco contornos,
+  cava e pilha, os dois sentidos, linha desenhada como crista e como pé): em 59 a
+  70 % dos desenhos havia linha que não era paralela à linha desenhada nem degrau
+  — 108 a 152 km de linha fora do afastamento. Cinco causas, todas no motor
+  (`cava-pilha-v106.html`):
+  (1) **Projeção física da entrada — desligada** (`ENTRADA_FISICA=false`). Ela
+  refazia as linhas antes do R como faces de uma pista prolongada para fora do
+  limite (abaixo da base): tirava *todas* as bancadas do afastamento por centenas
+  de metros, com erro crescendo a cada banco (0,7 m no 1º, 2,3 m no 5º — o recuo
+  inteiro saía multiplicado pelo cosseno do ângulo da pista), era recusada em 4
+  de cada 5 posições do R (aviso "Projeção da entrada: não foi possível…",
+  ficando a abertura oblíqua) e, num bloco de dentro, herdava a do bloco de fora
+  — a origem mais provável do print. As linhas das bancadas são sempre paralelas
+  à linha desenhada. A pista de acesso para fora do limite continua desenhada
+  (`projetaEntradaExterna`); o código da projeção ficou no arquivo, sem uso.
+  (2) **Abertura oblíqua de 4 larguras antes do R** — só continua onde a
+  *estrada* passa (volta fechada, em que a pista precisa desse comprimento para
+  trocar de faixa). Onde ela não passa o começo da janela é um degrau reto
+  (`ABERTURA_RETA`, `reta`).
+  (3) **O degrau do começo, no lugar exato** (`portalExato`, e em `geraDesign`
+  `portalDe`/`bocaR`/`tBoca`/`recBoca`): perpendicular ao lado por onde a rampa
+  sai e, em cada linha de dentro, a mesma distância para trás que a linha recuou
+  para dentro — o talude e a berma contornam a ponta da pista. (Com todos os
+  degraus no alinhamento do R o pé encostava na crista ao longo do degrau: berma
+  zero ali, e a guarda entortava o degrau do pé em até 5 m.) Canto saliente antes do
+  degrau: não há degrau, só o canto onde o lado sem rampa encontra a paralela
+  recuada — nada de diagonal de canto a canto (fazia bico). Em desenho fundo,
+  quando o recuo do degrau alcança a chegada da rampa, a volta é dada por fechada
+  (`montaAnel`, `janAnt`), como quando a estrada cruza a costura.
+  (4) **Chegada a menos de uma largura de um canto.** O ponto de dentro do degrau
+  fica na paralela recuada do lado em que a rampa chega, prolongada até o degrau
+  se preciso (`noLadoDeChegada`); sem reta dada, o degrau é a perpendicular do
+  próprio lado. Antes o ponto sumia e a linha virava uma corda reta do começo da
+  rampa até a chegada (dezenas a centenas de metros), ou o degrau atravessava
+  para o lado seguinte. Canto sem bico também ali (`semBico`).
+  (5) **Guarda e cantos.** `garanteDentro` só retira como bico ponto que ela
+  mesma empurrou (`despika(P, so)`): bastava um ponto andar 0,3 m para o
+  tira-bico apagar qualquer canto de menos de 60° da linha inteira — a ponta de
+  um contorno agudo virava uma diagonal, e a linha seguinte desabava junto. E o
+  vértice de um canto dentro da janela vai para o canto de mesmo rótulo da linha
+  recuada (`nos`/`entreNos`, fração do arco de nó a nó), não para um ponto a
+  decímetros dele.
+  **Resultado, mesmas 2.205 posições:** linha fora do afastamento 108–152 km →
+  10–20 km; desenhos com alguma aresta fora 59–70 % → 7–12 %; avisos sobre a
+  entrada 339–376 → 7–11 (só "Entrada reta: o prolongamento cruza outra
+  parede"). Em 298 desenhos de conferência: linhas que se cruzam 2 → 0, bicos
+  177 → 105, e 10 bancadas a mais passam a caber. **O que resta** é do topo de
+  desenho que fecha — o último pé quando um braço do contorno some, e o trecho
+  em que a rampa não cabe (com aviso) — e já existia.
+  **Projeto já gravado:** as linhas livres são regeradas ao abrir o desenho na
+  aba Cava. As congeladas (❄) têm o desenho gravado: a marca passou a `reto:2`,
+  o desenho com a marca antiga é solto e refeito uma vez a partir do contorno da
+  junta, e o estado da rampa guardado nela (`est`) ganha a posição do degrau
+  (`esc`) — o resto dele não muda. A linha congelada fica onde estava, salvo
+  junto do começo da rampa (até uma largura de rampa) e onde uma ponta aguda era
+  cortada (passa a ter a ponta, como as linhas de fora dela). A Recortada só
+  muda recortando de novo.
+  Não volte a ligar a projeção da entrada, a pôr todos os degraus no alinhamento
+  do R, nem a rodar o tira-bico na linha inteira: cada um desses tira linhas do
+  afastamento. Teste em `mining/cava2/cava-degrau-do-comeco.test.cjs` (o medidor
+  está no próprio teste: toda aresta é paralela a um lado da linha desenhada, no
+  afastamento do banco mais um número inteiro de larguras de rampa, ou é um
+  degrau reto entre duas dessas paralelas).
 - **Aba Cava: lixeira da linha — apaga a linha selecionada e todas as
   posteriores.** Pedido de 28/11/2026: "a possibilidade de apagar uma linha de
   crista ou de pé e como consequência todas as linhas posteriores serão apagadas

@@ -100,13 +100,14 @@ test('projeto antigo com linha congelada: o desenho gravado com a curva é refei
   assert.equal(c.solta(antigo),true);assert.equal(antigo.P,null);assert.equal(antigo.projecaoEntrada,null);
   assert.equal(antigo.S.length,1,'o contorno, que mantém a linha no lugar, não é tocado');
   assert.equal(c.solta(antigo),false,'sem desenho gravado não há o que soltar');
-  const novo={g:3,S:[],P:[{x:0,y:0}],reto:1};
+  // a marca vale 2 desde 29/11/2026 (degrau reto no começo da rampa): o gravado com a marca 1 é refeito mais uma vez
+  const novo={g:3,S:[],P:[{x:0,y:0}],reto:2};
   assert.equal(c.solta(novo),false);assert.equal(novo.P.length,1,'desenho já gravado reto fica como está');
   assert.equal(c.solta(null),false);
   // a conversão roda na regeneração, antes de gerar; e todo desenho gravado daqui em diante leva a marca
   const regen=corpo('regen');
   assert(/for\(const t of travasFixas\(k\)\)\{[^}]*soltaDesenhoAntigo\(t\);[^}]*\}/.test(regen),'regen solta o desenho antigo de cada junta');
   assert(regen.indexOf('soltaDesenhoAntigo(t)')<regen.indexOf('repinaJuntas(k)'),'e regrava depois de gerar');
-  assert(/t\.P=a\.P\.map\([^\n]*\n\s*t\.reto=1;/.test(corpo('repinaJuntas')),'repinaJuntas marca o desenho regravado');
-  assert(/P:a\.P\.map\(q=>\(\{\.\.\.q\}\)\), reto:1,/.test(corpo('fixaAnel')),'fixaAnel grava já com a marca');
+  assert(/t\.P=a\.P\.map\([^\n]*\n[^\n]*\n\s*t\.reto=2;/.test(corpo('repinaJuntas')),'repinaJuntas marca o desenho regravado');
+  assert(/P:a\.P\.map\(q=>\(\{\.\.\.q\}\)\), reto:2,/.test(corpo('fixaAnel')),'fixaAnel grava já com a marca');
 });

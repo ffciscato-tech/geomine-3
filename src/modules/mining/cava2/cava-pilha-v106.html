@@ -535,7 +535,7 @@ function fixaAnel(alvo, idx, refaz){
   if(!a || !a.Sk || a.Sk.length<4) return null;
   const g=an.length-1-idx, cop=a.Sk.map(q=>({x:q.x, y:q.y, si:q.si}));
   o.bermas=o.bermas||{};
-  const t={g, S:cop, Sin:cop.map(q=>({x:q.x, y:q.y, si:q.si})), P:a.P.map(q=>({...q})), reto:1,
+  const t={g, S:cop, Sin:cop.map(q=>({x:q.x, y:q.y, si:q.si})), P:a.P.map(q=>({...q})), reto:2,
            projecaoEntrada:a.projecaoEntrada?JSON.parse(JSON.stringify(a.projecaoEntrada)):null,
            est:a.est?JSON.parse(JSON.stringify(a.est)):null};
   rotulaJunta(t);
@@ -701,8 +701,12 @@ function soltaPinos(t){ t.P=null; t.projecaoEntrada=null; }
    cosseno que a abertura da rampa tinha. O contorno da junta (S), que é o que a mantém no
    lugar, não tem curva nenhuma: o desenho antigo é solto e refeito a partir dele, uma vez, e
    regravado com a marca `reto`. Fora da janela da rampa a linha fica onde estava. */
+/* DESENHO GRAVADO ANTES DO DEGRAU RETO (29/11/2026). A marca passou a `reto:2`: o desenho gravado
+   com a abertura oblíqua de 4 larguras (ou com a projeção da entrada) é solto e refeito do mesmo
+   jeito, uma vez, e o estado da rampa guardado na junta ganha a posição do degrau no esquema novo
+   (o resto dele — onde a rampa estava, quantas voltas — fica como foi gravado). */
 function soltaDesenhoAntigo(t){
-  if(!t || !t.P || t.reto) return false;
+  if(!t || !t.P || t.reto>=2) return false;
   soltaPinos(t); return true;
 }
 function repinaJuntas(k){
@@ -710,7 +714,8 @@ function repinaJuntas(k){
   for(const t of travasFixas(k)) if(!t.P){
     const a=anelDaGeracao(o.design, t.g); if(!a) continue;
     t.P=a.P.map(q=>({...q})); t.projecaoEntrada=a.projecaoEntrada?JSON.parse(JSON.stringify(a.projecaoEntrada)):null;
-    t.reto=1;
+    if(t.est && !t.est.esc && a.est) t.est=JSON.parse(JSON.stringify(a.est));
+    t.reto=2;
   }
 }
 // campo de deslocamento entre duas formas da MESMA linha (antes → depois), avaliado em qualquer ponto
@@ -2351,7 +2356,8 @@ function limpaAfastamento(Q, sentido, info){
   }
   return melhor;
 }
-function despika(P){ // remove vértices que saem e voltam (espículas), preservando degraus reais
+function despika(P, so){ // remove vértices que saem e voltam (espículas), preservando degraus reais
+  // `so` (opcional): só estes pontos podem sair — os que a guarda empurrou
   let Q=P, mudou=true, passes=0;
   while(mudou && passes++<4 && Q.length>8){
     mudou=false;
@@ -2360,7 +2366,7 @@ function despika(P){ // remove vértices que saem e voltam (espículas), preserv
       const a=Q[(i-1+n)%n], v=Q[i], b=Q[(i+1)%n];
       const d1=Math.hypot(v.x-a.x,v.y-a.y), d2=Math.hypot(b.x-v.x,b.y-v.y);
       const dd=Math.hypot(b.x-a.x,b.y-a.y);
-      if(d1+d2>0.3 && dd<0.5*(d1+d2)){ mudou=true; continue; }
+      if(d1+d2>0.3 && dd<0.5*(d1+d2) && (!so || so.has(v))){ mudou=true; continue; }
       out.push(v);
     }
     Q=out;
@@ -2455,8 +2461,13 @@ function garanteDentro(S, Q, dMin){ // força Q a ficar >= dMin por DENTRO de S 
      a linha é o afastamento exato e fica como veio. O "tira-bico" rodava sempre e apagava a
      ponta de um braço estreito do contorno — um canto legítimo, com as duas arestas na distância
      certa —, deixando no lugar uma aresta que não é paralela a nada. */
-  const Q1=Q.map(empurra);
-  let out=mexeu ? despika(Q1) : Q1;
+  /* O TIRA-BICO SÓ TIRA O QUE A GUARDA EMPURROU (29/11/2026). Bastava UM ponto ser empurrado (o do
+     degrau da chegada, que encosta na linha de fora, anda 0,3 m) para o tira-bico rodar na linha
+     inteira e apagar qualquer canto de menos de 60° — a ponta legítima de um contorno agudo, a
+     centenas de metros dali: a linha virava um triângulo torto e a seguinte desabava junto. */
+  const movidos=new Set();
+  const Q1=Q.map(q=>{ const r=empurra(q); if(r!==q) movidos.add(r); return r; });
+  let out=mexeu ? despika(Q1, movidos) : Q1;
   // subdivisão: corda que cruza S — ou passa mais perto que dMin (corte de canto) —
   // é dividida com o ponto médio projetado para dentro; o crescimento é
   // LIMITADO (3x e teto absoluto) — subdividir sem teto vira cascata de pontos
@@ -2524,6 +2535,21 @@ function projPerto(q,sGuess,R,cumR,perR,raioArc){
 // fração da largura com que a boca COMEÇA: 0 daria um ponto só, e dois cantos
 // no mesmo lugar cravam quinas fechadas na estrada
 const BOCA_INI=0.5;
+/* COMEÇO DA RAMPA EM DEGRAU RETO, E SÓ COM AFASTAMENTOS EXATOS (29/11/2026, print IMG_0315: "ainda
+   offsets errados"; regra de 28/11: "tem que ter sempre a equivalência, o offset certinho,
+   respeitando o ângulo de talude e os vértices; não pode inventar nada").
+   (1) Antes do começo da rampa cada linha abria numa reta oblíqua de 4 larguras de rampa — que não
+   é paralela a nada. Ela só continua onde a ESTRADA passa (rampa com mais de uma volta: a pista
+   precisa desse comprimento para trocar de faixa na costura). Onde a estrada não passa, o começo da
+   janela é um degrau reto: ABERTURA_RETA é o comprimento (2 mm) que sobra da abertura.
+   (2) A "projeção física da entrada" refazia as linhas antes do R como faces de uma pista prolongada
+   para fora (abaixo da base): tirava todas as bancadas do afastamento por centenas de metros, com
+   erro crescendo a cada banco (o recuo inteiro era multiplicado pelo cosseno do ângulo da pista),
+   era recusada em 4 de cada 5 posições do R (ficando a abertura oblíqua, com aviso) e, num bloco de
+   dentro, herdava o erro do bloco de fora. Fica DESLIGADA: as linhas das bancadas são sempre
+   paralelas à linha desenhada. A pista de acesso para fora do limite continua sendo desenhada. */
+const ABERTURA_RETA=0.002;
+const ENTRADA_FISICA=false;
 function faixaCorredorInt(S, wideIn, dh, W, s0, L, dir, zIni, zFim, costura, LtA, niIni, tapEnt){
   const cum=cumulativo(S), per=cum[cum.length-1];
   const wrap=s=>((s%per)+per)%per;
@@ -2722,7 +2748,7 @@ function faixaCorredorInt(S, wideIn, dh, W, s0, L, dir, zIni, zFim, costura, LtA
 // percorridos pela estrada acima/atrás dele. A ENTRADA da janela abre numa
 // RETA (dois vértices; era um flare em cosseno, retirado em 28/11/2026); a
 // CHEGADA (posição da estrada) mantém o corte reto.
-function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFisica){
+function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFisica, portalReta){
   // (voltas)·W uniformes para dentro na base (offsetU robusto); o flare da
   // travessia corrente entra como ABERTURA COSSENO e a janela corrente com W
   // cheio; corte reto EXATO só na CHEGADA
@@ -2734,18 +2760,84 @@ function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFis
   // até a posição da estrada (anc); voltas CONTADAS de fora
   const sB=arcoMaisProximo(baseA,cum,anc).s;
   // flare em LEQUE ANGULAR: comprimento proporcional ao perímetro deste anel
-  const Lt=Math.min((LtA ? LtA*perB : 4*W), 0.3*perB);
-  const seP=wrap(arcoMaisProximo(baseA,cum,ancIni).s);
-  const se=wrap(seP - dir*Lt);
+  const LtCheio=Math.min((LtA ? LtA*perB : 4*W), 0.3*perB);
+  // a linha recuada (a janela é um pedaço literal dela) é montada já aqui: o portal reto precisa dela
+  const wide1=offsetU(baseA, -W);
+  const cum1=cumulativo(wide1), per1=cum1[cum1.length-1];
+  const wrap1=s=>((s%per1)+per1)%per1;
+  const em1=s=>pontoNoArco(wide1,cum1,s);
+  const raioArc1=Math.max(3*W, 0.15*per1);
+  const proj1=(q,sBase)=>wrap1(projPerto(q, sBase/perB*per1, wide1, cum1, per1, raioArc1));
+  const tolP=Math.max(0.02, W*0.002);
+  /* PORTAL RETO, NA POSIÇÃO EXATA. O começo da janela é um DEGRAU: a reta perpendicular ao lado por
+     onde a rampa sai (portalReta.t é o sentido da viagem; portalReta.p, um ponto dessa reta sobre o
+     lado de saída desta linha). A linha vem pelo contorno até o degrau, sobe por ele uma largura de
+     rampa e segue pela paralela recuada. Quando o degrau cai antes de um canto saliente, a linha de
+     trás pode encontrar a paralela recuada antes de chegar a ele: aí não há degrau, só o canto onde
+     as duas se encontram. Nada de ponto mais próximo nem de reta inclinada: tudo é encontro de retas. */
+  const portalExato=()=>{
+    const tB=portalReta.t, al=portalReta.p, u={x:dir*tB.x, y:dir*tB.y}, nI={x:-u.y, y:u.x};
+    const g=q=>(q.x-al.x)*tB.x+(q.y-al.y)*tB.y;            // ao longo da viagem: 0 no degrau
+    const f=q=>(q.x-al.x)*nI.x+(q.y-al.y)*nI.y-W;          // para dentro: 0 na paralela recuada
+    // lado da linha recuada sobre essa paralela: o que passa pelo degrau ou o primeiro depois dele
+    let lr=null;
+    for(let i=0;i<wide1.length;i++){
+      const a=wide1[i], b=wide1[(i+1)%wide1.length], l=cum1[i+1]-cum1[i]; if(l<1e-6) continue;
+      if(((b.x-a.x)*u.x+(b.y-a.y)*u.y)/l<0.99999 || Math.abs(f(a))>tolP) continue;
+      const ga=g(a), gb=g(b), ini=Math.min(ga,gb), fim=Math.max(ga,gb); if(fim<=tolP) continue;
+      const d=Math.max(0, ini);
+      if(!lr || d<lr.d) lr={i, a, ga, ini, d};
+    }
+    if(!lr) return null;
+    const naRecuada=x=>wrap1(cum1[lr.i]+dir*(x-lr.ga));
+    // encontros do contorno com o degrau (g=0) e com a paralela recuada (f=0), no sentido da viagem
+    let A=null, X=null;
+    for(let i=0;i<baseA.length;i++){
+      const a=baseA[i], b=baseA[(i+1)%baseA.length], l=cum[i+1]-cum[i]; if(l<1e-9) continue;
+      const p0=dir===1 ? a : b, p1=dir===1 ? b : a;          // p0 → p1 no sentido da viagem
+      const g0=g(p0), g1=g(p1), f0=f(p0), f1=f(p1);
+      if(g0<=1e-9 && g1>1e-9 && f1-f0>=-0.71*l){             // passa de antes para depois do degrau
+        // (um lado que vem de dentro, em canto de menos de 135°, faria com o degrau um bico de menos de 45°:
+        //  aí não há degrau, vale o encontro desse lado com a paralela recuada)
+        const t=g0/(g0-g1), fq=f0+(f1-f0)*t;
+        if(fq<-tolP && fq>=-3*W){                            // …do lado de fora da paralela: há degrau
+          const dd=Math.abs(fq+W);
+          if(!A || dd<A.dd) A={dd, s:dir===1 ? cum[i]+t*l : cum[i+1]-t*l};
+        }
+      }
+      if(f0>1e-9 && f1<=1e-9){                               // vem de dentro e encontra a paralela recuada
+        const t=f0/(f0-f1), gq=g0+(g1-g0)*t;
+        if(gq>=-6*W && gq<=lr.ini+tolP && (!X || gq>X.g)) X={g:gq, s:dir===1 ? cum[i]+t*l : cum[i+1]-t*l};
+      }
+    }
+    if(A){
+      if(lr.ini<=tolP) return {s:wrap(A.s), wB:naRecuada(0), extra:null};
+      return {s:wrap(A.s), wB:naRecuada(lr.ini), extra:{x:al.x+nI.x*W, y:al.y+nI.y*W}};
+    }
+    if(X) return {s:wrap(X.s), wB:naRecuada(Math.max(lr.ini, X.g)), extra:null};
+    return null;
+  };
   // arco FISICO do portal ate a chegada (o wrap curto engana quando a
   // chegada para dentro da zona do flare)
-  const Rfis = dir===1 ? wrap(sB-seP) : wrap(seP-sB);
+  const arcoFis=s=>dir===1 ? wrap(sB-s) : wrap(s-sB);
+  let seP=wrap(arcoMaisProximo(baseA,cum,ancIni).s), portalX=null;
+  if(!(voltas>0) && portalReta && wide1.length>=4){
+    const px=portalExato();
+    // o degrau exato fica ATRÁS do ponto herdado da linha de fora (a janela só cresce). Se ficou menor,
+    // o recuo do degrau deu a volta e passou da chegada: ali vale a costura herdada, como sempre foi
+    if(px && arcoFis(px.s)>=arcoFis(seP)-1e-6 && !((LtCheio+arcoFis(px.s)) > perB-1e-6)){ portalX=px; seP=px.s; }
+  }
+  const Rfis = arcoFis(seP);
+  // a abertura de 4 larguras só existe onde a estrada passa (ver ABERTURA_RETA)
+  const reta = !(voltas>0) && !((LtCheio+Rfis) > perB-1e-6);
+  const Lt = reta ? Math.min(LtCheio, ABERTURA_RETA) : LtCheio;
+  const se=wrap(seP - dir*Lt);
   const uDe=s=>dir===1 ? wrap(s-se) : wrap(se-s);
   const N=normais(baseA);
   const sc=wrap(sB);                 // arco EXATO do corte de chegada
   const uCw=uDe(sc);                 // azimute da chegada em u
   // abertura RETA (era um cosseno "sem quinas"): linha de bancada tem vértices, não curva
-  const cunha=u=>Math.min(1, Math.max(0,u)/Math.max(Lt,1));
+  const cunha=u=>Math.min(1, Math.max(0,u)/Math.max(Lt, reta ? 1e-6 : 1));
   // d = -W*(flare + janela): o flare de aproximacao SOMA com a janela da
   // estrada — a estrada corta a parede ja flareada; tudo PARA DENTRO.
   // No LIMITE u==Lt (portal exatamente num vértice — acontece sempre que o R
@@ -2759,15 +2851,37 @@ function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFis
   // (fração do arco da janela na base ↔ fração no offset). Deslocar vértice a
   // vértice (normal crua, ray-cast ou projeção próxima) NÃO serve: em canto
   // as normais divergem e a distância deixa de ser constante
-  const wide1=offsetU(baseA, -W);
-  const cum1=cumulativo(wide1), per1=cum1[cum1.length-1];
-  const wrap1=s=>((s%per1)+per1)%per1;
-  const em1=s=>pontoNoArco(wide1,cum1,s);
-  const raioArc1=Math.max(3*W, 0.15*per1);
-  const proj1=(q,sBase)=>wrap1(projPerto(q, sBase/perB*per1, wide1, cum1, per1, raioArc1));
   // âncoras da janela projetadas UMA vez (pontos físicos, margem certa)
   const w_se =proj1(pontoNoArco(baseA,cum,se), se);
-  const w_seP=proj1(pontoNoArco(baseA,cum,seP), seP);
+  const Pp=pontoNoArco(baseA,cum,seP);
+  let w_seP=proj1(Pp, seP), saidaP=null;
+  if(portalX) w_seP=portalX.wB;
+  else if(reta){
+    /* sem a reta do portal (chamada só com o ponto): o degrau sai pela perpendicular do lado que a
+       rampa vai percorrer, até a paralela recuada DESSE lado — num canto, o ponto mais próximo da
+       linha recuada é o canto dela, e o degrau virava uma diagonal com bico */
+    const iS=pontoNoArco(baseA,cum,wrap(seP+dir*Math.min(1e-3, perB*1e-7))).i,
+      aS=baseA[iS], bS=baseA[(iS+1)%baseA.length], lS=Math.hypot(bS.x-aS.x,bS.y-aS.y);
+    if(lS>1e-9){
+      const ux=(bS.x-aS.x)/lS, uy=(bS.y-aS.y)/lS, nI={x:-uy,y:ux};
+      let lr=null;
+      for(let i=0;i<wide1.length;i++){
+        const a=wide1[i], b=wide1[(i+1)%wide1.length], l=cum1[i+1]-cum1[i]; if(l<1e-6) continue;
+        if(((b.x-a.x)*ux+(b.y-a.y)*uy)/l<0.99999) continue;
+        if(Math.abs((a.x-Pp.x)*nI.x+(a.y-Pp.y)*nI.y-W)>tolP) continue;
+        const sa=(a.x-Pp.x)*ux+(a.y-Pp.y)*uy, sb=sa+l, ini=dir===1 ? sa : -sb, fim=dir===1 ? sb : -sa;
+        if(fim<=tolP) continue;
+        const d=Math.max(0, ini);
+        if(!lr || d<lr.d) lr={i, a, b, sa, sb, ini, d};
+      }
+      if(lr && lr.d<=3*W){
+        const s0=Math.max(0, lr.ini), q=dir===1 ? {x:lr.a.x+ux*(s0-lr.sa), y:lr.a.y+uy*(s0-lr.sa)}
+                                                : {x:lr.b.x-ux*(s0+lr.sb), y:lr.b.y-uy*(s0+lr.sb)};
+        w_seP=wrap1(dir===1 ? cum1[lr.i]+(s0-lr.sa) : cum1[lr.i+1]-(s0+lr.sb));
+        saidaP={B:{x:q.x,y:q.y}, t:{x:dir*ux,y:dir*uy}, n:nI};
+      }
+    }
+  }
   const w_sc =proj1(pontoNoArco(baseA,cum,sc), sc);
   // Só a entrada inicial: a face sob a pista segue sua borda XYZ. A reta
   // projetada tem dn/ds=-sinal·greide/tan(face), e termina no portal que já
@@ -2815,11 +2929,35 @@ function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFis
     return arco;
   };
   const L1j=voltaCerta(Math.max(arco1(w_seP,w_sc), 1e-6), per1);   // janela em wide1
-  // posição em wide1 correspondente ao arco u da base (mapa por fração)
+  /* O CANTO DA LINHA RECUADA É O CANTO, NÃO UM PONTO PERTO DELE (29/11/2026). A janela na base e a
+     janela na linha recuada eram ligadas por UMA fração (arco da base ↔ arco da recuada): como os lados
+     encurtam de modo diferente em cada canto, um vértice do contorno caía alguns decímetros antes ou
+     depois do canto da recuada; mais adiante os dois pontos eram fundidos e sobrava o errado — o lado
+     seguinte saía inclinado. O afastamento conserva o rótulo (si) de cada canto: os cantos de mesmo
+     rótulo passam a ser NÓS do mapa, e a fração vale de nó a nó. O mapa continua crescente (um nó que
+     quebraria a ordem é ignorado), e sem rótulo em comum é a mesma fração única de antes. */
+  const nos=[[0,0]];
+  if(reta){                                        // janela simples (sem abertura somada à janela)
+    const unico=L=>{ const m=new Map(); L.forEach((q,i)=>{ if(q.si!=null) m.set(q.si, m.has(q.si) ? -1 : i); }); return m; };
+    const naBase=unico(baseA), naRec=unico(wide1), cand=[];
+    for(const [k,iB] of naBase){
+      const iW=naRec.get(k); if(iB<0 || iW==null || iW<0) continue;
+      const ub=dir===1 ? wrap(cum[iB]-seP) : wrap(seP-cum[iB]), uw=arco1(w_seP, cum1[iW]);
+      if(ub>1e-6 && ub<Rfis-1e-6 && uw>1e-6 && uw<L1j-1e-6) cand.push([ub,uw]);
+    }
+    cand.sort((a,b)=>a[0]-b[0]);
+    for(const c of cand){ const u=nos[nos.length-1]; if(c[0]>u[0]+1e-6 && c[1]>u[1]+1e-6) nos.push(c); }
+  }
+  nos.push([Math.max(Rfis,1e-6), L1j]);
+  const entreNos=(x, de, para)=>{                  // de/para: 0 = arco na base, 1 = arco na recuada
+    let k=1; while(k<nos.length-1 && nos[k][de]<x) k++;
+    const a=nos[k-1], b=nos[k], t=clamp((x-a[de])/Math.max(b[de]-a[de],1e-9), 0, 1);
+    return a[para]+(b[para]-a[para])*t;
+  };
+  // posição em wide1 correspondente ao arco u da base
   const w1De=u=>{
     if(u<Lt) return wrap1(w_se + dir*(u/Math.max(Lt,1e-6))*L1f);
-    const tj=Math.min(1, wrap(u-Lt)/Math.max(Rfis,1e-6));
-    return wrap1(w_seP + dir*tj*L1j);
+    return wrap1(w_seP + dir*entreNos(Math.min(wrap(u-Lt), Math.max(Rfis,1e-6)), 0, 1));
   };
   // wide2 (raro: chegada dentro da zona do flare — flare e janela SOMAM)
   let wide2=null, cum2=null, per2=0, w2_seP=0, w2_sc=0, L2j=1e-6;
@@ -2896,6 +3034,10 @@ function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFis
       if(distArc(sF, sc)<margem) continue;
       itens.push(item(wrap(sF), sF===se ? 0 : Lt, pontoNoArco(baseA,cum,sF)));
     }
+    // degrau que termina ANTES do começo do lado recuado (canto saliente logo adiante): o ponto de
+    // dentro do degrau fica sobre a mesma paralela, e dela a linha segue até o lado recuado
+    if(portalX && portalX.extra && distArc(seP, sc)>=margem)
+      itens.push({a:wrap(seP-dir*Lt*0.5), p:{x:portalX.extra.x, y:portalX.extra.y}});
   }
   if(projecaoEntrada){
     itens.push({a:projecaoEntrada.arc,p:{...projecaoEntrada.P}});
@@ -2905,7 +3047,7 @@ function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFis
   for(let i=0;i<wide1.length;i++){
     const dw=arco1(w_seP, cum1[i]);
     if(dw<=1e-6 || dw>=L1j-1e-6) continue;
-    const sBase=wrap(seP + dir*(dw/L1j)*Rfis);
+    const sBase=wrap(seP + dir*entreNos(dw, 1, 0));
     const u=uDe(sBase);
     if(!jan(u)) continue;
     if(distArc(sBase, sc)<margem) continue;
@@ -2942,12 +3084,26 @@ function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFis
      onde o anel já fechou), vale o corte natural do próprio anel, como quando não há reta dada. */
   // o anel com o corte de antes (pontas dadas, emenda pela ordem do arco): é a referência
   const legado=removeLacos(dedup(itens.map(it=>it.p)));
-  let ordem=null, natural=false;
-  if(corte && !sobrepoe){
-    ordem=encaixaCorte();
+  let ordem=null, natural=false, chegadaP=null;
+  // lado da base em que a rampa CHEGA (o que ela acabou de percorrer) e a perpendicular dele
+  const ladoChegada=(()=>{
+    const iC=pontoNoArco(baseA,cum,wrap(sc-dir*Math.min(1e-3, perB*1e-7))).i,
+      aC=baseA[iC], bC=baseA[(iC+1)%baseA.length], lC=Math.hypot(bC.x-aC.x,bC.y-aC.y);
+    return lC>1e-9 ? {u:{x:(bC.x-aC.x)/lC, y:(bC.y-aC.y)/lC}, n:{x:-(bC.y-aC.y)/lC, y:(bC.x-aC.x)/lC}} : null;
+  })();
+  if(!sobrepoe){
+    if(corte) ordem=encaixaCorte(pLo, pHi);
+    /* sem reta dada, ou quando ela não encontra as linhas deste anel: o degrau do PRÓPRIO anel é a
+       perpendicular do lado em que a rampa chega. (O corte "natural" de antes deixava o ponto de
+       dentro sobre a linha de fora: num lado sem vértices a linha virava uma corda reta do começo
+       da rampa até a chegada.) */
+    if(reta && ladoChegada && (!corte || ordem===false)){
+      const o2=encaixaCorte({x:pcB.x, y:pcB.y}, {x:pcB.x+ladoChegada.n.x*W, y:pcB.y+ladoChegada.n.y*W});
+      if(o2) ordem=o2;
+    }
     if(ordem===false){ itHi.p={x:pHiN.x, y:pHiN.y}; itLo.p={x:pLoN.x, y:pLoN.y}; ordem=null; natural=true; }
   }
-  function encaixaCorte(){
+  function encaixaCorte(pLo, pHi){
     const m=itens.length, iHi=itens.indexOf(itHi), iLo=itens.indexOf(itLo);
     let tx=pHi.x-pLo.x, ty=pHi.y-pLo.y; const lt=Math.hypot(tx,ty); if(lt<1e-6 || m<6) return null;
     tx/=lt; ty/=lt;
@@ -2967,7 +3123,29 @@ function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFis
       }
       return melhor;
     };
-    const eN=encontro(baseA, cum, perB, sc, pLo), eW=encontro(wide1, cum1, per1, w_sc, pHi);
+    /* O ponto de dentro do degrau fica na PARALELA RECUADA DO LADO EM QUE A RAMPA CHEGA. A chegada pode
+       cair a menos de uma largura de um canto saliente: ali a linha recuada já dobrou, e a reta do
+       degrau passa DEPOIS do fim do lado recuado — que então segue, em linha reta, até o degrau (é a
+       mesma paralela, só mais comprida). Sem isso o ponto de dentro sumia (a linha virava uma corda
+       reta, de dezenas de metros, até a chegada) ou ia parar no lado seguinte (degrau atravessado). */
+    const noLadoDeChegada=()=>{
+      if(!reta || !ladoChegada) return null;
+      const u=ladoChegada.u, nI=ladoChegada.n; let melhor=null;
+      for(let i=0;i<wide1.length;i++){
+        const a=wide1[i], b=wide1[(i+1)%wide1.length], l=cum1[i+1]-cum1[i]; if(l<1e-6) continue;
+        if(((b.x-a.x)*u.x+(b.y-a.y)*u.y)/l<0.99999) continue;
+        if(Math.abs((a.x-pcB.x)*nI.x+(a.y-pcB.y)*nI.y-W)>tolP) continue;
+        const fa=dist0(a), fb=dist0(b); if(Math.abs(fa-fb)<1e-9) continue;
+        const t=fa/(fa-fb), X={x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t};
+        const ini=dir===1 ? a : b, fim=dir===1 ? b : a, aFim=dir===1 ? cum1[i+1] : cum1[i];
+        const antes=((X.x-ini.x)*u.x+(X.y-ini.y)*u.y)*dir, alem=((X.x-fim.x)*u.x+(X.y-fim.y)*u.y)*dir;
+        if(antes<-1e-9 || alem>3*W) continue;
+        const dd=Math.hypot(X.x-pHi.x, X.y-pHi.y); if(dd>perto) continue;
+        if(!melhor || dd<melhor.dd) melhor={X, a:alem>1e-9 ? wrap1(aFim+dir*1e-5) : wrap1(cum1[i]+clamp(t,0,1)*l), sobe:fb-fa, dd};
+      }
+      return melhor;
+    };
+    const eN=encontro(baseA, cum, perB, sc, pLo), eW=noLadoDeChegada() || encontro(wide1, cum1, per1, w_sc, pHi);
     if(!eN || !eW) return false;
     // a frente é o lado para onde a linha intocada segue depois do encontro
     const sinal=(eN.sobe>0 ? 1 : -1)*dir;
@@ -3017,6 +3195,7 @@ function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFis
     /* O anel recomeça NO DEGRAU (entre os dois encontros), onde nunca há dois pontos no mesmo
        lugar: se a lista começasse no meio de um par coincidente — o vértice da linha e o canto
        da recuada caem juntos —, a limpeza de repetidos tirava justamente o que tem identidade. */
+    chegadaP={H:{x:eW.X.x, y:eW.X.y}, Lo:{x:eN.X.x, y:eN.X.y}};
     const resto=[];
     if(dir===1){           // ordem do arco = ordem de viagem: encontro livre … nj, resto, … wj … encontro da janela
       for(let i=(idN(jn)+1)%m; i!==idW(jw); i=(i+1)%m) resto.push(itens[i]);
@@ -3032,9 +3211,39 @@ function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFis
     const aN=Math.abs(areaAssinada(encaixado)), aA=Math.abs(areaAssinada(legado));
     if(encaixado.length<4 || !(aN>0.8*aA && aN<1.25*aA)) encaixado=legado;
   }
-  const candidato=encaixado,
+  /* DEGRAU NUM CANTO SALIENTE NÃO VIRA BICO. Quando o degrau (do começo ou da chegada) cai num canto,
+     a perpendicular do lado da rampa sai quase por cima do lado vizinho: a linha ia até o canto e
+     voltava. As duas linhas — a do contorno, do lado sem rampa, e a paralela recuada, do lado da
+     rampa — se encontram antes: fica só esse encontro, que é o canto de verdade da linha.
+     `B` é o ponto recuado do degrau, `A` o do contorno; `passo` anda pelo contorno afastando-se de B. */
+  const semBico=(Rg, B, A, nI, tS, passo)=>{
+    if(!Rg || Rg.length<5 || Rg===legado) return Rg;
+    const n=Rg.length; let iB=-1;
+    for(let i=0;i<n;i++) if(Math.hypot(Rg[i].x-B.x,Rg[i].y-B.y)<1e-4){ iB=i; break; }
+    if(iB<0) return Rg;
+    const iA=((iB+passo)%n+n)%n;
+    if(Math.hypot(Rg[iA].x-A.x,Rg[iA].y-A.y)>Math.max(1e-3,2*Lt)) return Rg;
+    const f=q=>(q.x-B.x)*nI.x+(q.y-B.y)*nI.y;              // <0 = do lado de fora da paralela recuada
+    const fora=[iA]; let prev=Rg[iA], k=((iA+passo)%n+n)%n, andou=0, X=null;
+    for(let passos=0; passos<n-3 && andou<=6*W; passos++){
+      const cur=Rg[k], fp=f(prev), fc=f(cur);
+      if(!(fc>fp+1e-9)) return Rg;                         // o contorno não entra: meio de lado ou canto reentrante
+      if(fc>=-1e-9){ const uu=Math.min(1, fp/(fp-fc)); X={x:prev.x+(cur.x-prev.x)*uu, y:prev.y+(cur.y-prev.y)*uu}; if(uu>=1-1e-9) fora.push(k); break; }
+      andou+=Math.hypot(cur.x-prev.x,cur.y-prev.y); fora.push(k); prev=cur; k=((k+passo)%n+n)%n;
+    }
+    if(!X || ((X.x-B.x)*tS.x+(X.y-B.y)*tS.y)*passo*dir<-1e-9) return Rg;
+    let si=Rg[iB].si; if(si==null) for(const j of fora) if(Rg[j].si!=null){ si=Rg[j].si; break; }
+    const tira=new Set(fora), out=[];
+    for(let i=0;i<n;i++){ if(i===iB){ out.push(si!=null?{x:X.x,y:X.y,si}:{x:X.x,y:X.y}); continue; } if(!tira.has(i)) out.push(Rg[i]); }
+    return out.length>=4 ? out : Rg;
+  };
+  let semBicos=encaixado;
+  if(reta && saidaP) semBicos=semBico(semBicos, saidaP.B, Pp, saidaP.n, saidaP.t, -dir);
+  if(reta && chegadaP && ladoChegada)
+    semBicos=semBico(semBicos, chegadaP.H, chegadaP.Lo, ladoChegada.n, {x:dir*ladoChegada.u.x, y:dir*ladoChegada.u.y}, dir);
+  const candidato=semBicos,
     original=projecaoEntrada?anelComRampaInt(Sk,W,anc,ancIni,voltas,dir,corte,LtA).P:candidato;
-  return {P:original, ent:entLo,
+  return {P:original, ent:entLo, jan:Rfis/perB,
     projecaoEntrada:projecaoEntrada?{inicio:projecaoEntrada.P,fim:projecaoEntrada.Q,
       direcao:projecaoEntrada.V,base:projecaoEntrada.base,se:projecaoEntrada.se,seP,Lt:projecaoEntrada.Lt,
       residuo:residuoEntrada,bermas:entradaFisica.bermas,bermasEditadas:!!entradaFisica.bermasEditadas,candidato}:null,
@@ -3473,8 +3682,50 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
   // âncora da COSTURA encadeada anel a anel (lição v10: projetar ponto
   // PRÓXIMO — projeções distantes desalinham os cortes do par)
   let ancBoca={x:anc.x,y:anc.y};
+  /* O DEGRAU DO COMEÇO DA RAMPA ACOMPANHA O AFASTAMENTO DE CADA LINHA (29/11/2026). Cada linha é o
+     afastamento exato da anterior também em volta do começo da rampa: o passo de uma largura de
+     rampa, que na linha de onde a rampa sai fica no R, aparece em cada linha de dentro a MESMA
+     distância para trás que ela recuou para dentro — o talude e a berma contornam a ponta da pista.
+     (Com todos os degraus no mesmo alinhamento o pé encostava na crista ao longo do degrau: berma
+     zero ali, e a guarda que separa as duas linhas entortava o degrau do pé em até 5 m.)
+     bocaR = o ponto de onde a rampa sai, na linha em que ela começa; tBoca = o sentido da viagem ali. */
+  let bocaR=null, tBoca=null, recBoca=0;
+  const portalDe=(S, passo)=>{
+    if(voltas>0 || !tBoca || !bocaR) return null;
+    const u={x:p.dir*tBoca.x, y:p.dir*tBoca.y}, nI={x:-u.y, y:u.x}, alvoR=recBoca+passo;
+    let m=null;                                // o lado desta linha que é a paralela do lado de saída
+    for(let i=0;i<S.length;i++){
+      const a=S[i], b=S[(i+1)%S.length], l=Math.hypot(b.x-a.x,b.y-a.y); if(l<1e-6) continue;
+      if(((b.x-a.x)*u.x+(b.y-a.y)*u.y)/l<0.99999) continue;
+      const r=(a.x-bocaR.x)*nI.x+(a.y-bocaR.y)*nI.y; if(r<recBoca-1e-6) continue;
+      const nota=Math.abs(r-alvoR);
+      if(!m || nota<m.nota) m={r, nota};
+    }
+    if(!m) return null;                        // o lado de saída já não existe nesta linha (fechou num canto)
+    recBoca=m.r;
+    return {p:{x:bocaR.x+(nI.x-tBoca.x)*m.r, y:bocaR.y+(nI.y-tBoca.y)*m.r}, t:{x:tBoca.x, y:tBoca.y}};
+  };
+  /* Como o degrau recua a cada linha, a chegada da rampa pode passar por ele antes de a estrada cruzar a
+     costura da linha de fora: a janela, que só cresce de uma linha para a seguinte, "dá a volta" e cai
+     para perto de zero. Ali a linha já está recuada na volta inteira — é a volta fechada, tratada como
+     quando a estrada cruza a costura (janAnt = fração da volta que a janela cobria na linha anterior). */
+  let janAnt=null;
+  const montaAnel=(S, corteA, passo, entradaA)=>{
+    let r=anelComRampaInt(S, p.rampaL, anc, ancBoca, voltas, p.dir, corteA, LtA, entradaA, portalDe(S, passo));
+    if(voltas===0 && janAnt!==null && r.jan!=null && r.jan<janAnt-0.5){
+      voltas++; janAnt=null;
+      r=anelComRampaInt(S, p.rampaL, anc, ancBoca, voltas, p.dir, corteA, LtA, entradaA, null);
+    }else if(voltas===0 && r.jan!=null) janAnt=r.jan;
+    return r;
+  };
   // bermas editadas são guardadas pelo índice de GERAÇÃO (0 = linha
   // desenhada, crescendo para dentro); a string editada substitui a gerada
+  if(rampaOn && Sk0.length>=4){
+    const c0=cumulativo(Sk0), per0=c0[c0.length-1], a0=arcoMaisProximo(Sk0,c0,anc).s, q0=pontoNoArco(Sk0,c0,a0),
+      i0=pontoNoArco(Sk0,c0,(((a0+p.dir*Math.min(1e-3,per0*1e-7))%per0)+per0)%per0).i,
+      A0=Sk0[i0], B0=Sk0[(i0+1)%Sk0.length], l0=Math.hypot(B0.x-A0.x,B0.y-A0.y);
+    if(l0>1e-9){ bocaR={x:q0.x, y:q0.y}; tBoca={x:p.dir*(B0.x-A0.x)/l0, y:p.dir*(B0.y-A0.y)/l0}; }
+  }
   let Sk=Sk0, z=0, rest=p.H, voltas=0, LtA=null, arestaFim=null, Hef=0,
     entradaFisica=null,bermasEntrada=0,bermasEntradaEditadas=false;
   let truncou=false, gargalo=null;
@@ -3650,7 +3901,7 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
                       `${fmt(gReal,1)}% no eixo (pedido ${fmt(p.rampaG,1)}%)`;
       }
       corr=f.corr;
-      if(acessoExterno&&!entradaFisica&&corr.centro.length>1){
+      if(ENTRADA_FISICA&&acessoExterno&&!entradaFisica&&corr.centro.length>1){
         const a=corr.centro[0],b=corr.centro[1],B=corr.borda2[0],A=corr.borda1[0],
           len=Math.hypot(b.x-a.x,b.y-a.y),w=Math.hypot(B.x-A.x,B.y-A.y),
           N={x:(B.x-A.x)/w,y:(B.y-A.y)/w},T={x:N.y,y:-N.x};
@@ -3674,7 +3925,7 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
         ancProx={x:pN.x, y:pN.y};
       }
       // o trecho cruzou a boca? conta a volta EXPLICITAMENTE (nada de floor)
-      if(costura>=0 && costura<=L) voltas++;
+      if(costura>=0 && costura<=L){ voltas++; janAnt=null; }
     }
     // string de dentro do banco: janela da rampa sobre o esqueleto liso; o
     // corte de chegada usa os CANTOS do corredor (a string chega exatamente
@@ -3686,7 +3937,7 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
     if(rampaOn){
       const entrada=entradaFisica
         ?{...entradaFisica,zAlvo:zB,bermas:bermasEntrada,bermasEditadas:bermasEntradaEditadas}:null,
-        rc=anelComRampaInt(SkP, p.rampaL, anc, ancBoca, voltas, p.dir, corteC, LtA,entrada);
+        rc=montaAnel(SkP, corteC, dh, entrada);
       Pb=rc.P;
       projecaoPe=rc.projecaoEntrada;
       // O método da entrada é decidido no primeiro pé/crista, portanto não
@@ -3735,11 +3986,16 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
         // a própria fronteira: restaura o estado da rampa ANTES de construí-la,
         // senão o corte da rampa nela muda quando a linha externa muda
         anc={x:tAqui.est.anc.x, y:tAqui.est.anc.y};
-        ancBoca={x:tAqui.est.ancBoca.x, y:tAqui.est.ancBoca.y};
+        if(tAqui.est.esc){
+          ancBoca={x:tAqui.est.ancBoca.x, y:tAqui.est.ancBoca.y};
+          if(tAqui.est.bocaR && tAqui.est.tBoca){ bocaR={x:tAqui.est.bocaR.x, y:tAqui.est.bocaR.y}; tBoca={x:tAqui.est.tBoca.x, y:tAqui.est.tBoca.y}; }
+          if(Number.isFinite(tAqui.est.recAntes)) recBoca=tAqui.est.recAntes;
+          janAnt=Number.isFinite(tAqui.est.janAntes) ? tAqui.est.janAntes : null;
+        }
         voltas=tAqui.est.voltas; LtA=tAqui.est.LtA;
         arestaFim=tAqui.est.arestaFim ? {b1:{x:tAqui.est.arestaFim.b1.x,y:tAqui.est.arestaFim.b1.y},
                                          dir:{x:tAqui.est.arestaFim.dir.x,y:tAqui.est.arestaFim.dir.y}} : null;
-        if(tAqui.est.entradaFisica)entradaFisica=JSON.parse(JSON.stringify(tAqui.est.entradaFisica));
+        if(ENTRADA_FISICA&&tAqui.est.entradaFisica)entradaFisica=JSON.parse(JSON.stringify(tAqui.est.entradaFisica));
       }
       const edB=bermas[aneis.length];
       // a PRÓPRIA congelada nasce do esqueleto gravado (não só o que vem depois
@@ -3752,6 +4008,7 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
       if(SkC2.length<4 || perimetro(SkC2)<minPer || areaAssinada(SkC2)<=0 ||
          Math.abs(areaAssinada(SkC2))>Math.abs(areaAssinada(SkP))*(1+1e-9)){ truncou=true; gargalo=gargalo||achaGargalo(SkP); break; }
       let C2,projecaoCrista=null;
+      const recAntes=recBoca, janAntes=janAnt; // o degrau ANTES desta linha (para refazê-la igual)
       bermasEntrada+=p.berma;bermasEntradaEditadas=bermasEntradaEditadas||!!edB?.length;
       if(rampaOn){
         // o corte desta string fica NA MESMA RETA da aresta de chegada do
@@ -3780,7 +4037,7 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
         }
         const entrada=entradaFisica
           ?{...entradaFisica,zAlvo:zB,bermas:bermasEntrada,bermasEditadas:bermasEntradaEditadas}:null,
-          rt=anelComRampaInt(SkC2, p.rampaL, anc, ancBoca, voltas, p.dir, corteOk, LtA,entrada);
+          rt=montaAnel(SkC2, corteOk, p.berma, entrada);
         C2=rt.P;
         projecaoCrista=rt.projecaoEntrada;
         if(rt.entradaRecusada&&!avisos.some(s=>s.startsWith('Projeção da entrada:')))
@@ -3811,6 +4068,7 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
         // quando a linha externa muda e ARRASTA a string congelada junto (ela
         // andava 27 m mesmo com o esqueleto fixo)
         est:{anc:{x:anc.x,y:anc.y}, ancBoca:{x:ancBoca.x,y:ancBoca.y}, voltas, LtA,
+             esc:1, bocaR:bocaR?{x:bocaR.x,y:bocaR.y}:null, tBoca:tBoca?{x:tBoca.x,y:tBoca.y}:null, recBoca, recAntes, janAnt, janAntes,
              arestaFim: arestaFim ? {b1:{x:arestaFim.b1.x,y:arestaFim.b1.y},
                                      dir:{x:arestaFim.dir.x,y:arestaFim.dir.y}} : null,
              z:zB, rest, Hef,entradaFisica:entradaFisica?JSON.parse(JSON.stringify(entradaFisica)):null,
@@ -3826,11 +4084,16 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
         Sk = tSeed.Sin.map(q=>({x:q.x, y:q.y, si:q.si}));
         if(tSeed.est){        // a rampa do bloco de dentro também congela
           anc={x:tSeed.est.anc.x, y:tSeed.est.anc.y};
-          ancBoca={x:tSeed.est.ancBoca.x, y:tSeed.est.ancBoca.y};
+          if(tSeed.est.esc){
+            ancBoca={x:tSeed.est.ancBoca.x, y:tSeed.est.ancBoca.y};
+            if(tSeed.est.bocaR && tSeed.est.tBoca){ bocaR={x:tSeed.est.bocaR.x, y:tSeed.est.bocaR.y}; tBoca={x:tSeed.est.tBoca.x, y:tSeed.est.tBoca.y}; }
+            if(Number.isFinite(tSeed.est.recBoca)) recBoca=tSeed.est.recBoca;
+            janAnt=Number.isFinite(tSeed.est.janAnt) ? tSeed.est.janAnt : null;
+          }
           voltas=tSeed.est.voltas; LtA=tSeed.est.LtA;
           arestaFim=tSeed.est.arestaFim ? {b1:{x:tSeed.est.arestaFim.b1.x,y:tSeed.est.arestaFim.b1.y},
                                            dir:{x:tSeed.est.arestaFim.dir.x,y:tSeed.est.arestaFim.dir.y}} : null;
-          if(tSeed.est.entradaFisica)entradaFisica=JSON.parse(JSON.stringify(tSeed.est.entradaFisica));
+          if(ENTRADA_FISICA&&tSeed.est.entradaFisica)entradaFisica=JSON.parse(JSON.stringify(tSeed.est.entradaFisica));
           if(Number.isFinite(tSeed.est.bermasEntrada))bermasEntrada=tSeed.est.bermasEntrada;
           bermasEntradaEditadas=!!tSeed.est.bermasEntradaEditadas;
           z=tSeed.est.z; rest=tSeed.est.rest; Hef=tSeed.est.Hef;
@@ -3909,7 +4172,7 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
     }
   }
   let entradaProjecao=null,baseDerivadaEntrada=null;
-  const fonteEntrada=entradaHerdada||(entradaFisica?.sourceRamp?.entradaExterna?{
+  const fonteEntrada=!ENTRADA_FISICA?null:entradaHerdada||(entradaFisica?.sourceRamp?.entradaExterna?{
     sourceRamp:entradaFisica.sourceRamp,tanReference:tanF,sinal,dir:p.dir,portal:ancInicial,offsetBase:0
   }:null);
   if(fonteEntrada){
