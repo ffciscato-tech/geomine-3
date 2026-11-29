@@ -1308,7 +1308,18 @@
        tenha sido gravado sem a camada dela (as camadas do projeto já estão carregadas aqui) */
     try{ if(GM.secoes().some(q=>q.linha&&q.linha.length===2)) sincronizaMapa(); }catch(e){ console.warn('GEOMEC: camadas das seções',e); }
   }
-  const api={open, mostrou, comando, mapClick, fimDesenho, snapshot:()=>GM.snapshot(), restore, reset:()=>restore(null), hasContent:()=>GM.temConteudo(),
+  /* TRÊS CLIQUES NA CAMADA DA SEÇÃO (pedido de 29/11/2026, print IMG_0333: "quando eu der 3
+     cliques sobre a camada da seção geomecânica, a seção deve abrir aqui na aba de geomecânica…
+     se estiver na aba 2D, deve dar zoom na aba 2D"). A seção daquela camada vira a ativa do
+     GEOMEC; com o GEOMEC na tela ela aparece já com o que foi estudado e devolve true (a árvore
+     não dá zoom num mapa escondido); fora dele devolve false e a árvore dá o zoom de sempre. */
+  function abreDaCamada(L){
+    const s=GM.secoes().find(q=>q.id===(L&&L._geomecSecao)); if(!s||pendente) return false;   /* seção nova em preparo: não troca */
+    const naTela=montado&&!$('gmGeomecWorkspace').hidden;
+    if(GM.ativa()!==s){ GM.ativar(s.id); if(naTela) trocaSecao(); sujoProjeto(); }
+    return naTela;
+  }
+  const api={open, mostrou, comando, abreDaCamada, mapClick, fimDesenho, snapshot:()=>GM.snapshot(), restore, reset:()=>restore(null), hasContent:()=>GM.temConteudo(),
     visivel:()=>montado&&!$('gmGeomecWorkspace').hidden,
     __teste:{GM, sec, res, calcula, exportaRelatorio, paginasRelatorio, exportaCSV, figura, sincronizaMapa, preparaNova, estudos,
       estado:()=>({aba, modo, sel, vista, vistaManual, pendente:pendente?{topo:pendente.topo, proj:pendente.proj, tipo:pendente.tipo, tipoTopo:pendente.tipoTopo, tipoProj:pendente.tipoProj, tipoCont:pendente.tipoCont, distContato:pendente.distContato||'', contatos:[...pendente.contatos], ocupado:pendente.ocupado, fontes:pendente.fontes.map(f=>({id:f.id, nome:f.nome, tipo:f.tipo, cruza:f.cruza, cobre:f.cobre, projeto:f.projeto}))}:null, ocupado:GM.ocupado(), emEstudo, rodada})}};

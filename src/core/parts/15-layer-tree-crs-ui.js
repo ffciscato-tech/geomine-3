@@ -689,7 +689,10 @@ function refreshUI(){
     const msL=el.querySelector('.lmsel');if(msL)msL.onclick=e=>layerMultiHandle(keyL,e);
     const acoesL={
       props:()=>{ if(S.activeId===L.id&&S.layers.includes(L))openLayerProps(L); },
-      zoom:()=>{ if(S.layers.includes(L))fitLayer(L); }
+      /* camada de seção geotécnica: com o GEOMEC na tela, três cliques abrem a seção lá */
+      zoom:()=>{ if(!S.layers.includes(L))return;
+        try{ if(L._geomecSecao&&window.GeoMineGeomec?.abreDaCamada?.(L))return; }catch(_){}
+        fitLayer(L); }
     };
     el.title='Um clique: selecionar · Dois cliques: propriedades · Três cliques: zoom';
     el.onclick=e=>{ if(layerMultiHandle(keyL,e))return;

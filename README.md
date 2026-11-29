@@ -2151,6 +2151,16 @@ desenhado; 1,30 para crítico e saturado (editáveis), como a NBR 13029:2017
 para pilhas — 1,50 com o NA normal no contato pilha/fundação e 1,30 com o NA
 elevado no maciço. Tocar no nome de uma condição passa a calcular só ela.
 
+**Três cliques na camada da seção abrem a seção no GEOMEC (29/11/2026, print
+IMG_0333).** Pedido: "quando eu der 3 cliques sobre a camada da seção
+geomecânica, a seção deve abrir aqui na aba de geomecânica… se estiver na aba
+2D, deve dar zoom na aba 2D". A seção daquela camada vira a ativa do GEOMEC
+(`GeoMineGeomec.abreDaCamada`, chamada pela ação de zoom da árvore em
+`15-layer-tree-crs-ui.js`). Com o GEOMEC na tela ela aparece com o que já foi
+estudado e a árvore não dá zoom no mapa escondido; nas outras abas vale o zoom
+de sempre, e a seção já fica escolhida para quando o GEOMEC for aberto. Com
+uma seção nova em preparo, nada troca.
+
 **Aba Ensaios — geometria que atinge o FS mínimo (29/11/2026).** Pedido: "ir
 alterando os ângulos de talude, a largura da berma e a altura do talude para
 chegar numa otimização do fator de segurança… deixar fixo o ângulo de talude e
