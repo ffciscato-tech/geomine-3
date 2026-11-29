@@ -88,6 +88,11 @@
   #b_descongelar[hidden]{display:none}
   #b_descongelar:disabled{color:#6b7782;background:rgba(255,255,255,.84);border-color:#c3cad0;box-shadow:none;cursor:default}
   #b_descongelar:disabled svg{opacity:.5}
+  /* nota curta sobre o desenho: no iPad a barra de status fica escondida atrás do painel de comandos */
+  #cv_nota{position:absolute;top:44px;left:8px;z-index:30;max-width:min(440px,calc(100% - 16px));padding:6px 10px;border:1px solid #2c7fb8;border-radius:6px;
+    background:rgba(255,255,255,.97);color:#17212b;font:500 12.5px/1.35 "Signika",system-ui,Arial,sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.25);pointer-events:none}
+  #cv_nota[hidden]{display:none}
+  #cv_nota.aviso{border-color:#b45309}
   #painelSec{
     height:190px; border-top:1px solid var(--borda); background:var(--painel);
     position:relative; display:none;
@@ -465,6 +470,7 @@
     <button type="button" id="b_feito" class="cv-acao" title="Terminado: fecha o desenho ou encerra a edição da linha" aria-label="Terminado">✓</button>
     <button type="button" id="b_mao" class="cv-acao" title="Mover a vista sem perder a linha selecionada nem o lado congelado" aria-label="Mover a vista" aria-pressed="false"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 11.5V5a1.5 1.5 0 0 1 3 0v6"/><path d="M12.5 10V6.500a1.500 1.500 0 0 1 3 0V11"/><path d="M15.500 10.500V8.500a1.500 1.500 0 0 1 3 0V14a6 6 0 0 1-6 6h-1.200a6 6 0 0 1-4.700-2.300L4 13.500a1.500 1.500 0 0 1 2.400-1.800l1.600 1.800V7a1.500 1.500 0 0 1 3 0"/></svg></button>
     <button type="button" id="b_descongelar" class="cv-acao" hidden title="Descongelar as linhas congeladas: elas ficam onde estão e passam a acompanhar a próxima linha que você mover" aria-label="Descongelar as linhas congeladas"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#2c7fb8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9M12 6.4 9.8 4.2M12 6.400l2.200-2.200M12 17.600l-2.200 2.200M12 17.600l2.200 2.200"/><path d="M5 20 19 4" stroke="#b45309" stroke-width="2.3"/></svg><span id="b_descongelar_txt">Nenhuma linha congelada</span></button>
+    <div id="cv_nota" role="status" aria-live="polite" hidden></div>
   </div>
   <div id="painelSec"><canvas id="cvSec"></canvas></div>
   <div id="status"><span id="st_coord">E: — &nbsp; N: —</span><span id="st_dica"></span></div>
@@ -1522,12 +1528,20 @@ function desenhaLinhasFixadas(k, an){
      · ao lado do ✓ e da mãozinha aparece "Descongelar todas (N)", que descongela todas de uma
        vez; sem nenhuma congelada ele diz isso, apagado, para a opção nunca parecer sumida.
    Descongelar é o mesmo de sempre (ver "DESCONGELAR SEM VOLTAR"): a linha fica onde está e passa
-   a acompanhar a próxima linha movida; o desfazer volta a congelar. */
+   a acompanhar a próxima linha movida; o desfazer volta a congelar.
+   Linha congelada é a junta do ❄ e também o LIMITE DE UM BLOCO DE CONTINUAÇÃO que ainda não foi
+   descongelado (ver "O LIMITE DE UM BLOCO DE CONTINUAÇÃO É UMA LINHA CONGELADA"). */
 function linhasCongeladas(){
   const out=[];
   for(const k of alvos()){
     const o=objs[k], an=o && o.design && o.design.aneis;
-    if(!an || (visibilidade[tipoDe(k)]||{}).on===false) continue;
+    if(!o || (visibilidade[tipoDe(k)]||{}).on===false) continue;
+    // o limite de um bloco de continuação ainda preso (ver "O LIMITE DE UM BLOCO DE CONTINUAÇÃO…")
+    if(blocoCongelado(k)){
+      const P=baseParaDesenho(k)||o.base;
+      if(P && P.length>=3) out.push({alvo:k, g:null, idx:-1, bloco:true, t:null, a:{P, z:+o.z0||0}});
+    }
+    if(!an) continue;
     for(const t of travasFixas(k)){
       if(t.nova || t.solta) continue;
       const idx=an.length-1-t.g, a=an[idx];
@@ -1570,7 +1584,7 @@ function botoesDeDescongelar(){
     }
   }
   for(const c of L){                             // o rótulo "berma ✎" de cada congelada (ver desenhaLinhasFixadas): o botão não o cobre
-    if(c.t.segue) continue;
+    if(c.bloco || c.t.segue) continue;
     const cum=cumulativo(c.a.P), p=pontoNoArco(c.a.P,cum,cum[cum.length-1]*0.38), [sx,sy]=W2S(p.x,p.y);
     obst.push([sx-22,sy],[sx,sy],[sx+22,sy]);
   }
@@ -1594,7 +1608,8 @@ function botoesDeDescongelar(){
         if(!melhor || nota>melhor.nota) melhor={x,y,nota};
       }
     }
-    if(melhor) out.push({x:melhor.x, y:melhor.y, alvo:c.alvo, g:c.g, idx:c.idx});
+    if(melhor) out.push(c.bloco ? {x:melhor.x, y:melhor.y, alvo:c.alvo, g:null, idx:-1, bloco:true}
+                                : {x:melhor.x, y:melhor.y, alvo:c.alvo, g:c.g, idx:c.idx});
   }
   return out;
 }
@@ -1603,19 +1618,35 @@ function desenhaBotoesDeDescongelar(){
 }
 // quais: [{alvo, g}] (as linhas tocadas) ou nada = todas as congeladas. Devolve quantas descongelou.
 function descongelaLinhas(quais){
-  const L=linhasCongeladas().filter(c=>!quais || quais.some(q=>q.alvo===c.alvo && q.g===c.g));
+  const L=linhasCongeladas().filter(c=>!quais || quais.some(q=>q.alvo===c.alvo && !!q.bloco===!!c.bloco && (c.bloco || q.g===c.g)));
   if(!L.length) return 0;
   marcaHistorico();
-  for(const c of L) c.t.solta=1;
+  for(const c of L){ if(c.bloco) objs[c.alvo].solto=1; else c.t.solta=1; }
   ladoCongelado=null; limpaJuntasNovas();
   ultimaEdicao=(L.length===1
-      ? `<b>linha descongelada</b> (cota ${fmt(cotaAbsolutaDoDesign(L[0].a.z),0)} m) — ela fica onde está e passa`
-      : `<b>${L.length} linhas descongeladas</b> — elas ficam onde estão e passam`)
-    +` a acompanhar a próxima linha que você mover. O desfazer volta a congelar.`;
+      ? (L[0].bloco
+          ? `<b>limite do ${nomeDoBloco(L[0].alvo)} descongelado</b> (cota ${fmt(cotaAbsolutaDoDesign(L[0].a.z),0)} m) — ele fica onde está e passa a acompanhar o trecho anterior: o que você mover ali leva este bloco junto`
+          : `<b>linha descongelada</b> (cota ${fmt(cotaAbsolutaDoDesign(L[0].a.z),0)} m) — ela fica onde está e passa a acompanhar a próxima linha que você mover`)
+      : `<b>${L.length} linhas descongeladas</b> — elas ficam onde estão e passam a acompanhar a próxima linha que você mover`)
+    +`. O desfazer volta a congelar.`;
+  mostraNota((L.length===1
+      ? (L[0].bloco ? `<b>Limite do ${nomeDoBloco(L[0].alvo)} descongelado</b> — fica onde está e passa a acompanhar o trecho anterior`
+                    : `<b>Linha descongelada</b> — fica onde está e passa a acompanhar a próxima linha movida`)
+      : `<b>${L.length} linhas descongeladas</b> — ficam onde estão e passam a acompanhar o que for movido`)+`. O desfazer volta a congelar.`);
   regen();
   if(sel) atualizaDicaSel(); else if(ferramenta==="editar") $("st_dica").innerHTML=`<b>EDITAR</b> — <span style="color:#f0b429">${ultimaEdicao}</span>`;
   redesenha(); return L.length;
 }
+/* NOTA SOBRE O DESENHO: o resultado de descongelar (e o aviso de que um bloco não coube junto do
+   anterior) aparece por alguns segundos logo abaixo dos botões. No iPad a barra de status, onde
+   isso era escrito, fica escondida atrás do painel de comandos: a pessoa tocava e não via resposta. */
+let notaRelogio=0;
+function mostraNota(html, aviso, ms){
+  const n=$("cv_nota"); if(!n) return;
+  n.innerHTML=html; n.classList.toggle("aviso", !!aviso); n.hidden=false;
+  clearTimeout(notaRelogio); notaRelogio=setTimeout(()=>{ n.hidden=true; }, ms||7000);
+}
+function escondeNota(){ const n=$("cv_nota"); if(n && !n.hidden){ clearTimeout(notaRelogio); n.hidden=true; } }
 // o botão ao lado do ✓ e da mãozinha: só com a ferramenta de selecionar/editar linhas
 function atualizaBotaoDescongelar(){
   const b=$("b_descongelar"); if(!b) return;
@@ -1656,6 +1687,7 @@ function zeraBloco(o){
   o.bermas={}; o.ovMeta=null;
   o.prm=null; o.z0=0; o.paiDe=null; o.comoPe=false; o.comoCrista=false;
   o.retornos=[];
+  o.solto=0; o._apoio=null;
   return o;
 }
 // apaga a CADEIA inteira de limites e devolve os dois blocos-raiz ao estado
@@ -1668,6 +1700,223 @@ function limpaCadeia(){
   // travaSk sobrevivia ao reset e travaDe() devolvia o esqueleto da cava
   // APAGADA — os anéis da cava nova saltavam para as coordenadas da antiga
   congelada=null; travaSk=null; diagMarcas=null;
+}
+
+/* O LIMITE DE UM BLOCO DE CONTINUAÇÃO É UMA LINHA CONGELADA (pedido de 29/11/2026, print IMG_0326:
+   "só que ainda não aparece o botão de descongelar" — o desenho estava dividido em dois blocos e
+   o botão dizia "Nenhuma linha congelada"). Dividir o desenho (✂), "Escolher linha e continuar
+   bermas" e "Encerrar nesta bancada" criam um bloco de continuação: a linha escolhida vira a
+   linha desenhada dele e, dali em diante, ele NÃO acompanha mais o que vem antes — mover o trecho
+   anterior deixava o bloco parado, com a berma entre os dois aberta ou fechada (medido: 8 m → 40 m
+   num arrasto de 25 m). É a linha "que outrora foi congelada" de um desenho dividido, e não havia
+   como soltá-la: as juntas do ❄ eram as únicas que o botão enxergava.
+   Agora o limite de todo bloco de continuação é uma linha congelada como as outras: com a
+   ferramenta de selecionar linhas ligada aparece em azul, com o ❄ riscado em cima, e entra na
+   conta do "Descongelar todas". Descongelado (o.solto), o bloco fica exatamente onde está e passa
+   a ACOMPANHAR a linha em que se apoia — a última do bloco anterior, na cota dele: quando ela
+   muda (vértice movido, ❄, parâmetro, o que for), o bloco é levado junto (acompanhaBlocoAnterior)
+   e as continuações dele vêm atrás. O limite que ninguém editou continua sendo a linha de partida
+   exata; o que foi editado guarda o formato e a distância à linha de apoio — nunca volta ao
+   afastamento nominal. Se com o bloco junto o desenho perderia bancadas, o limite se dobraria ou
+   passaria por cima de uma linha congelada dele, o bloco fica onde estava, com o aviso sobre o
+   desenho. O desfazer volta a congelar. Bloco novo nasce congelado, como sempre foi.
+   Medido num lote de 624 movimentos (4 formas, pilha e cava, 2 níveis de divisão, cada vértice do
+   limite de fora puxado −20, −10, +10 e +25 m): com o limite do bloco intacto ele acompanhou em
+   617 (os outros: 4 perderiam bancadas, 3 não mexeram na linha de apoio); com o limite editado,
+   em 578 — nas formas regulares em todos, com a berma entre os blocos igual até 1 cm; numa forma
+   com reentrância pequena 40 foram recusados com aviso, em vez de sair uma linha torta. */
+function ehContinuacao(k){
+  const o=objs[k];
+  return !!(o && o.paiDe && objs[o.paiDe] && o.base && o.base.length>=3 && tipoDe(k)===tipoDe(o.paiDe));
+}
+function blocoCongelado(k){
+  return ehContinuacao(k) && !objs[k].solto;
+}
+/* A linha do bloco anterior em que o bloco k se apoia — a mais de dentro na cota dele:
+   L = o contorno dela sem o entalhe da rampa (é por ele que se mede o que andou);
+   N = a linha de partida que o ✂ criaria agora a partir dela (a própria linha, ou a uma berma para
+       dentro quando ela é do tipo contrário), com o entalhe da rampa; tp = o tipo com que N nasce. */
+function linhaDeApoio(k){
+  if(!ehContinuacao(k)) return null;
+  const o=objs[k], d=objs[o.paiDe].design, an=d && d.aneis; if(!an || !an.length) return null;
+  const a=an.find(r=>Math.abs(r.z-(+o.z0||0))<1e-6); if(!a) return null;
+  const Lf=(a.Sk && a.Sk.length>=4) ? a.Sk : a.P; if(!Lf || Lf.length<3) return null;
+  let N=null, tp=null;
+  try{ const part=linhaDePartida(a, tipoDe(k), +parametrosDe(o.paiDe).berma||0); if(part && part.pontos && part.pontos.length>=3){ N=part.pontos.map(q=>({x:q.x, y:q.y})); tp=part.tp; } }catch(e){ N=null; }
+  return {L:Lf.map(q=>({x:q.x, y:q.y, si:q.si})), N, tp};
+}
+/* AS DUAS FORMAS DA LINHA DE APOIO (antes → depois), VÉRTICE A VÉRTICE. Quase sempre têm os mesmos
+   vértices na mesma ordem. Quando o movimento faz um canto trocar de dono, sumir ou nascer (um
+   detalhe que o afastamento engole ou devolve — medido num limite com reentrância: o canto do
+   vértice 14 passou a ser o do 13 e, seguindo "o ponto mais próximo", o limite do bloco ficou
+   parado ali e a berma entre os blocos fechou de 8 m para 0), o pareamento é feito por
+   alinhamento de sequência: custa a distância entre os dois vértices (+2 m se o rótulo é outro)
+   casar um par, e 30 m deixar um vértice sem par. O vértice sem par ganha, na outra forma, o
+   ponto em frente a ele (no trecho entre os dois pares casados vizinhos). Devolve as duas listas
+   com o mesmo número de pontos, par a par. */
+function alinhaFormas(R0, R1){
+  const n=R0.length, m=R1.length;
+  if(n===m && R0.every((q,i)=>q.si===R1[i].si)) return [R0, R1];
+  // âncora: o par de mesmo rótulo (único nas duas formas) que menos andou; sem rótulo comum, o par mais próximo
+  const conta=L=>{ const c=new Map(); for(const q of L) if(q.si!=null) c.set(q.si,(c.get(q.si)||0)+1); return c; };
+  const c0=conta(R0), c1=conta(R1);
+  let i0=-1, j0=-1, bd=1e30;
+  R0.forEach((q,i)=>{
+    if(q.si==null || c0.get(q.si)!==1 || c1.get(q.si)!==1) return;
+    const j=R1.findIndex(p=>p.si===q.si), d=Math.hypot(R1[j].x-q.x, R1[j].y-q.y);
+    if(d<bd){ bd=d; i0=i; j0=j; }
+  });
+  if(i0<0) R0.forEach((q,i)=>R1.forEach((p,j)=>{ const d=Math.hypot(p.x-q.x,p.y-q.y); if(d<bd){ bd=d; i0=i; j0=j; } }));
+  const a=R0.slice(i0).concat(R0.slice(0,i0)), b=R1.slice(j0).concat(R1.slice(0,j0));
+  const G=30, custo=(p,q)=>Math.hypot(q.x-p.x,q.y-p.y)+(p.si===q.si ? 0 : 2);
+  const D=[], T=[];
+  for(let i=0;i<n;i++){ D.push(new Float64Array(m)); T.push(new Uint8Array(m)); }
+  for(let i=0;i<n;i++) for(let j=0;j<m;j++){
+    if(!i && !j) continue;
+    let best=1e300, op=0;
+    if(i && j){ const v=D[i-1][j-1]+custo(a[i],b[j]); if(v<best){ best=v; op=1; } }
+    if(i){ const v=D[i-1][j]+G; if(v<best){ best=v; op=2; } }
+    if(j){ const v=D[i][j-1]+G; if(v<best){ best=v; op=3; } }
+    D[i][j]=best; T[i][j]=op;
+  }
+  const ops=[];
+  for(let i=n-1, j=m-1; i>0 || j>0; ){
+    const op=T[i][j];
+    if(op===1){ ops.push([i,j]); i--; j--; } else if(op===2){ ops.push([i,-1]); i--; } else { ops.push([-1,j]); j--; }
+  }
+  ops.push([0,0]); ops.reverse();
+  // ponto de uma polilinha aberta C mais próximo de q, e a posição dele ao longo dela
+  const projeta=(q,C)=>{
+    let best=null, acc=0;
+    for(let k=0;k<C.length-1;k++){
+      const p1=C[k], p2=C[k+1], dx=p2.x-p1.x, dy=p2.y-p1.y, L2=dx*dx+dy*dy, L=Math.sqrt(L2);
+      const t=L2>1e-12 ? clamp(((q.x-p1.x)*dx+(q.y-p1.y)*dy)/L2,0,1) : 0, x=p1.x+t*dx, y=p1.y+t*dy, d=Math.hypot(q.x-x,q.y-y);
+      if(!best || d<best.d) best={d, x, y, s:acc+t*L};
+      acc+=L;
+    }
+    return best || {d:0, x:C[0].x, y:C[0].y, s:0};
+  };
+  const posEm=(C,k)=>{ let v=0; for(let u=0;u<k;u++) v+=Math.hypot(C[u+1].x-C[u].x, C[u+1].y-C[u].y); return v; };
+  const A=[], B=[];
+  for(let k=0;k<ops.length;){
+    const [i,j]=ops[k]; A.push({x:a[i].x,y:a[i].y}); B.push({x:b[j].x,y:b[j].y});
+    let k2=k+1; while(k2<ops.length && (ops[k2][0]<0 || ops[k2][1]<0)) k2++;
+    if(k2>k+1){
+      const fim=k2<ops.length ? ops[k2] : [n,m];        // depois do último par casado a volta fecha na âncora
+      const CA=[], CB=[];
+      for(let u=i;u<=fim[0];u++) CA.push(a[u%n]);
+      for(let u=j;u<=fim[1];u++) CB.push(b[u%m]);
+      const extras=[];
+      for(let u=k+1;u<k2;u++){
+        const [ei,ej]=ops[u];
+        if(ei>=0){ const q=projeta(a[ei],CB); extras.push({s:posEm(CA,ei-i), A:{x:a[ei].x,y:a[ei].y}, B:{x:q.x,y:q.y}}); }
+        else{ const q=projeta(b[ej],CA); extras.push({s:q.s, A:{x:q.x,y:q.y}, B:{x:b[ej].x,y:b[ej].y}}); }
+      }
+      extras.sort((x,y)=>x.s-y.s);
+      for(const e of extras){ A.push(e.A); B.push(e.B); }
+    }
+    k=k2;
+  }
+  return [A, B];
+}
+/* Chamada no regen, antes de gerar o bloco k (o anterior já foi gerado). Guarda a linha de apoio
+   desta geração e, se o bloco está descongelado e ela mudou desde a última, leva o bloco junto:
+   · LIMITE AINDA NÃO EDITADO (é exatamente a linha de partida que o ✂ criou): passa a ser a linha
+     de partida tirada da linha de apoio nova — o mesmo afastamento exato, com todos os vértices,
+     como se o desenho fosse dividido agora;
+   · LIMITE JÁ EDITADO: cada vértice guarda a distância que tinha à linha de apoio
+     (acompanhaParalelo, o mesmo das linhas de fora do ❄) — a berma entre os dois blocos não abre
+     nem fecha, o formato dado ao limite fica, e onde a linha de apoio tem um vértice que andou e
+     o limite não tem nenhum em frente, ele ganha um. Se só o entalhe da rampa do bloco anterior
+     mudou, o limite editado fica como está;
+   · o R e os retornos vão pelo deslocamento da linha de apoio ali;
+   · as juntas DESCONGELADAS do bloco vêm atrás, cada uma pelo deslocamento da linha de fora dela
+     (transportaParaDentro); as congeladas ficam onde estão — se o limite passaria por cima de
+     uma delas, o bloco não acompanha (conferido no regen).
+   Devolve {desfaz, motivo, inv0} ou null (nada a fazer); motivo ≠ null = não deu para levar. A
+   linha de apoio guardada não vai para o projeto nem para o desfazer: ao reabrir ou desfazer ela
+   é tirada de novo do desenho, sem mover nada. Movimento que não coube não fica devendo: o bloco
+   fica onde estava, com aviso. */
+function acompanhaBlocoAnterior(k){
+  const o=objs[k]; if(!o) return null;
+  const ap=linhaDeApoio(k);
+  const antes=(ap && o._apoio && o._apoio.pai===o.paiDe) ? o._apoio : null;
+  o._apoio=ap ? {pai:o.paiDe, L:ap.L, N:ap.N, tp:ap.tp} : null;
+  if(!ap || !antes || !o.solto) return null;
+  const mudouL=anelMudou(antes.L, ap.L, 0.02), mudouN=!!(antes.N && ap.N && anelMudou(antes.N, ap.N, 0.02));
+  if(!mudouL && !mudouN) return null;
+  const tpBloco=o.comoPe ? "pe" : (o.comoCrista ? "crista" : null);
+  const intacto=!!(antes.N && ap.N && antes.tp===ap.tp && (tpBloco===null || tpBloco===ap.tp) && !anelMudou(o.base, antes.N, 0.03));
+  if(!intacto && !mudouL) return null;
+  const copia=JSON.stringify({b:o.base, a:o.anc||null, r:o.retornos||[], t:(o.bermas && o.bermas._travas)||null});
+  const D0=o.design||null;
+  let inv0=0; try{ inv0=D0 ? invasaoDasFixadas(k, null, D0) : 0; }catch(e){ inv0=0; }
+  const desfaz=()=>{
+    const c=JSON.parse(copia); o.base=c.b; o.anc=c.a; o.retornos=c.r;
+    if(c.t){ o.bermas=o.bermas||{}; o.bermas._travas=c.t; } else if(o.bermas) delete o.bermas._travas;
+  };
+  let motivo=null;
+  try{
+    const [A0, A1]=mudouL ? alinhaFormas(antes.L, ap.L) : [antes.L, antes.L];
+    if(intacto) o.base=ap.N.map(q=>({x:q.x, y:q.y}));
+    else{
+      const d0=o.base.map(q=>distAoAnel(antes.L,q)), r=acompanhaParalelo(A0, A1, o.base);
+      // o limite não pode encostar na linha de apoio nem sair de dentro dela (cada vértice guarda ao
+      // menos 3/4 da distância que tinha, com 1 m de folga)
+      r.pos.forEach((q,j)=>{ if(!motivo && (!dentroDe(ap.L,q) || distAoAnel(ap.L,q)<d0[j]-Math.max(1, 0.25*d0[j]))) motivo="o limite dele encostaria na última linha do trecho anterior"; });
+      if(!motivo){
+        const B=o.base.map((q,j)=>({...q, x:+r.pos[j].x.toFixed(3), y:+r.pos[j].y.toFixed(3)}));
+        for(const e of r.novos.slice().sort((a,b)=>(b.i-a.i) || (b.s-a.s))) B.splice(e.i+1, 0, {x:+e.x.toFixed(3), y:+e.y.toFixed(3)});
+        o.base=B;
+      }
+    }
+    if(!motivo){
+      if(mudouL){
+        const F=campoEntre(A0, A1), leva=q=>{ const f=F(q); return {...q, x:+(q.x+f.x).toFixed(3), y:+(q.y+f.y).toFixed(3)}; };
+        if(o.anc) o.anc=leva(o.anc);
+        if(o.retornos && o.retornos.length) o.retornos=o.retornos.map(leva);
+      }
+      if(D0 && travasFixas(k).some(t=>t.solta) && !transportaParaDentro(k, -1, D0, t=>!!t.solta)) motivo="as linhas descongeladas dele não couberam junto";
+    }
+  }catch(e){ motivo="o limite dele não pôde ser levado junto"; }
+  return {desfaz, motivo, inv0};
+}
+// gera o bloco k. Se ele está descongelado e a linha de apoio mudou, é levado junto antes — e
+// devolvido ao lugar (com o motivo) quando não cabe. `gera` monta o desenho do bloco como ele está.
+function geraSeguindo(k, gera, nAntes){
+  const o=objs[k]; let segue=null, levado=null, motivo=null;
+  try{ segue=acompanhaBlocoAnterior(k); }catch(e){ segue=null; }
+  if(segue){
+    motivo=segue.motivo;
+    if(!motivo){
+      try{ levado=gera(); }catch(e){ levado=null; }
+      if(!levado || !levado.aneis || !levado.aneis.length || (nAntes && levado.aneis.length<nAntes)) motivo="com ele junto o desenho perderia bancadas";
+      else if(contornoSeCruza(o.base)) motivo="o limite dele se dobraria";
+      else if(travasFixas(k).some(t=>!t.solta && !t.nova) && invasaoDasFixadas(k, null, levado)>segue.inv0+0.3) motivo="o limite passaria por cima de uma linha congelada dele (a azul)";
+    }
+    if(motivo){ segue.desfaz(); levado=null; }     // não coube: o bloco fica onde estava (e não fica devendo o movimento)
+  }
+  return {design:levado||gera(), motivo, levou:!!levado};
+}
+function nomeDoBloco(k){
+  return "bloco "+(/#\d+$/.test(k) ? 1+ +k.split("#")[1] : 1);
+}
+// Fotografia dos blocos descongelados, para devolvê-los EXATAMENTE quando uma tentativa é desfeita
+// sem passar pelo desfazer (as descongeladas que não couberam, no fim do arrasto): entre a tentativa
+// e a volta há uma geração, e nela o bloco já acompanhou o que depois é retirado.
+function fotoDosBlocosSoltos(){
+  const F=[];
+  for(const k of alvos()){
+    const o=objs[k]; if(!o || !o.solto || !o.paiDe) continue;
+    F.push([k, JSON.stringify({b:o.base, a:o.anc||null, r:o.retornos||[], t:(o.bermas && o.bermas._travas)||null, ap:o._apoio||null})]);
+  }
+  return ()=>{
+    for(const [k,txt] of F){
+      const o=objs[k]; if(!o) continue;
+      const c=JSON.parse(txt); o.base=c.b; o.anc=c.a; o.retornos=c.r; o._apoio=c.ap;
+      if(c.t){ o.bermas=o.bermas||{}; o.bermas._travas=c.t; } else if(o.bermas) delete o.bermas._travas;
+    }
+  };
 }
 
 /* ================= geometria de polígonos ================= */
@@ -4559,6 +4808,7 @@ function regen(){
   // nº de strings ANTES de regenerar, p/ remapear a seleção pelo índice de
   // geração (um override que trunca a geração muda o comprimento do array)
   const lensAntes=Object.fromEntries(alvos().map(k=>[k,objs[k].design?.aneis.length||0]));
+  const naoSeguiram=[], seguiram=[];   // blocos descongelados que não couberam junto do anterior nesta geração, e os que foram levados
   for(const k of alvos()){
     const o=objs[k];
     o.erro=null;
@@ -4581,8 +4831,12 @@ function regen(){
     }
     o.ovMeta=meta;
     if(o.base && o.base.length>=3){
+      // bloco descongelado: é levado junto com a linha em que se apoia (ver "O LIMITE DE UM BLOCO DE CONTINUAÇÃO…")
+      const gera=()=>geraDesign(o.base, pk, tipoDe(k), o.anc, o.bermas, travaDe(k), o.retornos,!objs[o.paiDe]?.base?.length,entradaHerdadaDoBloco(k,pk));
       try{
-        o.design=geraDesign(o.base, pk, tipoDe(k), o.anc, o.bermas, travaDe(k), o.retornos,!objs[o.paiDe]?.base?.length,entradaHerdadaDoBloco(k,pk));
+        const gs=geraSeguindo(k, gera, lensAntes[k]);
+        if(gs.motivo) naoSeguiram.push({k, motivo:gs.motivo}); else if(gs.levou) seguiram.push(k);
+        o.design=gs.design;
         // bloco encadeado nasce na cota 0: desloca tudo para a cota onde o
         // bloco anterior parou, senão as cotas e a seção saem erradas
         if(o.z0){
@@ -4611,11 +4865,16 @@ function regen(){
           for(const P of o.design.contornoExterior?.partes||[])for(const q of P)move(q);
         }
         if(avisoOv) o.design.avisos.push(avisoOv);
+        { const ns=naoSeguiram.find(q=>q.k===k); if(ns) o.design.avisos.push("este bloco está descongelado, mas não acompanhou o último movimento do trecho anterior: "+ns.motivo); }
         repinaJuntas(k);
       }
       catch(e){ o.design=null; o.erro=String(e && e.message || e); }
-    }else o.design=null;
+    }else{ o.design=null; o._apoio=null; }
   }
+  // barra de status: quem acompanhou este movimento (a marca evita repetir o aviso a cada geração)
+  ultimaEdicao=String(ultimaEdicao||"").replace(/(?: · )?<span data-segue>[^]*?<\/span>/, "");
+  if(seguiram.length) ultimaEdicao+=(ultimaEdicao ? " · " : "")+`<span data-segue>o ${seguiram.map(nomeDoBloco).join(" e o ")} (descongelado) acompanhou o movimento</span>`;
+  if(naoSeguiram.length) mostraNota(naoSeguiram.map(q=>`<b>o ${nomeDoBloco(q.k)} não acompanhou este movimento</b>: ${q.motivo}`).join(" · ")+`. Ficou onde estava — puxe menos ou mova por partes; o desfazer devolve.`, true, 9000);
   if(sel){
     const o=objs[sel.alvo];
     if(o._estruturaMudou || !o.design) sel=null;
@@ -4684,6 +4943,7 @@ function estadoAtual(){
     const o=objs[k];
     bl[k]={b:o.base, a:o.anc, o:o.bermas, m:o.prm||null, z:o.z0||0,
            pd:o.paiDe||null, cp:!!o.comoPe, cc:!!o.comoCrista, rt:o.retornos||[]};
+    if(o.solto) bl[k].sl=1;        // bloco descongelado (só quando é: o instantâneo dos demais desenhos não muda)
   }
   return JSON.stringify({
     bl, ba:blocoAtivo,
@@ -4705,6 +4965,7 @@ function aplicaEstado(txt){
       o.base=b.b; o.anc=b.a; o.bermas=b.o||{};
       o.prm=b.m||null; o.z0=b.z||0; o.paiDe=b.pd||null;
       o.comoPe=!!b.cp; o.comoCrista=!!b.cc; o.retornos=b.rt||[];
+      o.solto=b.sl?1:0; o._apoio=null;      // a linha de apoio é tirada de novo do desenho: reabrir e desfazer não movem nada
       o.design=null; o.erro=null; o.ovMeta=null;
     }
     blocoAtivo=(st.ba && objs[st.ba]) ? st.ba : "cava";
@@ -4762,7 +5023,7 @@ function salvaEstado(){
       const o=objs[k];
       cadeia.push({k, base:o.base, anc:o.anc, prm:o.prm, z0:o.z0, bermas:o.bermas,
                    paiDe:o.paiDe||null, comoPe:!!o.comoPe, comoCrista:!!o.comoCrista,
-                   retornos:o.retornos||[]});
+                   retornos:o.retornos||[], solto:o.solto?1:0});
     }
     const st={ver:66, cadeia, prmCava:objs.cava.prm||null, prmPilha:objs.pilha.prm||null,
               bases:{cava:objs.cava.base, pilha:objs.pilha.base},
@@ -4791,7 +5052,7 @@ function carregaEstado(){
       objs[b.k]={base:b.base, anc:b.anc||null, design:null, erro:null,
                  bermas:b.bermas||{}, ovMeta:null, prm:b.prm||null, z0:b.z0||0,
                  paiDe:b.paiDe||null, comoPe:!!b.comoPe, comoCrista:!!b.comoCrista,
-                 retornos:b.retornos||[]};
+                 retornos:b.retornos||[], solto:b.solto?1:0};
     }
     objs.cava.prm  = okV ? (st.prmCava||null)  : null;
     objs.pilha.prm = okV ? (st.prmPilha||null) : null;
@@ -5538,6 +5799,9 @@ function redesenha(){
       if(!ativo) ctx.globalAlpha=0.35;
       const pesoLimite=ativo?LW_LIMITE+1.2:LW_LIMITE;
       tracaContornoObjeto(k,pesoLimite);
+      // limite de bloco de continuação ainda congelado: azul inteiro, como as juntas do ❄ — sem
+      // esmaecer por bloco inativo nem por estar abaixo do MDT, para a congelada estar sempre à vista
+      if(blocoCongelado(k)){ ctx.save(); ctx.globalAlpha=1; tracaAnel(base,"#2c7fb8",3,false); ctx.restore(); }
       for(const {p} of verticesDaBaseParaEdicao(k)){
         const [sx,sy]=W2S(p.x,p.y);
         marcaVertice(sx, sy, corV, ativo);
@@ -6116,6 +6380,7 @@ function terminaAcao(){
 function defineTool(t){
   if(maoTemp){ maoTemp=false; const b=$("b_mao"); if(b){ b.classList.remove("on"); b.setAttribute("aria-pressed","false"); } }
   ferramenta=t; encaixeMarca=null; pinturaDoEncaixe=false;
+  if(t!=="editar") escondeNota();
   if(t!=="cava"&&t!=="pilha") desenho=null;
   if(t!=="secao"){ secTemp=null; if(secA&&!secB) secA=null; }
   if(t!=="medir" && medPts.length){ medPts=[]; avisaMedicao(); }
@@ -7380,7 +7645,7 @@ cv.addEventListener("pointerup", e=>{
     const marcou = histUndo.length!==nHist0 || histUndo[histUndo.length-1]!==topoHist0;
     // ...e as DESCONGELADAS acompanham o que andou (o arrasto com ❄ já leva as juntas do lado livre)
     if(marcou && !viaSementes && D0solta && travasFixas(alvoEd).some(t=>t.solta)){
-      const copiaT=JSON.stringify(travasFixas(alvoEd)), nAn=D0solta.aneis.length;
+      const copiaT=JSON.stringify(travasFixas(alvoEd)), nAn=D0solta.aneis.length, devolveBlocos=fotoDosBlocosSoltos();
       let ok=false; try{ ok=transportaParaDentro(alvoEd, -1, D0solta, t=>!!t.solta); }catch(_){ ok=false; }
       /* 29/11/2026: só PERDER bancada é "não coube". Com as descongeladas acompanhando, o topo (ou
          o fundo) às vezes passa a comportar uma bancada a mais — isso era tratado como falha e as
@@ -7389,7 +7654,7 @@ cv.addEventListener("pointerup", e=>{
       let nDepois=nAn;
       if(ok){ regen(); nDepois=objs[alvoEd].design ? objs[alvoEd].design.aneis.length : 0; ok=!objs[alvoEd].erro && nDepois>=nAn; }
       if(!ok){                                                                  // não coube: as descongeladas ficam onde estavam
-        objs[alvoEd].bermas._travas=JSON.parse(copiaT); regen();
+        objs[alvoEd].bermas._travas=JSON.parse(copiaT); devolveBlocos(); regen();
         ultimaEdicao="as linhas <b>descongeladas não acompanharam</b> este movimento: com elas junto o desenho perderia bancadas. Puxe menos, ou mova por partes.";
       }else if(nDepois>nAn){
         ultimaEdicao="as linhas descongeladas acompanharam o movimento — <b>a quantidade de bancadas mudou com este arrasto</b>; confira o topo/fundo do projeto (o desfazer devolve)";

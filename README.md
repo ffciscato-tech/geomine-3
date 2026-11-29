@@ -1390,6 +1390,50 @@ publicou de outro lugar e este repositório está desatualizado.
   está no próprio teste: toda aresta é paralela a um lado da linha desenhada, no
   afastamento do banco mais um número inteiro de larguras de rampa, ou é um
   degrau reto entre duas dessas paralelas).
+- **Aba Cava: o limite de um bloco de continuação é uma linha congelada — e
+  descongelado acompanha o trecho anterior.** Pedido de 29/11/2026 (print
+  IMG_0326, desenho dividido em dois blocos, ferramenta de selecionar linhas
+  ligada): "só que ainda não aparece o botão de descongelar" — o botão dizia
+  "Nenhuma linha congelada". Dividir o desenho (✂), "Escolher linha e continuar
+  bermas" e "Encerrar nesta bancada" criam um bloco de continuação que não
+  acompanha mais o que vem antes: mover o trecho anterior deixava o bloco parado
+  (medido: a berma entre os dois indo de 8 m para 40 m num arrasto de 25 m). É a
+  linha "que outrora foi congelada" de um desenho dividido, e só as juntas do ❄
+  eram enxergadas pelo botão. Agora: (1) **o limite de todo bloco de continuação
+  ainda preso conta como linha congelada** (`blocoCongelado`, `linhasCongeladas`):
+  com a ferramenta ligada fica em azul inteiro (sem esmaecer por bloco inativo
+  nem por estar abaixo do MDT), ganha o ❄ riscado em cima dele e entra no
+  "Descongelar todas (N)"; (2) **descongelado** (`o.solto`, gravado no estado do
+  desenho como `sl:1` só quando é), o bloco fica exatamente onde está e, a cada
+  geração, é levado junto quando a linha em que se apoia mudou — a mais de dentro
+  do bloco anterior na cota dele (`linhaDeApoio`, `acompanhaBlocoAnterior`,
+  `geraSeguindo`, chamados no `regen`; vale para vértice movido, ❄, parâmetro,
+  qualquer coisa; as continuações dele vêm atrás). **Limite que ninguém editou**
+  (é a linha de partida que o ✂ criou): passa a ser a linha de partida tirada da
+  linha nova — o afastamento exato, como se o desenho fosse dividido agora.
+  **Limite já editado:** cada vértice guarda a distância que tinha à linha de
+  apoio (`acompanhaParalelo`, o das linhas de fora do ❄), o formato fica e ele
+  nunca volta ao afastamento nominal; as duas formas da linha de apoio são
+  pareadas por alinhamento de sequência (`alinhaFormas`) porque um canto pode
+  trocar de dono, sumir ou nascer com o movimento. O R e os retornos vão pelo
+  deslocamento ali; as juntas descongeladas do bloco vêm atrás; **as congeladas
+  ficam**. (3) Se com o bloco junto o desenho perderia bancadas, o limite se
+  dobraria, encostaria na linha de apoio ou passaria por cima de uma linha
+  congelada dele, **o bloco fica onde estava** e o motivo aparece — e ele não
+  fica devendo o movimento. (4) A resposta de descongelar e esse aviso aparecem
+  numa **nota sobre o desenho** (`cv_nota`, some sozinha): no iPad a barra de
+  status fica escondida atrás do painel de comandos. A linha de apoio guardada
+  (`o._apoio`) não vai para o projeto nem para o desfazer — ao reabrir ou
+  desfazer é tirada de novo do desenho, sem mover nada; por isso o que se moveu
+  com o bloco congelado não é cobrado depois. Bloco novo nasce congelado, como
+  sempre; o desfazer volta a congelar. Medido em 624 movimentos (4 formas, pilha
+  e cava, 2 níveis de divisão, cada vértice do limite de fora puxado −20, −10,
+  +10 e +25 m): limite intacto, acompanhou em 617 (4 perderiam bancadas, 3 não
+  mexiam na linha de apoio); limite editado, em 578 — nas formas regulares em
+  todos, com a berma entre os blocos igual até 1 cm; numa forma com reentrância
+  pequena 40 foram recusados com aviso. Testes em
+  `mining/cava2/cava-bloco-descongela.test.cjs` (o gerador inteiro, sem tela) e
+  `mining/cava2/cava-descongela-a-vista.test.cjs`.
 - **Aba Cava: lixeira da linha — apaga a linha selecionada e todas as
   posteriores.** Pedido de 28/11/2026: "a possibilidade de apagar uma linha de
   crista ou de pé e como consequência todas as linhas posteriores serão apagadas

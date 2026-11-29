@@ -29,6 +29,10 @@ function ambiente(opcoes={}){
     const marcaHistorico=()=>{marcas++;}, regen=()=>{regens++;}, limpaJuntasNovas=()=>{limpas++;return false;}, redesenha=()=>{}, atualizaDicaSel=()=>{};
     const fmt=(v,d)=>Number(v).toFixed(d), cotaAbsolutaDoDesign=z=>z+300;
     const elementos={st_dica:{innerHTML:""}}; const $=id=>elementos[id]||null;
+    const baseParaDesenho=k=>objs[k].base, notas=[], mostraNota=(h,aviso)=>{notas.push([h,!!aviso]);};
+    ${corpo('ehContinuacao')}
+    ${corpo('blocoCongelado')}
+    ${corpo('nomeDoBloco')}
     ${corpo('cumulativo')}
     ${corpo('pontoNoArco')}
     ${corpo('linhasCongeladas')}
@@ -40,7 +44,9 @@ function ambiente(opcoes={}){
       if(travas) objs.pilha.bermas._travas=travas.map(t=>({...t, S:[{x:1,y:2,si:0}]})); else delete objs.pilha.bermas._travas; };
     this.def=(n,v)=>eval(n+"="+JSON.stringify(v));
     this.ler=n=>JSON.stringify(eval(n));
-    this.congeladas=()=>JSON.stringify(linhasCongeladas().map(c=>({alvo:c.alvo,g:c.g,idx:c.idx})));
+    this.congeladas=()=>JSON.stringify(linhasCongeladas().map(c=>c.bloco ? {alvo:c.alvo,bloco:true,z:c.a.z,n:c.a.P.length} : {alvo:c.alvo,g:c.g,idx:c.idx}));
+    // um bloco de continuação (limite quadrado de lado m, apoiado no bloco "pilha")
+    this.continua=(k,m,extra)=>{ objs[k]=Object.assign({base:(${quadrado.toString()})(m), bermas:{}, paiDe:"pilha", z0:40, design:{aneis:[{z:40,tp:"pe",P:(${quadrado.toString()})(m)}]}}, extra||{}); };
     this.botoes=()=>JSON.stringify(botoesDeDescongelar());
     this.descongela=q=>descongelaLinhas(q);
     this.botaoDoAlto=()=>{ const b={hidden:true,disabled:false}, s={textContent:""}; elementos.b_descongelar=b; elementos.b_descongelar_txt=s; atualizaBotaoDescongelar(); return JSON.stringify({hidden:b.hidden,disabled:b.disabled,texto:s.textContent}); };
@@ -110,7 +116,7 @@ test('o rótulo "berma ✎" da linha congelada não fica por baixo do botão; a 
   assert.equal(B.length,1);
   assert(Math.hypot(B[0].x-rot[0],B[0].y-rot[1])>=22,'fora de cima do rótulo');
   for(const dx of [-22,22])assert(Math.hypot(B[0].x-(rot[0]+dx),B[0].y-rot[1])>=22,'e das pontas dele');
-  assert(/if\(c\.t\.segue\) continue;/.test(corpo('botoesDeDescongelar')),'sem rótulo, sem reserva');
+  assert(/if\(c\.bloco \|\| c\.t\.segue\) continue;/.test(corpo('botoesDeDescongelar')),'sem rótulo, sem reserva (o limite de bloco também não tem rótulo)');
 });
 
 test('descongelar pelo botão da linha marca só aquela junta; "Descongelar todas" marca todas — e o contorno delas (a posição) não é tocado',()=>{
@@ -161,4 +167,67 @@ test('o desenho: ❄ riscado por cima de tudo na ferramenta de editar, e o botã
   assert(pEd>0&&pB>pEd&&pAlto>pB,'dentro do bloco da edição, depois dos vértices');
   assert(/const peso=ferramenta==="editar" \? 3 : 2;/.test(corpo('desenhaLinhasFixadas')),'linha congelada mais grossa com a ferramenta ligada');
   assert(/if\(B\.descongela\) desenhaFlocoRiscado\(B\.descongela\.x, B\.descongela\.y\);/.test(corpo('desenhaBotoesDeLado')),'o botão da linha selecionada continua, com o mesmo desenho');
+});
+
+/* ===== O LIMITE DE UM BLOCO DE CONTINUAÇÃO É UMA LINHA CONGELADA (29/11/2026, print IMG_0326: "só que
+   ainda não aparece o botão de descongelar" — o desenho estava dividido em dois blocos e o botão
+   dizia "Nenhuma linha congelada"). ===== */
+test('desenho dividido em blocos: o limite do bloco de continuação conta como linha congelada — o botão do alto deixa de dizer "nenhuma"',()=>{
+  const A=ambiente();A.monta(LADOS,null);
+  assert.deepEqual(J(A.botaoDoAlto()),{hidden:false,disabled:true,texto:'Nenhuma linha congelada'},'um bloco só, sem ❄: nada a descongelar');
+  A.continua('pilha#1',60);
+  assert.deepEqual(J(A.congeladas()),[{alvo:'pilha#1',bloco:true,z:40,n:4}]);
+  assert.deepEqual(J(A.botaoDoAlto()),{hidden:false,disabled:false,texto:'Descongelar a linha congelada'});
+  A.monta(LADOS,[{g:1},{g:2}]);
+  assert.deepEqual(J(A.botaoDoAlto()),{hidden:false,disabled:false,texto:'Descongelar todas (3)'},'juntas do ❄ e limite de bloco na mesma conta');
+});
+
+test('só é limite congelado o de um bloco que continua outro do mesmo tipo, tem linha e ainda não foi descongelado',()=>{
+  const A=ambiente();A.monta(LADOS,null);
+  A.continua('pilha#1',60,{solto:1});assert.deepEqual(J(A.congeladas()),[],'já descongelado');
+  A.continua('pilha#1',60,{paiDe:null});assert.deepEqual(J(A.congeladas()),[],'bloco sem anterior (limite desenhado à parte)');
+  A.continua('pilha#1',60,{paiDe:'cava'});assert.deepEqual(J(A.congeladas()),[],'o anterior não existe');
+  A.continua('pilha#1',60,{base:[{x:0,y:0},{x:1,y:1}]});assert.deepEqual(J(A.congeladas()),[],'sem linha fechada');
+  A.continua('pilha#1',60,{design:null});assert.equal(J(A.congeladas()).length,1,'bloco com erro de geração continua podendo ser descongelado');
+  A.continua('pilha#1',60);A.ler('visibilidade.pilha.on=false');assert.deepEqual(J(A.congeladas()),[],'desenho oculto');
+  assert(/return !!\(o && o\.paiDe && objs\[o\.paiDe\] && o\.base && o\.base\.length>=3 && tipoDe\(k\)===tipoDe\(o\.paiDe\)\);/.test(corpo('ehContinuacao')));
+});
+
+test('o ❄ riscado do bloco fica em cima do limite dele, longe dos vértices, e leva a marca de bloco',()=>{
+  const A=ambiente();A.monta(LADOS,[{g:2}]);A.continua('pilha#1',60);
+  const B=J(A.botoes());
+  assert.equal(B.length,2);
+  const b=B.find(q=>q.bloco),j=B.find(q=>!q.bloco);
+  assert(b&&j,'um do bloco, um da junta');
+  assert.deepEqual([b.alvo,b.g,b.idx],['pilha#1',null,-1]);
+  const x=b.x-400,y=300-b.y;assert(Math.abs(Math.max(Math.abs(x),Math.abs(y))-60)<1e-6,'em cima do limite (quadrado de lado 60)');
+  assert(Math.hypot(b.x-j.x,b.y-j.y)>=30-1e-9,'30 px do botão da junta');
+  assert.equal(j.bloco,undefined,'o botão da junta continua igual ao que era');
+});
+
+test('descongelar pelo ❄ riscado do bloco marca só aquele bloco, sem tocar no limite; "Descongelar todas" leva juntas e blocos',()=>{
+  const A=ambiente();A.monta(LADOS,[{g:1}]);A.continua('pilha#1',60);A.continua('pilha#2',30,{paiDe:'pilha#1',z0:60});
+  const base0=A.ler('objs["pilha#1"].base');
+  assert.equal(A.descongela([{alvo:'pilha#1',g:null,bloco:true}]),1);
+  assert.equal(J(A.ler('objs["pilha#1"].solto')),1);assert.equal(J(A.ler('objs["pilha#2"].solto||0')),0);
+  assert.equal(J(A.ler('objs.pilha.bermas._travas[0].solta||0')),0,'a junta do ❄ não foi junto');
+  assert.equal(A.ler('objs["pilha#1"].base'),base0,'o limite fica exatamente onde está');
+  assert.match(J(A.ler('ultimaEdicao')),/limite do bloco 2 descongelado<\/b> \(cota 340 m\) — ele fica onde está e passa a acompanhar o trecho anterior/);
+  { const n=J(A.ler('notas')).pop(); assert.match(n[0],/^<b>Limite do bloco 2 descongelado<\/b> — fica onde está e passa a acompanhar o trecho anterior\. O desfazer volta a congelar\.$/,'a confirmação aparece sobre o desenho'); assert.equal(n[1],false); }
+  assert.equal(J(A.ler('marcas')),1,'um passo de desfazer');
+  // uma junta de geração 1 num bloco e o limite de outro não se confundem
+  assert.equal(A.descongela([{alvo:'pilha#2',g:1}]),0,'pedido de junta não descongela bloco');
+  assert.equal(A.descongela(null),2,'a junta e o bloco 3');
+  assert.equal(J(A.ler('objs["pilha#2"].solto')),1);assert.equal(J(A.ler('objs.pilha.bermas._travas[0].solta')),1);
+  assert.match(J(A.ler('ultimaEdicao')),/2 linhas descongeladas<\/b> — elas ficam onde estão/);
+  assert.deepEqual(J(A.botaoDoAlto()),{hidden:false,disabled:true,texto:'Nenhuma linha congelada'});
+});
+
+test('na tela: o limite congelado do bloco aparece em azul inteiro, por baixo dos vértices; a nota some ao trocar de ferramenta',()=>{
+  const r=corpo('redesenha');
+  const pLim=r.indexOf('tracaContornoObjeto(k,pesoLimite);'),pAzul=r.indexOf('if(blocoCongelado(k)){ ctx.save(); ctx.globalAlpha=1; tracaAnel(base,"#2c7fb8",3,false); ctx.restore(); }'),pVert=r.indexOf('marcaVertice(sx, sy, corV, ativo);');
+  assert(pLim>0&&pAzul>pLim&&pVert>pAzul,'limite, azul, vértices');
+  assert(/<div id="cv_nota" role="status" aria-live="polite" hidden><\/div>/.test(fonte));
+  assert(/#cv_nota\[hidden\]\{display:none\}/.test(fonte));
+  assert(/if\(t!=="editar"\) escondeNota\(\);/.test(corpo('defineTool')));
 });

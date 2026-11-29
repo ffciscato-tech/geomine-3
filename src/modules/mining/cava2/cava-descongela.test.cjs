@@ -19,7 +19,8 @@ test('no arrasto sem ❄ as descongeladas são levadas pelo mesmo deslocamento; 
   const i=fonte.indexOf('const D0solta='),t=fonte.slice(i,i+2600);
   assert(i>0&&/marcou && !viaSementes && D0solta && travasFixas\(alvoEd\)\.some\(t=>t\.solta\)/.test(t));
   assert(/transportaParaDentro\(alvoEd, -1, D0solta, t=>!!t\.solta\)/.test(t));
-  assert(/if\(!ok\)\{\s[^\n]*\n\s*objs\[alvoEd\]\.bermas\._travas=JSON\.parse\(copiaT\); regen\(\);/.test(t),'não coube: os contornos das descongeladas voltam');
+  assert(/if\(!ok\)\{\s[^\n]*\n\s*objs\[alvoEd\]\.bermas\._travas=JSON\.parse\(copiaT\); devolveBlocos\(\); regen\(\);/.test(t),'não coube: os contornos das descongeladas voltam — e os blocos descongelados também, exatamente');
+  assert(/devolveBlocos=fotoDosBlocosSoltos\(\);\n\s*let ok=false; try\{ ok=transportaParaDentro\(/.test(t),'a fotografia dos blocos é tirada antes da tentativa');
 });
 test('só PERDER bancada é "não coube": se o desenho passa a comportar uma a mais, as descongeladas acompanham',()=>{
   const i=fonte.indexOf('const D0solta='),t=fonte.slice(i,i+2600);
