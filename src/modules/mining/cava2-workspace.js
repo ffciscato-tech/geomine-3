@@ -1126,6 +1126,29 @@ function idDesenhoDaCamada(L){return L?._cava2DesignId||L?._cava2CutOf||L?._cava
 // Ausência de uma saída excluída pelo usuário não é falha de sincronização.
 // As marcas pertencem à receita, para sobreviver a salvar/reabrir o projeto.
 const PAPEIS_SAIDA_RECORTE=new Set(['intersection','cutFill','cutLine','cutSnapshotFill','cutSurface']);
+/* A INTERSEÇÃO APAGADA VOLTA QUANDO O LIMITE MUDA (29/11/2026: "agora não está aparecendo a linha
+   de interseção … redesenhei o DCE todo"). Apagar a camada "Interseção — …" marca a saída como
+   excluída pelo usuário, e a marca ficava para sempre na receita do desenho: nem redesenhando o
+   limite a interseção voltava, na aba Cava ou no 2D. A marca passa a valer para o limite que
+   existia quando a camada foi apagada (chave das linhas desenhadas dos blocos): enquanto ele não
+   muda, a interseção continua apagada; desenhado outro limite — ou movido um vértice dele —, a
+   interseção é dinâmica de novo. Marca antiga, sem chave, é solta na primeira conferência. */
+function cava2ChaveLimite(d){
+  try{
+    const A=api();if(!A||!d||d.id!==estado.desenhoId)return null;
+    const blocos=Object.keys(A.objs||{}).sort().map(k=>[k,(A.objs[k]?.base||[]).map(p=>[Math.round(p.x*100),Math.round(p.y*100)])]).filter(q=>q[1].length);
+    return blocos.length?JSON.stringify(blocos):'';
+  }catch(e){return null;}
+}
+function cava2SoltaIntersecaoSeLimiteMudou(d){
+  if(!d?.suppressedOutputs?.intersection)return false;
+  const chave=cava2ChaveLimite(d);if(chave==null)return false;
+  if(d.suppressedLimitKey==='pendente'){d.suppressedLimitKey=chave;return false;}
+  if(d.suppressedLimitKey===chave)return false;
+  delete d.suppressedOutputs.intersection;delete d.suppressedOutputs.cutFill;delete d.suppressedLimitKey;
+  if(!Object.keys(d.suppressedOutputs).length)delete d.suppressedOutputs;
+  return true;
+}
 function saidaSuprimida(d,papel){
   return !!d?.suppressedOutputs?.[papel]&&!(estado.regenerandoSaidasId===d?.id&&PAPEIS_SAIDA_RECORTE.has(papel));
 }
@@ -1158,6 +1181,7 @@ function migraSaidasRecortadasAusentes(d){
   if(temCamada||temRaster)return false;
   d.suppressedOutputs={...d.suppressedOutputs};
   for(const papel of PAPEIS_SAIDA_RECORTE)d.suppressedOutputs[papel]=true;
+  d.suppressedLimitKey=cava2ChaveLimite(d)??'pendente';
   d.variante='bruta';corte.sourceVisible=true;
   return true;
 }
@@ -1170,6 +1194,7 @@ function registraExclusaoSaida(snapshot){
   const d=estado.desenhos.find(d=>d.id===snapshot?.id);if(!d||snapshot.kind!=='output')return false;
   clearTimeout(estado.syncTimer);estado.syncTimer=0;
   d.suppressedOutputs={...d.suppressedOutputs,[snapshot.role]:true};
+  if(snapshot.role==='intersection')d.suppressedLimitKey=cava2ChaveLimite(d)??'pendente';
   if(d.variante==='recortada'&&!resultadoCavaDisponivel(d))d.variante='bruta';
   estado.outputKey=null;renderAbas();salvaRegistroLocal();atualizaContexto();
   window.GeoMineWorkspaceResume?.request();return true;
@@ -2433,6 +2458,7 @@ function publicaCorteMdt(d,design,silencioso,forcar,finalizar){
   if(!d||!g)return mostraBrutaSemCorte(d,'Escolha um MDT válido para calcular a interseção.',true);
   if(typeof GeoMineCavaTerrain?.intersect!=='function')
     return mostraBrutaSemCorte(d,'O algoritmo de interseção da cava não está disponível.',true);
+  cava2SoltaIntersecaoSeLimiteMudou(d);
   if(saidaSuprimida(d,'intersection'))return null;
   cava2ReconciliaContatosDoDesenho(d);
   const hash=hashCorteMdt(d,R,finalizado),existente=camadaCorteDoDesenho(d.id),

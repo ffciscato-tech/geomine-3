@@ -1129,6 +1129,18 @@ publicou de outro lugar e este repositório está desatualizado.
   Teste em `mining/cava2/cava-vertices-retos.test.cjs`. Projeto já salvo: as
   linhas são regeradas quando o desenho é aberto na aba Cava; a Recortada só
   muda recortando de novo.
+- **A Interseção apagada volta quando o limite muda.** Pedido de 29/11/2026:
+  "agora não está aparecendo a linha de interseção", na aba Cava e no 2D, depois
+  de o DCE ter sido redesenhado. Apagar a camada "Interseção — …" marca a saída
+  como excluída pelo usuário (`suppressedOutputs.intersection`), e a marca ficava
+  para sempre na receita do desenho: sobrevivia a salvar, reabrir e redesenhar.
+  Agora ela vale para o limite que existia quando a camada foi apagada
+  (`suppressedLimitKey`, chave das linhas desenhadas dos blocos): com o mesmo
+  limite a interseção continua apagada; com outro limite, ou um vértice dele
+  movido, volta a ser dinâmica (`cava2SoltaIntersecaoSeLimiteMudou`, chamada em
+  `publicaCorteMdt`). Marca antiga, sem chave, é solta na primeira conferência —
+  é o que traz a interseção de volta nos projetos já gravados. As saídas do
+  Recortar não mudam. Teste em `mining/cava2-intersecao-volta.test.cjs`.
 - **Aba Cava: linha de fora como limite.** Pedido de 29/11/2026: o DCE "inicia em
   uma linha de pé; faça a linha de crista, para fora, e essa linha eu usarei
   como limite … crista da bancada de baixo, pois é um DCE". Botão novo na barra
