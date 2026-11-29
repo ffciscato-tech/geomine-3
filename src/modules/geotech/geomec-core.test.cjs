@@ -287,7 +287,7 @@ test('banco de litologias: valores aplicados ao material, fontes e faixas; rocha
   const {GM}=carrega();
   assert.ok(GM.LITOLOGIAS.length>=40); assert.equal(new Set(GM.LITOLOGIAS.map(x=>x.id)).size,GM.LITOLOGIAS.length,'ids únicos');
   for(const b of GM.LITOLOGIAS){
-    assert.ok(GM.GRUPOS_LITO.includes(b.grupo),b.id); assert.ok(GM.FONTES_LITO[b.fonte],b.id+' sem fonte');
+    assert.ok(b.oculta||GM.GRUPOS_LITO.includes(b.grupo),b.id); assert.ok(GM.FONTES_LITO[b.fonte],b.id+' sem fonte');
     assert.ok(b.gama>=14&&b.gama<=30,b.id);
     if(b.modelo==='mc'){ assert.ok(b.phi>=8&&b.phi<=45&&b.c>=0,b.id); if(b.faixa&&b.faixa.phi) assert.ok(b.phi>=b.faixa.phi[0]&&b.phi<=b.faixa.phi[1],b.id); if(b.faixa&&b.faixa.c) assert.ok(b.c>=b.faixa.c[0]&&b.c<=b.faixa.c[1],b.id); }
     if(b.modelo==='hb') assert.ok(b.sci>=b.faixa.sci[0]&&b.sci<=b.faixa.sci[1]&&b.mi>0,b.id);
@@ -298,6 +298,14 @@ test('banco de litologias: valores aplicados ao material, fontes e faixas; rocha
   assert.ok(GM.aplicaLitologia(s.materiais.m1,'gnaisse')); assert.equal(s.materiais.m1.modelo,'hb'); assert.equal(s.materiais.m1.lito,'gnaisse');
   const r=GM.calcula(s); assert.ok(r.ok&&r.critica.FS>1,'maciço de gnaisse GSI 50 fica de pé');
   assert.equal(GM.aplicaLitologia(s.materiais.m1,'nada'),false);
+  /* 29/11/2026: rochas por nome fora da escolha (ficam só para seção já gravada); entra a rocha de fundação */
+  const esc=GM.biblioteca(); assert.ok(esc.length>=30&&!esc.some(b=>b.modelo==='hb'),'nenhuma rocha Hoek–Brown para escolher');
+  assert.ok(GM.LITOLOGIAS.filter(b=>b.modelo==='hb').every(b=>b.oculta)); assert.ok(!GM.GRUPOS_LITO.some(g=>/Hoek/.test(g)));
+  const rf=GM.litologia('rocha-fundacao'); assert.ok(rf&&esc.includes(rf)&&rf.modelo==='rocha');
+  const s2=GM.novaSecaoTalude({bancadas:3, altura:10, angulo:34, berma:8});
+  const r0=GM.calcula(s2); assert.ok(r0.ok);
+  const idF=s2.camadas[s2.camadas.length-1].mat;
+  if(s2.camadas.length>1){ assert.ok(GM.aplicaLitologia(s2.materiais[idF],'rocha-fundacao')); assert.equal(s2.materiais[idF].modelo,'rocha'); const r2=GM.calcula(s2); assert.ok(r2.ok&&r2.critica.FS>0,'com a fundação em rocha a seção continua calculando'); }
 });
 
 test('contato por distância: linha paralela à topografia, referências por tipo de seção, edição e talude refeito',()=>{

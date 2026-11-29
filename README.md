@@ -2151,6 +2151,21 @@ desenhado; 1,30 para crítico e saturado (editáveis), como a NBR 13029:2017
 para pilhas — 1,50 com o NA normal no contato pilha/fundação e 1,30 com o NA
 elevado no maciço. Tocar no nome de uma condição passa a calcular só ela.
 
+**Rochas por nome fora da escolha (29/11/2026, print IMG_0332).** Pedido: "faz
+sentido ter essa análise do maciço rochoso, considerando que para fazer uma
+análise de estabilidade tem que ter medição da direção, dos mergulhos, das
+famílias de juntas, presença de água? Aqui eu acho que seria mais do solo
+mesmo, ou material depositado". O GEOMEC é equilíbrio-limite por fatias em
+seção 2D: serve a solo, aterro, estéril, rejeito e pilha; maciço são rompe
+pelas descontinuidades, que a seção não representa. As 17 rochas Hoek–Brown
+continuam em `GM.LITOLOGIAS` marcadas `oculta` (seção já gravada mantém nota e
+fonte), mas `GM.biblioteca()` — o que o seletor e a tabela mostram — não as
+traz, e "Hoek–Brown" só aparece no campo Resistência de material que já o usa.
+No lugar entrou **"Rocha de fundação (resistente — a ruptura não passa)"**
+(modelo `rocha`), que não é oferecida nem aceita na primeira camada. O grupo
+das juntas virou "Fundação: rocha resistente e camadas fracas". O motor de
+Hoek–Brown e os testes dele não foram mexidos.
+
 **Banco de litologias.** O seletor de cada material e a aba "Litologias"
 (busca e "usar" no material escolhido) trazem 50 linhas: solos residuais e
 naturais, estéril/rejeito/enrocamento, solos USCS compactados, rochas por

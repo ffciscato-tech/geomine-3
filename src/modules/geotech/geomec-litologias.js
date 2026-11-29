@@ -21,7 +21,17 @@
      consistencia  Terzaghi & Peck: argila de consistência mole, Su de 12,5 a 25 kPa.
    Sem faixa publicada na fonte, a linha traz só o valor típico (faixa nula).
      geomine Biblioteca anterior do GeoMine (Pinto 2006; Ortigão 2007; GeoRio 2014; Look 2007).
-     usual   Massa específica usual da rocha (γ = ρ·g). */
+     usual   Massa específica usual da rocha (γ = ρ·g).
+
+   Rochas por nome (Hoek–Brown) FORA da escolha — pedido de 29/11/2026, print IMG_0332: "faz
+   sentido ter essa análise do maciço rochoso, considerando que para fazer uma análise de
+   estabilidade tem que ter medição da direção, dos mergulhos, das famílias de juntas, presença
+   de água? Aqui eu acho que seria mais do solo mesmo, ou material depositado". O GEOMEC é
+   equilíbrio-limite por fatias numa seção 2D: serve a solo, aterro, estéril, rejeito e pilha.
+   Maciço são rompe pelas descontinuidades, que a seção não representa; um FS tirado de "Granito"
+   numa lista não tem base. As 17 linhas ficam no banco, marcadas `oculta`, só para as seções já
+   gravadas continuarem mostrando a nota e a fonte do que usam. No lugar entra "Rocha de fundação
+   (resistente)": a base por baixo da pilha, onde a ruptura não passa (modelo `rocha`). */
 (function(root){
   'use strict';
   const GM=root.GeoMineGeomecInterno; if(!GM) return;
@@ -34,12 +44,13 @@
     barton:'Barton & Choubey (1977), ângulo básico 25–35°',
     skempton:'Skempton (1985), resistência residual de argilas',
     consistencia:'Terzaghi & Peck: argila mole tem Su de 12,5 a 25 kPa',
-    geomine:'Biblioteca anterior do GeoMine (Pinto 2006; Ortigão 2007; GeoRio 2014)'
+    geomine:'Biblioteca anterior do GeoMine (Pinto 2006; Ortigão 2007; GeoRio 2014)',
+    usual:'Massa específica usual da rocha (γ = ρ·g)'
   };
-  const G1='Solos residuais e naturais', G2='Estéril, rejeito e enrocamento', G3='Solos compactados (USCS)', G4='Rochas — maciço (Hoek–Brown)', G5='Descontinuidades e camadas fracas';
+  const G1='Solos residuais e naturais', G2='Estéril, rejeito e enrocamento', G3='Solos compactados (USCS)', G4='Rochas — maciço (Hoek–Brown)', G5='Fundação: rocha resistente e camadas fracas';
   /* mc: γ, c′, φ′ e faixas · hb: γ, σci (MPa) e faixa, mi ± dp · leps: φ0 a 100 kPa e queda por ciclo log */
   const mc=(id,grupo,nome,gama,c,phi,fc,fphi,fonte,nota)=>({id,grupo,nome,modelo:'mc',gama,c,phi,faixa:fc||fphi?{c:fc,phi:fphi}:null,fonte,nota:nota||''});
-  const hb=(id,nome,gama,sci,fsci,mi,dp,nota)=>({id,grupo:G4,nome,modelo:'hb',gama,sci,mi,miDp:dp,GSI:50,D:.7,faixa:{sci:fsci},fonte:'hoek',
+  const hb=(id,nome,gama,sci,fsci,mi,dp,nota)=>({id,grupo:G4,oculta:true,nome,modelo:'hb',gama,sci,mi,miDp:dp,GSI:50,D:.7,faixa:{sci:fsci},fonte:'hoek',
     nota:(nota?nota+'. ':'')+'GSI 50 e D 0,7 (desmonte controlado) são de partida: ajuste o GSI ao maciço e use D 1,0 em cava com desmonte de produção'});
   const L=[
     mc('residual-maduro',G1,'Solo residual maduro (gnaisse, granito)',18,10,30,[3,25],[27,40],'gnaisse','perde resistência quando satura (ex.: c′ 37→23 kPa e φ′ 33→27° inundado): confira com ensaio inundado'),
@@ -89,15 +100,17 @@
     hb('folhelho','Folhelho',24,40,[25,100],6,2),
     hb('siltito','Siltito',24.5,35,[25,50],7,2),
     hb('argilito','Argilito',23,30,[25,50],4,2),
+    {id:'rocha-fundacao',grupo:G5,nome:'Rocha de fundação (resistente — a ruptura não passa)',modelo:'rocha',gama:26,faixa:null,fonte:'usual',nota:'para a base por baixo da pilha ou do aterro; se a rocha for muito fraturada ou alterada, trate-a como solo, com parâmetros de ensaio'},
     mc('junta-lisa',G5,'Junta lisa em rocha dura (granito, gnaisse, quartzito)',26,0,30,[0,0],[25,35],'barton','superfície limpa e não alterada; a rugosidade (JRC) aumenta o atrito'),
     mc('foliacao',G5,'Foliação ou junta em xisto, filito, ardósia',26,0,25,[0,0],[25,30],'barton','com mica, talco ou clorita pode ficar bem abaixo'),
     mc('argila-residual',G5,'Contato ou falha com argila (resistência residual)',18,0,15,[0,0],[8,25],'skempton','quanto mais argila, menor: perto de 8–12° acima de 50% de fração argila')
   ];
   GM.LITOLOGIAS=L;
   GM.FONTES_LITO=FONTES;
-  GM.GRUPOS_LITO=[G1,G2,G3,G4,G5];
+  GM.GRUPOS_LITO=[G1,G2,G3,G5];
   GM.litologia=id=>L.find(x=>x.id===id)||null;
-  GM.biblioteca=()=>L;
+  /* o que aparece para escolher: as rochas por nome ficam de fora */
+  GM.biblioteca=()=>L.filter(b=>!b.oculta);
   const faixaTxt=(f,un)=>f?(f[0]===f[1]?String(f[0]).replace('.',','):String(f[0]).replace('.',',')+'–'+String(f[1]).replace('.',','))+(un==='°'?'':' ')+un:'';
   /* Texto curto da faixa e da fonte, para a nota do card e para a tabela do banco. */
   const v=x=>String(x).replace('.',',');
@@ -108,6 +121,7 @@
     if(b.modelo==='mc') return 'φ′ '+(f.phi?faixaTxt(f.phi,'°'):v(b.phi)+'°')+' · c′ '+(f.c?faixaTxt(f.c,'kPa'):v(b.c)+' kPa')+' · γ '+v(b.gama);
     if(b.modelo==='hb') return 'σci '+faixaTxt(f.sci,'MPa')+' · mi '+b.mi+' ± '+b.miDp+' · γ '+v(b.gama);
     if(b.modelo==='leps') return 'φ0 '+v(b.phi0)+'° a 100 kPa, −'+v(b.dphi)+'° por ciclo log · γ '+v(b.gama);
+    if(b.modelo==='rocha') return 'a ruptura não passa · γ '+v(b.gama);
     if(b.modelo==='su') return 'Su '+(f.su?faixaTxt(f.su,'kPa'):v(b.su)+' kPa')+' · γ '+v(b.gama);
     return '';
   };

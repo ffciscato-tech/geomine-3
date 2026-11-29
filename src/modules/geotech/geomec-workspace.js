@@ -220,6 +220,11 @@
         <div class="gmg-meio"><label class="gmg-check"><input type="checkbox" data-c="auto"${s.auto!==false?' checked':''}> recalcular a cada alteração</label></div></div>
     </section>`;
   }
+  /* a rocha de fundação não pode ser a primeira camada: é ela que forma o talude */
+  function rochaNoTopo(s,mat,lito){
+    const b=GM.litologia(lito); if(!b||b.modelo!=='rocha'||!s.camadas[0]||s.camadas[0].mat!==mat) return false;
+    aviso('A primeira camada é o próprio talude. A rocha de fundação vale para as camadas de baixo.'); return true;
+  }
   function corpoMaterial(id,m,k){
     const md=m.modelo||'mc', bib=GM.biblioteca(), grupos=GM.GRUPOS_LITO||[...new Set(bib.map(b=>b.grupo||'Valores típicos'))], lito=m.lito&&GM.litologia?GM.litologia(m.lito):null;
     const f=(rot,key,extra)=>campo(rot,`data-m="${h(id)}" data-k="${key}"`,m[key],extra);
@@ -231,8 +236,8 @@
     else if(md==='tab') campos=`<div class="gmg-larga"><label class="field">Pontos σ′n τ (kPa), um par por linha</label><textarea data-m="${h(id)}" data-k="tab" rows="4">${h(m.tab||'')}</textarea></div>`;
     return `<div class="gmg-g2"><div class="gmg-larga"><label class="field">Nome</label><input data-m="${h(id)}" data-k="nome" value="${h(m.nome)}" autocomplete="off"></div>
         <div><label class="field">Cor</label><input type="color" data-m="${h(id)}" data-k="cor" value="${h(m.cor||'#c9a26b')}"></div>
-        <div class="gmg-larga"><label class="field">Banco de litologias</label><div class="gmg-linha"><select data-bib="${h(id)}" aria-label="Litologia do banco"><option value="">escolher a litologia…</option>${grupos.map(g=>`<optgroup label="${h(g)}">${bib.filter(b=>(b.grupo||'Valores típicos')===g).map(b=>`<option value="${h(b.id)}"${lito===b?' selected':''}>${h(b.nome)}</option>`).join('')}</optgroup>`).join('')}</select><button type="button" class="mini" data-a="banco" data-id="${h(id)}" title="Tabela do banco, com faixas e fontes">tabela</button></div></div>
-        <div class="gmg-larga"><label class="field">Resistência</label><select data-m="${h(id)}" data-k="modelo">${Object.entries(GM.MODELOS).filter(([v])=>v!=='rocha'||k>0).map(([v,t])=>`<option value="${v}"${v===md?' selected':''}>${h(t)}</option>`).join('')}</select></div>
+        <div class="gmg-larga"><label class="field">Banco de litologias</label><div class="gmg-linha"><select data-bib="${h(id)}" aria-label="Litologia do banco"><option value="">escolher a litologia…</option>${grupos.map(g=>`<optgroup label="${h(g)}">${bib.filter(b=>(b.grupo||'Valores típicos')===g&&(b.modelo!=='rocha'||k>0)).map(b=>`<option value="${h(b.id)}"${lito===b?' selected':''}>${h(b.nome)}</option>`).join('')}</optgroup>`).join('')}</select><button type="button" class="mini" data-a="banco" data-id="${h(id)}" title="Tabela do banco, com faixas e fontes">tabela</button></div></div>
+        <div class="gmg-larga"><label class="field">Resistência</label><select data-m="${h(id)}" data-k="modelo">${Object.entries(GM.MODELOS).filter(([v])=>(v!=='rocha'||k>0)&&(v!=='hb'||md==='hb')).map(([v,t])=>`<option value="${v}"${v===md?' selected':''}>${h(t)}</option>`).join('')}</select></div>
         ${f('γ (kN/m³)','gama')}${md==='rocha'?'':f('γ saturado','gamaSat','placeholder="igual a γ"')}${campos}</div>
       ${lito?`<p class="gmg-nota">${h(lito.nome)}: ${h(GM.faixaLitologia(lito))}${lito.nota?' — '+h(lito.nota):''}.<br>Fonte: ${h(GM.fonteLitologia(lito))}. Valores típicos: confirme com ensaios.</p>`:''}
       ${(()=>{ const c=(sec()||{camadas:[]}).camadas[k]; return c&&c.fonte&&c.fonte.tipo==='profundidade'?`<div class="gmg-g2">${campo('Topo: distância abaixo (m)',`data-dist="${k}"`,c.fonte.h)}<p class="gmg-nota gmg-larga">${h(c.fonte.nome||'')}</p></div>`:''; })()}
@@ -629,7 +634,7 @@
     }
     const s=sec(); if(!s) return;
     if(t.id==='gmgLitoAlvo'){ litoAlvo=t.value; return; }
-    if(t.dataset.bib!=null){ const m=s.materiais[t.dataset.bib]; if(m&&GM.aplicaLitologia(m,t.value)){ abertos.add(t.dataset.bib); mudou(true); } return; }
+    if(t.dataset.bib!=null){ const m=s.materiais[t.dataset.bib]; if(m&&rochaNoTopo(s,t.dataset.bib,t.value)){ renderCards(); return; } if(m&&GM.aplicaLitologia(m,t.value)){ abertos.add(t.dataset.bib); mudou(true); } return; }
     if(t.dataset.c){
       if(t.type!=='checkbox'&&t.tagName!=='SELECT') return;
       const k=t.dataset.c, v=t.type==='checkbox'?t.checked:t.value;
@@ -676,7 +681,7 @@
     if(a==='cond'){ const a2=GM.agua(s); if(a2.condicao!==b.dataset.k){ a2.condicao=b.dataset.k; GM.esquece(s); mudou(true); } return; }
     if(a==='na-contato'){ const nat=s.camadas.find(c=>c.fonte&&c.fonte.natural&&c.topo); if(nat){ const a2=GM.agua(s); a2.modo='linha'; a2.linha=nat.topo.map(p=>[p[0],p[1]]); if(a2.condicao==='seco'||a2.condicao==='saturado') a2.condicao='desenhado'; mudou(true); aviso('NA normal no contato pilha/fundação (NBR 13029). O NA crítico sobe '+fmt(GM.deltaCritico(s),1)+' m a partir dele.'); } return; }
     if(a==='banco'){ litoAlvo=b.dataset.id||litoAlvo||(s.camadas[0]&&s.camadas[0].mat)||''; aba='lito'; pintaAba(); return; }
-    if(a==='usa-lito'){ const alvo=s.materiais[litoAlvo]?litoAlvo:(s.camadas[0]&&s.camadas[0].mat), m=s.materiais[alvo]; if(m&&GM.aplicaLitologia(m,b.dataset.id)){ litoAlvo=alvo; abertos.add(alvo); mudou(true); pintaAba(); aviso(m.nome+': valores típicos aplicados.'); } return; }
+    if(a==='usa-lito'){ const alvo=s.materiais[litoAlvo]?litoAlvo:(s.camadas[0]&&s.camadas[0].mat), m=s.materiais[alvo]; if(m&&rochaNoTopo(s,alvo,b.dataset.id)) return; if(m&&GM.aplicaLitologia(m,b.dataset.id)){ litoAlvo=alvo; abertos.add(alvo); mudou(true); pintaAba(); aviso(m.nome+': valores típicos aplicados.'); } return; }
     if(a==='na-horizontal'){ const z=num(($('gmgCotaNA')||{}).value,NaN), L=GM.limites(s); if(!Number.isFinite(z)){ aviso('Informe a cota do nível d’água.'); return; } s.agua.modo='linha'; s.agua.linha=[[L.x0,z],[L.x1,z]]; mudou(true); return; }
     if(a==='nova-carga'){
       const L=GM.limites(s), alto=lerp(s.terreno,L.x0)>=lerp(s.terreno,L.x1), W=L.x1-L.x0, r=res(), c=r&&r.ok&&r.critica.sup;
