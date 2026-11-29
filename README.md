@@ -2168,6 +2168,17 @@ estudado e a árvore não dá zoom no mapa escondido; nas outras abas vale o zoo
 de sempre, e a seção já fica escolhida para quando o GEOMEC for aberto. Com
 uma seção nova em preparo, nada troca.
 
+**O banco de litologias continua com a escolha visual (29/11/2026, print
+IMG_0337).** Ao tirar as rochas, a lista do GEOMEC deixou de ser reconhecida
+pelo seletor visual (`features/alagislithologyvisualpickerscript.js`, que
+exigia "calcário", "gnaisse" e "basalto" entre as opções) e caiu na lista
+simples do iPad. Pedido: "não era para aparecer uma lista, era para ficar como
+estava antes, com os ícones… só tirar a parte de rochas". Agora todo
+`select[data-bib]` é visual, e os materiais depositados e solos têm desenho
+próprio (blocos para estéril de rocha e pedregulho, grãos para areia e rejeito
+arenoso, lâminas para silte, lama e argila…) em vez do quadro cinza. As regras
+novas vêm depois das de rocha, para não mudar o seletor de hachuras.
+
 **Aba Ensaios — geometria que atinge o FS mínimo (29/11/2026).** Pedido: "ir
 alterando os ângulos de talude, a largura da berma e a altura do talude para
 chegar numa otimização do fator de segurança… deixar fixo o ângulo de talude e

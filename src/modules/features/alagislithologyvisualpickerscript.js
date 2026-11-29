@@ -50,10 +50,21 @@
     if(t.includes('granito')||t.includes('plutonica'))return'granite'; if(t.includes('riolito')||t.includes('vulcanica'))return'rhyolite';
     if(t.includes('diabasio')||t.includes('gabro'))return'gabbro'; if(t.includes('basalto'))return'basalt';
     if(t.includes('solo')||t.includes('saprolito'))return'soil'; if(t.includes('laterita'))return'laterite'; if(t.includes('aluviao'))return'alluvium';
+    /* Materiais depositados e solos do banco do GEOMEC (29/11/2026): cada um com o desenho do que
+       é — blocos, grãos, lâminas — em vez do quadro cinza. Vêm depois das rochas, para um nome
+       de rocha no rótulo continuar mandando. */
+    if(t.includes('esteril de rocha')||t.includes('enrocamento')||t.includes('pedregulho'))return'conglomerate';
+    if(t.includes('coluvio')||t.includes('talus'))return'breccia'; if(t.includes('canga'))return'laterite';
+    if(t.includes('areia')||t.includes('arenoso'))return'sandstone'; if(t.includes('silte')||t.includes('lama')||t.includes('rejeito'))return'siltstone';
+    if(t.includes('argila'))return'claystone'; if(t.includes('esteril')||t.includes('aterro'))return'soil';
+    if(t.includes('foliacao')||t.includes('junta'))return'schist'; if(t.includes('rocha'))return'granite';
     return'solid';
   }
   function paint(el,label){const p=P[keyFor(label)]||P.solid;el.style.setProperty('--litho-bg',p[0]);el.style.setProperty('--litho-img',p[1]);el.style.setProperty('--litho-size',p[2]);el.title='Amostra: '+label;}
-  function isLithologySelect(s){const a=[...s.options].map(o=>N(o.textContent));return a.length>=15&&a.some(x=>x.includes('calcario'))&&a.some(x=>x.includes('gnaisse'))&&a.some(x=>x.includes('basalto'));}
+  /* O banco de litologias do GEOMEC (select[data-bib]) é sempre visual: desde 29/11/2026 ele não
+     traz mais rochas, e a regra dos três nomes de rocha deixou de reconhecê-lo (print IMG_0337:
+     "não era para aparecer uma lista, era para ficar como estava antes, com os ícones"). */
+  function isLithologySelect(s){if(s.dataset&&s.dataset.bib!=null)return s.options.length>=5;const a=[...s.options].map(o=>N(o.textContent));return a.length>=15&&a.some(x=>x.includes('calcario'))&&a.some(x=>x.includes('gnaisse'))&&a.some(x=>x.includes('basalto'));}
   function decorate(s){
     if(!s||s.dataset.alagisLithoVisual==='1'||!isLithologySelect(s))return;
     s.dataset.alagisLithoVisual='1';
