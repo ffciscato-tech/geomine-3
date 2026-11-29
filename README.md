@@ -1250,6 +1250,31 @@ publicou de outro lugar e este repositório está desatualizado.
   a congelá-la. Uma junta ainda congelada entre a linha movida e a descongelada
   segura o movimento (é o que congelar significa). Teste em
   `mining/cava2/cava-descongela.test.cjs`.
+- **Aba Cava: descongelar à vista.** Pedido de 29/11/2026 (print IMG_0322):
+  "tem que aparecer a opção de descongelamento das linhas que outrora foram
+  congeladas quando clico no ícone de selecionar linhas". O ❄ riscado só
+  aparecia depois de acertar com o dedo exatamente a linha congelada, e a 94 px
+  dela. Com a ferramenta de selecionar/editar linhas ligada (botão da barra da
+  aba Cava, seta ou vértices da barra de baixo, "escolher linha"):
+  cada linha congelada (junta ainda não solta, inclusive as dos bancos que só
+  acompanharam) fica em azul mais grosso e ganha o seu **❄ riscado em cima
+  dela**, no trecho visível mais perto do meio da tela, a 22 px ou mais dos
+  vértices e dos "+" e a 30 px dos outros botões (`botoesDeDescongelar`, o mesmo
+  cálculo para o desenho e para o toque) — um toque descongela aquela linha; ao
+  lado do ✓ e da mãozinha aparece **"Descongelar todas (N)"** (`b_descongelar`),
+  que descongela todas de uma vez, e sem nenhuma congelada diz "Nenhuma linha
+  congelada", apagado, para a opção nunca parecer sumida. O toque no ❄ riscado
+  vem depois dos vértices e dos "+" e antes da seleção da linha; no "escolher
+  linha" ele descongela e não vira limite. Com um lado congelado na seleção, ou
+  durante um arrasto, os botões das linhas não aparecem (os vértices da linha
+  laranja mandam). Junto foi corrigido o que fazia a descongelada **não
+  acompanhar** em alguns arrastos: quando, com ela acompanhando, o desenho
+  passava a comportar uma bancada a mais, isso era tratado como "não coube" e a
+  linha ficava parada sem aviso. Agora só perder bancada é "não coube" (e é
+  avisado); as juntas são contadas a partir da linha desenhada, então uma
+  bancada a mais na ponta não as desloca. Testes em
+  `mining/cava2/cava-descongela-a-vista.test.cjs` e
+  `mining/cava2/cava-descongela.test.cjs`.
 - **Aba Cava: lixeira da linha — apaga a linha selecionada e todas as
   posteriores.** Pedido de 28/11/2026: "a possibilidade de apagar uma linha de
   crista ou de pé e como consequência todas as linhas posteriores serão apagadas

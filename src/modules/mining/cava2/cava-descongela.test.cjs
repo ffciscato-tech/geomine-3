@@ -16,10 +16,16 @@ test('a descongelada deixa de ser obstáculo e de aparecer marcada',()=>{
 });
 test('no arrasto sem ❄ as descongeladas são levadas pelo mesmo deslocamento; se não couber, ficam',()=>{
   assert(/function transportaParaDentro\(k, gDe, D0, soQuais\)/.test(fonte));
-  const i=fonte.indexOf('const D0solta='),t=fonte.slice(i,i+1100);
+  const i=fonte.indexOf('const D0solta='),t=fonte.slice(i,i+2600);
   assert(i>0&&/marcou && !viaSementes && D0solta && travasFixas\(alvoEd\)\.some\(t=>t\.solta\)/.test(t));
   assert(/transportaParaDentro\(alvoEd, -1, D0solta, t=>!!t\.solta\)/.test(t));
-  assert(/if\(!ok\)\{ objs\[alvoEd\]\.bermas\._travas=JSON\.parse\(copiaT\); regen\(\); \}/.test(t));
+  assert(/if\(!ok\)\{\s[^\n]*\n\s*objs\[alvoEd\]\.bermas\._travas=JSON\.parse\(copiaT\); regen\(\);/.test(t),'não coube: os contornos das descongeladas voltam');
+});
+test('só PERDER bancada é "não coube": se o desenho passa a comportar uma a mais, as descongeladas acompanham',()=>{
+  const i=fonte.indexOf('const D0solta='),t=fonte.slice(i,i+2600);
+  assert(/ok=!objs\[alvoEd\]\.erro && nDepois>=nAn;/.test(t),'ganhar bancada na ponta não é falha');
+  assert(!/aneis\.length===nAn/.test(t),'a igualdade exata fazia a descongelada ficar parada sem aviso');
+  assert(/descongeladas não acompanharam/.test(t)&&/a quantidade de bancadas mudou com este arrasto/.test(t),'os dois casos são avisados');
 });
 test('editar de novo a própria linha com ❄ volta a congelá-la',()=>{
   assert(/if\(tj && tj\.solta\) delete tj\.solta;/.test(corpo('editaPorSementes')));
