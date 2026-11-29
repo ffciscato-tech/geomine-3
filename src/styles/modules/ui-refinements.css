@@ -1,4 +1,4 @@
-#ribbon .rbtn .ric svg.gm-editor-icon{width:calc(var(--ricsz,30px) - 1px);height:calc(var(--ricsz,30px) - 1px)}
+#ribbon .rbtn .ric svg.gm-editor-icon{width:100%;height:100%}
 .gm-color-pop{position:fixed;z-index:26000;box-sizing:border-box;width:256px;padding:10px;border:1px solid var(--line,#b8c7d4);border-radius:10px;background:var(--panel,#f8fbff);color:var(--ink,#173b57);box-shadow:0 5px 20px #0003;font:12px/1.35 var(--sans,Arial,sans-serif);max-height:calc(100dvh - 16px);overflow:auto;-webkit-touch-callout:none;user-select:none}
 .gm-color-pop[hidden]{display:none!important}
 body.alagis3 #gmCompactColorPicker{z-index:26000!important}
@@ -26,7 +26,7 @@ body.alagis3 #gmCompactColorPicker{z-index:26000!important}
 .gm-sort-up,.gm-sort-down{opacity:.5}
 .gm-attr-sort[data-direction="1"] .gm-sort-up,.gm-attr-sort[data-direction="-1"] .gm-sort-down{opacity:1;stroke:var(--cyan,#1680b2);stroke-width:2.5}
 #attrPanel th[aria-sort="ascending"],#attrPanel th[aria-sort="descending"]{box-shadow:inset 0 -2px var(--cyan,#1680b2)}
-#ribbon .rbtn .ric svg.gm-cad-icon{width:calc(var(--ricsz,30px) - 1px);height:calc(var(--ricsz,30px) - 1px)}
+#ribbon .rbtn .ric svg.gm-cad-icon{width:100%;height:100%}
 @media(pointer:coarse){.gm-attr-sort{min-height:44px}}
 /* One property lock replaces the former manual refresh action. */
 .layoutbar #btnLoRedraw{background:var(--panel);color:var(--ink);border-color:var(--line);width:34px;min-width:34px;padding:4px}
