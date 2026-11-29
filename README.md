@@ -1296,6 +1296,34 @@ publicou de outro lugar e este repositório está desatualizado.
   bancada a mais na ponta não as desloca. Testes em
   `mining/cava2/cava-descongela-a-vista.test.cjs` e
   `mining/cava2/cava-descongela.test.cjs`.
+- **Aba Cava: o ímã (snap) e o ORTO valem também no desenho da cava.** Pedido de
+  29/11/2026 (print IMG_0316, com a janela "Snap e desenho ortogonal" aberta
+  sobre a aba Cava e o R sendo marcado junto de um canto): "snap tem que
+  funcionar no modo Cava também". As opções da barra de baixo só valiam no mapa
+  2D. O motor passa a pedi-las ao GIS a cada toque (`setSnapSource`, função
+  `opcoesDoImaParaACava` da ponte — sem sincronização: o que está marcado na
+  janela é o que vale): ligar/desligar, vértice, ponto médio, extremidade,
+  ponto mais próximo da linha, centro da feição, alcance e ORTO (F8 dentro da
+  aba pede o ORTO ao GIS). **Alvos:** o próprio desenho (linhas-base, cristas,
+  pés, rampas) e as camadas do 2D que a aba mostra como referência (cada item de
+  contexto leva `layerId`; em "só a camada ativa" vale a camada ativa da árvore,
+  e o desenho quando é ele a camada ativa). **Onde vale:** desenhar o limite
+  (a prévia já mostra o alvo), marcar o início da rampa (o R gruda no vértice ou
+  no meio do lado da linha-base tocada; sem alvo ao alcance fica o ponto mais
+  próximo, como antes), traçar a seção A–A′ e arrastar vértices da linha-base e
+  das linhas com ❄. **Regras, as do 2D:** alvo discreto ganha do ponto na linha;
+  tolerância em pixels (15 no mouse, 22 no dedo — o dedo parado chega aos
+  comandos como "mouse", então vale a hora do último toque); com o ORTO o ímã só
+  afina a distância, não solta o eixo (desenho: último vértice; arrasto: posição
+  inicial); um anel verde-água marca onde grudou. **No arrasto:** o bloco
+  arrastado e as continuações dele não atraem, e as linhas do próprio desenho
+  que já estavam ao alcance do vértice quando ele foi pego não o seguram (o
+  limite de um bloco de continuação nasce a uma berma da última linha do bloco
+  de fora; sem isso um ajuste pequeno saltava para ela). As camadas do 2D atraem
+  sempre, salvo o lado sobre o qual o vértice já está. Curvas de nível longas
+  são percorridas por caixas de 48 pontos. A régua continua com o "Grudar"
+  próprio do painel; as guias de vértices (paralela/perpendicular) ainda não
+  existem na aba Cava. Teste em `mining/cava2/cava-ima.test.cjs`.
 - **Aba Cava: lixeira da linha — apaga a linha selecionada e todas as
   posteriores.** Pedido de 28/11/2026: "a possibilidade de apagar uma linha de
   crista ou de pé e como consequência todas as linhas posteriores serão apagadas

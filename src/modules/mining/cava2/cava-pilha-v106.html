@@ -5344,6 +5344,7 @@ function redesenha(){
     rotuloHalo("A'",bx2+12,by2-10,"#2a7f52",12);
   }
   desenhaMedicao();
+  desenhaMarcaDeEncaixe();         // onde o ímã grudou (ver "ÍMÃ NA ABA CAVA")
   if(alvos().some(k=>objs[k]?.base&&visibilidade[tipoDe(k)]?.on!==false))desenhaLegendaCotaTrabalho();
   // dica quando vazio
   if(!objs.cava.base && !objs.pilha.base && !contexto?.length && !(desenho&&desenho.pts.length)){
@@ -5596,6 +5597,178 @@ const DICAS={
   medir:"toque nos pontos para medir a distância · ↺ no painel Régua desfaz o último · Esc limpa · ✕ fecha a régua",
   selpoly:"clique os vértices do polígono de seleção · feche no primeiro ponto, com Enter ou duplo clique · Esc cancela",
 };
+/* ÍMÃ NA ABA CAVA (pedido de 29/11/2026, print IMG_0316, com a janela "Snap e desenho ortogonal"
+   aberta sobre a aba Cava e o R sendo marcado junto de um canto: "snap tem que funcionar no modo
+   Cava também"). O ímã da barra de baixo só valia no mapa 2D; aqui o ponto ia sempre para onde o
+   dedo caía. Agora as MESMAS opções valem na aba Cava (o GIS as entrega por setSnapSource, lidas
+   na hora de cada toque): ligar/desligar, grudar em vértice, ponto médio, extremidade, ponto mais
+   próximo da linha e centro da feição, o alcance (só a camada ativa ou todas) e o ORTO (0°/90°
+   a partir do último vértice no desenho, ou da posição inicial no arrasto).
+   · alvos: o próprio desenho (linhas-base, cristas, pés, rampas) e as camadas do 2D que a aba
+     mostra como referência;
+   · onde vale: desenhar o limite, marcar o início da rampa (R — vértice ou ponto médio da
+     linha-base), traçar a seção A–A′ e arrastar vértices (da linha-base e das linhas com ❄);
+   · como no 2D: alvo discreto (vértice, meio, extremidade, centro) ganha do ponto na linha; a
+     tolerância é em pixels (15 no mouse, 22 no dedo); com o ORTO o ímã só afina a distância, não
+     solta o eixo; um anel verde-água marca onde grudou.
+   Sem o GIS (página avulsa) o ímã fica desligado. */
+let encaixeFonte=null, encaixeMarca=null, toqueEm=0, pinturaDoEncaixe=false;
+const ENCAIXE_PADRAO={on:false, vertice:true, meio:false, extremo:false, linha:true, centro:true, escopo:"todas", camadaAtiva:null, desenhoAtivo:true, orto:false};
+function opcoesDeEncaixe(){
+  let o=null; try{ o=typeof encaixeFonte==="function" ? encaixeFonte() : null; }catch(_){ o=null; }
+  return Object.assign({}, ENCAIXE_PADRAO, o||{});
+}
+const foiToque=e=>!!e && (e.pointerType==="touch" || e.pointerType==="pen" || performance.now()-toqueEm<900);
+// caixas de 48 em 48 pontos dos caminhos longos do 2D (curvas de nível, limites): o cursor só olha as que estão perto
+const encaixeCaixas=new WeakMap();
+function caixasDoCaminho(P){
+  const c=encaixeCaixas.get(P); if(c && c.n===P.length) return c.b;
+  const b=[], T=48;
+  for(let i=0;i<P.length-1 || (i===0 && P.length===1);i+=T){
+    const j1=Math.min(P.length-1,i+T); let x0=1e300,y0=1e300,x1=-1e300,y1=-1e300;
+    for(let j=i;j<=j1;j++){ const p=P[j]; if(p.x<x0)x0=p.x; if(p.x>x1)x1=p.x; if(p.y<y0)y0=p.y; if(p.y>y1)y1=p.y; }
+    b.push([i,j1,x0,y0,x1,y1]); if(j1>=P.length-1) break;
+  }
+  encaixeCaixas.set(P,{n:P.length,b}); return b;
+}
+function distAoCaminho(P, q, fechado){
+  let m=1e300; const n=P.length; if(n===1) return Math.hypot(P[0].x-q.x,P[0].y-q.y);
+  for(let i=0;i<(fechado?n:n-1);i++){ const a=P[i], b=P[(i+1)%n], dx=b.x-a.x, dy=b.y-a.y, L2=dx*dx+dy*dy,
+    t=L2<1e-18 ? 0 : clamp(((q.x-a.x)*dx+(q.y-a.y)*dy)/L2,0,1), d=Math.hypot(a.x+t*dx-q.x, a.y+t*dy-q.y); if(d<m) m=d; }
+  return m;
+}
+function centroDoCaminho(P, fechado){
+  const n=P.length; if(!n) return null; if(n===1) return {x:P[0].x,y:P[0].y};
+  if(fechado && n>=3){                         // centroide do polígono, com as contas perto da origem dele
+    const o=P[0]; let A=0,X=0,Y=0;
+    for(let i=0,j=n-1;i<n;j=i++){ const ax=P[j].x-o.x, ay=P[j].y-o.y, bx=P[i].x-o.x, by=P[i].y-o.y, c=ax*by-bx*ay; A+=c; X+=(ax+bx)*c; Y+=(ay+by)*c; }
+    if(Math.abs(A)>1e-9) return {x:o.x+X/(3*A), y:o.y+Y/(3*A)};
+  }
+  let tot=0; for(let i=1;i<n;i++) tot+=Math.hypot(P[i].x-P[i-1].x,P[i].y-P[i-1].y);       // linha: o meio do comprimento
+  if(!(tot>0)) return {x:P[0].x,y:P[0].y};
+  let falta=tot/2;
+  for(let i=1;i<n;i++){ const a=P[i-1], b=P[i], s=Math.hypot(b.x-a.x,b.y-a.y);
+    if(s>=falta || i===n-1){ const t=s>0?Math.min(1,falta/s):0; return {x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t}; }
+    falta-=s; }
+  return null;
+}
+/* Onde o cursor pode grudar: [{P, fechado, ponto, longo}]. No arrasto de um vértice (op.partida) as
+   linhas do PRÓPRIO desenho que já estavam ao alcance dele quando foi pego não entram: o limite de
+   um bloco de continuação nasce a uma berma da última linha do bloco de fora, e sem isto qualquer
+   ajuste pequeno saltava para ela. As camadas do 2D atraem sempre. */
+function caminhosDeEncaixe(cfg, op, tol){
+  const out=[], fora=op && op.exclui, part=op && op.partida, alcance=part ? (tol||15)/Math.max(1e-9,escala) : 0;
+  const entra=(P,fechado,centro)=>{ if(part && distAoCaminho(P,part,fechado)<=alcance) return; out.push({P, fechado, centro}); };
+  if(cfg.escopo!=="ativa" || cfg.desenhoAtivo!==false) for(const k of alvos()){
+    const o=objs[k]; if(!o || (visibilidade[tipoDe(k)]||{}).on===false || (fora && fora.has(k))) continue;
+    if(o.base && o.base.length>=2) entra(o.base, o.base.length>=3, true);
+    const d=o.design; if(!d) continue;
+    for(const a of d.aneis||[]) if(a.P && a.P.length>=2) entra(a.P, true);
+    for(const c of d.corredores||[]){
+      if(c.poly && c.poly.length>=3) entra(c.poly, true);
+      if(c.centro && c.centro.length>=2) entra(c.centro, false);
+    }
+  }
+  for(const item of contexto){
+    if(!item || item.imageUrl || !Array.isArray(item.paths)) continue;
+    if(cfg.escopo==="ativa" && !(item.layerId!=null && item.layerId===cfg.camadaAtiva)) continue;
+    for(const P of item.paths) if(P && P.length) out.push({P, fechado:!!item.closed, ponto:!!item.point, longo:P.length>96, centro:true});
+  }
+  if(op && Array.isArray(op.pontos) && op.pontos.length) out.push({P:op.pontos, ponto:true, traco:true});   // vértices do traçado em andamento
+  return out;
+}
+/* O alvo do ímã para o cursor em (sx, sy), ou null. op: {toque, exclui:Set de blocos, pontos, eixo:{a,horizontal}, partida:{x,y}}.
+   Com eixo (ORTO), só valem os alvos que estão sobre ele: vértice alinhado, ou o cruzamento dele com a linha.
+   Com partida (arrasto de vértice), a linha sobre a qual o vértice JÁ está não o segura: o limite de um
+   bloco de continuação nasce em cima da última linha do bloco de fora, e sem isto um ajuste pequeno
+   voltava sempre para ela. */
+function encaixe(sx, sy, op, cfg){
+  cfg=cfg||opcoesDeEncaixe(); if(!cfg.on) return null;
+  const tol=op && op.toque ? 22 : 15, q=S2W(sx,sy), r=tol/Math.max(1e-9,escala), eixo=op && op.eixo, part=op && op.partida;
+  let best=null, bd=tol, near=null, nd=tol;
+  const noEixo=(x,y)=>!eixo || Math.abs((eixo.horizontal ? y-eixo.a.y : x-eixo.a.x))<=1e-5;
+  const disc=(x,y,tipo)=>{ if(!noEixo(x,y) || (part && Math.hypot(x-part.x,y-part.y)<1e-3)) return; const [px,py]=W2S(x,y), d=Math.hypot(px-sx,py-sy); if(d<bd){ bd=d; best={x,y,tipo}; } };
+  const perto=(x,y)=>Math.abs(x-q.x)<=r && Math.abs(y-q.y)<=r;
+  const sobre=(p,a,b)=>{ const dx=b.x-a.x, dy=b.y-a.y, L2=dx*dx+dy*dy, t=L2<1e-18 ? 0 : clamp(((p.x-a.x)*dx+(p.y-a.y)*dy)/L2,0,1); return Math.hypot(a.x+t*dx-p.x, a.y+t*dy-p.y)<1e-3; };
+  const seg=(a,b)=>{
+    if(Math.max(a.x,b.x)<q.x-r || Math.min(a.x,b.x)>q.x+r || Math.max(a.y,b.y)<q.y-r || Math.min(a.y,b.y)>q.y+r) return;
+    if(part && sobre(part,a,b)) return;
+    if(cfg.meio){ const mx=(a.x+b.x)/2, my=(a.y+b.y)/2; if(perto(mx,my)) disc(mx,my,"ponto médio"); }
+    if(!cfg.linha) return;
+    let px,py;
+    if(eixo){                                   // cruzamento do eixo com o segmento
+      const fa=eixo.horizontal ? a.y-eixo.a.y : a.x-eixo.a.x, fb=eixo.horizontal ? b.y-eixo.a.y : b.x-eixo.a.x, den=fb-fa;
+      if(Math.abs(den)<=1e-9){ if(Math.abs(fa)>1e-5) return;
+        if(eixo.horizontal){ px=clamp(q.x,Math.min(a.x,b.x),Math.max(a.x,b.x)); py=eixo.a.y; } else { px=eixo.a.x; py=clamp(q.y,Math.min(a.y,b.y),Math.max(a.y,b.y)); } }
+      else{ const t=-fa/den; if(t<0 || t>1) return; px=a.x+(b.x-a.x)*t; py=a.y+(b.y-a.y)*t; if(eixo.horizontal) py=eixo.a.y; else px=eixo.a.x; }
+    }else{
+      const dx=b.x-a.x, dy=b.y-a.y, L2=dx*dx+dy*dy, t=L2<1e-18 ? 0 : clamp(((q.x-a.x)*dx+(q.y-a.y)*dy)/L2,0,1);
+      px=a.x+t*dx; py=a.y+t*dy;
+    }
+    const [ex,ey]=W2S(px,py), d=Math.hypot(ex-sx,ey-sy); if(d<nd){ nd=d; near={x:px,y:py,tipo:"linha"}; }
+  };
+  for(const c of caminhosDeEncaixe(cfg, op, tol)){
+    const P=c.P, n=P.length;
+    if(c.ponto){ if(c.traco || cfg.vertice || cfg.centro) for(const p of P) if(perto(p.x,p.y)) disc(p.x,p.y,c.traco ? "vértice do desenho" : "vértice"); continue; }
+    const faixas=c.longo ? caixasDoCaminho(P).filter(b=>!(b[2]>q.x+r || b[4]<q.x-r || b[3]>q.y+r || b[5]<q.y-r)) : [[0,n-1]];
+    for(const f of faixas) for(let i=f[0];i<=f[1];i++){
+      const a=P[i]; if(cfg.vertice && perto(a.x,a.y)) disc(a.x,a.y,"vértice");
+      if(i<f[1]) seg(a,P[i+1]);
+    }
+    if(c.fechado && n>=3) seg(P[n-1],P[0]);
+    if(!c.fechado && cfg.extremo){ if(perto(P[0].x,P[0].y)) disc(P[0].x,P[0].y,"extremidade"); if(perto(P[n-1].x,P[n-1].y)) disc(P[n-1].x,P[n-1].y,"extremidade"); }
+    if(cfg.centro && c.centro){ const m=centroDoCaminho(P,c.fechado); if(m && perto(m.x,m.y)) disc(m.x,m.y,"centro"); }
+  }
+  return best || near;
+}
+/* O ponto que vale para o toque em (sx, sy): com ORTO, preso ao eixo da âncora; com o ímã, no alvo.
+   op: {ancora:{x,y}, toque, exclui, pontos, marca:false para não mostrar o anel}. */
+function resolveEntrada(sx, sy, op){
+  op=op||{}; const cfg=opcoesDeEncaixe(), q=S2W(sx,sy); let r;
+  if(!cfg.orto || !op.ancora){
+    const h=cfg.on ? encaixe(sx,sy,op,cfg) : null;
+    r=h ? {x:h.x,y:h.y,tipo:h.tipo,grudou:true} : {x:q.x,y:q.y,tipo:null,grudou:false};
+  }else{
+    const a=op.ancora, horizontal=Math.abs(q.x-a.x)>=Math.abs(q.y-a.y), base=horizontal ? {x:q.x,y:a.y} : {x:a.x,y:q.y};
+    let h=null; if(cfg.on){ const [bx,by]=W2S(base.x,base.y); h=encaixe(bx,by,Object.assign({},op,{eixo:{a,horizontal}}),cfg); }
+    const p=h ? (horizontal ? {x:h.x,y:a.y} : {x:a.x,y:h.y}) : base;
+    r={x:p.x,y:p.y,tipo:"ORTO "+(horizontal?"horizontal":"vertical")+(h?" · "+h.tipo:""),grudou:!!h,orto:true};
+  }
+  if(op.marca!==false) marcaEncaixe(r.grudou ? r : null, op.fixa);
+  return r;
+}
+function marcaEncaixe(h, fixa){
+  const antes=encaixeMarca;
+  encaixeMarca=h ? {x:h.x,y:h.y,tipo:h.tipo,ate:fixa ? Infinity : performance.now()+450} : null;
+  if(encaixeMarca && !fixa) setTimeout(()=>{ if(encaixeMarca && performance.now()>=encaixeMarca.ate){ encaixeMarca=null; redesenha(); } },480);
+  return !!antes!==!!encaixeMarca || !!(antes && encaixeMarca && (antes.x!==encaixeMarca.x || antes.y!==encaixeMarca.y));
+}
+function desenhaMarcaDeEncaixe(){
+  const m=encaixeMarca; if(!m || performance.now()>m.ate) return;
+  const [x,y]=W2S(m.x,m.y);
+  ctx.save(); ctx.setLineDash([]);
+  ctx.beginPath(); ctx.arc(x,y,9,0,7); ctx.strokeStyle="rgba(255,255,255,.9)"; ctx.lineWidth=4.5; ctx.stroke();
+  ctx.beginPath(); ctx.arc(x,y,9,0,7); ctx.strokeStyle="#12a594"; ctx.lineWidth=2.5; ctx.stroke();
+  ctx.restore();
+  if(m.tipo) rotuloHalo(m.tipo, x+13, y-13, "#0b7d70", 10);
+}
+// o R grudado num vértice (ou no meio de um lado) DA linha-base tocada; null = fica o ponto mais próximo dela
+function encaixeNaLinhaBase(P, sx, sy, toque){
+  const cfg=opcoesDeEncaixe(); if(!cfg.on || !P || P.length<2) return null;
+  const tol=toque ? 22 : 15; let best=null, bd=tol;
+  const ve=(x,y,tipo)=>{ const [px,py]=W2S(x,y), d=Math.hypot(px-sx,py-sy); if(d<bd){ bd=d; best={x,y,tipo}; } };
+  for(let i=0;i<P.length;i++){
+    if(cfg.vertice) ve(P[i].x,P[i].y,"vértice");
+    if(cfg.meio){ const b=P[(i+1)%P.length]; ve((P[i].x+b.x)/2,(P[i].y+b.y)/2,"ponto médio"); }
+  }
+  return best;
+}
+// os blocos que mudam de lugar quando o bloco k é arrastado: ele e as continuações dele
+function blocosQueAndamCom(k){
+  const s=new Set([k]); let achou=true;
+  while(achou){ achou=false; for(const [ck,c] of Object.entries(objs)) if(c && c.paiDe && s.has(c.paiDe) && !s.has(ck)){ s.add(ck); achou=true; } }
+  return s;
+}
 function avisaMedicao(){
   window.dispatchEvent(new CustomEvent("cava2:measure-changed",{detail:{pts:medPts.map(p=>({x:p.x,y:p.y,z:p.z,fonte:p.fonte}))}}));
 }
@@ -5679,7 +5852,7 @@ function terminaAcao(){
 }
 function defineTool(t){
   if(maoTemp){ maoTemp=false; const b=$("b_mao"); if(b){ b.classList.remove("on"); b.setAttribute("aria-pressed","false"); } }
-  ferramenta=t;
+  ferramenta=t; encaixeMarca=null; pinturaDoEncaixe=false;
   if(t!=="cava"&&t!=="pilha") desenho=null;
   if(t!=="secao"){ secTemp=null; if(secA&&!secB) secA=null; }
   if(t!=="medir" && medPts.length){ medPts=[]; avisaMedicao(); }
@@ -5880,6 +6053,7 @@ function finalizaSelecaoPoligono(){
   atualizaDicaSel();redesenha();return selecaoMultipla.length>0;
 }
 
+for(const tipo of ["pointerdown","pointerup"]) cv.addEventListener(tipo, e=>{ if(e.pointerType==="touch" || e.pointerType==="pen") toqueEm=performance.now(); }, true);
 cv.addEventListener("pointerdown", e=>{
   if(e.button===1 || (e.button===0&&(ferramenta==="mover"||maoTemp))){
     arrasto={x:e.clientX,y:e.clientY};
@@ -5892,9 +6066,11 @@ cv.addEventListener("pointerdown", e=>{
     if(!desenho) desenho={alvo:ferramenta, pts:[]};
     if(desenho.pts.length>=3){
       const [f0x,f0y]=W2S(desenho.pts[0].x,desenho.pts[0].y);
-      if(Math.hypot(e.offsetX-f0x, e.offsetY-f0y)<11){ fechaDesenho(); return; }
+      if(Math.hypot(e.offsetX-f0x, e.offsetY-f0y)<11){ encaixeMarca=null; fechaDesenho(); return; }
     }
-    desenho.pts.push(q); redesenha();
+    // ímã e ORTO do GIS: o vértice cai no alvo (ver "ÍMÃ NA ABA CAVA")
+    const gD=resolveEntrada(e.offsetX, e.offsetY, {ancora:desenho.pts[desenho.pts.length-1]||null, toque:foiToque(e), pontos:desenho.pts.slice(0,-1)});
+    desenho.pts.push({x:gD.x, y:gD.y}); redesenha();
   }else if(ferramenta==="selpoly"){
     if(poligonoSelecao.length>=3){
       const [x0,y0]=W2S(poligonoSelecao[0].x,poligonoSelecao[0].y);
@@ -5911,7 +6087,10 @@ cv.addEventListener("pointerdown", e=>{
       if(!melhor || r.d<melhor.d) melhor={k, d:r.d, s:r.s, cum, base:o.base};
     }
     if(melhor && melhor.d*escala<60){
-      const p=pontoNoArco(melhor.base, melhor.cum, melhor.s);
+      let p=pontoNoArco(melhor.base, melhor.cum, melhor.s);
+      // com o ímã, o R gruda no vértice (ou no meio do lado) da linha-base tocada
+      const gR=encaixeNaLinhaBase(melhor.base, e.offsetX, e.offsetY, foiToque(e));
+      if(gR){ p={x:gR.x, y:gR.y}; marcaEncaixe(gR); }
       marcaHistorico();
       objs[melhor.k].anc={x:p.x,y:p.y};
       regen();
@@ -5958,8 +6137,9 @@ cv.addEventListener("pointerdown", e=>{
     medPts.push(p); medElastico=e.pointerType==="mouse";
     avisaMedicao(); atualizaDicaMedicao(); redesenha();
   }else if(ferramenta==="secao"){
-    if(!secA || secB){secA=q; secB=null; secTemp=null;}
-    else {secB=q; desenhaSecPainel();}
+    const gS=resolveEntrada(e.offsetX, e.offsetY, {ancora:(secA && !secB) ? secA : null, toque:foiToque(e)}), qS={x:gS.x, y:gS.y};
+    if(!secA || secB){secA=qS; secB=null; secTemp=null;}
+    else {secB=qS; desenhaSecPainel();}
     salvaEstado();
     redesenha();
   }else if(ferramenta==="editar"){
@@ -6388,24 +6568,41 @@ cv.addEventListener("pointermove", e=>{
       // move SÓ o vértice pego — a string selecionada tem os vértices da linha
       // desenhada, então editar uma string é igual a editar a linha externa
       const c0=editando.c0||editando.p0;
-      const dx=q.x-c0.x, dy=q.y-c0.y;
+      // ímã e ORTO: quem gruda é o VÉRTICE (o dedo pode tê-lo pego de lado); o próprio bloco não atrai
+      const exA=editando.exclui||(editando.exclui=blocosQueAndamCom(editando.alvo)),
+        [vsx,vsy]=W2S(editando.p0.x+q.x-c0.x, editando.p0.y+q.y-c0.y),
+        gA=resolveEntrada(vsx, vsy, {ancora:editando.p0, partida:editando.p0, toque:foiToque(e), exclui:exA, fixa:true});
       for(let j=0;j<editando.orig.length;j++) editando.work[j]=editando.orig[j];
-      editando.work[editando.vi]={...editando.orig[editando.vi],x:editando.p0.x+dx, y:editando.p0.y+dy};
+      editando.work[editando.vi]={...editando.orig[editando.vi],x:gA.x, y:gA.y};
       objs[editando.alvo].design.aneis[editando.idx].P=editando.work;
     }else{
       const origem=editando.cursor0||editando.p0,
-        x=editando.p0.x+q.x-origem.x,y=editando.p0.y+q.y-origem.y;
+        exB=editando.exclui||(editando.exclui=blocosQueAndamCom(editando.alvo)),
+        gB=resolveEntrada(e.offsetX, e.offsetY, {ancora:origem, partida:origem, toque:foiToque(e), exclui:exB, fixa:true}),
+        x=editando.p0.x+gB.x-origem.x,y=editando.p0.y+gB.y-origem.y;
       editando.work[editando.idx]={...editando.work[editando.idx],x,y};
-      if(editando.viewWork)for(const p of editando.viewWork)if(p.si===editando.idx){p.x=q.x;p.y=q.y;}
+      if(editando.viewWork)for(const p of editando.viewWork)if(p.si===editando.idx){p.x=gB.x;p.y=gB.y;}
     }
     agendaInteracao(true); return;
   }
-  if(ferramenta==="secao" && secA && !secB){secTemp=q; agendaInteracao(true); return;}
+  if(ferramenta==="secao"){
+    // a prévia já mostra onde o ponto vai cair (ímã e ORTO)
+    const gS=resolveEntrada(e.offsetX, e.offsetY, {ancora:(secA && !secB) ? secA : null, fixa:true});
+    if(secA && !secB){ secTemp={x:gS.x, y:gS.y}; agendaInteracao(true); return; }
+    if(gS.grudou || pinturaDoEncaixe) agendaInteracao(true); pinturaDoEncaixe=gS.grudou; return;
+  }
   if(ferramenta==="medir" && medPts.length){ medElastico=e.pointerType==="mouse"; if(medElastico) agendaInteracao(true); return; }
+  if(ferramenta==="cava" || ferramenta==="pilha"){
+    const pts=desenho && desenho.pts ? desenho.pts : [],
+      gD=resolveEntrada(e.offsetX, e.offsetY, {ancora:pts[pts.length-1]||null, pontos:pts.slice(0,-1), fixa:true});
+    hover={x:gD.x, y:gD.y};
+    if(pts.length || gD.grudou || pinturaDoEncaixe) agendaInteracao(true); pinturaDoEncaixe=gD.grudou; return;
+  }
   if(desenho && desenho.pts.length) agendaInteracao(true);
 });
 cv.addEventListener("pointerup", e=>{
   if(arrasto){arrasto=null; cv.classList.remove("arrastando");if(pinturaPendente)redesenha();}
+  if(editando && encaixeMarca && encaixeMarca.ate===Infinity) marcaEncaixe(encaixeMarca);   // o anel do ímã some pouco depois de soltar
   if(editando){
     const alvoEd=editando.alvo, topoHist0=histUndo[histUndo.length-1], nHist0=histUndo.length;
     const invasao0=travasFixas(alvoEd).length
@@ -7021,6 +7218,9 @@ document.addEventListener("keydown", e=>{
   if((e.ctrlKey||e.metaKey) && (e.key==="y"||e.key==="Y")){ e.preventDefault(); refaz(); return; }
   const alvoEl=e.target;
   if(alvoEl && alvoEl.tagName && /^(INPUT|SELECT|TEXTAREA)$/.test(alvoEl.tagName)) return;
+  if(e.key==="F8" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey){   // ORTO: quem liga e desliga é o GIS
+    e.preventDefault(); window.dispatchEvent(new CustomEvent("cava2:toggle-ortho")); return;
+  }
   if(e.key==="Escape"){
     if(editando){ // cancela o arrasto em curso sem gravar a edição
       editando=null; regen(); atualizaDicaSel();
@@ -7331,6 +7531,10 @@ window.__api={get gridVisible(){return mostraGrade;},get drawingInProgress(){ret
                 estilosIntegracao[t]={...estilosIntegracao[t],...v};if(redraw)redesenha();return true;
               },
               get contextLayers(){return contexto;},
+              // ímã: função do GIS que devolve as opções da barra de baixo, lida a cada toque
+              setSnapSource(f){encaixeFonte=typeof f==="function"?f:null;return !!encaixeFonte;},
+              get snapOptions(){return opcoesDeEncaixe();},
+              snapAt(sx,sy,op){const h=encaixe(sx,sy,op||{});return h?{x:h.x,y:h.y,tipo:h.tipo}:null;},
               vectorEditTarget,replaceBasePoints,undo:desfaz,redo:refaz,
               get sel(){return sel;}, set sel(v){sel=v;},
               get blocoAtivo(){return blocoAtivo;}, set blocoAtivo(v){if(objs[v]){blocoAtivo=v;blocoParaPainel();}},

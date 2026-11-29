@@ -126,6 +126,9 @@ function criaInterface(){
       const d=desenhoAtual();if(d&&!estado.restaurando&&(d.apagadas?.length||d.contatosApagados?.length)){d.apagadas=[];d.contatosApagados=[];cava2AtualizaBotaoApagadas();}
     });}catch(e){}
     try{estado.frame.contentWindow.addEventListener('cava2:grid-changed',e=>{estado.mostrarGrade=e.detail?.visible!==false;salvaRegistroLocal();window.GeoMineSessionAutosave?.markDirty('quadrícula da cava');});}catch(e){}
+    // ímã e ORTO da barra de baixo valem também no desenho da cava (lidos pelo motor a cada toque)
+    try{api()?.setSnapSource?.(opcoesDoImaParaACava);}catch(e){console.warn('Área 2D: ímã',e);}
+    try{estado.frame.contentWindow.addEventListener('cava2:toggle-ortho',()=>{try{window.GeoMineOrtho?.set(!S.orthoOn);}catch(_){}});}catch(e){}
     try{estado.frame.contentWindow.addEventListener('cava2:cursor',atualizaCursorGlobal);}catch(e){}
     try{estado.frame.contentWindow.addEventListener('cava2:drawing-blocked',exigeMdt);}catch(e){}
     try{estado.frame.contentWindow.addEventListener('cava2:tool-changed',e=>{
@@ -220,6 +223,19 @@ function reguaDaCavaFechada(){
 }
 function instrucaoDaReguaNaCava(){
   return estado.regua?'Toque nos pontos do desenho para medir.\nCom "Grudar" ligado, o ponto encaixa nas linhas do projeto e usa a cota delas; solto, usa a fonte de cota escolhida acima.\n↺ desfaz o último · Esc limpa · ✕ fecha.':null;
+}
+
+/* ÍMÃ NA ABA CAVA (29/11/2026, print IMG_0316: "snap tem que funcionar no modo Cava também").
+   As opções da janela "Snap e desenho ortogonal" valiam só no mapa 2D. O motor da cava passa a
+   pedi-las aqui a cada toque: assim o que está marcado na janela é sempre o que vale, sem
+   sincronização. "Só a camada ativa": a camada ativa da árvore; quando ela é o próprio desenho
+   (ou não há nenhuma), o desenho da cava é o alvo. */
+function opcoesDoImaParaACava(){
+  const ativa=typeof activeLayer==='function'?activeLayer():null,d=desenhoAtual(),
+    doDesenho=!ativa||(!!d&&[ativa._cava2DesignId,ativa._cava2CutOf,ativa._cava2CutFillOf,ativa._cava2CutSnapshotOf].includes(d.id));
+  return {on:!!S.snapOn,vertice:S.snapVtxOn!==false,meio:!!S.snapMidOn,extremo:!!S.snapEndOn,linha:!!S.snapNearOn,
+    centro:!!S.snapCenterOn,escopo:S.snapEscopo==='ativa'?'ativa':'todas',camadaAtiva:ativa?ativa.id:null,
+    desenhoAtivo:doDesenho,orto:!!S.orthoOn};
 }
 
 /* A barra CAD continua visível na Área 2D, mas controla o canvas encapsulado. */
@@ -564,7 +580,7 @@ function contextoDasCamadas(){
       reduzido=reduzCaminhoPreservandoForma(c.P0,alvo,c.closed),P=reduzido.map(p=>pontoNoTrabalho(c.L,p));
     if(!P.length)continue;
     if(c.closed&&gruposPoligonos.has(c.f)){gruposPoligonos.get(c.f).paths.push(P);continue;}
-    const item={paths:[P],foreground:feicaoIntersecaoEmPrimeiroPlano(c.L,c.f),color:c.st.stroke||c.st.color||c.L.color||'#687786',
+    const item={paths:[P],layerId:c.L.id,foreground:feicaoIntersecaoEmPrimeiroPlano(c.L,c.f),color:c.st.stroke||c.st.color||c.L.color||'#687786',
       fillColor:c.st.color||c.st.stroke||c.L.color||'#687786',
       weight:Number.isFinite(+c.st.weight)?+c.st.weight:1,dash:c.st.dash||'',opacity:Number.isFinite(+c.st.opacity)?+c.st.opacity:1,
       /* Mesma regra do Mapa 2D: hatch=none significa contorno sem qualquer
