@@ -29,6 +29,11 @@
 .gpub-pronto #gpubInfo{margin:0;overflow-wrap:anywhere}
 .gpub-pronto #gpubInfo b{color:var(--ink-bright)}
 .gpub-pronto .gpub-nota[hidden]{display:none}
+.gpub-pronto a.tbtn{text-decoration:none;display:inline-flex;align-items:center}
+.gpub-estado{margin:8px 0 0;padding:7px 9px;border-radius:7px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);overflow-wrap:anywhere}
+.gpub-estado[hidden]{display:none}
+.gpub-estado[data-tipo=ok]{border-color:#1e8e3e}
+.gpub-estado[data-tipo=erro]{border-color:#d93025}
 /* Baixar satélite */
 .gsat-marca{display:flex;align-items:center;gap:8px;margin-top:7px;cursor:pointer;min-height:26px}
 .gsat-marca input{flex:none;width:16px;height:16px;margin:0}

@@ -140,7 +140,11 @@ test('ortofoto com transparência: máscara do que não tem foto, lida de volta 
 test('a publicação abre em guia nova, nunca num quadro dentro do GeoMine; a obra vai sem cor própria',()=>{
   const pub=le('publisher.js');
   assert.ok(!/iframe/i.test(pub),'sem quadro de prévia dentro do app');
-  assert.match(pub,/window\.open\('','_blank'\)/);
-  assert.match(pub,/id="gpubAbre">Abrir em nova guia</);
+  /* link de verdade para a página do site que lê o HTML guardado no aparelho */
+  assert.match(pub,/<a class="tbtn on" id="gpubAbre" target="_blank" rel="noopener">Abrir em nova guia</);
+  assert.match(pub,/'publicacao\.html\?p='\+gerado\.chave/);
+  const guia=fs.readFileSync(path.join(__dirname,'../../../public/publicacao.html'),'utf8');
+  assert.match(guia,/indexedDB\.open\('geomine-publicacao',1\)/); assert.match(pub,/BANCO='geomine-publicacao', LOJA='paginas'/); assert.match(guia,/objectStore\('paginas'\)/);
+  assert.ok(!/(src|href)\s*=\s*["']https?:/i.test(guia),'a página da guia não busca nada de fora');
   assert.match(pub,/const cor=null;/);
 });

@@ -260,27 +260,57 @@ async function gera(e){
 
 /* ---------- pronto: abrir em nova guia e gravar ---------- */
 /* Pedido de 29/11/2026: "quando for testar a publicação, ela não pode abrir na aba que o GeoMine
-   está aberto, tem que abrir numa nova guia". A prévia dentro do GeoMine (um quadro por cima do
-   app) saiu. A guia nova só pode ser aberta dentro de um toque — o navegador recusa abrir guia
-   depois de uma espera —, por isso gerar termina num aviso com o botão "Abrir em nova guia". */
+   está aberto, tem que abrir numa nova guia". E de novo, no mesmo dia: "ele ainda está abrindo no
+   mesmo local do GeoMine. Ele tem que abrir uma nova aba".
+   Como abre: o HTML gerado é guardado no banco local do aparelho (IndexedDB) e o botão é um LINK
+   de verdade (target=_blank) para publicacao.html?p=chave, página do próprio site que lê o HTML
+   e o mostra. Link tocado sempre abre guia nova, inclusive no Chrome do iPad — abrir por
+   programa (window.open) depende de bloqueador de pop-up e de o navegador aceitar endereço de
+   arquivo em memória, e a guia saía com o endereço do GeoMine. Recarregar a guia funciona.
+   Ficam guardadas as 2 últimas publicações. Aberto como arquivo solto (file:), sem o site, cai no
+   modo antigo. */
+const BANCO='geomine-publicacao', LOJA='paginas', GUARDA=2;
+function banco(){
+  return new Promise((res,rej)=>{
+    let q; try{ q=indexedDB.open(BANCO,1); }catch(e){ rej(e); return; }
+    q.onupgradeneeded=()=>{ try{ q.result.createObjectStore(LOJA); }catch(_){} };
+    q.onsuccess=()=>res(q.result); q.onerror=()=>rej(q.error||new Error('armazenamento local indisponível'));
+  });
+}
+async function guardaPagina(g){
+  const db=await banco();
+  try{
+    const chave='p'+Date.now().toString(36)+Math.random().toString(36).slice(2,8), html=await g.blob.arrayBuffer();
+    await new Promise((res,rej)=>{
+      const tx=db.transaction(LOJA,'readwrite'), st=tx.objectStore(LOJA);
+      st.put({html, nome:g.nome, em:Date.now()},chave);
+      const ks=st.getAllKeys(); ks.onsuccess=()=>{ const velhas=ks.result.filter(k=>k!==chave).sort(); velhas.slice(0,Math.max(0,velhas.length-(GUARDA-1))).forEach(k=>st.delete(k)); };
+      tx.oncomplete=()=>res(); tx.onerror=()=>rej(tx.error); tx.onabort=()=>rej(tx.error||new Error('gravação local recusada'));
+    });
+    return chave;
+  }finally{ try{ db.close(); }catch(_){} }
+}
+const comSite=()=>/^https?:$/.test(location.protocol);
 function previa(){
   let p=$('gpubPrevia');
   if(!p){
     p=document.createElement('div'); p.id='gpubPrevia'; p.className='modal-bg';
     p.innerHTML='<div class="modal gpub gpub-pronto" role="dialog" aria-label="Publicação pronta"><div class="modal-h"><b>Publicação pronta</b><span class="tag">HTML</span><div style="flex:1"></div><button class="tbtn" id="gpubVolta" aria-label="Voltar">✕</button></div>'+
-      '<div class="modal-b"><p id="gpubInfo"></p><p class="gpub-nota">A publicação abre numa guia nova do navegador, do jeito que o cliente vai ver. O GeoMine continua aberto nesta guia.</p><p class="gpub-nota" id="gpubBloqueio" hidden>O navegador não deixou abrir a guia. Libere pop-ups para este site ou use “Gravar o HTML” e abra o arquivo.</p></div>'+
-      '<div class="gpub-f"><span></span><button class="tbtn" id="gpubGrava">Gravar o HTML</button><button class="tbtn on" id="gpubAbre">Abrir em nova guia</button></div></div>';
+      '<div class="modal-b"><p id="gpubInfo"></p><p class="gpub-nota">A publicação abre numa guia nova do navegador, do jeito que o cliente vai ver. O GeoMine continua aberto nesta guia.</p><p class="gpub-nota" id="gpubBloqueio" hidden></p><p class="gpub-estado" id="gpubEstado" role="status" hidden></p></div>'+
+      '<div class="gpub-f"><span></span><button class="tbtn" id="gpubGrava">Gravar o HTML</button><a class="tbtn on" id="gpubAbre" target="_blank" rel="noopener">Abrir em nova guia</a></div></div>';
     document.body.appendChild(p);
     $('gpubVolta').onclick=fechaPrevia; $('gpubGrava').onclick=()=>{ void grava(); };
-    $('gpubAbre').onclick=()=>{ $('gpubBloqueio').hidden=abreNovaGuia(); };
+    $('gpubAbre').addEventListener('click',e=>{
+      if($('gpubAbre').getAttribute('href')){ try{ cmdLog('Publicação aberta em nova guia: '+(gerado&&gerado.nome||''),'info'); }catch(_){} return; }   /* link de verdade: o navegador abre a guia */
+      e.preventDefault(); const ok=abreNovaGuia(); const b=$('gpubBloqueio'); b.hidden=ok; if(!ok) b.textContent='O navegador não deixou abrir a guia. Libere pop-ups para este site ou use “Gravar o HTML” e abra o arquivo.';
+    });
     p.addEventListener('click',e=>{ if(e.target===p) fechaPrevia(); });
   }
   return p;
 }
 function fechaPrevia(){ const p=$('gpubPrevia'); if(p) p.classList.remove('on'); }
-/* Tem de ser chamada dentro do toque. A guia nasce vazia e recebe a página escrita por aqui: não
-   depende de o navegador aceitar endereço de arquivo em memória numa guia nova (no iPad nem
-   sempre aceita). Se a escrita falhar, tenta pelo endereço. */
+/* Modo antigo (sem o site ou sem banco local): guia vazia que recebe a página escrita por aqui.
+   Tem de ser chamada dentro do toque. */
 function abreNovaGuia(){
   if(!gerado) return false;
   let w=null; try{ w=window.open('','_blank'); }catch(_){}
@@ -298,12 +328,16 @@ async function geraEVe(){
   const e=escolha(); if(!e.superficies.length){ toast('Escolha ao menos uma superfície para publicar.'); return false; }
   ocupado=true; lembra({assinatura:e.assinatura, malha:e.malha, lado:e.lado});
   try{
-    const antes=gerado; gerado=await gera(e); solta(antes); hideLoad();
+    const antes=gerado; gerado=await gera(e); solta(antes);
+    gerado.chave=null;
+    if(comSite()){ showLoad('Preparando a guia da publicação…'); try{ gerado.chave=await guardaPagina(gerado); }catch(err){ console.warn('publicador: banco local',err); try{ cmdLog('Publicar: o navegador não guardou a publicação para a guia nova ('+(err&&err.message||err)+'); usando o modo direto.','avisa'); }catch(_){} } }
+    hideLoad();
     gerado.avisos.forEach(a=>{ try{ cmdLog('Publicar: '+a,'avisa'); }catch(_){} });
     if(gerado.avisos.length) toast(gerado.avisos[0]);
-    const p=previa();
+    const p=previa(), a=$('gpubAbre');
+    if(gerado.chave) a.setAttribute('href',new URL('publicacao.html?p='+gerado.chave,location.href).href); else a.removeAttribute('href');
     $('gpubInfo').innerHTML='<b>'+h(gerado.nome)+'</b> · '+P.tamanho(gerado.bytes);
-    $('gpubBloqueio').hidden=true;
+    $('gpubBloqueio').hidden=true; estadoGrava('','');
     p.classList.add('on');
     try{ cmdLog('Publicação gerada: '+gerado.nome+' ('+P.tamanho(gerado.bytes)+')','info'); }catch(_){}
     return true;
@@ -313,10 +347,26 @@ async function geraEVe(){
     console.warn('publicador:',err); return false;
   }finally{ ocupado=false; }
 }
+/* O que aconteceu ao gravar fica escrito no próprio aviso (print de 29/11/2026: "não consegui
+   gravar o HTML" — sem dizer por quê, porque a resposta só passava num aviso rápido). */
+function estadoGrava(texto,tipo){ const el=$('gpubEstado'); if(!el) return; el.hidden=!texto; el.textContent=texto; el.dataset.tipo=tipo||''; }
+let gravando=false;
 async function grava(){
-  if(!gerado) return false;
-  const feito=await download(gerado.blob,gerado.nome);
-  return feito!==false;
+  if(!gerado||gravando) return false;
+  gravando=true; const bt=$('gpubGrava'); if(bt) bt.disabled=true;
+  estadoGrava('Gravando “'+gerado.nome+'”…','');
+  /* o caminho comum das exportações responde por avisos: o último fica no aviso da publicação */
+  const original=window.toast; let ultimo='';
+  window.toast=function(m){ ultimo=String(m||''); try{ return original.apply(this,arguments); }catch(_){} };
+  try{
+    const feito=await download(gerado.blob,gerado.nome);
+    if(feito===false) estadoGrava('Gravação cancelada.','');
+    else estadoGrava(ultimo||'Gravado: '+gerado.nome,/não foi possível|falh|erro/i.test(ultimo)?'erro':'ok');
+    return feito!==false;
+  }catch(err){
+    estadoGrava('Não foi possível gravar: '+(err&&err.message||err),'erro'); try{ cmdLog('Publicar: não foi possível gravar '+gerado.nome+' — '+(err&&err.message||err),'avisa'); }catch(_){}
+    return false;
+  }finally{ window.toast=original; gravando=false; if(bt) bt.disabled=false; }
 }
 function open(){
   if(typeof S==='undefined') return false;

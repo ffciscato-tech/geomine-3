@@ -2301,10 +2301,20 @@ arquivo no computador, pasta do projeto no Google Drive no iPad.
 **Regras que não podem regredir**
 
 - **A publicação abre em guia nova, nunca dentro da guia do GeoMine** (pedido de
-  29/11/2026). Não há mais quadro de prévia por cima do app. A guia só pode ser
-  aberta dentro de um toque, por isso gerar termina no aviso com o botão; a
-  guia nasce vazia e recebe a página escrita pelo GeoMine (`abreNovaGuia`),
-  sem depender de endereço de arquivo em memória, que o iPad nem sempre abre.
+  29/11/2026, repetido no mesmo dia: "ainda está abrindo no mesmo local do
+  GeoMine"). Não há quadro de prévia por cima do app. O HTML gerado é guardado
+  no banco local do aparelho (IndexedDB `geomine-publicacao`, as 2 últimas) e
+  o botão é um **link de verdade** (`target=_blank`) para
+  `publicacao.html?p=chave` — arquivo estático em `public/`, versionado, que lê
+  o HTML e o escreve no lugar dele. Link tocado sempre abre guia nova, também
+  no Chrome do iPad; abrir por programa dependia de bloqueador de pop-up e a
+  guia saía com o endereço do GeoMine. Recarregar a guia funciona. A página não
+  tem portão de login e não busca nada: só mostra o que este aparelho guardou.
+  Sem o site (arquivo solto) ou sem banco local, vale o modo antigo
+  (`abreNovaGuia`). Para testar o `dist/`, ponha `public/publicacao.html` ao
+  lado dele.
+- **Gravar o HTML diz o que aconteceu** no próprio aviso (`#gpubEstado`): onde
+  gravou, download iniciado, cancelado ou o motivo da falha.
 - **Cores** (mesmo pedido): o terreno sai na escala hipsométrica do GeoMine
   (`C.HIPSO`, conferida em teste contra `HIPSO` de `20-raster-dem.js`), com a
   luz fazendo o relevo sombreado; a obra (cava, pilha, DCE) sai em cinza
