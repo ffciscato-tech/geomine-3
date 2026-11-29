@@ -1196,6 +1196,27 @@ publicou de outro lugar e este repositório está desatualizado.
   `publicaCorteMdt`). Marca antiga, sem chave, é solta na primeira conferência —
   é o que traz a interseção de volta nos projetos já gravados. As saídas do
   Recortar não mudam. Teste em `mining/cava2-intersecao-volta.test.cjs`.
+- **A interseção não é produto do Recortar.** Pedido de 29/11/2026 (prints
+  IMG_0317 e IMG_0320): "a linha ainda não está aparecendo … ainda sem a linha
+  de interseção", com o MDT de trabalho escolhido. Causa: a migração
+  `migraSaidasRecortadasAusentes`, feita para projetos que guardam a receita de
+  um Recortar sem os produtos dele (a Recortada apagada), marcava como excluídas
+  pelo usuário **todas** as saídas, a interseção dinâmica junto, e fazia isso a
+  cada abertura do projeto, sempre com a chave do limite daquele momento. Um DCE
+  que já tinha sido recortado e teve a Recortada apagada ficava sem a camada
+  "Interseção" para sempre, na aba Cava e no 2D: a marca antiga era solta e a
+  migração a punha de novo. Agora: (1) a migração marca só os produtos do
+  Recortar (linhas recortadas, áreas, MDT recortado); (2) uma vez por desenho
+  (`intersecaoRevista`, gravado na receita; desenho novo já nasce revisto) a
+  marca de interseção excluída é solta na abertura, venha de onde vier — até
+  aqui ela não era confiável —, e daí em diante vale a regra de sempre: camada
+  "Interseção" apagada continua apagada enquanto o limite não muda; (3) quem
+  apagou a camada tem dois caminhos à vista para trazê-la de volta sem mexer no
+  limite: **escolher o MDT de trabalho** (mesmo que seja o mesmo) e o botão
+  **↺** da barra dos desenhos, que passa a contar a camada Interseção apagada
+  ("↺ 1") e a devolvê-la junto com as feições apagadas. Testes em
+  `mining/cava2-intersecao-nao-e-do-recorte.test.cjs` e
+  `mining/cava2-intersecao-volta.test.cjs`.
 - **Aba Cava: linha de fora como limite.** Pedido de 29/11/2026: o DCE "inicia em
   uma linha de pé; faça a linha de crista, para fora, e essa linha eu usarei
   como limite … crista da bancada de baixo, pois é um DCE". Botão novo na barra

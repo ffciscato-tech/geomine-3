@@ -6,7 +6,7 @@ const ponte=fs.readFileSync(path.join(__dirname,'cava2-workspace.js'),'utf8');
 const corpo=n=>{const i=ponte.lastIndexOf('function '+n+'('),f=ponte.indexOf('\n}\n',i);assert(i>0&&f>i,n);return ponte.slice(i,f+3);};
 function ctx(bases){
   const c={estado:{desenhoId:'d1'},objs:bases};vm.createContext(c);
-  vm.runInContext('function api(){return {objs};}'+corpo('cava2ChaveLimite')+corpo('cava2SoltaIntersecaoSeLimiteMudou')+';this.chave=cava2ChaveLimite;this.solta=cava2SoltaIntersecaoSeLimiteMudou;',c);
+  vm.runInContext('function api(){return {objs};}function cava2AtualizaBotaoApagadas(){}'+corpo('cava2ChaveLimite')+corpo('cava2SoltaIntersecao')+corpo('cava2SoltaIntersecaoSeLimiteMudou')+';this.chave=cava2ChaveLimite;this.solta=cava2SoltaIntersecaoSeLimiteMudou;',c);
   return c;
 }
 const quad=(d=0)=>[{x:0,y:0},{x:100+d,y:0},{x:100,y:100},{x:0,y:100}];

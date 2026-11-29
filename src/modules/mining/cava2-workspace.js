@@ -62,7 +62,7 @@ function novoRegistro(tipo,nome){
   tipo=tipo==='pilha'?'pilha':'cava';
   return {id:novoId(),nome:nomeUnico(nome||proximoNome(tipo)),tipo,engine:null,baseZ:0,
     crs:(typeof S!=='undefined'&&S.workCRS)||null,fonte:null,mdtId:estado.mdtTrabalhoId||null,cutMdt:false,variante:'bruta',resultadoCorte:null,
-    criadoEm:new Date().toISOString()};
+    intersecaoRevista:true,criadoEm:new Date().toISOString()};
 }
 
 function criaInterface(){
@@ -1024,6 +1024,9 @@ function selecionaMdtTrabalho(id){
       const C=camadaCorteDoDesenho(d.id),CF=camadaPreenchimentoCorteDoDesenho(d.id);if(C)removeCamadaGerada(C);if(CF)removeCamadaGerada(CF);mostraBrutaSemCorte(d);
     }
   }else for(const d of estado.desenhos)if(!d.mdtId)d.mdtId=R?.id||null;
+  // escolher o MDT de trabalho (mesmo o que já estava) é pedir a interseção: a camada apagada volta
+  if(R)for(const d of estado.desenhos)if(cava2SoltaIntersecao(d))estado.cutHashes[d.id]=null;
+  cava2AtualizaBotaoApagadas();
   sincronizaSeletorMdtMotor(desenhoAtual());salvaRegistroLocal();
   if(typeof refreshUI==='function')refreshUI();atualizaContexto();
   if(!R){status('Nenhum MDT de trabalho selecionado; o desenho da cava/DCE está bloqueado.',true);return false;}
@@ -1140,14 +1143,37 @@ function cava2ChaveLimite(d){
     return blocos.length?JSON.stringify(blocos):'';
   }catch(e){return null;}
 }
+function cava2SoltaIntersecao(d){
+  if(!d?.suppressedOutputs?.intersection)return false;
+  delete d.suppressedOutputs.intersection;delete d.suppressedOutputs.cutFill;delete d.suppressedLimitKey;
+  if(!Object.keys(d.suppressedOutputs).length)delete d.suppressedOutputs;
+  return true;
+}
 function cava2SoltaIntersecaoSeLimiteMudou(d){
   if(!d?.suppressedOutputs?.intersection)return false;
   const chave=cava2ChaveLimite(d);if(chave==null)return false;
   if(d.suppressedLimitKey==='pendente'){d.suppressedLimitKey=chave;return false;}
   if(d.suppressedLimitKey===chave)return false;
-  delete d.suppressedOutputs.intersection;delete d.suppressedOutputs.cutFill;delete d.suppressedLimitKey;
-  if(!Object.keys(d.suppressedOutputs).length)delete d.suppressedOutputs;
+  cava2SoltaIntersecao(d);cava2AtualizaBotaoApagadas();
   return true;
+}
+/* A INTERSEÇÃO NÃO É PRODUTO DO RECORTE (29/11/2026, prints IMG_0317 e IMG_0320: "a linha ainda
+   não está aparecendo … ainda sem a linha de interseção", com o MDT de trabalho escolhido).
+   A migração abaixo, feita para projetos que guardavam a receita de um Recortar sem os produtos
+   dele, marcava como excluídas pelo usuário TODAS as saídas — a interseção dinâmica junto — e
+   fazia isso a cada abertura do projeto, sempre com a chave do limite daquele momento. Um DCE
+   que já tinha sido recortado e teve a Recortada apagada ficava sem interseção para sempre: a
+   marca antiga era solta e a migração a punha de novo, na aba Cava e no 2D. Agora:
+   · a migração marca só os produtos do Recortar; a interseção fica de fora;
+   · uma vez por desenho (intersecaoRevista) a marca de interseção excluída é solta, venha de
+     onde vier — até aqui ela não era confiável; daqui em diante vale a regra de sempre (camada
+     "Interseção" apagada continua apagada enquanto o limite não muda);
+   · quem apagou a camada tem dois caminhos à vista para trazê-la de volta sem mexer no limite:
+     escolher o MDT de trabalho (mesmo que seja o mesmo) e o botão ↺ da barra dos desenhos. */
+function cava2RevisaMarcaDeIntersecao(d){
+  if(!d||d.intersecaoRevista)return false;
+  d.intersecaoRevista=true;
+  return cava2SoltaIntersecao(d);
 }
 function saidaSuprimida(d,papel){
   return !!d?.suppressedOutputs?.[papel]&&!(estado.regenerandoSaidasId===d?.id&&PAPEIS_SAIDA_RECORTE.has(papel));
@@ -1180,8 +1206,7 @@ function migraSaidasRecortadasAusentes(d){
   const temRaster=(S.rasters||[]).some(R=>R.id===corte.surfaceId||R.src?.kind==='cava2-clipped'&&R.src.designId===d.id);
   if(temCamada||temRaster)return false;
   d.suppressedOutputs={...d.suppressedOutputs};
-  for(const papel of PAPEIS_SAIDA_RECORTE)d.suppressedOutputs[papel]=true;
-  d.suppressedLimitKey=cava2ChaveLimite(d)??'pendente';
+  for(const papel of PAPEIS_SAIDA_RECORTE)if(papel!=='intersection')d.suppressedOutputs[papel]=true;   // a interseção é dinâmica: não é produto do Recortar
   d.variante='bruta';corte.sourceVisible=true;
   return true;
 }
@@ -1623,6 +1648,7 @@ function aplicaEstadoProjeto(st){
   // Projetos antigos podem guardar a receita do corte sem seus produtos.
   // Isso não autoriza ocultar o MDT de origem nem bloquear o editor na Recortada.
   for(const d of estado.desenhos){
+    cava2RevisaMarcaDeIntersecao(d);
     migraSaidasRecortadasAusentes(d);
     if(d.variante==='recortada'&&!resultadoCavaDisponivel(d))d.variante='bruta';
   }
@@ -2259,15 +2285,19 @@ function cava2CasaContatos(inter,reg,g){
 let cava2AvisouApagadas=false;
 function cava2AtualizaBotaoApagadas(){
   const b=document.getElementById('cava2RestoreDeleted');if(!b)return;
-  const d=desenhoAtual(),total=(d?.apagadas?.length||0)+(d?.contatosApagados?.length||0);
+  const d=desenhoAtual(),inter=saidaSuprimida(d,'intersection')?1:0,total=(d?.apagadas?.length||0)+(d?.contatosApagados?.length||0)+inter;
   b.hidden=!total;b.textContent='↺ '+total;
-  b.title=total?`Trazer de volta ${total} feição(ões) apagada(s) de “${d.nome}”`:'';b.setAttribute('aria-label',b.title||'Feições apagadas');
+  b.title=!total?'':inter&&total===1?`Trazer de volta a camada Interseção apagada de “${d.nome}”`:
+    `Trazer de volta ${total} feição(ões) apagada(s) de “${d.nome}”`+(inter?' (com a camada Interseção)':'');
+  b.setAttribute('aria-label',b.title||'Feições apagadas');
 }
 function restauraApagadas(){
-  const d=desenhoAtual(),total=(d?.apagadas?.length||0)+(d?.contatosApagados?.length||0);if(!total)return false;
-  d.apagadas=[];d.contatosApagados=[];estado.cutHashes[d.id]=null;sincronizaCamadas(true);cava2AtualizaBotaoApagadas();
+  const d=desenhoAtual(),inter=saidaSuprimida(d,'intersection')?1:0,total=(d?.apagadas?.length||0)+(d?.contatosApagados?.length||0)+inter;if(!total)return false;
+  d.apagadas=[];d.contatosApagados=[];if(inter)cava2SoltaIntersecao(d);
+  estado.cutHashes[d.id]=null;sincronizaCamadas(true);cava2AtualizaBotaoApagadas();
   window.GeoMineSessionAutosave?.markDirty('feições apagadas da cava/DCE');
-  if(typeof toast==='function')toast(`${d.nome}: ${total} feição(ões) apagada(s) voltaram ao desenho.`);
+  if(typeof toast==='function')toast(inter&&total===1?`${d.nome}: a camada Interseção voltou.`:
+    `${d.nome}: ${total} feição(ões) apagada(s) voltaram ao desenho`+(inter?', com a camada Interseção.':'.'));
   return true;
 }
 /* PREENCHIMENTOS RETIRADOS (28/11/2026, print IMG_0297: "estes preenchimentos são
