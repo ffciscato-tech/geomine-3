@@ -217,6 +217,7 @@ function more(anchor){
   {nome:'Ajuda dos gestos',run:()=>toast('Dedo ou caneta — Toque: selecionar · Dois toques na camada: propriedades · Segurar meio segundo: botão direito (menu, propriedades ou concluir comando) · Botão ◨: o próximo toque vale como botão direito · Caneta no papel do mouse: arrastar seleciona por caixa, move a feição selecionada ou mira o ponto (entra ao levantar); os dedos movem o mapa · Mãozinha ao lado do ✓: desenho à mão livre · 3D: um dedo gira; dois dedos deslocam e fazem zoom.')}]);
  const menu=[...document.querySelectorAll('.ribmini')].at(-1);if(menu){const r=menu.getBoundingClientRect(),a=anchor.getBoundingClientRect();if(r.bottom>innerHeight-6)menu.style.top=Math.max(6,a.top-r.height-3)+'px';}
 }
+const OVERLAY_KEY='geomine.touch.caixaSobreMapa';let overlayBox=true;try{overlayBox=localStorage.getItem(OVERLAY_KEY)!=='0';}catch(_){}
 function mount(){
  if(!$('gmTouchFinish')){
  const done=document.createElement('button');done.id='gmTouchFinish';done.type='button';done.className='gm-touch-finish';done.textContent='✓';done.title='Finalizar comando · sem comando, limpar seleção';done.setAttribute('aria-label','Finalizar comando ou limpar seleção');done.onclick=finish;$('main')?.append(done);
@@ -231,14 +232,21 @@ function mount(){
  }
  if($('gmTouchActions'))return;
  const bar=document.createElement('nav');bar.id='gmTouchActions';bar.className='gm-touch-actions';bar.setAttribute('aria-label','Comandos de toque');
- const defs=[['secondary',SECONDARY_ICON,'Botão direito: o próximo toque (dedo ou caneta) abre o menu ou as propriedades'],['more','•••','Comandos por toque']];
- bar.innerHTML=defs.map(([id,icon,title])=>'<button type="button" data-touch-action="'+id+'" title="'+title+'" aria-label="'+title+'"'+(['add','box','secondary'].includes(id)?' aria-pressed="false"':'')+'>'+icon+'</button>').join('');
+ /* CAIXA DO ✓ E DA MÃO LIVRE OPCIONAL (pedido de 01/12/2026): o botão "caixa" fica na barra de
+    baixo, junto do snap, e liga/desliga os dois botões que ficam sobre o mapa. A escolha fica
+    guardada no aparelho; o padrão continua ligado. */
+ const BOX_ICON='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m7.500 12.500 2.500 2.500 5-6"/></svg>';
+ const defs=[['overlay',BOX_ICON,'Mostrar ou ocultar os botões ✓ e mão livre sobre o mapa'],['secondary',SECONDARY_ICON,'Botão direito: o próximo toque (dedo ou caneta) abre o menu ou as propriedades'],['more','•••','Comandos por toque']];
+ bar.innerHTML=defs.map(([id,icon,title])=>'<button type="button" data-touch-action="'+id+'" title="'+title+'" aria-label="'+title+'"'+(['add','box','secondary','overlay'].includes(id)?' aria-pressed="false"':'')+'>'+icon+'</button>').join('');
  ($('mapTools')||$('main'))?.append(bar);
  bar.addEventListener('click',e=>{
   const b=e.target.closest('[data-touch-action]');if(!b)return;
   switch(b.dataset.touchAction){
    case 'actions':actions();break;case 'finish':key('Enter');break;case 'cancel':key('Escape');break;case 'undo':if(typeof doUndo==='function')doUndo();break;
    case 'secondary':secondary=!secondary;sec=null;if(secondary)toast('Botão direito armado: toque na feição ou na camada.');break;
+   case 'overlay':overlayBox=!overlayBox;try{localStorage.setItem(OVERLAY_KEY,overlayBox?'1':'0');}catch(_){}
+    if(!overlayBox&&root.GeoMineFreehand?.on)root.GeoMineFreehand.toggle();
+    toast(overlayBox?'Botões ✓ e mão livre visíveis sobre o mapa.':'Botões ✓ e mão livre ocultos. Toque de novo neste botão para mostrar.');break;
    case 'add':additive=!additive;break;
    case 'box':boxSelection=!boxSelection;if(boxSelection)setTool('select');break;
    case 'more':more(b);break;
@@ -280,10 +288,12 @@ function sync(){
   const mapView=mapaVista2D();
   const visible=enabled&&(mapView||['v3d','layout','cava2'].includes(S._view));bar.hidden=!visible;
   const done=$('gmTouchFinish');
-  if(done){done.hidden=!mapView;done.style.display=mapView?'flex':'none';}
+  const cx=mapView&&overlayBox;
+  if(done){done.hidden=!cx;done.style.display=cx?'flex':'none';}
   const hand=$('gmTouchFreehand');
-  if(hand){const ligado=!!root.GeoMineFreehand?.on;hand.hidden=!mapView;hand.style.display=mapView?'flex':'none';hand.classList.toggle('on',ligado);hand.setAttribute('aria-pressed',String(ligado));}
+  if(hand){const ligado=!!root.GeoMineFreehand?.on;hand.hidden=!cx;hand.style.display=cx?'flex':'none';hand.classList.toggle('on',ligado);hand.setAttribute('aria-pressed',String(ligado));}
   bar.dataset.additive=String(additive);bar.dataset.box=String(boxSelection);
+  const ob=bar.querySelector('[data-touch-action="overlay"]');if(ob){ob.setAttribute('aria-pressed',String(overlayBox));ob.classList.toggle('on',overlayBox);ob.hidden=!mapView;ob.style.display=mapView?'':'none';}
   const sb=bar.querySelector('[data-touch-action="secondary"]');if(sb){sb.setAttribute('aria-pressed',String(secondary));sb.classList.toggle('on',secondary);}
   layerScroll();
  });
