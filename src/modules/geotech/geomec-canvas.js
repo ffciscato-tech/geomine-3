@@ -322,7 +322,7 @@
     }
     /* CARGA DE ARRASTAR (print IMG_0269, 23/11/2026: "essa carga aqui eu devo poder arrastar com
        o mouse, com caneta, para definir o local"): as pontas mudam o início e o fim; o corpo
-       (a faixa das setas) leva a carga inteira. Fica fora quando se edita o NA ou a superfície à mão. */
+       (a faixa das setas e seu rótulo) leva a carga inteira, inclusive durante a edição do NA. */
     if(op.alcasCarga){
       const C=sec.cargas||[], [xm]=GM.mundo(v,px,py);
       for(let i=C.length-1;i>=0;i--){
@@ -335,7 +335,7 @@
       for(let i=C.length-1;i>=0;i--){
         const x1=GM.num(C[i].x1,NaN), x2=GM.num(C[i].x2,NaN); if(!Number.isFinite(x1)||!Number.isFinite(x2)||!GM.num(C[i].q,0)) continue;
         if(xm<Math.min(x1,x2)||xm>Math.max(x1,x2)) continue;
-        const p=GM.tela(v,xm,lerp(sec.terreno,xm)); if(py<=p[1]+6&&py>=p[1]-36) return {tipo:'carga', i, alca:'corpo'};
+        const p=GM.tela(v,xm,lerp(sec.terreno,xm)); if(py<=p[1]+6&&py>=p[1]-44) return {tipo:'carga', i, alca:'corpo'};
       }
     }
     const an=op.manual?op.manualRes:(res&&res.critica);

@@ -9,7 +9,7 @@ const IDS_VALORES=['cava_H','cava_banco','cava_nb','cava_face','cava_berma','cav
   'pilha_H','pilha_banco','pilha_nb','pilha_face','pilha_berma','pilha_rampa_larg','pilha_rampa_grad','pilha_rampa_raio'];
 const estado={frame:null,ready:false,crs:null,baseZ:0,fonte:null,alvo:'cava',syncTimer:0,
   projetoPendente:undefined,restaurando:false,desenhos:[],desenhoId:null,seq:0,
-  painelFechado:true,mostrarGrade:true,fundoMapa:null,cutHashes:{},mdtTrabalhoId:null};
+  painelFechado:true,mostrarGrade:true,fundoMapa:null,cutHashes:{},mdtTrabalhoId:null,nomeSeq:{cava:0,pilha:0},recorteSeq:{}};
 // Chaves (_cava2Key) que cada camada gerada recebeu na última publicação. Ver publicaDesenho.
 const cava2Publicadas=new WeakMap();
 
@@ -54,9 +54,14 @@ function nomeUnico(base,ignorarId){
   return nome;
 }
 function proximoNome(tipo){
-  const base=tipoNome(tipo);let i=1;
-  while(estado.desenhos.some(d=>d.nome.toLowerCase()===`${base} ${i}`.toLowerCase()))i++;
-  return `${base} ${i}`;
+  tipo=tipo==='pilha'?'pilha':'cava';
+  const base=tipoNome(tipo),rx=new RegExp('^'+base+'\\s*(\\d+)(?:\\b|$)','i');
+  estado.nomeSeq=estado.nomeSeq||{cava:0,pilha:0};
+  let maior=n(estado.nomeSeq[tipo]);
+  const nomes=[...estado.desenhos.filter(d=>d.tipo===tipo).map(d=>d.nome),
+    ...(S.layers||[]).map(L=>L.name),...(S.rasters||[]).map(R=>R.name)];
+  for(const nome of nomes){const m=String(nome||'').match(rx);if(m)maior=Math.max(maior,n(m[1]));}
+  estado.nomeSeq[tipo]=maior+1;return `${base} ${maior+1}`;
 }
 function novoRegistro(tipo,nome){
   tipo=tipo==='pilha'?'pilha':'cava';
@@ -1427,26 +1432,97 @@ function publicaCorteMdt(d,design,silencioso,forcar,finalizar){
   if(ativo!=null&&S.layers.some(x=>x.id===ativo))S.activeId=ativo;
   estado.cutHashes[d.id]=hash;if(!silencioso&&typeof refreshUI==='function')refreshUI();return C;
 }
+/* Cada desenho tem sua própria sequência de recortes: DCE 1, DCE 1 A, DCE 1 B… */
+function letrasDaRevisao(numero){
+  let letras='';
+  for(let n=Math.max(1,Math.floor(numero));n>0;n=Math.floor((n-1)/26))
+    letras=String.fromCharCode(65+(n-1)%26)+letras;
+  return letras;
+}
+function numeroDaRevisao(letras){
+  let numero=0;
+  for(const c of String(letras).toUpperCase()){
+    if(c<'A'||c>'Z')return 0;
+    numero=numero*26+c.charCodeAt(0)-64;
+    if(!Number.isSafeInteger(numero))return 0;
+  }
+  return numero;
+}
+function proximaRevisaoDeRecorte(origem){
+  const familia=origem.recorteFamilia||origem.id,
+    base=String(origem.recorteNomeBase||origem.nome).trim(),prefixo=base.toLocaleLowerCase()+' ';
+  estado.recorteSeq=estado.recorteSeq||{};
+  let maior=Math.max(0,Math.floor(n(estado.recorteSeq[familia])));
+  for(const d of estado.desenhos)if(d.recorteFamilia===familia)
+    maior=Math.max(maior,Math.floor(n(d.recorteRevisao)));
+  // Reaberturas de arquivos antigos também reconhecem letras presentes nos produtos.
+  const nomes=[...estado.desenhos.map(d=>d.nome),...(S.layers||[]).map(L=>L.name),...(S.rasters||[]).map(R=>R.name)];
+  for(const nome of nomes){
+    const texto=String(nome||'').trim();
+    if(!texto.toLocaleLowerCase().startsWith(prefixo))continue;
+    const m=texto.slice(prefixo.length).match(/^([A-Z]+)(?:\s*(?:[—–·-]|$))/i);
+    if(m)maior=Math.max(maior,numeroDaRevisao(m[1]));
+  }
+  const revisao=maior+1;
+  estado.recorteSeq[familia]=revisao;
+  return {familia,base,revisao,nome:`${base} ${letrasDaRevisao(revisao)}`};
+}
+function novoRegistroDeRecorte(origem){
+  // Incorporar as exclusões recentes sem republicar o resultado já salvo.
+  for(const L of [camadaDoDesenho(origem.id),camadaPreenchimentoDoDesenho(origem.id)])
+    if(cava2ReconciliaApagadas(origem,L))cava2RegistraPublicadas(L,L.features||[]);
+  cava2ReconciliaContatosDoDesenho(origem);
+  const versao=proximaRevisaoDeRecorte(origem),d=novoRegistro(origem.tipo,versao.nome);
+  for(const campo of ['engine','baseZ','crs','fonte','mdtId','empolamento','contatosApagados','apagadas','aneisInteiros'])
+    if(origem[campo]!==undefined)d[campo]=clone(origem[campo]);
+  d.recorteDe=origem.id;d.recorteFamilia=versao.familia;d.recorteNomeBase=versao.base;
+  d.recorteRevisao=versao.revisao;d.intersecaoRevista=true;
+  return d;
+}
+
+function limpaProdutosDaTentativaDeRecorte(d,antes){
+  for(const L of [...(S.layers||[])])if(!antes.layers.has(L.id)&&
+      [L._cava2DesignId,L._cava2CutOf,L._cava2CutFillOf,L._cava2CutSnapshotOf].includes(d.id)){
+    removeCamadaGerada(L);S.stack=(S.stack||[]).filter(k=>k!==`L:${L.id}`);
+  }
+  for(const R of [...(S.rasters||[])])if(!antes.rasters.has(R.id)&&R.src?.kind==='cava2-clipped'&&R.src.designId===d.id){
+    try{if(R.overlay&&typeof map!=='undefined')map.removeLayer(R.overlay);}catch(e){}
+    S.rasters=S.rasters.filter(q=>q!==R);S.stack=(S.stack||[]).filter(k=>k!==`R:${R.id}`);
+  }
+}
 async function cortaMdtAtual(forcar){
   if(estado.busyCut)return false;
-  const d=desenhoAtual(),project=S.projectId,variant=d?.variante;
-  if(!d)return false;
-  const antes={layers:new Set((S.layers||[]).map(L=>L.id)),rasters:new Set((S.rasters||[]).map(R=>R.id)),suppressed:{...d.suppressedOutputs},resultadoCorte:clone(d.resultadoCorte)};
+  const origem=desenhoAtual(),project=S.projectId,variant=origem?.variante;
+  if(!origem)return false;
+  let d=origem,novo=null;
+  const contadorAntes=clone(estado.nomeSeq),revisoesAntes=clone(estado.recorteSeq),ativoAntes=S.activeId,
+    antes={layers:new Set((S.layers||[]).map(L=>L.id)),rasters:new Set((S.rasters||[]).map(R=>R.id)),
+      suppressed:{...d.suppressedOutputs},resultadoCorte:clone(d.resultadoCorte)};
   let concluido=false;
   estado.busyCut=true;showLoad('Recortando a cava no MDT…');
   try{
     await new Promise(resolve=>setTimeout(resolve,30));
-    if(S.projectId!==project||desenhoAtual()?.id!==d.id)return false;
+    if(S.projectId!==project||desenhoAtual()?.id!==origem.id)return false;
+    if(origem.somenteRecortada)return await executaCorteMdtAtual(forcar);
+    if(origem.resultadoCorte||origem.recorteGerado){
+      salvaAtual(false);clearTimeout(estado.syncTimer);estado.syncTimer=0;
+      novo=d=novoRegistroDeRecorte(origem);
+      estado.desenhos.push(d);estado.desenhoId=d.id;estado.outputKey=null;
+      antes.suppressed={...d.suppressedOutputs};antes.resultadoCorte=null;
+      atualizaCampos(d);renderAbas();
+    }
     estado.regenerandoSaidasId=d.id;
-    concluido=await executaCorteMdtAtual(forcar);return concluido;
+    concluido=await executaCorteMdtAtual(forcar);
+    if(concluido){d.recorteGerado=true;salvaRegistroLocal();}
+    return concluido;
   }catch(error){
     console.error('Recorte da cava',error);
     if(S.projectId===project&&desenhoAtual()?.id===d.id){
       const temporaryLine=camadaCorteDoDesenho(d.id),temporaryFill=camadaPreenchimentoCorteDoDesenho(d.id);
       if(temporaryLine?._cava2CutFinalized)removeCamadaGerada(temporaryLine);
       if(temporaryFill)removeCamadaGerada(temporaryFill);
-      d.cutMdt=false;d.variante=variant||'bruta';estado.cutHashes[d.id]=null;estado.outputKey=null;atualizaContexto();
-      const message=`Não foi possível concluir o recorte: ${error.message||error}. A cava bruta foi preservada.`;
+      d.cutMdt=false;d.variante='bruta';estado.cutHashes[d.id]=null;estado.outputKey=null;
+      const message=`Não foi possível concluir o recorte: ${error.message||error}. A cava bruta e os recortes anteriores foram preservados.`;
       status(message,true);if(typeof toast==='function')toast(message);
     }
     return false;
@@ -1454,10 +1530,20 @@ async function cortaMdtAtual(forcar){
     estado.regenerandoSaidasId=null;estado.busyCut=false;
     if(S.projectId===project){
       if(!concluido){
-        limpaSaidasSuprimidasDaTentativa(d,antes);
-        if(Object.keys(antes.suppressed).length)d.suppressedOutputs={...d.suppressedOutputs,...antes.suppressed};
-        d.resultadoCorte=antes.resultadoCorte;d.variante=variant==='recortada'&&resultadoCavaDisponivel(d)?'recortada':'bruta';
-        estado.outputKey=null;salvaRegistroLocal();atualizaContexto();if(typeof refreshUI==='function')refreshUI();
+        limpaProdutosDaTentativaDeRecorte(d,antes);
+        if(novo){
+          estado.desenhos=estado.desenhos.filter(q=>q!==novo);delete estado.cutHashes[novo.id];
+          cava2RemoveGruposVazios(novo);estado.nomeSeq=contadorAntes||{cava:0,pilha:0};estado.recorteSeq=revisoesAntes||{};
+          estado.desenhoId=origem.id;d=origem;
+          atualizaCampos(origem);carregaMotor(origem);
+          if(ativoAntes!=null&&(S.layers||[]).some(L=>L.id===ativoAntes))S.activeId=ativoAntes;
+        }else{
+          limpaSaidasSuprimidasDaTentativa(d,antes);
+          if(Object.keys(antes.suppressed).length)d.suppressedOutputs={...d.suppressedOutputs,...antes.suppressed};
+          d.resultadoCorte=antes.resultadoCorte;
+        }
+        d.variante=variant==='recortada'&&resultadoCavaDisponivel(d)?'recortada':'bruta';
+        estado.outputKey=null;salvaRegistroLocal();renderAbas();atualizaContexto();if(typeof refreshUI==='function')refreshUI();
       }
       hideLoad();
     }
@@ -1556,7 +1642,7 @@ function leEstadoMotor(){
   try{return JSON.parse(estado.frame.contentWindow.localStorage.getItem(STORAGE_KEY)||'null');}catch(e){return null;}
 }
 function dadosRegistro(){
-  return {version:2,activeId:estado.desenhoId,seq:estado.seq,painelFechado:estado.painelFechado,
+  return {version:2,activeId:estado.desenhoId,seq:estado.seq,nomeSeq:clone(estado.nomeSeq),recorteSeq:clone(estado.recorteSeq),painelFechado:estado.painelFechado,
     mdtTrabalhoId:estado.mdtTrabalhoId||null,mostrarGrade:estado.mostrarGrade!==false,fundoMapa:estado.fundoMapa,designs:clone(estado.desenhos)};
 }
 function salvaRegistroLocal(){
@@ -1652,6 +1738,8 @@ function aplicaEstadoProjeto(st){
   estado.frame?.contentWindow?.GeoMineCavaBasemap?.setTiles([],fundoCava());
   estado.mostrarGrade=st?.mostrarGrade!==false;api()?.setGridVisible?.(estado.mostrarGrade);
   estado.projetoPendente=undefined;const m=migraEstado(st);
+  estado.nomeSeq={cava:n(m?.nomeSeq?.cava),pilha:n(m?.nomeSeq?.pilha)};
+  estado.recorteSeq=clone(m?.recorteSeq)||{};
   estado.mdtTrabalhoId=m?.mdtTrabalhoId??m?.designs?.find(q=>q?.mdtId)?.mdtId??null;
   const usados=new Set();
   estado.desenhos=(m.designs||[]).map(d=>{
@@ -2881,7 +2969,7 @@ function projetoDaCava(d){
       projectFileName:arquivoCava(d),projectMeta:{name:d.nome},workCRS:d.crs||S.workCRS,
       screen:all.screen,groups:[],layers:all.layers.map(L=>({...L,groupId:null})),rasters:all.rasters,
       stack:[],img:null,wms:[],plates:[],cava2:{version:2,activeId:d.id,seq:estado.seq,
-        painelFechado:estado.painelFechado,mdtTrabalhoId:surfaceId,designs:[savedDesign]}};
+        painelFechado:estado.painelFechado,nomeSeq:clone(estado.nomeSeq),recorteSeq:clone(estado.recorteSeq),mdtTrabalhoId:surfaceId,designs:[savedDesign]}};
   data.stack=[...data.layers.map(L=>`L:${L.id}`),...(data.rasters||[]).map(R=>`R:${R.id}`)];
   return data;
 }

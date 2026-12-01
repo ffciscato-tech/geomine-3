@@ -256,8 +256,22 @@ function layerScroll(){
   for(const type of ['pointerup','pointercancel','lostpointercapture'])layerTrack.addEventListener(type,()=>{scrollDrag=null;});
   layerTrack.addEventListener('keydown',e=>{if(['ArrowDown','ArrowUp','PageDown','PageUp','Home','End'].includes(e.key)){e.preventDefault();const step=e.key.startsWith('Page')?layerScroller.clientHeight*.8:27;layerScroller.scrollTop=e.key==='Home'?0:e.key==='End'?layerScroller.scrollHeight:layerScroller.scrollTop+(['ArrowUp','PageUp'].includes(e.key)?-step:step);layerScroll();}});
  }
- layerScroller=target;const r=target.getBoundingClientRect(),p=panel.getBoundingClientRect(),height=Math.max(30,r.height-8),thumb=Math.max(28,height*target.clientHeight/target.scrollHeight),range=target.scrollHeight-target.clientHeight;
- layerTrack.hidden=false;layerTrack.style.top=(r.top+4)+'px';layerTrack.style.left=(Math.min(r.right,p.right)-12)+'px';layerTrack.style.height=height+'px';layerTrack.firstChild.style.height=thumb+'px';layerTrack.firstChild.style.top=((height-thumb)*target.scrollTop/Math.max(1,range))+'px';layerTrack.setAttribute('aria-valuenow',Math.round(target.scrollTop));layerTrack.setAttribute('aria-valuemin','0');layerTrack.setAttribute('aria-valuemax',String(range));
+ layerScroller=target;
+ const r=target.getBoundingClientRect(),p=panel.getBoundingClientRect(),view=root.visualViewport;
+ const top=Math.max(r.top,p.top,view?.offsetTop||0)+4;
+ const bottom=Math.min(r.bottom,p.bottom,(view?.offsetTop||0)+(view?.height||innerHeight))-4;
+ const height=bottom-top,range=target.scrollHeight-target.clientHeight;
+ if(height<28||range<=1){layerTrack.hidden=true;return;}
+ const thumb=Math.min(height,Math.max(28,height*target.clientHeight/target.scrollHeight));
+ layerTrack.hidden=false;
+ layerTrack.style.top=top+'px';
+ layerTrack.style.left=(Math.min(r.right,p.right)-12)+'px';
+ layerTrack.style.height=height+'px';
+ layerTrack.firstChild.style.height=thumb+'px';
+ layerTrack.firstChild.style.top=((height-thumb)*target.scrollTop/range)+'px';
+ layerTrack.setAttribute('aria-controls',target.id);
+ layerTrack.setAttribute('aria-valuenow',String(Math.round(target.scrollTop)));
+ layerTrack.setAttribute('aria-valuemin','0');layerTrack.setAttribute('aria-valuemax',String(range));
 }
 function sync(){
  if(frame)return;frame=requestAnimationFrame(()=>{frame=0;mount();const bar=$('gmTouchActions');if(!bar)return;
@@ -280,7 +294,14 @@ function boot(){
  const grips='.gm-panel-resizer,.command-resize-grip,.gm-layer-hscroll,.gm-layer-scroll,.modal-h,.drag,#cmdGrip,#cmdBar';
  document.addEventListener('selectstart',e=>{if(!editable(e.target)&&(enabled||e.target.closest?.(grips)))e.preventDefault();});
  document.addEventListener('pointerdown',e=>{if(!editable(e.target)&&e.target.closest?.(grips)){const s=root.getSelection?.();if(s&&!s.isCollapsed)s.removeAllRanges();}},{capture:true,passive:true});
- document.addEventListener('scroll',()=>{if(enabled)requestAnimationFrame(layerScroll);},{capture:true,passive:true});root.addEventListener('resize',()=>requestAnimationFrame(layerScroll));
+ document.addEventListener('scroll',()=>{if(enabled)requestAnimationFrame(layerScroll);},{capture:true,passive:true});
+ root.addEventListener('resize',sync);
+ root.visualViewport?.addEventListener('resize',sync);
+ root.visualViewport?.addEventListener('scroll',sync);
+ if(root.ResizeObserver){
+  const observer=new ResizeObserver(sync);
+  for(const el of [$('right'),$('layerList'),$('main'),$('ribbon')])if(el)observer.observe(el);
+ }
  for(const name of ['setTool','switchView','refreshUI']){const base=root[name];if(typeof base==='function')root[name]=function(){const out=base.apply(this,arguments);sync();return out;};}
  const load=root.loadProject;if(typeof load==='function')root.loadProject=function(){cancelHold();contacts.clear();consumed=null;lastPoint=null;additive=false;boxSelection=false;secondary=false;sec=null;pen=null;const out=load.apply(this,arguments);sync();return out;};
  const attach=f=>{try{if(f.contentDocument)install(f.contentDocument);}catch(_){}};

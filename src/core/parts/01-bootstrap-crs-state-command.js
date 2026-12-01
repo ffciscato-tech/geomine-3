@@ -198,6 +198,14 @@ CRS_LABELS['EPSG:29101']='SAD69 / Policônica (IBGE)';
 CRS_DEFS['EPSG:29101']='+proj=poly +lat_0=0 +lon_0=-54 +x_0=5000000 +y_0=10000000 +ellps=aust_SA +towgs84=-66.87,4.37,-38.52,0,0,0,0 +units=m +no_defs';
 Object.entries(CRS_DEFS).forEach(([k,v])=>proj4.defs(k,v));
 proj4.defs('WGS84', CRS_DEFS['EPSG:4326']);
+/* Arquivos reabertos podem trazer o EPSG WGS84/UTM no TIFF, sem um .prj
+   importado nesta sessão. Registrar as definições EPSG antes de montar a
+   cena; não trocar o CRS da fonte pelo CRS do projeto. */
+for(let zone=1;zone<=60;zone++){
+  proj4.defs('EPSG:'+(32600+zone),`+proj=utm +zone=${zone} +datum=WGS84 +units=m +no_defs`);
+  proj4.defs('EPSG:'+(32700+zone),`+proj=utm +zone=${zone} +south +datum=WGS84 +units=m +no_defs`);
+}
+
 /* Projeção de EXIBIÇÃO do Leaflet. O overlay de imagem é sempre um retângulo
    alinhado aos eixos nesta projeção — ele não gira. Como a malha UTM é girada
    em relação ao norte verdadeiro pela CONVERGÊNCIA MERIDIANA, colar o raster
@@ -429,6 +437,9 @@ function zApply(){
       lyr.bringToFront();
     }
   });
+  // O sólido em planta fica sobre os MDTs, com os rótulos e as ferramentas acima.
+  const solPane=map.getPane('geomine_solidos_2d');
+  if(solPane)solPane.style.zIndex=410+(N+1)*2;
   // a régua fica sempre por cima: z calculado a partir do topo da pilha,
   // senão um projeto com muitas camadas voltaria a encobri-la
   try{ const pr=map.getPane('alagis_regua');

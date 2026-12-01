@@ -10,7 +10,52 @@
   const abertos=new Set(), estudos=new Map();
   let vista=null, vistaManual=false, aba='resumo', sel=null, modo='', manualRes=null, manualCirc=null, timer=0, fitFrame=0, rodada=0,
     traco=null, pendente=null, montado=false, recolhido=false, envId='', emEstudo=false, litoAlvo='', litoBusca='';
-  const sec=()=>GM.ativa(), res=()=>GM.resultado(sec());
+  // A seção do mapa só participa da tela enquanto a sua linha realmente existe.
+  // Os modelos guardados permanecem disponíveis para restaurar a feição com Desfazer.
+  function secoesExistentes(){
+    const presentes=new Set(), normaliza=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase();
+    const linhaValida=f=>{
+      const partes=f?.multi?f.geom:[f?.geom];
+      return Array.isArray(partes)&&partes.some(P=>Array.isArray(P)&&P.some((q,i)=>{
+        const p=P[i-1];
+        return i>0&&Array.isArray(p)&&Array.isArray(q)&&[p[0],p[1],q[0],q[1]].every(Number.isFinite)&&Math.hypot(q[0]-p[0],q[1]-p[1])>1e-9;
+      }));
+    };
+    for(const L of S.layers||[]){
+      if(!L||L.gtype!=='line'||!L._geomecSecao&&!temGEOMEC(L))continue;
+      for(const f of L.features||[]){
+        const id=f?.props?.GEOMEC||L._geomecSecao,tipo=normaliza(f?.props?.TIPO||f?.props?.CLASSE);
+        if(id&&(!tipo||tipo==='secao')&&linhaValida(f))presentes.add(String(id));
+      }
+    }
+    return GM.secoes().filter(s=>(s.origem==='mapa'||s.linha?.length===2)?presentes.has(String(s.id)):true);
+  }
+  function secaoExistente(){
+    const lista=secoesExistentes(),id=GM.estado().ativa,s=lista.find(s=>s.id===id)||lista[0]||null;
+    if(s&&s.id!==id)GM.ativar(s.id);
+    else if(!s)GM.estado().ativa='';
+    return s;
+  }
+  let listaRenderizada='',secaoRenderizada='',conferenciaPendente=false;
+  function camadasMudaram(){
+    if(conferenciaPendente)return;
+    conferenciaPendente=true;
+    queueMicrotask(()=>{
+      conferenciaPendente=false;
+      if(!montado)return;
+      const lista=secoesExistentes(),chave=lista.map(s=>s.id).join('|');
+      if(chave===listaRenderizada)return;
+      const s=sec(),mudouAtiva=secaoRenderizada!==(s?.id||''),visivel=!$('gmGeomecWorkspace').hidden;
+      if(mudouAtiva){
+        rodada++;GM.cancela();clearTimeout(timer);emEstudo=false;vista=null;vistaManual=false;sel=null;saiDoModo();estado('','');
+        if(visivel)trocaSecao();else renderSeletor();
+      }else{
+        renderSeletor();if(visivel&&aba==='todas')pintaAba();
+      }
+    });
+  }
+
+  const sec=secaoExistente, res=()=>GM.resultado(sec());
   const sujoProjeto=()=>{ try{ root.GeoMineSessionAutosave?.markDirty?.('seções geomecânicas'); }catch(e){} };
   const aviso=t=>{ try{ toast(t); }catch(e){} };
   const DICA_NA='Linha freática: toque para criar um ponto, arraste para mover, dois toques num ponto para apagar.';
@@ -64,6 +109,7 @@
     w.addEventListener('change',naMudanca);
     ligaCanvas($('gmgCanvas'));
     $('gmgSecao').addEventListener('change',e=>{ GM.ativar(e.target.value); trocaSecao(); });
+    $('gmgSecao').addEventListener('focus',camadasMudaram);
     new MutationObserver(()=>{ if(!w.hidden){ desenha(); pintaAba(); } }).observe(document.body,{attributes:true,attributeFilter:['class']});
     document.addEventListener('keydown',e=>{
       if(e.key!=='Escape'||w.hidden||!modo) return;
@@ -178,7 +224,7 @@
     });
   }
   async function calculaTodas(){
-    const lista=GM.secoes().slice(), atual=sec(); if(!lista.length) return;
+    const lista=secoesExistentes().slice(), atual=sec(); if(!lista.length) return;
     clearTimeout(timer); GM.cancela();
     const minha=++rodada;
     try{
@@ -197,7 +243,8 @@
 
   /* ------------------------------ topo ------------------------------ */
   function renderSeletor(){
-    const s=sec(), lista=GM.secoes(), sl=$('gmgSecao'); if(!sl) return;
+    const s=sec(), lista=secoesExistentes(), sl=$('gmgSecao'); if(!sl) return;
+    listaRenderizada=lista.map(s=>s.id).join('|');secaoRenderizada=s?.id||'';
     sl.innerHTML=lista.map(x=>`<option value="${h(x.id)}"${x===s?' selected':''}>${h(x.nome)}${x.resumo?' · FS '+fmt(x.resumo.FS,2):''}</option>`).join('')||'<option value="">nenhuma seção</option>';
     sl.disabled=!lista.length;
   }
@@ -241,6 +288,10 @@
     const b=GM.litologia(lito); if(!b||b.modelo!=='rocha'||!s.camadas[0]||s.camadas[0].mat!==mat) return false;
     aviso('A primeira camada é o próprio talude. A rocha de fundação vale para as camadas de baixo.'); return true;
   }
+  function fonteMaterial(b){
+    const url=GM.linkLitologia?.(b),txt=h(GM.fonteLitologia(b));
+    return url?`<a href="${h(url)}" target="_blank" rel="noopener noreferrer">${txt}</a>`:txt;
+  }
   function corpoMaterial(id,m,k){
     const md=m.modelo||'mc', bib=GM.biblioteca(), grupos=GM.GRUPOS_LITO||[...new Set(bib.map(b=>b.grupo||'Valores típicos'))], lito=m.lito&&GM.litologia?GM.litologia(m.lito):null;
     const f=(rot,key,extra)=>campo(rot,`data-m="${h(id)}" data-k="${key}"`,m[key],extra);
@@ -255,7 +306,7 @@
         <div class="gmg-larga"><label class="field">Banco de litologias</label><div class="gmg-linha"><select data-bib="${h(id)}" aria-label="Litologia do banco"><option value="">escolher a litologia…</option>${grupos.map(g=>`<optgroup label="${h(g)}">${bib.filter(b=>(b.grupo||'Valores típicos')===g&&(b.modelo!=='rocha'||k>0)).map(b=>`<option value="${h(b.id)}"${lito===b?' selected':''}>${h(b.nome)}</option>`).join('')}</optgroup>`).join('')}</select><button type="button" class="mini" data-a="banco" data-id="${h(id)}" title="Tabela do banco, com faixas e fontes">tabela</button></div></div>
         <div class="gmg-larga"><label class="field">Resistência</label><select data-m="${h(id)}" data-k="modelo">${Object.entries(GM.MODELOS).filter(([v])=>(v!=='rocha'||k>0)&&(v!=='hb'||md==='hb')).map(([v,t])=>`<option value="${v}"${v===md?' selected':''}>${h(t)}</option>`).join('')}</select></div>
         ${f('γ (kN/m³)','gama')}${md==='rocha'?'':f('γ saturado','gamaSat','placeholder="igual a γ"')}${campos}</div>
-      ${lito?`<p class="gmg-nota">${h(lito.nome)}: ${h(GM.faixaLitologia(lito))}${lito.nota?' — '+h(lito.nota):''}.<br>Fonte: ${h(GM.fonteLitologia(lito))}. Valores típicos: confirme com ensaios.</p>`:''}
+      ${lito?`<p class="gmg-nota">${h(lito.nome)}: ${h(GM.faixaLitologia(lito))}${lito.nota?' — '+h(lito.nota):''}.<br>Fonte: ${fonteMaterial(lito)}. Valores típicos: confirme com ensaios.</p>`:''}
       ${(()=>{ const c=(sec()||{camadas:[]}).camadas[k]; return c&&c.fonte&&c.fonte.tipo==='profundidade'?`<div class="gmg-g2">${campo('Topo: distância abaixo (m)',`data-dist="${k}"`,c.fonte.h)}<p class="gmg-nota gmg-larga">${h(c.fonte.nome||'')}</p></div>`:''; })()}
       <div class="gmg-bts">${md==='hb'||md==='leps'||md==='tab'?`<button type="button" class="mini" data-a="envoltoria" data-id="${h(id)}">ver a envoltória τ × σ</button>`:''}
       ${k>0?`<button type="button" class="mini gmg-perigo" data-a="remove-camada" data-k="${k}">remover a camada</button>`:''}</div>`;
@@ -270,17 +321,141 @@
       <button type="button" class="mini" data-a="banco" data-id="">Banco de litologias: φ′, c′ e γ com faixas e fontes</button>
     </section>`;
   }
+  /* NA raster stores elevations, never water depth. Commit a complete profile atomically. */
+  const naRasterUI=new Map();
+  let naSessao=0;
+  const nomeNA=r=>/^(?:water[-_ ]?level|groundwater|piezometric)$/i.test(String(r?.quantity||''))||
+    /(?:^|[\s_-])NA(?:$|[\s_-])|n[ií]vel.*[aá]gua|fre[aá]tic|piezom[eé]tric|groundwater|water.?level/i.test(String(r?.name||''));
+  function rasterNAValido(r,explicito){
+    if(!r?.d||r.d.tin)return false;
+    if(root.GeoMineChannelDEM?.isElevation&&!root.GeoMineChannelDEM.isElevation(r))return false;
+    if(/orto[\s_-]*(?:foto|mosaico|imagem)|orthophoto|mosaic/i.test(String(r.name||'')))return false;
+    try{if(r.d._img0?.getSamplesPerPixel()>1)return false;}catch(e){}
+    return explicito||nomeNA(r)||!GM.rasterSemCota(r);
+  }
+  const rastersNA=()=>superficies().filter(r=>rasterNAValido(r,false));
+  function uiNA(s){
+    let u=naRasterUI.get(s.id);
+    if(!u){const a=GM.agua(s);u={origem:a.modo==='linha'?(a.origem==='raster'?'raster':'linha'):'nenhuma',id:String(a.fonteRaster?.id??''),ocupado:false,erro:''};naRasterUI.set(s.id,u);}
+    return u;
+  }
+  function naManual(s){
+    const a=GM.agua(s);a.origem='manual';delete a.fonteRaster;
+    naRasterUI.set(s.id,{origem:a.modo==='linha'?'linha':'nenhuma',id:'',ocupado:false,erro:''});
+  }
+  function contextoNA(s,p){
+    const projeto=S.projectId,geracao=root.GeoMineSessionAutosave?.state?.generation,sessao=naSessao;
+    return ()=>naSessao===sessao&&S.projectId===projeto&&root.GeoMineSessionAutosave?.state?.generation===geracao&&
+      (p?pendente===p:!pendente&&sec()===s);
+  }
+  function confereNA(atual){if(!atual())throw Object.assign(new Error('Operação cancelada: a seção ou o projeto mudou.'),{name:'AbortError'});}
+  function converteNA(p,de,para){
+    if(String(de)===String(para))return p.slice(0,2);
+    if(typeof proj4!=='function')throw new Error('Não foi possível transformar o CRS do raster para o da seção.');
+    const q=proj4(de,para,p.slice(0,2));
+    if(!q.every(Number.isFinite))throw new Error('CRS do raster incompatível com a seção.');
+    return q;
+  }
+  async function perfilRasterNA(s,r,atual,grade){
+    if(!rasterNAValido(r,true))throw new Error('Escolha um GeoTIFF de uma banda com cotas do nível d’água em metros.');
+    if(!s.linha||s.linha.length!==2)throw new Error('O perfil do raster requer uma seção traçada no mapa.');
+    const crs=s.crs||S.workCRS,x0=s.terreno[0][0],x1=s.terreno.at(-1)[0],W=x1-x0;
+    if(!(W>0))throw new Error('A seção não possui um eixo válido.');
+    const eixo=[pontoNaLinha(s,x0),pontoNaLinha(s,x1)],janela=eixo.map(p=>converteNA(p,crs,S.workCRS));
+    const g=grade||await gridBruto(r,'obter o perfil do nível d’água',[janela]);
+    confereNA(atual);
+    if(!g)throw new Error('A grade do nível d’água não está disponível.');
+    const rc=g.crs||r.d.crs||r.crs||r.d.srcCRS||S.workCRS;
+    const meio=[(eixo[0][0]+eixo[1][0])/2,(eixo[0][1]+eixo[1][1])/2],q=converteNA(meio,crs,rc),c=converteNA(q,rc,crs),
+      dx=converteNA([q[0]+g.cs,q[1]],rc,crs),dy=converteNA([q[0],q[1]+(g.csy||g.cs)],rc,crs),
+      cel=Math.min(Math.hypot(dx[0]-c[0],dx[1]-c[1]),Math.hypot(dy[0]-c[0],dy[1]-c[1])),passo=cel/2;
+    if(!(passo>0)||!Number.isFinite(passo))throw new Error('Resolução do raster inválida.');
+    if(Math.ceil(W/passo)>49000)throw new Error('O perfil excede 49.000 estações. Use um trecho menor ou um raster de NA de resolução compatível.');
+    const P=amostra(eixo,[r],[g],passo,crs),z=P?.series[0]?.z;
+    if(!z||z.length<2||z.some(v=>!Number.isFinite(v)))throw new Error('O raster de NA não cobre toda a seção ou contém células sem dados. O NA anterior foi mantido.');
+    return {linha:P.dist.map((x,i)=>[x0+x,z[i]]),fonte:{id:r.id,nome:r.name,crs:rc,crsSecao:crs,passo,metodo:'bilinear',unidade:'m',
+      resolucao:[g.cs,g.csy||g.cs],gradeTrabalho:g===r.d&&(g.resampled>1||g.native===false),eixo:eixo.map(p=>p.slice()),obtidoEm:new Date().toISOString()}};
+  }
+  function aplicaPerfilNA(s,P){
+    const a=GM.agua(s);a.modo='linha';a.origem='raster';a.linha=P.linha;a.fonteRaster=P.fonte;
+    if(a.condicao==='seco'||a.condicao==='saturado')a.condicao='desenhado';
+    a.incluir.desenhado=true;
+    naRasterUI.set(s.id,{origem:'raster',id:String(P.fonte.id),ocupado:false,erro:''});
+  }
+  async function usaRasterNA(s){
+    const u=uiNA(s);if(u.ocupado)return;
+    const r=rastersNA().find(r=>String(r.id)===u.id);
+    if(!r){u.erro='Escolha ou importe o raster de nível d’água.';renderCards();return;}
+    const atual=contextoNA(s,null);u.ocupado=true;u.erro='';renderCards();
+    try{
+      const P=await perfilRasterNA(s,r,()=>atual()&&naRasterUI.get(s.id)===u&&S.rasters.includes(r));
+      aplicaPerfilNA(s,P);saiDoModo();mudou(true);
+      aviso('NA obtido do raster “'+r.name+'”.'+(P.fonte.gradeTrabalho?' Usada a grade de trabalho disponível.':''));
+    }catch(e){if(atual()&&e.name!=='AbortError'){u.erro=e.message;aviso(e.message);}}
+    finally{u.ocupado=false;hideLoad();if(atual())renderCards();}
+  }
+  function controlesRasterNA(s){
+    const u=uiNA(s),a=GM.agua(s),R=rastersNA(),salvo=a.origem==='raster'&&a.fonteRaster,existe=R.some(r=>String(r.id)===u.id);
+    return `<div class="gmg-na-raster"><label class="field">Raster de nível d’água (cotas em m)</label>
+      <select data-na="raster" aria-label="Raster do nível d’água"${u.ocupado?' disabled':''}><option value="">— escolher raster —</option>${!existe&&u.id?`<option value="${h(u.id)}" selected>${h(salvo?.nome||'Raster anterior')} — fonte indisponível</option>`:''}${R.map(r=>`<option value="${h(r.id)}"${String(r.id)===u.id?' selected':''}>${h(r.name)}</option>`).join('')}</select>
+      <div class="gmg-bts"><button type="button" class="mini" data-a="importa-na"${u.ocupado?' disabled':''}>Importar GeoTIFF de NA</button><button type="button" class="mini" data-a="usa-raster-na"${u.ocupado||!s.linha?' disabled':''}>${u.ocupado?'Obtendo perfil…':salvo&&String(salvo.id)===u.id?'Atualizar perfil':'Usar perfil do raster'}</button></div>
+      ${!s.linha?'<p class="gmg-nota">Disponível para seções traçadas no mapa.</p>':''}
+      ${salvo?`<p class="gmg-nota">NA aplicado: ${h(salvo.nome)} · passo ${fmt(salvo.passo,2)} m${salvo.gradeTrabalho?' · grade de trabalho':''}. O perfil fica salvo no projeto.</p>`:'<p class="gmg-nota">Escolha o raster e use o perfil. O NA atual só muda após a leitura completa.</p>'}
+      ${u.erro?`<p class="gmg-nota" role="alert">${h(u.erro)}</p>`:''}</div>`;
+  }
+  function cardNAPendente(p){
+    const R=rastersNA();
+    return `<section class="gm-work-card" data-card="na-inicial"><div class="gm-card-heading"><span class="gm-card-step">4</span><b>Nível d’água (opcional)</b>${info('Raster de NA','GeoTIFF de uma banda com a cota absoluta da superfície freática, em metros e no mesmo referencial vertical do terreno. O perfil é extraído no eixo da seção e fica disponível no card 3 Água (NA). Não use profundidade de água nem uma imagem RGB. Células sem dados não são interpoladas através de lacunas.')}</div>
+      <label class="field">Raster de nível d’água</label><select data-pend="na" aria-label="NA da nova seção"${p.ocupado?' disabled':''}><option value="">Sem raster de NA</option>${R.map(r=>`<option value="r:${h(r.id)}"${'r:'+r.id===p.na?' selected':''}>${h(r.name)}</option>`).join('')}</select>
+      <button type="button" class="mini" data-a="importa-na"${p.ocupado?' disabled':''}>Importar GeoTIFF de NA</button>
+      ${p.erroNA?`<p class="gmg-nota" role="alert">${h(p.erroNA)}</p>`:''}</section>`;
+  }
+  function escolheArquivoNA(){
+    const p=pendente,s=p?null:sec();if(!p&&!s)return;
+    const atual=contextoNA(s,p),u=s?uiNA(s):null,input=document.createElement('input');input.type='file';input.hidden=true;input.id='gmgNAArquivo';
+    document.body.append(input);
+    input.addEventListener('cancel',()=>input.remove(),{once:true});
+    input.addEventListener('change',async()=>{
+      const f=input.files?.[0];input.remove();if(!f||!atual())return;
+      if(p){p.ocupado=true;p.erroNA='';renderTudo();}else{uiNA(s).ocupado=true;uiNA(s).erro='';renderCards();}
+      let d=null;
+      try{
+        const control={isCurrent:atual};
+        await root.GeoMineImportRecovery?.before(control);confereNA(atual);
+        showLoad('Importando o raster de nível d’água…');d=await parseTIFF(f,control);confereNA(atual);
+        const r={id:rid++,name:f.name.replace(/\.[^.]+$/,''),d,quantity:'water-level',unit:'m',crs:d.srcCRS||S.workCRS,
+          src:{file:f.name,size:f.size,at:new Date().toISOString()},style:{mode:'hipso_hs',opacity:.8},visible:true,overlay:null,demHD:true,dispFull:true};
+        if(!rasterNAValido(r,true))throw new Error('O NA deve ser um GeoTIFF de uma banda com cotas, não uma ortofoto RGB.');
+        if(typeof projectNativeBindRasterSource==='function')projectNativeBindRasterSource(r,f);else r._projectSourceRaw=f;
+        S.rasters.push(r);renderRaster(r);refreshUI();projectAutoSaveRaster(r);sujoProjeto();
+        if(p){
+          const F={id:'r:'+r.id,nome:r.name,tipo:'raster',r,agua:true},P=amostra(p.linha,[r],null,Math.max(.25,Math.hypot(p.linha[1][0]-p.linha[0][0],p.linha[1][1]-p.linha[0][1])/240));
+          F.cobre=P.series[0].z.filter(Number.isFinite).length;p.fontes.push(F);p.na=F.id;
+          p.previa.series.set(F.id,p.previa.dist.map(x=>{const i=P.dist.findIndex(d=>Math.abs(d-x)<1e-6);return i<0?NaN:P.series[0].z[i];}));
+        }else{const u=uiNA(s);u.origem='raster';u.id=String(r.id);}
+        aviso('Raster de nível d’água importado. Use cotas absolutas no mesmo referencial vertical do terreno.');
+      }catch(e){if(atual()&&e.name!=='AbortError'){if(p)p.erroNA=e.message;else uiNA(s).erro=e.message;aviso(e.message);}}
+      finally{
+        root.GeoMineRasterImport?.release(d?._tiff);hideLoad();
+        if(u)u.ocupado=false;
+        if(atual()){if(p){p.ocupado=false;renderTudo();}else renderCards();}
+      }
+    },{once:true});
+    abrirSeletorGeoTIFF(input);
+  }
+
   function cardAgua(s){
-    const a=GM.agua(s), r=res(), tab=(r&&r.condicoes)||(s.resumo&&s.resumo.condicoes)||null, cond=a.condicao, efetiva=GM.condicaoEfetiva(s);
+    const a=GM.agua(s), u=uiNA(s), r=res(), tab=(r&&r.condicoes)||(s.resumo&&s.resumo.condicoes)||null, cond=a.condicao, efetiva=GM.condicaoEfetiva(s);
     const nat=s.camadas.find(c=>c.fonte&&c.fonte.natural&&c.topo);
     const linhaTab=c=>{ const disp=GM.condicaoDisponivel(s,c), t=tab&&tab.find(x=>x.cond===c), adm=GM.admCondicao(s,c),
         fs=t&&t.ok?t.FS:(!tab&&r&&r.ok&&r.condicao===c?r.critica.FS:null), on=(cond==='pior'?r&&r.condicao===c:cond===c);
       return `<tr class="${on?'on':''}${disp?'':' gmg-off'}"><td><label class="gmg-check"><input type="checkbox" data-c="agua.incluir.${c}"${a.incluir[c]?' checked':''}${disp?'':' disabled'} aria-label="Incluir ${h(GM.CONDICOES[c])} no pior caso"> <button type="button" class="gmg-link" data-a="cond" data-k="${c}"${disp?'':' disabled'}>${h(GM.CONDICOES[c])}</button></label></td>
         <td>${fs!=null?`<b style="color:${GM.corFS(fs,adm)}">${fmt(fs,3)}</b>`:disp?'—':'<small>sem NA</small>'}</td><td>${fmt(adm,2)}${fs!=null?(fs>=adm?' ✓':' ✗'):''}</td></tr>`; };
-    return `<section class="gm-work-card" data-card="agua"><div class="gm-card-heading"><span class="gm-card-step">3</span><b>Água (NA)</b>${info('Sobre a água','Desenhe o NA da seção (a linha freática dá a poropressão na base de cada fatia; acima do terreno é lâmina d’água) e escolha a condição do cálculo: o NA desenhado, seco, NA crítico (o desenhado elevado de Δ, sem passar do terreno), saturado (NA na superfície) ou o pior caso — o GeoMine calcula cada condição marcada e fica com o menor FS. Referência para pilhas (NBR 13029:2017): FS ≥ 1,50 com o NA normal, no contato pilha/fundação, e ≥ 1,30 com o NA crítico, elevado no maciço da pilha. O ru dos materiais vale no NA desenhado e no crítico.')}</div>
+    return `<section class="gm-work-card" data-card="agua"><div class="gm-card-heading"><span class="gm-card-step">3</span><b>Água (NA)</b>${info('Sobre a água','Desenhe o NA ou use o perfil de um raster de cotas do nível d’água, em metros e no mesmo referencial vertical do terreno. O raster não é profundidade de água. O perfil salvo é atualizado pelo botão Atualizar perfil (a linha freática dá a poropressão na base de cada fatia; acima do terreno é lâmina d’água) e escolha a condição do cálculo: o NA desenhado, seco, NA crítico (o desenhado elevado de Δ, sem passar do terreno), saturado (NA na superfície) ou o pior caso — o GeoMine calcula cada condição marcada e fica com o menor FS. Referência para pilhas (NBR 13029:2017): FS ≥ 1,50 com o NA normal, no contato pilha/fundação, e ≥ 1,30 com o NA crítico, elevado no maciço da pilha. O ru dos materiais vale no NA desenhado e no crítico.')}</div>
       <div class="gmg-g2"><div class="gmg-larga"><label class="field">Condição do cálculo</label><select data-c="agua.condicao" aria-label="Condição de água do cálculo">${['desenhado','seco','critico','saturado'].map(c=>`<option value="${c}"${cond===c?' selected':''}>${h(GM.CONDICOES[c])}</option>`).join('')}<option value="pior"${cond==='pior'?' selected':''}>Pior caso entre as marcadas</option></select></div>
-        <div><label class="field">NA desenhado</label><select data-c="agua.modo" aria-label="NA desenhado"><option value="nenhuma"${a.modo!=='linha'?' selected':''}>sem linha</option><option value="linha"${a.modo==='linha'?' selected':''}>linha freática</option></select></div>
+        <div><label class="field">Fonte do NA</label><select data-na="origem" aria-label="Fonte do NA"${u.ocupado?' disabled':''}><option value="nenhuma"${u.origem==='nenhuma'?' selected':''}>Sem linha</option><option value="linha"${u.origem==='linha'?' selected':''}>Linha freática</option><option value="raster"${u.origem==='raster'?' selected':''}>Perfil de raster</option></select></div>
         ${campo('Δ do NA crítico (m)','data-c="agua.delta"',a.delta,`placeholder="${fmt(GM.deltaCritico(Object.assign({},s,{agua:Object.assign({},a,{delta:''})})),1)} (20% da altura)"`)}</div>
+      ${u.origem==='raster'?controlesRasterNA(s):''}
       ${a.modo==='linha'?`<div class="gmg-linha"><input id="gmgCotaNA" inputmode="decimal" placeholder="cota" aria-label="Cota do nível d’água horizontal" autocomplete="off"><button type="button" class="mini" data-a="na-horizontal">NA horizontal</button></div>
       <div class="gmg-bts">${nat?'<button type="button" class="mini" data-a="na-contato" title="NBR 13029: NA normal no contato pilha/fundação">NA no contato pilha/fundação</button>':''}<button type="button" class="mini${modo==='na'?' on':''}" data-a="edita-na">${modo==='na'?'concluir a edição da linha':'editar a linha no desenho'}</button></div>`:''}
       <table class="gmg-tab gmg-cond"><thead><tr><th>Condição <small>(marque para o pior caso)</small></th><th>FS</th><th>mín.</th></tr></thead><tbody>${GM.ORDEM_COND.map(linhaTab).join('')}</tbody></table>
@@ -357,7 +532,7 @@
     return {ctx, w, h:hh};
   }
   function opDesenho(){
-    const s=sec(), o={claro:claro(), mapa:ver.mapa&&modo!=='manual', fatias:ver.fatias, empuxo:ver.empuxo, legenda:ver.legenda, sel:aba==='fatia'?sel:null, editaNA:modo==='na', alcasCarga:modo!=='na'&&modo!=='manual'};
+    const s=sec(), o={claro:claro(), mapa:ver.mapa&&modo!=='manual', fatias:ver.fatias, empuxo:ver.empuxo, legenda:ver.legenda, sel:aba==='fatia'?sel:null, editaNA:modo==='na', alcasCarga:true};
     if(s&&s.busca.faixas==='manual'&&s.busca.entrada&&s.busca.saida) o.faixas={entrada:s.busca.entrada, saida:s.busca.saida};
     if(modo==='manual'){ o.manual=true; o.manualRes=manualRes; o.manualCirc=manualCirc; }
     const ch=$('gmgChips'), cv=$('gmgCanvas');
@@ -404,7 +579,7 @@
         m.s=Math.max(.02,Math.min(GM.flechaMax(s,m.xe,m.xs),m.s));
         atualizaManual(true); desenha(); return;
       }
-      if(al&&al.tipo==='na'){ s.agua.linha[al.i]=[+xx.toFixed(2),+z.toFixed(2)]; desenha(); return; }
+      if(al&&al.tipo==='na'){ naManual(s); s.agua.linha[al.i]=[+xx.toFixed(2),+z.toFixed(2)]; desenha(); return; }
       if(al&&al.tipo==='faixa'){ s.busca[al.nome][al.k]=+xx.toFixed(2); desenha(); return; }
       if(al&&al.tipo==='carga'){                       /* a sobrecarga anda com o ponteiro; os campos do card 4 acompanham */
         const q=s.cargas[al.i]; if(!q) return;
@@ -420,7 +595,7 @@
       if(!s||!arr||!tinha){ arr=null; return; }
       const al=arr.alvo, p=arr.p0, moveu=arr.moveu; arr=null;
       if(moveu){
-        if(al&&al.tipo==='na'){ s.agua.linha.sort((a,b)=>a[0]-b[0]); mudou(); }
+        if(al&&al.tipo==='na'){ s.agua.linha.sort((a,b)=>a[0]-b[0]); renderCards(); mudou(); }
         else if(al&&al.tipo==='faixa'){ for(const k of ['entrada','saida']) s.busca[k].sort((a,b)=>a-b); mudou(); }
         else if(al&&al.tipo==='carga'){ const q=s.cargas[al.i]; if(q&&num(q.x1,0)>num(q.x2,0)){ const t=q.x1; q.x1=q.x2; q.x2=t; } camposDaCarga(al.i); c.style.cursor=''; mudou(); }
         else if(al&&al.tipo==='manual'){ atualizaManual(false); estudos.delete(s.id); desenha(); pintaAba(); sujoProjeto(); }
@@ -428,10 +603,11 @@
       }
       /* toque sem arrasto */
       const agora=Date.now(), duplo=agora-toque<380; toque=agora;
+      if(al&&al.tipo==='carga')return;
       if(modo==='na'){
-        if(al&&al.tipo==='na'){ if(duplo&&s.agua.linha.length>2){ s.agua.linha.splice(al.i,1); toque=0; mudou(); } return; }
+        if(al&&al.tipo==='na'){ if(duplo&&s.agua.linha.length>2){ naManual(s); s.agua.linha.splice(al.i,1); toque=0; renderCards(); mudou(); } return; }
         const [x,z]=GM.mundo(vista,p[0],p[1]), L=GM.limites(s);
-        if(x>=L.x0&&x<=L.x1){ s.agua.linha.push([+x.toFixed(2),+z.toFixed(2)]); s.agua.linha.sort((a,b)=>a[0]-b[0]); mudou(); }
+        if(x>=L.x0&&x<=L.x1){ naManual(s); renderCards(); s.agua.linha.push([+x.toFixed(2),+z.toFixed(2)]); s.agua.linha.sort((a,b)=>a[0]-b[0]); mudou(); }
         return;
       }
       if(al&&al.tipo==='fatia'){ sel=al.i; aba='fatia'; desenha(); pintaAba(); }
@@ -478,7 +654,7 @@
     const s=sec(), nav=$('gmgTabs'), cv=$('gmgGraf'), box=$('gmgGrafBox'), el=$('gmgHtml'); if(!nav||!s||pendente) return;
     const E=estudos.get(s.id)||{};
     if((aba==='retro'&&!E.retro)||(aba==='env'&&!s.materiais[envId])) aba='resumo';
-    nav.innerHTML=ABAS.filter(a=>(a[0]!=='retro'||E.retro)&&(a[0]!=='env'||aba==='env')&&(a[0]!=='lito'||aba==='lito')&&(a[0]!=='todas'||GM.secoes().length>1||aba==='todas'))
+    nav.innerHTML=ABAS.filter(a=>(a[0]!=='retro'||E.retro)&&(a[0]!=='env'||aba==='env')&&(a[0]!=='lito'||aba==='lito')&&(a[0]!=='todas'||secoesExistentes().length>1||aba==='todas'))
       .map(a=>`<button type="button" role="tab" data-a="aba" data-k="${a[0]}" class="${a[0]===aba?'on':''}" aria-selected="${a[0]===aba}">${a[1]}</button>`).join('');
     { const on=nav.querySelector('.on'); if(on){ const e0=on.offsetLeft-nav.offsetLeft, e1=e0+on.offsetWidth; nav.scrollLeft=e1>nav.clientWidth?e1-nav.clientWidth+10:0; } }
     const r=res(), an=analiseAtual(), adm=GM.admEfetivo(s);
@@ -486,7 +662,7 @@
     const grafico=(cfg,html)=>{ mostra(true,html); const a=ajusta(cv); if(a) GM.grafico(a.ctx,a.w,a.h,cfg,claro()); };
     const msg=t=>mostra(false,`<p class="gmg-msg">${t}</p>`);
     if(aba==='todas'){
-      const L=GM.secoes().filter(x=>x.resumo);
+      const L=secoesExistentes().filter(x=>x.resumo);
       if(L.length>1) grafico({titulo:'Fator de segurança das seções calculadas, na ordem da tabela', x:{rotulo:'seção', dec:0, min:.4, max:L.length+.6}, y:{rotulo:'fator de segurança', zero:true, dec:2}, legenda:false,
         series:[{x:L.map((x,i)=>i+1), y:L.map(x=>x.resumo.FS), tipo:'barras', cores:L.map(x=>GM.corFS(x.resumo.FS,GM.admEfetivo(x)))}], hmarcas:[{y:1, rotulo:'FS = 1', cor:'#dc2626'}]},htmlTodas());
       else mostra(false,htmlTodas());
@@ -528,8 +704,8 @@
     if(!s.materiais[litoAlvo]) litoAlvo=mats[0]||'';
     return `<div class="gmg-lito"><div class="gmg-linha"><input id="gmgLitoBusca" value="${h(litoBusca)}" placeholder="buscar: gnaisse, estéril, CL, xisto…" aria-label="Buscar litologia" autocomplete="off">
         <label class="gmg-lito-alvo">aplicar em <select id="gmgLitoAlvo" aria-label="Material que recebe os valores">${mats.map(id=>`<option value="${h(id)}"${id===litoAlvo?' selected':''}>${h(s.materiais[id].nome)}</option>`).join('')}</select></label></div>
-      <table class="gmg-tab"><thead><tr><th>Litologia</th><th>Valores típicos e faixa</th><th></th></tr></thead><tbody>${(GM.GRUPOS_LITO||['']).map(g=>`<tr class="gmg-lito-g" data-g="${h(g)}"><td colspan="3">${h(g)}</td></tr>`+bib.filter(b=>(b.grupo||'')===g).map(b=>`<tr data-lito="${h((b.nome+' '+b.grupo+' '+(b.nota||'')+' '+GM.fonteLitologia(b)).toLowerCase())}" data-g="${h(g)}"><td><b>${h(b.nome)}</b>${b.nota?`<br><small>${h(b.nota)}</small>`:''}<br><small>${h(GM.fonteLitologia(b))}</small></td><td>${h(GM.faixaLitologia(b))}<br><small>${h(GM.MODELOS[b.modelo]||'')}</small></td><td><button type="button" class="mini" data-a="usa-lito" data-id="${h(b.id)}">usar</button></td></tr>`).join('')).join('')}</tbody></table>
-      <p class="gmg-nota">Valores de partida, para estudo e pré-projeto. O projeto pede ensaios do material do local.</p></div>`;
+      <table class="gmg-tab"><thead><tr><th>Litologia</th><th>Valores típicos e faixa</th><th></th></tr></thead><tbody>${(GM.GRUPOS_LITO||['']).map(g=>`<tr class="gmg-lito-g" data-g="${h(g)}"><td colspan="3">${h(g)}</td></tr>`+bib.filter(b=>(b.grupo||'')===g).map(b=>`<tr data-lito="${h((b.nome+' '+b.grupo+' '+(b.nota||'')+' '+GM.fonteLitologia(b)).toLowerCase())}" data-g="${h(g)}"><td><b>${h(b.nome)}</b>${b.nota?`<br><small>${h(b.nota)}</small>`:''}<br><small>${fonteMaterial(b)}</small></td><td>${h(GM.faixaLitologia(b))}<br><small>${h(GM.MODELOS[b.modelo]||'')}</small></td><td><button type="button" class="mini" data-a="usa-lito" data-id="${h(b.id)}">usar</button></td></tr>`).join('')).join('')}</tbody></table>
+      <p class="gmg-nota">Escolha o material de cada superfície de contato. Solos de fundação usam resistência própria; bases rochosas resistentes impedem a passagem da ruptura. Os valores de referência são editáveis e não alteram seções já salvas. Confirme-os com ensaios locais.</p></div>`;
   }
   function filtraLito(){
     const el=$('gmgHtml'); if(!el||aba!=='lito') return;
@@ -566,7 +742,7 @@
   const htmlSismo=k=>`<table class="gmg-tab"><tbody><tr><td>FS estático</td><td>${fmt(k.F0,3)}</td></tr><tr><td>Aceleração de escoamento ky</td><td><b>${k.ok?fmt(k.ky,3)+' g':'não atingida até 3 g'}</b></td></tr></tbody></table><p class="gmg-nota">A superfície em análise fica fixa neste estudo. Para projetar com sismo, informe kh no card 4: a busca é refeita com ele.</p>`;
   function htmlTodas(){
     const at=sec();
-    return `<div class="gmg-todas"><table class="gmg-tab"><thead><tr><th>#</th><th>Seção</th><th>FS</th><th>Método</th><th>Superfície</th><th>Local</th><th>Interm.</th><th>Global</th><th>Adm.</th></tr></thead><tbody>${GM.secoes().map((s,i)=>{
+    return `<div class="gmg-todas"><table class="gmg-tab"><thead><tr><th>#</th><th>Seção</th><th>FS</th><th>Método</th><th>Superfície</th><th>Local</th><th>Interm.</th><th>Global</th><th>Adm.</th></tr></thead><tbody>${secoesExistentes().map((s,i)=>{
       const r=s.resumo, adm=GM.admEfetivo(s), p=c=>{ const q=r&&(r.porte||[]).find(x=>x.classe===c); return q?`<span style="color:${GM.corFS(q.FS,adm)}">${fmt(q.FS,2)}</span>`:'—'; };
       return `<tr data-a="ativa" data-id="${h(s.id)}" class="${s===at?'on':''}"><td>${i+1}</td><td>${h(s.nome)}</td><td>${r?`<b style="color:${GM.corFS(r.FS,adm)}">${fmt(r.FS,3)}</b>`:'—'}</td><td>${r?h(GM.METODOS[r.metodo]||''):''}</td><td>${r?(r.tipo==='circulo'?'circular':'não circular'):''}</td><td>${p('local')}</td><td>${p('intermediaria')}</td><td>${p('global')}</td><td>${fmt(adm,2)} ${r?(r.FS>=adm?'✓':'✗'):''}</td></tr>`; }).join('')}</tbody></table>
       <button type="button" class="mini" data-a="calcular-todas">Calcular todas as seções</button></div>`;
@@ -756,6 +932,8 @@
     const t=e.target;
     if(t.dataset&&t.dataset.q!=null&&t.dataset.k&&!pendente){ camposDaCarga(+t.dataset.q,true); return; }
     if(pendente){
+      if(pendente.ocupado)return;
+      if(t.dataset.pend==='na'){pendente.na=t.value;pendente.contatos.delete(t.value);pendente.erroNA='';renderTudo();return;}
       const p=pendente, ajustaProj=()=>{ if(p.proj&&(p.proj===p.topo||!candidatos('proj',p.tipoProj).some(f=>f.id===p.proj))){ p.proj=p.tipoProj?sugere('proj',p.tipoProj):''; } const f=fonteDe(p.proj); if(f&&f.projeto) p.tipo=f.projeto.tipo; p.contatos.delete(p.topo); p.contatos.delete(p.proj); };
       if(t.name==='gmgTipoTopo'){ p.tipoTopo=t.value==='vet'?'vet':'img'; p.topo=sugere('topo',p.tipoTopo); ajustaProj(); renderTudo(); }
       else if(t.name==='gmgTipoProj'){ p.tipoProj=t.value==='vet'?'vet':t.value==='img'?'img':''; p.proj=p.tipoProj?sugere('proj',p.tipoProj):''; ajustaProj(); renderTudo(); }
@@ -768,13 +946,20 @@
       return;
     }
     const s=sec(); if(!s) return;
+    if(t.dataset.na){
+      const u=uiNA(s);if(u.ocupado)return;
+      if(t.dataset.na==='raster'){u.id=t.value;u.erro='';renderCards();return;}
+      if(t.value==='raster'){u.origem='raster';u.erro='';if(modo==='na')saiDoModo();renderCards();desenha();return;}
+      s.agua.modo=t.value==='linha'?'linha':'nenhuma';if(s.agua.modo==='linha'&&!GM.temLinhaAgua(s))linhaAguaPadrao(s);
+      naManual(s);if(s.agua.modo!=='linha'&&modo==='na')saiDoModo();mudou(true);return;
+    }
     if(t.id==='gmgLitoAlvo'){ litoAlvo=t.value; return; }
     if(t.dataset.bib!=null){ const m=s.materiais[t.dataset.bib]; if(m&&rochaNoTopo(s,t.dataset.bib,t.value)){ renderCards(); return; } if(m&&GM.aplicaLitologia(m,t.value)){ abertos.add(t.dataset.bib); mudou(true); } return; }
     if(t.dataset.c){
       if(t.type!=='checkbox'&&t.tagName!=='SELECT') return;
       const k=t.dataset.c, v=t.type==='checkbox'?t.checked:t.value;
       poe(s,k,v);
-      if(k==='agua.modo'){ if(v==='linha'&&(!s.agua.linha||s.agua.linha.length<2)) linhaAguaPadrao(s); if(v!=='linha'&&modo==='na') saiDoModo(); mudou(true); return; }
+      if(k==='agua.modo'){ if(v==='linha'&&(!s.agua.linha||s.agua.linha.length<2)) linhaAguaPadrao(s); if(v!=='linha'&&modo==='na') saiDoModo(); naManual(s); mudou(true); return; }
       if(k==='agua.condicao'||k.startsWith('agua.incluir.')){ GM.esquece(s); mudou(true); return; }
       if(k==='busca.faixas'){ if(v==='manual'&&!(s.busca.entrada&&s.busca.saida)) faixasPadrao(s); mudou(true); return; }
       if(k==='busca.metodo'){ mudou(true); return; }
@@ -783,7 +968,7 @@
     }
     if(t.dataset.m&&t.dataset.k==='modelo'){ s.materiais[t.dataset.m].modelo=t.value; mudou(true); }
   }
-  function linhaAguaPadrao(s){ const L=GM.limites(s), z=L.zTerrenoMin+.35*(L.zTerrenoMax-L.zTerrenoMin), alto=lerp(s.terreno,L.x0)>=lerp(s.terreno,L.x1); s.agua.linha=alto?[[L.x0,z],[L.x1,L.zTerrenoMin]]:[[L.x0,L.zTerrenoMin],[L.x1,z]]; }
+  function linhaAguaPadrao(s){ const L=GM.limites(s), z=L.zTerrenoMin+.35*(L.zTerrenoMax-L.zTerrenoMin), alto=lerp(s.terreno,L.x0)>=lerp(s.terreno,L.x1); s.agua.linha=alto?[[L.x0,z],[L.x1,L.zTerrenoMin]]:[[L.x0,L.zTerrenoMin],[L.x1,z]]; naManual(s); }
   function faixasPadrao(s){
     const r=res(), L=GM.limites(s), c=r&&r.ok&&r.circular&&r.circular.sup, W=L.x1-L.x0;
     if(c){ s.busca.entrada=[c.entrada-.12*W,c.entrada+.12*W]; s.busca.saida=[c.saida-.1*W,c.saida+.1*W]; }
@@ -797,6 +982,8 @@
     if(a==='tracar'){ iniciaTraco(); return; }
     if(a==='talude'){ novaTalude(); return; }
     if(a==='exemplo'){ exemplo(); return; }
+    if(a==='importa-na'){escolheArquivoNA();return;}
+    if(a==='usa-raster-na'&&s&&!pendente){usaRasterNA(s);return;}
     if(a==='cria-pendente'){ criaPendente(); return; }
     if(a==='cancela-pendente'){ pendente=null; renderTudo(); return; }
     if(a==='recolhe-res'){ recolheRes(!resRecolhido); return; }
@@ -816,10 +1003,10 @@
     if(a==='envoltoria'){ envId=b.dataset.id; aba='env'; pintaAba(); return; }
     if(a==='edita-na'){ if(modo==='na') saiDoModo(); else { saiDoModo(); modo='na'; const d=$('gmgDica'); d.hidden=false; d.textContent=DICA_NA; } renderCards(); pintaTopo(); desenha(); pintaAba(); return; }
     if(a==='cond'){ const a2=GM.agua(s); if(a2.condicao!==b.dataset.k){ a2.condicao=b.dataset.k; GM.esquece(s); mudou(true); } return; }
-    if(a==='na-contato'){ const nat=s.camadas.find(c=>c.fonte&&c.fonte.natural&&c.topo); if(nat){ const a2=GM.agua(s); a2.modo='linha'; a2.linha=nat.topo.map(p=>[p[0],p[1]]); if(a2.condicao==='seco'||a2.condicao==='saturado') a2.condicao='desenhado'; mudou(true); aviso('NA normal no contato pilha/fundação (NBR 13029). O NA crítico sobe '+fmt(GM.deltaCritico(s),1)+' m a partir dele.'); } return; }
+    if(a==='na-contato'){ const nat=s.camadas.find(c=>c.fonte&&c.fonte.natural&&c.topo); if(nat){ const a2=GM.agua(s); a2.modo='linha'; a2.linha=nat.topo.map(p=>[p[0],p[1]]); naManual(s); if(a2.condicao==='seco'||a2.condicao==='saturado') a2.condicao='desenhado'; mudou(true); aviso('NA normal no contato pilha/fundação (NBR 13029). O NA crítico sobe '+fmt(GM.deltaCritico(s),1)+' m a partir dele.'); } return; }
     if(a==='banco'){ litoAlvo=b.dataset.id||litoAlvo||(s.camadas[0]&&s.camadas[0].mat)||''; aba='lito'; pintaAba(); return; }
     if(a==='usa-lito'){ const alvo=s.materiais[litoAlvo]?litoAlvo:(s.camadas[0]&&s.camadas[0].mat), m=s.materiais[alvo]; if(m&&rochaNoTopo(s,alvo,b.dataset.id)) return; if(m&&GM.aplicaLitologia(m,b.dataset.id)){ litoAlvo=alvo; abertos.add(alvo); mudou(true); pintaAba(); aviso(m.nome+': valores típicos aplicados.'); } return; }
-    if(a==='na-horizontal'){ const z=num(($('gmgCotaNA')||{}).value,NaN), L=GM.limites(s); if(!Number.isFinite(z)){ aviso('Informe a cota do nível d’água.'); return; } s.agua.modo='linha'; s.agua.linha=[[L.x0,z],[L.x1,z]]; mudou(true); return; }
+    if(a==='na-horizontal'){ const z=num(($('gmgCotaNA')||{}).value,NaN), L=GM.limites(s); if(!Number.isFinite(z)){ aviso('Informe a cota do nível d’água.'); return; } s.agua.modo='linha'; s.agua.linha=[[L.x0,z],[L.x1,z]]; naManual(s); mudou(true); return; }
     if(a==='nova-carga'){
       const L=GM.limites(s), alto=lerp(s.terreno,L.x0)>=lerp(s.terreno,L.x1), W=L.x1-L.x0, r=res(), c=r&&r.ok&&r.critica.sup;
       let x1, x2;
@@ -845,7 +1032,7 @@
     if(a==='relatorio'){ exportaRelatorio(); return; }
     if(a==='csv'){ exportaCSV(); return; }
     if(a==='no-mapa'){ sincronizaMapa({criar:s.id, zoom:s.id}); return; }
-    if(a==='duplicar'){ const c=GM.duplica(s); sujoProjeto(); trocaSecao(); if(c.linha) sincronizaMapa({criar:c.id}); return; }
+    if(a==='duplicar'){ const c=GM.duplica(s); sujoProjeto(); if(c.linha) sincronizaMapa({criar:c.id}); trocaSecao(); return; }
     if(a==='excluir'){ if(confirm('Excluir a seção “'+s.nome+'”?')){ rodada++; GM.cancela(); removeCamadaDaSecao(s); GM.exclui(s); sujoProjeto(); sincronizaMapa(); trocaSecao(); } return; }
   }
 
@@ -863,12 +1050,12 @@
   /* Superfícies de cota do projeto (MDT e superfícies TIN). */
   const superficies=()=>{ try{ return (S.rasters||[]).filter(r=>r&&r.d); }catch(e){ return []; } };
   const fonte=(r,g)=>({id:r.id, name:r.name, d:g||r.d, _exactClipRings:r._exactClipRings, noData:r.noData??r.d?.noData, nodata:r.nodata??r.d?.nodata, _nd:r._nd??r.d?._nd,
-    crs:(g&&g.crs)||r.d?.crs||r.crs||S.workCRS});
+    crs:(g&&g.crs)||r.d?.crs||r.crs||r.d?.srcCRS||S.workCRS});
   /* A mesma amostragem do Perfil: estações comuns, NoData e recortes respeitados, TIN pelo triângulo. */
-  function amostra(linha,rs,grades,passo){
+  function amostra(linha,rs,grades,passo,crs){
     const C=root.GeoMineLongitudinalComparison;
     if(!C) throw new Error('módulo de perfis indisponível; atualize o aplicativo');
-    return C.sample({points:linha, rasters:rs.map((r,i)=>fonte(r,grades&&grades[i])), step:passo, method:'bilinear', workCRS:S.workCRS,
+    return C.sample({points:linha, rasters:rs.map((r,i)=>fonte(r,grades&&grades[i])), step:passo, method:'bilinear', workCRS:crs||S.workCRS,
       reproject:typeof reproj==='function'?reproj:undefined, sampleTin:typeof tinSampleZ==='function'?tinSampleZ:undefined});
   }
   /* Camadas vetoriais com cota: curvas de nível (topografia vetorial) e as linhas do projeto
@@ -921,7 +1108,7 @@
      imagem lida como raster (ortofoto de uma banda). Ver GM.rasterSemCota. */
   const semCota=r=>{ try{ const D=root.GeoMineChannelDEM; if(D&&D.isElevation&&!D.isElevation(r)) return true; }catch(e){} return GM.rasterSemCota(r); };
   function fontesSecao(){
-    const R=superficies().filter(r=>!semCota(r)).map(r=>({id:'r:'+r.id, nome:r.name, tipo:'raster', r, tin:!!(r.d&&r.d.tin)}));
+    const R=superficies().filter(r=>!semCota(r)||rasterNAValido(r,false)&&nomeNA(r)).map(r=>({id:'r:'+r.id, nome:r.name, tipo:'raster', r, agua:nomeNA(r), tin:!!(r.d&&r.d.tin)}));
     let V=[];
     try{ V=(S.layers||[]).filter(L=>L&&(L.gtype==='line'||L.gtype==='polygon')&&L.name!==NOME_CAMADA&&!L._blasting&&!apoioDoDesenho(L)&&temCota(L))
       .map(L=>({id:'v:'+L.id, nome:L.name, tipo:'vetor', L, projeto:papelProjeto(L)})); }catch(e){ console.warn('GEOMEC: camadas com cota',e); }
@@ -935,7 +1122,7 @@
   const cruzaLinha=f=>f.tipo==='raster'?f.cobre>0:f.cruza>1;
   function candidatos(papel,tipo){
     const p=pendente, t=tipo==='vet'?'vetor':'raster';
-    const L=p.fontes.filter(f=>f.tipo===t&&cruzaLinha(f)&&(papel==='topo'?!f.projeto:papel==='proj'?f.id!==p.topo:f.id!==p.topo&&f.id!==p.proj));
+    const L=p.fontes.filter(f=>f.tipo===t&&!f.agua&&(papel!=='cont'||f.id!==p.na)&&cruzaLinha(f)&&(papel==='topo'?!f.projeto:papel==='proj'?f.id!==p.topo:f.id!==p.topo&&f.id!==p.proj));
     if(papel==='proj') L.sort((a,b)=>(b.projeto?1:0)-(a.projeto?1:0)||((b.projeto&&b.projeto.bruta)?1:0)-((a.projeto&&a.projeto.bruta)?1:0)||(/recortad/i.test(b.nome)?1:0)-(/recortad/i.test(a.nome)?1:0));
     return L;
   }
@@ -992,8 +1179,8 @@
      MDT de trabalho ou as curvas de nível) e, se a linha cruza um desenho de DCE/cava, o projeto. */
   function preparaNova(linha){
     const F=fontesSecao(), L=Math.hypot(linha[1][0]-linha[0][0],linha[1][1]-linha[0][1]);
-    pendente={linha, fontes:F, topo:'', proj:'', tipo:'pilha', contatos:new Set(), ocupado:false, previa:null, cache:new Map(),
-      semCota:superficies().filter(semCota).map(r=>r.name)};
+    pendente={linha, fontes:F, topo:'', proj:'', na:'', erroNA:'', tipo:'pilha', contatos:new Set(), ocupado:false, previa:null, cache:new Map(),
+      semCota:superficies().filter(r=>semCota(r)&&!nomeNA(r)).map(r=>r.name)};
     const passo=Math.max(L/240,.25), R=F.filter(f=>f.tipo==='raster');
     const series=new Map(); let dist=null;
     try{
@@ -1014,7 +1201,7 @@
     /* sem nenhuma superfície de contato na linha, o card já abre pedindo a distância */
     p.tipoCont=candidatos('cont','img').length?'img':candidatos('cont','vet').length?'vet':'dist';
     open();
-    if(F.filter(cruzaLinha).length===1&&p.topo&&!p.proj) criaPendente();
+    /* Always show setup so an optional water raster can be selected or imported. */
   }
   function htmlPendente(){
     const p=pendente, L=Math.hypot(p.linha[1][0]-p.linha[0][0],p.linha[1][1]-p.linha[0][1]);
@@ -1041,6 +1228,7 @@
           ${p.tipoCont==='dist'?`<div class="gmg-linha gmg-pend-dist"><input data-pend="dist" inputmode="decimal" placeholder="ex.: 5" value="${h(p.distContato||'')}" aria-label="Distância do contato abaixo da topografia, em metros" autocomplete="off"><span>m abaixo da topografia</span></div><p class="gmg-nota">Sem superfície de contato: o GeoMine traça uma linha paralela à topografia nessa distância, medida na vertical.</p>`
             :C3.length?`<div class="gmg-pend-lista">${C3.map(f=>`<label class="gmg-check"><input type="checkbox" data-cont="${h(f.id)}"${p.contatos.has(f.id)?' checked':''}> ${rot(f)}</label>`).join('')}</div>`:vazio(p.tipoCont)}
           ${marcados.length||(temDist&&p.tipoCont!=='dist')?`<p class="gmg-nota">Marcadas: ${marcados.map(f=>h(f.nome)).concat(temDist?['linha a '+String(+hd.toFixed(2)).replace('.',',')+' m da topografia']:[]).join(' · ')}</p>`:''}</section>
+        ${cardNAPendente(p)}
       </div>
       ${fora?`<p class="gmg-nota">${fora} camada(s) com cota não cruzam esta linha e ficaram de fora das listas.</p>`:''}
       ${p.semCota&&p.semCota.length?`<p class="gmg-nota">Sem dado de cota, fora das listas: ${p.semCota.map(h).join(' · ')}.</p>`:''}</div>`;
@@ -1050,6 +1238,7 @@
     const a=ajusta(c); if(!a) return;
     /* só o que está escolhido nos cards (antes entrava tudo o que cruzava a linha) */
     const series=GM.seriesDaPrevia(pendente,GM.PALETA.filter(c=>c!=='#7c3aed'&&c!=='#b45309'));
+    const zn=p.series.get(pendente.na);if(zn)series.push({nome:'Nível d’água',x:p.dist,y:zn,cor:'#0284c7',largura:2.6});
     GM.grafico(a.ctx,a.w,a.h,{titulo:'Ao longo da linha (prévia)', x:{rotulo:'distância (m)'}, y:{rotulo:'cota (m)'}, series, legenda:'livre', vazio:'Escolha a topografia no card 1 para ver o perfil.'},claro());
   }
   async function criaPendente(){
@@ -1057,6 +1246,7 @@
     const topo=fonteDe(p.topo); if(!topo){ aviso('Escolha a topografia.'); return; }
     const proj=p.proj?fonteDe(p.proj):null, conts=[...p.contatos].map(fonteDe).filter(f=>f&&f!==topo&&f!==proj);
     const usados=[topo,...(proj?[proj]:[]),...conts], papel=f=>f===topo?'terreno':f===proj?'projeto':'contato';
+    const atual=contextoNA(null,p),anterior=GM.ativa()?.id;let nova=null;
     p.ocupado=true; renderTudo();
     try{
       const L=Math.hypot(p.linha[1][0]-p.linha[0][0],p.linha[1][1]-p.linha[0][1]);
@@ -1087,7 +1277,12 @@
       /* cada ponta da linha está dentro do desenho? (dentro do contorno de alguma linha dele, tratada
          como anel fechado) — aí a seção vai só até o último traço cruzado: depois dele não há dado */
       let pontasDentro; if(proj&&proj.tipo==='vetor'){ const aneis=partesDe(proj).map(pt=>pt.pts||pt).filter(P=>P.length>=3); pontasDentro=p.linha.map(q=>aneis.some(P=>GM.dentroDoAnel(P,q[0],q[1]))); }
-      const s=GM.novaSecaoMapa(p.linha,S.workCRS,dist,perfis,{tipoProjeto:proj?p.tipo:undefined, pontasDentro});
+      confereNA(atual);
+      const s=nova=GM.novaSecaoMapa(p.linha,S.workCRS,dist,perfis,{tipoProjeto:proj?p.tipo:undefined, pontasDentro});
+      if(p.na){
+        const r=superficies().find(r=>'r:'+r.id===p.na);if(!r)throw new Error('O raster do nível d’água não está mais disponível.');
+        const i=R.findIndex(f=>f.r===r),P=await perfilRasterNA(s,r,atual,i>=0?grades[i]:null);confereNA(atual);aplicaPerfilNA(s,P);
+      }
       s.passo=+((prof&&prof.effectiveStep)||passo).toFixed(3);
       /* sem superfície de contato: a linha na distância informada, abaixo da topografia */
       const hdist=num(p.distContato,NaN); if(hdist>0) try{ GM.novaCamadaProfundidade(s,hdist,'natural'); }catch(e){ console.warn('GEOMEC: contato por distância',e); }
@@ -1097,8 +1292,9 @@
       else if(s.avisoProjeto) aviso(s.avisoProjeto);
       else if(s.ignorados&&s.ignorados.length) aviso('Sem efeito nesta seção (não passam abaixo do terreno): '+s.ignorados.join(', '));
       try{ cmdLog('GEOMEC: seção '+s.nome+' cortada com passo de '+fmt(s.passo,2)+' m — topografia “'+topo.nome+'”'+(proj?', projeto “'+proj.nome+'” ('+p.tipo+')':'')+(s.camadas.length>1?', '+(s.camadas.length)+' camadas':'')+'.','info'); }catch(e){}
-      trocaSecao(); sincronizaMapa({criar:s.id});
-    }catch(err){ if(pendente===p){ p.ocupado=false; renderTudo(); } aviso('Não foi possível cortar a seção: '+(err&&err.message||err)); console.error('GEOMEC',err); }
+      sincronizaMapa({criar:s.id}); trocaSecao();
+    }catch(err){ if(nova&&GM.secoes().includes(nova)){const voltar=GM.ativa()===nova?anterior:GM.ativa()?.id;GM.exclui(nova);naRasterUI.delete(nova.id);if(voltar)GM.ativar(voltar);}
+      if(pendente===p){ p.ocupado=false; renderTudo(); } if(err.name==='AbortError')return; aviso('Não foi possível cortar a seção: '+(err&&err.message||err)); console.error('GEOMEC',err); }
   }
 
   /* ------------------------------ mapa 2D: uma camada por seção ------------------------------ */
@@ -1138,31 +1334,23 @@
     if(r&&r.sup&&Number.isFinite(r.sup.entrada)&&Number.isFinite(r.sup.saida)) feats.push({geom:[pontoNaLinha(s,r.sup.entrada),pontoNaLinha(s,r.sup.saida)], multi:false, props:{GEOMEC:s.id, SECAO:s.nome, TIPO:'ruptura crítica', FS:+r.FS.toFixed(3), CONDICAO:cond, CLASSE:GM.classe(r.FS,adm), ROTULO:''}});
     return feats;
   }
-  /* TODA SEÇÃO CORTADA NO MAPA TEM A SUA CAMADA (pedido de 23/11/2026: "as seções geomecânicas
-     devem ficar todas como camadas na aba camadas"). Antes a camada só nascia com a seção nova ou
-     pelo "Ver no mapa": seções de projetos anteriores, ou cuja camada tinha sido apagada, ficavam
-     de fora. Agora a que falta é criada sempre que as camadas são conferidas — ao abrir o
-     projeto, ao abrir a aba GEOMEC e a cada cálculo. Para tirar uma seção da lista, exclui-se a
-     seção (a camada sai junto); para só escondê-la, o olho da camada. Seção paramétrica (talude
-     sem linha no mapa) não tem onde ser desenhada e não ganha camada.
-     op.zoom: id da seção a enquadrar. */
+  /* Sincroniza as seções que têm linha no mapa. Só uma criação explícita (seção nova,
+     duplicada ou Ver no mapa) pode publicar uma camada ausente. Seções apagadas não voltam
+     ao abrir nem ao recalcular. Taludes paramétricos continuam independentes do mapa. */
   function sincronizaMapa(op){
     op=op||{};
     try{
-      const lista=GM.secoes().filter(s=>s.linha&&s.linha.length===2), ativa=S.activeId;
+      const existentes=new Set(secoesExistentes().map(s=>s.id));
+      const lista=GM.secoes().filter(s=>s.linha&&s.linha.length===2&&(existentes.has(s.id)||op.criar===s.id||op.zoom===s.id||(op.zoom===true&&s===sec()))), ativa=S.activeId;
       let alvo=null, mexeu=false;
       const antiga=(S.layers||[]).find(L=>L&&L.name===NOME_CAMADA&&L.gtype==='line'&&temGEOMEC(L)&&!L._geomecSecao);
+      const migradas=new Set((antiga?.features||[]).map(f=>f.props?.GEOMEC));
       if(antiga){ removeCamada(antiga); mexeu=true; }     /* a camada única de antes dá lugar a uma por seção */
       for(const s of lista){
         let L=camadaDaSecao(s);
-        /* CAMADA APAGADA PELO USUÁRIO FICA APAGADA (28/11/2026, print IMG_0310: "eu apago essas
-           camadas com as seções geotécnicas, mas quando atualizo a página elas aparecem
-           novamente"). A seção guarda que a camada dela já existiu (camadaNoMapa, gravado com o
-           projeto): se já existiu e não está mais lá, foi apagada de propósito e não é recriada
-           sozinha. A seção continua no GEOMEC; "Ver no mapa" (ou uma seção nova/duplicada)
-           cria a camada de novo. Seção que nunca teve camada continua ganhando a sua. */
+        // Preservar também as feições que vieram da camada compartilhada antiga.
         const pedida=op.criar===s.id||op.zoom===s.id||(op.zoom===true&&s===sec());
-        if(!L&&s.camadaNoMapa&&!pedida) continue;
+        if(!L&&s.camadaNoMapa&&!pedida&&!migradas.has(s.id)) continue;
         const feats=feicoesDaSecao(s);
         if(!L){
           L=addLayer({name:nomeCamadaSecao(s), gtype:'line', crs:s.crs||S.workCRS, features:feats, fields:CAMPOS, color:'#7c3aed', labelField:'ROTULO'});
@@ -1322,12 +1510,14 @@
 
   /* ------------------------------ projeto ------------------------------ */
   function restore(d){
+    naSessao++;naRasterUI.clear();
     rodada++; GM.cancela(); clearTimeout(timer);
     GM.restaura(d); estudos.clear(); abertos.clear(); vista=null; vistaManual=false; sel=null; pendente=null; emEstudo=false; saiDoModo(); fimDesenho();
+    camadasMudaram();
     if(montado){ estado('',''); if(!$('gmGeomecWorkspace').hidden) mostrou(); }
-    /* projeto aberto: cada seção cortada no mapa aparece na aba Camadas, mesmo que o projeto
-       tenha sido gravado sem a camada dela (as camadas do projeto já estão carregadas aqui) */
-    try{ if(GM.secoes().some(q=>q.linha&&q.linha.length===2)) sincronizaMapa(); }catch(e){ console.warn('GEOMEC: camadas das seções',e); }
+    /* As camadas já estão carregadas: sincronizar só as seções presentes, sem recriar
+       as linhas que foram apagadas. */
+    try{ if(secoesExistentes().some(q=>q.linha&&q.linha.length===2)) sincronizaMapa(); }catch(e){ console.warn('GEOMEC: camadas das seções',e); }
   }
   /* TRÊS CLIQUES NA CAMADA DA SEÇÃO (pedido de 29/11/2026, print IMG_0333: "quando eu der 3
      cliques sobre a camada da seção geomecânica, a seção deve abrir aqui na aba de geomecânica…
@@ -1335,15 +1525,15 @@
      GEOMEC; com o GEOMEC na tela ela aparece já com o que foi estudado e devolve true (a árvore
      não dá zoom num mapa escondido); fora dele devolve false e a árvore dá o zoom de sempre. */
   function abreDaCamada(L){
-    const s=GM.secoes().find(q=>q.id===(L&&L._geomecSecao)); if(!s||pendente) return false;   /* seção nova em preparo: não troca */
+    const s=secoesExistentes().find(q=>q.id===(L&&L._geomecSecao)); if(!s||pendente) return false;   /* seção nova em preparo: não troca */
     const naTela=montado&&!$('gmGeomecWorkspace').hidden;
     if(GM.ativa()!==s){ GM.ativar(s.id); if(naTela) trocaSecao(); sujoProjeto(); }
     return naTela;
   }
-  const api={open, mostrou, comando, abreDaCamada, mapClick, fimDesenho, snapshot:()=>GM.snapshot(), restore, reset:()=>restore(null), hasContent:()=>GM.temConteudo(),
+  const api={open, mostrou, comando, abreDaCamada, mapClick, fimDesenho, snapshot:()=>GM.snapshot(), restore, reset:()=>restore(null), hasContent:()=>secoesExistentes().length>0, layersChanged:camadasMudaram,
     visivel:()=>montado&&!$('gmGeomecWorkspace').hidden,
-    __teste:{GM, sec, res, calcula, exportaRelatorio, paginasRelatorio, exportaCSV, figura, sincronizaMapa, preparaNova, estudos,
-      estado:()=>({aba, modo, sel, vista, vistaManual, pendente:pendente?{topo:pendente.topo, proj:pendente.proj, tipo:pendente.tipo, tipoTopo:pendente.tipoTopo, tipoProj:pendente.tipoProj, tipoCont:pendente.tipoCont, distContato:pendente.distContato||'', contatos:[...pendente.contatos], ocupado:pendente.ocupado, fontes:pendente.fontes.map(f=>({id:f.id, nome:f.nome, tipo:f.tipo, cruza:f.cruza, cobre:f.cobre, projeto:f.projeto}))}:null, ocupado:GM.ocupado(), emEstudo, rodada})}};
+    __teste:{GM, sec, res, perfilRasterNA, rasterNAValido, calcula, exportaRelatorio, paginasRelatorio, exportaCSV, figura, sincronizaMapa, preparaNova, estudos,
+      estado:()=>({aba, modo, sel, vista, vistaManual, pendente:pendente?{topo:pendente.topo, proj:pendente.proj, na:pendente.na, tipo:pendente.tipo, tipoTopo:pendente.tipoTopo, tipoProj:pendente.tipoProj, tipoCont:pendente.tipoCont, distContato:pendente.distContato||'', contatos:[...pendente.contatos], ocupado:pendente.ocupado, fontes:pendente.fontes.map(f=>({id:f.id, nome:f.nome, tipo:f.tipo, cruza:f.cruza, cobre:f.cobre, projeto:f.projeto}))}:null, ocupado:GM.ocupado(), emEstudo, rodada})}};
   root.GeoMineGeomec=api;
   const liga=()=>{ try{ mount(); }catch(e){ console.warn('GEOMEC',e); } };
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>setTimeout(liga,0)); else setTimeout(liga,0);

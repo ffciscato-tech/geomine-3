@@ -69,7 +69,8 @@ async function read(file,options={}){
    if(loaded!==total)throw incomplete();parts.push(decoder.decode());check();finished=true;return parts.join('');
   }finally{if(reader){if(!finished)stop();try{reader.releaseLock();}catch(_){}}}
  }
- const android=typeof navigator!=='undefined'&&/Android/i.test((navigator.userAgent||'')+' '+(navigator.userAgentData?.platform||'')),
+ const android=typeof navigator!=='undefined'&&(/Android/i.test((navigator.userAgent||'')+' '+(navigator.userAgentData?.platform||''))||
+  (typeof geoMineTabletBrowser==='function'&&geoMineTabletBrowser()&&/Linux/i.test((navigator.userAgent||'')+' '+(navigator.platform||'')))),
   preferSequential=options.preferStream===true||(options.preferStream!==false&&android&&total>WHOLE_LIMIT);
  let streamTried=false;
  try{

@@ -6,15 +6,17 @@
    janela que NÃO fecha (nem com voltar) — obrigando a matar o Chrome.
    No celular, TODOS os fluxos caem no <input type=file> padrão do sistema,
    que fecha com o botão voltar sempre. */
-function fsApiOK(){
-  const ua=navigator.userAgent||'';
-  const mob=(navigator.userAgentData && navigator.userAgentData.mobile===true) ||
-    /Android|iPhone|iPad|Mobile/i.test(ua) ||
-    /* iPadOS pode se anunciar como Macintosh quando "site para computador"
-       está ativo; o toque múltiplo é o sinal que o separa de um Mac. */
-    (/Macintosh/i.test(ua) && (navigator.maxTouchPoints||0)>1);
-  return !mob;
+/* Android tablets in Chrome's desktop mode identify themselves as Linux.
+   Keep the tablet picker and bounded raster reads for their touch interface. */
+function geoMineTabletBrowser(){
+  const nav=typeof navigator==='object'?navigator:{},ua=nav.userAgent||'',platform=nav.platform||'',touch=Number(nav.maxTouchPoints)||0;
+  if(nav.userAgentData?.mobile===true||/Android|iPhone|iPad|iPod|Mobile/i.test(ua))return true;
+  if(/Macintosh|Mac/i.test(ua+' '+platform)&&touch>1)return true;
+  const linux=/Linux/i.test(ua+' '+platform)&&!/Windows|CrOS/i.test(ua);
+  const coarse=typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches;
+  return linux&&touch>1&&(coarse||typeof window.showOpenFilePicker!=='function');
 }
+function fsApiOK(){return !geoMineTabletBrowser();}
 // A dropped File is only a snapshot. Retain its exact filesystem capability
 // while the drop event is active; never reconstruct a destination by filename.
 const projectDroppedHandles=new WeakMap();

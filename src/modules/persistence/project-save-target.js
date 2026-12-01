@@ -6,6 +6,7 @@
 // fsHandlesOK: navegador que oferece o seletor mas recusa gravar no arquivo escolhido.
 function available(){return typeof window.showSaveFilePicker==='function'&&(typeof fsHandlesOK!=='function'||fsHandlesOK());}
 function mobile(){
+ if(typeof geoMineTabletBrowser==='function')return geoMineTabletBrowser();
  const ua=navigator.userAgent||'';
  return navigator.userAgentData?.mobile===true||/Android|iPhone|iPad|Mobile/i.test(ua)||
   (/Macintosh/i.test(ua)&&(navigator.maxTouchPoints||0)>1);

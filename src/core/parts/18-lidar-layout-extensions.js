@@ -416,6 +416,134 @@ async function lidarImporta(){
    REGISTRADO em S.solidos e passa a viver na árvore de camadas com ícone
    próprio (🧊), olho de visibilidade e propriedades ao clicar.
    =========================================================================== */
+/* Planta do próprio sólido, independente da cena WebGL. As arestas internas
+   dos triângulos se cancelam antes do desenho. Os ciclos restantes preservam
+   vazios e corpos separados; um único preenchimento não acumula opacidade. */
+function solPlano2D(sol){
+  const fonte=sol.mesh||sol._salvo||sol._grp;
+  if(!fonte)return null;
+  const crs=S.workCRS,anterior=sol._plano2D;
+  if(anterior&&anterior.fonte===fonte&&anterior.crs===crs)return anterior;
+  const path=new Path2D(),pontos=new Map(),vertices=[],arestas=new Map(),bounds=L2.latLngBounds([]);
+  let origem=null,n=0;
+  const proj=crs==='EPSG:4326'?null:proj4(crs,'EPSG:4326');
+  const indice=p=>{
+    const chave=p[0]+','+p[1];let i=pontos.get(chave);
+    if(i===undefined){i=vertices.length;vertices.push([p[0],p[1]]);pontos.set(chave,i);}
+    return i;
+  };
+  const aresta=(a,b)=>{
+    const lo=Math.min(a,b),hi=Math.max(a,b),chave=lo+','+hi,e=arestas.get(chave),delta=a<b?1:-1;
+    if(e){e.n+=delta;if(!e.n)arestas.delete(chave);}
+    else arestas.set(chave,{a:lo,b:hi,n:delta});
+  };
+  const triangulo=(a,b,c)=>{
+    if(![a[0],a[1],b[0],b[1],c[0],c[1]].every(Number.isFinite))return;
+    const area=(b[0]-a[0])*(c[1]-a[1])-(c[0]-a[0])*(b[1]-a[1]);
+    if(Math.abs(area)<=1e-12)return; // paredes verticais não ocupam área na planta
+    let A=indice(a),B=indice(b),C=indice(c);if(area<0)[B,C]=[C,B];
+    aresta(A,B);aresta(B,C);aresta(C,A);n++;
+  };
+  if(!sol.mesh&&sol._salvo){
+    for(const parte of sol._salvo){
+      if(parte.t==='blocos'){
+        for(let i=0;i<parte.cen.length;i+=3){
+          const x=parte.cen[i],y=parte.cen[i+1],hx=parte.tam[i]/2,hy=parte.tam[i+1]/2;
+          const a=[x-hx,y-hy],b=[x+hx,y-hy],c=[x+hx,y+hy],d=[x-hx,y+hy];
+          triangulo(a,b,c);triangulo(a,c,d);
+        }
+      }else if(parte.t==='malha'){
+        const p=parte.pos,ix=parte.idx,P=k=>[p[3*k],p[3*k+1]];
+        if(ix)for(let i=0;i+2<ix.length;i+=3)triangulo(P(ix[i]),P(ix[i+1]),P(ix[i+2]));
+        else for(let i=0;i+8<p.length;i+=9)triangulo([p[i],p[i+1]],[p[i+3],p[i+4]],[p[i+6],p[i+7]]);
+      }
+    }
+  }else solTriangulos(sol,triangulo);
+  const saidas=new Map(),mdc=(a,b)=>{while(b){const t=a%b;a=b;b=t;}return a;};
+  let divisor=0;
+  for(const e of arestas.values())divisor=mdc(divisor,Math.abs(e.n));
+  for(const e of arestas.values()){
+    if(e.n<0)[e.a,e.b]=[e.b,e.a];e.n=Math.abs(e.n)/(divisor||1);
+    if(!saidas.has(e.a))saidas.set(e.a,[]);saidas.get(e.a).push(e);
+  }
+  const projetados=new Map(),ponto=i=>{
+    if(projetados.has(i))return projetados.get(i);
+    const p=vertices[i],w=proj?proj.forward(p):p,ll=L2.latLng(w[1],w[0]),q=map.project(ll,0);
+    bounds.extend(ll);if(!origem)origem=q;projetados.set(i,q);return q;
+  };
+  let ciclos=0,segmentos=0;
+  for(const e of arestas.values())while(e.n>0){
+    const inicio=e.a,ring=[inicio];let atual=e;
+    do{
+      atual.n--;ring.push(atual.b);
+      if(atual.b===inicio)break;
+      atual=(saidas.get(atual.b)||[]).find(q=>q.n>0);
+    }while(atual);
+    if(ring.length<4||ring.at(-1)!==inicio)continue;
+    ring.forEach((i,j)=>{const q=ponto(i);path[j?'lineTo':'moveTo'](q.x-origem.x,q.y-origem.y);});
+    path.closePath();ciclos++;segmentos+=ring.length-1;
+  }
+  sol._plano2D={fonte,crs,path,origem,bounds,n:segmentos?n:0,ciclos,segmentos};
+  return sol._plano2D;
+}
+const SolCamada2D=L2.Layer.extend({
+  initialize(plano,sol){this.plano=plano;this.sol=sol;},
+  onAdd(){
+    this._canvas=L2.DomUtil.create('canvas','gm-solid-plan leaflet-zoom-animated');
+    this._canvas.style.pointerEvents='none';
+    map.getPane('geomine_solidos_2d').appendChild(this._canvas);this._reset();
+  },
+  onRemove(){L2.DomUtil.remove(this._canvas);this._canvas=null;},
+  getEvents(){return {viewreset:this._reset,zoom:this._reset,moveend:this._reset,
+    resize:this._reset,zoomanim:this._animateZoom};},
+  getBounds(){return this.plano.bounds;},
+  _animateZoom(e){
+    if(!this._canvas||!this._canto)return;
+    const p=map._latLngToNewLayerPoint(this._canto,e.zoom,e.center);
+    L2.DomUtil.setTransform(this._canvas,p,map.getZoomScale(e.zoom,this._zoom));
+  },
+  _reset(){
+    if(!this._map||!this._canvas)return;
+    const size=map.getSize();if(size.x<=0||size.y<=0)return;
+    const cv=this._canvas,dpr=Math.min(2,window.devicePixelRatio||1),
+      pos=map.containerPointToLayerPoint([0,0]),pixel=map.getPixelOrigin(),
+      escala=map.getZoomScale(map.getZoom(),0),o=this.plano.origem;
+    this._zoom=map.getZoom();this._canto=map.containerPointToLatLng([0,0]);
+    L2.DomUtil.setPosition(cv,pos);
+    cv.width=Math.ceil(size.x*dpr);cv.height=Math.ceil(size.y*dpr);
+    cv.style.width=size.x+'px';cv.style.height=size.y+'px';
+    const ctx=cv.getContext('2d');
+    ctx.setTransform(dpr*escala,0,0,dpr*escala,
+      dpr*(o.x*escala-pixel.x-pos.x),dpr*(o.y*escala-pixel.y-pos.y));
+    this._cor=this.sol.cor||'#3b82c4';this._opa=this.sol.opa??1;
+    ctx.fillStyle=this._cor;ctx.globalAlpha=Math.max(0,Math.min(1,this._opa));
+    ctx.fill(this.plano.path,'nonzero');
+  },
+  estilo(){
+    if(this._cor!==(this.sol.cor||'#3b82c4')||this._opa!==(this.sol.opa??1))this._reset();
+  }
+});
+function solSincroniza2D(sol){
+  if(!sol)return;
+  if(sol.visible===false){if(sol._camada2D)map.removeLayer(sol._camada2D);return;}
+  const plano=solPlano2D(sol);
+  if(!plano?.n){if(sol._camada2D)map.removeLayer(sol._camada2D);return;}
+  if(!map.getPane('geomine_solidos_2d')){
+    const pane=map.createPane('geomine_solidos_2d');pane.style.pointerEvents='none';
+    pane.style.zIndex=410+((stackSync().length||0)+1)*2;
+  }
+  if(sol._camada2D?.plano!==plano){
+    if(sol._camada2D)map.removeLayer(sol._camada2D);
+    sol._camada2D=new SolCamada2D(plano,sol);
+  }
+  if(!map.hasLayer(sol._camada2D))sol._camada2D.addTo(map);
+  else sol._camada2D.estilo();
+}
+function solRemove2D(sol){
+  if(sol?._camada2D)map.removeLayer(sol._camada2D);
+  if(sol){delete sol._camada2D;delete sol._plano2D;}
+}
+
 function solNovoId(){ S._solSeq=(S._solSeq||0)+1; return 'sol'+S._solSeq; }
 
 /* Liga a geometria viva ao item da árvore. A cena 3D pode ser reconstruída
@@ -1932,7 +2060,9 @@ async function tinExtraiSolidosUI(){
 /* Renderização do sólido: cor e opacidade aplicadas no material vivo,
    valendo igual para sólido nascido de raster ou de TIN. */
 function solAplicaRender(sol){
-  if(!sol||!sol._grp)return;
+  if(!sol)return;
+  solSincroniza2D(sol);
+  if(!sol._grp)return;
   const cor=sol.cor, opa=(sol.opa!=null?sol.opa:1);
   sol._grp.traverse(o=>{
     if(!o.material)return;
@@ -1944,6 +2074,7 @@ function solAplicaRender(sol){
   try{ if(V3.ren&&V3.scene&&V3.cam)V3.ren.render(V3.scene,V3.cam); }catch(e){}
 }
 function solRemoveDaCena(sol){
+  solRemove2D(sol);
   if(!sol||!sol._grp)return;
   const grupo=sol._grp;
   try{
@@ -1957,6 +2088,7 @@ function solRemoveDaCena(sol){
 function solSetVis(sol, vis){
   if(!sol)return;
   sol.visible=!!vis;
+  solSincroniza2D(sol);
   const grupos=[];
   const inclui=g=>{ if(g&&!grupos.includes(g))grupos.push(g); };
   const cubSemId=V3.cubGroup&&!(V3.cubGroup.userData&&V3.cubGroup.userData.ccmSolidId);
@@ -2127,6 +2259,7 @@ function solRenderArvore(list){
   const sols=S.solidos||[];
   if(!sols.length||!list)return;
   sols.forEach(sol=>{
+    solSincroniza2D(sol);
     const q=(S._layerQuery||'').trim().toLowerCase();
     if(q && !(sol.nome||'').toLowerCase().includes(q))return;
     const vis=sol.visible!==false;

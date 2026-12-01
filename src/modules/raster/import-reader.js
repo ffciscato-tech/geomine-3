@@ -15,8 +15,8 @@
 'use strict';
 if(window.GeoMineRasterImport)return;
 const BLOCK_BYTES=4*1024*1024,ANDROID_BLOCK_BYTES=512*1024,MAX_BYTES=16*1024*1024,MAX_ACTIVE=2;
-const nav=typeof navigator==='object'?navigator:{},mobile=/Android|iPhone|iPad|iPod/i.test(nav.userAgent||'')||
-  (/Mac/i.test((nav.platform||'')+' '+(nav.userAgent||''))&&Number(nav.maxTouchPoints)>1);
+const nav=typeof navigator==='object'?navigator:{},mobile=(typeof geoMineTabletBrowser==='function'?geoMineTabletBrowser():(/Android|iPhone|iPad|iPod/i.test(nav.userAgent||'')||
+  (/Mac/i.test((nav.platform||'')+' '+(nav.userAgent||''))&&Number(nav.maxTouchPoints)>1)));
 const MOBILE_RANGE_BYTES=16*1024*1024;
 const cache=new Map(),pending=new Map(),queue=[],states=new WeakMap();
 let bytes=0,active=0,sequence=0,rangeBytes=0;
