@@ -1969,6 +1969,28 @@ mapa, sobre uma linha de fluxo ou em qualquer ponto do MDT.
 Testes do motor: `node src/modules/hydrology/continuous-catchment.test.cjs` e
 `node src/modules/hydrology/point-catchment.test.cjs`.
 
+## Visão 3D: imagem sobre o terreno
+
+Pedido de 01/12/2026 (print 24132): "incluir na vista 3D a renderização da
+imagem de satélite ou ortofoto". A cena já sabia vestir um MDT com uma ortofoto
+(`r._v3.tex==='orto'` + `r._v3.ortoId`, `drapeDoMDT` em
+`21-profiles-and-3d.js`), mas a escolha ficava escondida nas propriedades do
+MDT. Agora há dois caminhos na própria Visão 3D:
+
+- **Botão "Imagem sobre o terreno"** na barra de ícones (`#btnV3Image`,
+  `v3ImagemAlterna`): liga a imagem em todos os terrenos visíveis e, tocado de
+  novo, volta às cores do relevo. Usa a imagem visível na árvore de camadas ou,
+  sem nenhuma visível, a primeira do projeto. Sem imagem no projeto, avisa.
+- **Item 4 do painel "Superfície e limite"** (`#v3QuickImage`): escolhe a
+  imagem de uma superfície, ou "sem imagem".
+
+Vale para ortofoto importada e para a imagem do Baixar satélite (as duas entram
+em `listaOrtofotosCarregadas()`). **Só o terreno recebe imagem**
+(`v3TerrenoRecebeImagem`): cava, pilha, estrada e o MDT recortado (terreno +
+obra) continuam com a aparência própria, para a foto antiga não ser pintada por
+cima da obra. A escolha vai com o projeto, em `r._v3`.
+
+
 ## Projeto novo: a pasta de trabalho é a mesma do Salvar
 
 Pedido de 01/12/2026 (print 24135, janela "Novo projeto CCMGIS"): "quando

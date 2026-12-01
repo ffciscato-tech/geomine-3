@@ -2106,7 +2106,48 @@ function v3SurfaceMenuLoad(){
   lim.value=r._v3.recorteAtivo===true?String(r._v3.limId||''):'';
   cor.value=r._v3.cor||v3QuickRoleDefaults(role.value,'');
   cor.disabled=role.value==='terreno';
+  v3QuickImageLoad(r);
   v3QuickRuleText();
+}
+/* IMAGEM SOBRE O TERRENO NA VISÃO 3D (pedido de 01/12/2026, print 24132: "incluir na vista 3D a
+   renderização da imagem de satélite ou ortofoto"). A cena já sabia vestir um MDT com uma
+   ortofoto (r._v3.tex==='orto' + r._v3.ortoId), mas a escolha ficava escondida nas propriedades do
+   MDT. Agora há dois caminhos na própria Visão 3D: o botão "Imagem sobre o terreno" da barra
+   (liga e desliga em todos os terrenos visíveis) e o item 4 do painel "Superfície e limite"
+   (escolhe a imagem de uma superfície). Vale para ortofoto importada e para a imagem do Baixar
+   satélite — as duas entram em listaOrtofotosCarregadas(). Só o terreno recebe imagem: cava,
+   pilha, estrada e o MDT recortado (terreno + obra) continuam com a aparência própria, para a
+   foto antiga não ser pintada por cima da obra. */
+function v3ImagensDoProjeto(){ try{ return typeof listaOrtofotosCarregadas==='function'?listaOrtofotosCarregadas():[]; }catch(_){ return []; } }
+function v3TerrenoRecebeImagem(r){ return !!(r&&r.d&&(!r._v3||!r._v3.papel||r._v3.papel==='terreno')&&!(r.src&&r.src.kind==='cava2-clipped')); }
+function v3ImagemPadrao(){ const L=v3ImagensDoProjeto(); return L.find(q=>q.o&&q.o.visible!==false)||L[0]||null; }
+function v3QuickImageLoad(r){
+  const sel=document.getElementById('v3QuickImage'),role=document.getElementById('v3QuickRole'); if(!sel)return;
+  const L=v3ImagensDoProjeto(),pode=!!r&&v3TerrenoRecebeImagem(r)&&(!role||role.value==='terreno');
+  sel.innerHTML='<option value="">'+(L.length?'— sem imagem: cores do relevo —':'— nenhuma ortofoto ou imagem de satélite no projeto —')+'</option>'+
+    L.map(q=>`<option value="${esc(q.id)}">${esc(q.o.name||'Ortofoto')}</option>`).join('');
+  const atual=pode&&r._v3&&r._v3.tex==='orto'?(typeof ortofoto3DSelecionada==='function'?ortofoto3DSelecionada(r):null):null;
+  sel.value=atual?atual.id:''; sel.disabled=!pode||!L.length;
+}
+function v3ImagemEstado(){
+  const b=document.getElementById('btnV3Image'); if(!b)return false;
+  const ligada=(S.rasters||[]).some(r=>r.visible!==false&&v3TerrenoRecebeImagem(r)&&r._v3&&r._v3.tex==='orto');
+  b.classList.toggle('on',ligada); b.setAttribute('aria-pressed',String(ligada)); return ligada;
+}
+function v3ImagemAlterna(){
+  const terrenos=(S.rasters||[]).filter(r=>r.visible!==false&&v3TerrenoRecebeImagem(r));
+  if(!terrenos.length){toast('Deixe visível ao menos uma superfície de terreno para receber a imagem.');return false;}
+  const ligada=terrenos.some(r=>r._v3&&r._v3.tex==='orto');
+  if(ligada){ terrenos.forEach(r=>{ if(r._v3&&r._v3.tex==='orto')r._v3.tex='hipso'; }); }
+  else{
+    const img=v3ImagemPadrao();
+    if(!img){toast('O projeto não tem ortofoto nem imagem de satélite. Importe uma ortofoto ou use GIS › Baixar satélite.');return false;}
+    terrenos.forEach(r=>{ r._v3=r._v3||{papel:'terreno',cor:'#b5651d',limId:''}; r._v3.tex='orto'; r._v3.ortoId=img.id; });
+    toast('Terreno com a imagem “'+(img.o.name||'Ortofoto')+'”. Toque de novo no botão para voltar às cores do relevo.');
+  }
+  v3ImagemEstado(); try{window.GeoMineSessionAutosave?.markDirty?.('imagem sobre o terreno no 3D');}catch(_){}
+  try{v3SurfaceMenuLoad();}catch(_){}
+  v3RenderAgora(); return true;
 }
 function v3SurfaceMenuSync(preserveSurface){
   const sr=document.getElementById('v3QuickSurface'),lim=document.getElementById('v3QuickLimit');
@@ -2131,14 +2172,21 @@ function v3SurfaceMenuSync(preserveSurface){
   btn.onclick=e=>{e.stopPropagation();const abrir=!menu.classList.contains('open');menu.classList.toggle('open',abrir);btn.classList.toggle('on',abrir);if(abrir)v3SurfaceMenuSync(true);};
   if(close)close.onclick=()=>{menu.classList.remove('open');btn.classList.remove('on');};
   if(sr)sr.onchange=v3SurfaceMenuLoad;
-  if(role)role.onchange=()=>{cor.value=v3QuickRoleDefaults(role.value,cor.value);cor.disabled=role.value==='terreno';v3QuickRuleText();};
+  if(role)role.onchange=()=>{cor.value=v3QuickRoleDefaults(role.value,cor.value);cor.disabled=role.value==='terreno';v3QuickImageLoad((S.rasters||[]).find(x=>String(x.id)===String(sr.value)));v3QuickRuleText();};
+  { const bi=document.getElementById('btnV3Image'); if(bi)bi.onclick=()=>{v3ImagemAlterna();}; }
   if(apply)apply.onclick=()=>{
     const r=(S.rasters||[]).find(x=>String(x.id)===String(sr.value));
     if(!r){toast('Carregue ou gere uma superfície primeiro');return;}
     const lim=document.getElementById('v3QuickLimit');
     r._v3=r._v3||{};r._v3.papel=role.value;r._v3.limId=lim?lim.value:'';
     r._v3.recorteAtivo=!!r._v3.limId;
-    r._v3.cor=cor.value;r._v3.tex=role.value==='terreno'?(r._v3.tex||'hipso'):'solida';
+    r._v3.cor=cor.value;
+    { const im=document.getElementById('v3QuickImage');
+      if(role.value!=='terreno')r._v3.tex='solida';
+      else if(im&&!im.disabled&&im.value){r._v3.tex='orto';r._v3.ortoId=im.value;}
+      else if(im&&!im.disabled)r._v3.tex='hipso';
+      else r._v3.tex=r._v3.tex||'hipso'; }
+    v3ImagemEstado();
     r._exactClipRings=null;
     try{if(typeof renderRaster==='function')renderRaster(r);}catch(e){}
     nodeSetVis({t:'R',id:r.id,o:r},true);
@@ -2218,6 +2266,7 @@ function v3Auto(){
   try{ mina3DAuto(false); }catch(e){ console.warn('v3Auto',e); }
 }
 function v3RenderAgora(){
+  try{v3ImagemEstado();}catch(_){}
   if(S._view!=='v3d'){ switchView('v3d'); return; }
   S._v3Pendente=false;
   const aviso=document.getElementById('v3dPendente');
