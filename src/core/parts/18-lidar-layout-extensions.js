@@ -2133,6 +2133,22 @@ function solFmt(v,casas){
   /* casas fixas: cota "480,5" e "562,25" lado a lado confundem a leitura */
   return (+v).toLocaleString('pt-BR',{minimumFractionDigits:c,maximumFractionDigits:c});
 }
+/* VOLUME SEM DUPLA LEITURA (01/12/2026, print IMG_0369: "veja que o sólido dá 600 m cúbicos" —
+   a árvore mostrava "608.916 m³", que no padrão brasileiro são 608 mil e 916 m³, e foi lido como
+   608,9). A partir de mil m³ o volume é escrito por extenso em mil ou milhões; nas
+   propriedades vai também o número inteiro, com a unidade. */
+function solVolCurto(v){
+  if(v==null||!isFinite(v))return '—';
+  const a=Math.abs(v),n=(x,c)=>(+x).toLocaleString('pt-BR',{minimumFractionDigits:c,maximumFractionDigits:c});
+  if(a>=1e6)return n(v/1e6,2)+(a>=2e6?' milhões de m³':' milhão de m³');
+  if(a>=1e3)return n(v/1e3,a<1e4?2:1)+' mil m³';   /* "8.450 m³" engana tanto quanto "608.916 m³" */
+  return n(v,0)+' m³';
+}
+function solVolCompleto(v){
+  if(v==null||!isFinite(v))return '—';
+  const cheio=solFmt(v)+' m³';
+  return Math.abs(v)>=1e3?solVolCurto(v)+' ('+cheio+')':cheio;
+}
 /* Propriedades do sólido — mesmo gesto das outras camadas: clicou, viu. */
 function solProps(sol){
   const live=(sol.origem==='cubagem'&&(S._cub||S._relDom))||(null),d=sol.dom||(live&&live.dom),
@@ -2156,7 +2172,7 @@ function solProps(sol){
     ['Filtro espacial',M.filtroEspacial?`${M.regrasEspaciais} regra(s) por superfície/limite`:'Não aplicado'],
     ['Atributos mantidos',M.atributos&&M.atributos.length?M.atributos.join(', '):null],
     ['Filtros por atributo',M.filtrosAtributos&&M.filtrosAtributos.length?M.filtrosAtributos.map(f=>f.name+': '+f.values.join(', ')).join(' · '):null],
-    [M.importado?'Volume filtrado':'Cubagem (volume)',vol!=null?solFmt(vol)+' m³':null],
+    [M.importado?'Volume filtrado':'Cubagem (volume)',vol!=null?solVolCompleto(vol):null],
     ['Massa',(vol!=null&&dens)?solFmt(vol*dens)+' t':null],
     ['Densidade',dens?solFmt(dens,2)+' t/m³':null],
     ['Cota mínima',zmin!=null?solFmt(zmin,2)+' m':null],
@@ -2172,7 +2188,7 @@ function solProps(sol){
     ['Origem', sol.origem],
     ['Superfícies', sol.fontes?('entre '+sol.fontes):'—'],
     ['Blocos', sol.nBlocos!=null?solFmt(sol.nBlocos):'—'],
-    ['Volume', sol.volume!=null?solFmt(sol.volume)+' m³':'—'],
+    ['Volume', sol.volume!=null?solVolCompleto(sol.volume):'—'],
     ['Massa', (sol.volume!=null&&sol.densidade)?solFmt(sol.volume*sol.densidade)+' t':'—'],
     ['Densidade', sol.densidade?solFmt(sol.densidade,2)+' t/m³':'—'],
     ['Cota mínima', sol.zmin!=null?solFmt(sol.zmin,2)+' m':'—'],
@@ -2269,7 +2285,7 @@ function solRenderArvore(list){
       <span class="eye ${vis?'on':''}" title="Visibilidade">${vis?'◉':'○'}</span>
       <span class="swatch" style="background:#1d2b38;display:flex;align-items:center;justify-content:center;font-size:11px">🧊</span>
       <span class="nm">${esc(sol.nome)}</span>
-      <span class="cnt">${sol.volume!=null?solFmt(sol.volume)+' m³':'sólido'}</span>
+      <span class="cnt" title="${sol.volume!=null?esc(solFmt(sol.volume)+' m³'):''}">${sol.volume!=null?solVolCurto(sol.volume):'sólido'}</span>
       <span class="gdel ldel" title="Remover sólido">✕</span>`;
     el.querySelector('.eye').onclick=e=>{ e.stopPropagation();
       solSetVis(sol,!(sol.visible!==false)); refreshUI(); };

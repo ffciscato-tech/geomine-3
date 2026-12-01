@@ -1991,6 +1991,12 @@ obra) continuam com a aparência própria, para a foto antiga não ser pintada p
 cima da obra. A escolha vai com o projeto, em `r._v3`.
 
 
+**Volume do sólido sem dupla leitura (01/12/2026, print IMG_0369).** A árvore
+mostrava "608.916 m³" (608 mil e 916, no padrão brasileiro), que foi lido como
+608,9 m³. A partir de mil m³ o volume sai por extenso — "608,9 mil m³",
+"1,41 milhão de m³" (`solVolCurto`) — e nas propriedades vai junto o número
+inteiro (`solVolCompleto`).
+
 **Sólido desligado continua desligado (01/12/2026).** "No 3D quando desligo o
 sólido ele continua ligado": `v3AbaSync`, que roda a cada sincronização da cena
 (atualizar, trocar de aba), religava o grupo do sólido à força. Agora cada
