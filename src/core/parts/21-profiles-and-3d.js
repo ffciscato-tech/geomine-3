@@ -253,7 +253,15 @@ document.getElementById('btnV3ZoomLayer')?.addEventListener('click',v3ZoomCamada
 function v3AbaSync(aba){
   if(!V3.scene) return;
   (V3.meshes||[]).forEach(m=>{ m.visible = true; });
-  if(V3.cubGroup) V3.cubGroup.visible = true;
+  /* O SÓLIDO OBEDECE AO OLHO DA ÁRVORE (01/12/2026: "no 3D quando desligo o sólido ele continua
+     ligado"). Esta rotina roda a cada sincronização da cena e religava o grupo do sólido à
+     força, desfazendo o que o olho tinha acabado de desligar. Agora cada grupo de sólido fica
+     como a árvore manda; só um grupo de cubagem sem sólido registrado continua sempre visível. */
+  if(V3.cubGroup){
+    const dono=(S.solidos||[]).find(s=>s._grp===V3.cubGroup||(typeof solGrupoEhDoItem==='function'&&solGrupoEhDoItem(V3.cubGroup,s)));
+    V3.cubGroup.visible = dono ? dono.visible!==false : ((S.solidos||[]).length===1 ? S.solidos[0].visible!==false : true);
+  }
+  (S.solidos||[]).forEach(s=>{ if(s._grp) s._grp.visible = s.visible!==false; });
   if(V3.vecGroup) V3.vecGroup.visible = true;
   V3.aba='v3d';
 }

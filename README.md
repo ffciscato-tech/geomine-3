@@ -1991,6 +1991,12 @@ obra) continuam com a aparência própria, para a foto antiga não ser pintada p
 cima da obra. A escolha vai com o projeto, em `r._v3`.
 
 
+**Sólido desligado continua desligado (01/12/2026).** "No 3D quando desligo o
+sólido ele continua ligado": `v3AbaSync`, que roda a cada sincronização da cena
+(atualizar, trocar de aba), religava o grupo do sólido à força. Agora cada
+grupo de sólido fica como o olho da árvore manda (`sol.visible`); só um grupo
+de cubagem sem sólido registrado continua sempre visível.
+
 ## Projeto novo: a pasta de trabalho é a mesma do Salvar
 
 Pedido de 01/12/2026 (print 24135, janela "Novo projeto CCMGIS"): "quando
