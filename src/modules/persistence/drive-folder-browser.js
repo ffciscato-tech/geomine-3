@@ -97,6 +97,10 @@ function css(){
 #gmDriveSaveAs input::placeholder{color:var(--ink-dim);opacity:.8}
 #gmDriveSaveAs input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none}
 #gmDriveSaveAs .gdb-search{flex:1;min-width:0}
+#gmDriveSaveAs .gdb-nav,#gmDriveOpen .gdb-nav{display:flex;align-items:center;gap:8px;min-width:0}
+#gmDriveSaveAs .gdb-nav .gdb-path,#gmDriveOpen .gdb-nav .gdb-path{flex:1 1 0;min-width:0}
+#gmDriveSaveAs .gdb-back,#gmDriveOpen .gdb-back{flex:none;min-height:30px;padding:2px 10px}
+#gmDriveSaveAs .gdb-back:disabled,#gmDriveOpen .gdb-back:disabled{opacity:.45}
 #gmDriveSaveAs .gdb-path{display:flex;align-items:center;gap:1px;overflow-x:auto;white-space:nowrap;scrollbar-width:none;min-height:24px}
 #gmDriveSaveAs .gdb-path::-webkit-scrollbar{display:none}
 #gmDriveSaveAs .gdb-crumb{background:none;border:0;color:var(--ink-dim);padding:3px 5px;border-radius:5px;font:inherit;cursor:pointer;flex:none}
@@ -167,7 +171,7 @@ function open(options={}){
       <div class="modal-b">
         <div class="gdb-top"><button type="button" class="tbtn gdb-root" data-root="starred">★ Com estrela</button><button type="button" class="tbtn gdb-root" data-root="mine">Meu Drive</button><button type="button" class="tbtn gdb-root" data-root="shared">Drives compartilhados</button>
           <input type="search" class="gdb-search" placeholder="Buscar pasta…" aria-label="Buscar pasta pelo nome" enterkeyhint="search" autocomplete="off"></div>
-        <div class="gdb-path" aria-label="Pasta atual"></div>
+        <div class="gdb-nav"><button type="button" class="tbtn gdb-back" aria-label="Voltar para a tela anterior" title="Voltar" disabled>← Voltar</button><div class="gdb-path" aria-label="Pasta atual"></div></div>
         <div class="gdb-list"></div>
         <label class="gdb-namebox"><span>Nome</span><input type="text" class="gdb-name-input" aria-label="Nome do arquivo" autocomplete="off" autocapitalize="off" spellcheck="false"><span>.ccmgis</span></label>
         <div class="gdb-foot"><button type="button" class="tbtn gdb-new">+ Nova pasta</button><span class="gdb-msg" role="status"></span><div style="flex:1"></div>
@@ -185,6 +189,10 @@ function open(options={}){
     /* mode: 'folder' (dentro de uma pasta), 'drives' (lista de drives
        compartilhados) ou 'search' (resultado da busca). */
     let mode='folder',trail=[],items={folders:[],files:[]},seq=0,done=false,label='';
+    /* BOTÃO VOLTAR (pedido de 01/12/2026: "e o botão voltar também"). Cada tela mostrada (pasta,
+       busca, com estrela, drives) fica guardada; Voltar devolve a anterior como estava, sem
+       consultar o Drive de novo. */
+    const hist=[];let temVista=false;
     const current=()=>mode==='folder'?trail[trail.length-1]||null:null;
     const clean=text=>String(text||'').trim().replace(/[\\/:*?"<>|\u0000-\u001f]/g,'_').replace(PROJECT,'').trim();
     function finish(value){
@@ -200,6 +208,7 @@ function open(options={}){
         !here?'':here.canAdd===false?'Sua conta não pode gravar nesta pasta.':'';
     }
     function render(){
+      {const bv=bg.querySelector('.gdb-back');if(bv)bv.disabled=!hist.length;}
       path.innerHTML=mode==='folder'
         ?trail.map((f,i)=>'<button type="button" class="gdb-crumb" data-i="'+i+'">'+html(f.name)+'</button>').join('<span class="gdb-sep">›</span>')
         :'<span class="gdb-crumb" style="cursor:default">'+html(label)+'</span>';
@@ -214,7 +223,7 @@ function open(options={}){
     async function load(work,onError){
       const mine=++seq;
       list.innerHTML='<div class="gdb-vazio">Carregando…</div>';
-      try{const next=await work();if(done||mine!==seq)return;next();render();}
+      try{const next=await work();if(done||mine!==seq)return;const antes=temVista?{mode,trail,items,label}:null;next();if(antes&&!(antes.mode==='search'&&mode==='search')){hist.push(antes);if(hist.length>40)hist.shift();}temVista=true;render();}
       catch(error){
         if(done||mine!==seq)return;
         if(onError&&onError(error)!==false)return;
@@ -269,6 +278,7 @@ function open(options={}){
     $('.gdb-search').addEventListener('search',e=>{if(e.target.value)search(e.target.value);});
     nameInput.addEventListener('input',controls);
     nameInput.addEventListener('keydown',e=>{if(e.key==='Enter'&&!ok.disabled){e.preventDefault();ok.click();}});
+    bg.querySelector('.gdb-back').onclick=()=>{const v=hist.pop();if(!v)return;++seq;mode=v.mode;trail=v.trail;items=v.items;label=v.label;render();};
     path.onclick=e=>{const b=e.target.closest('.gdb-crumb[data-i]');if(!b)return;const i=+b.dataset.i,chain=trail.slice(0,i+1);
       if(i===trail.length-1)return;load(async()=>setFolder(chain,await children(chain[i].id)));};
     list.onclick=e=>{
@@ -353,7 +363,7 @@ function pick(options={}){
         </section>
         <section class="gm-work-card gm-panel-card gdb-card-list" role="group" aria-label="${html(want.choose)}">
           <div class="gm-card-heading"><span class="gm-card-step" aria-hidden="true"></span><b>${html(want.choose)}</b></div>
-          <div class="gdb-path" aria-label="Pasta atual"></div>
+          <div class="gdb-nav"><button type="button" class="tbtn gdb-back" aria-label="Voltar para a tela anterior" title="Voltar" disabled>← Voltar</button><div class="gdb-path" aria-label="Pasta atual"></div></div>
           <div class="gdb-list"></div>
         </section>
         <div class="gdb-foot"><button type="button" class="tbtn gdb-google" title="Abrir o seletor de arquivos do Google">Seletor do Google</button><span class="gdb-msg" role="status"></span><div style="flex:1"></div>
@@ -362,6 +372,7 @@ function pick(options={}){
     const $=selector=>bg.querySelector(selector),list=$('.gdb-list'),path=$('.gdb-path'),msg=$('.gdb-msg');
     /* mode: 'folder' (dentro de uma pasta), 'drives', 'recent', 'starred' ou 'search'. */
     let mode='folder',trail=[],items={folders:[],files:[]},seq=0,done=false,label='',loading=false;
+    const hist=[];let temVista=false;   // botão Voltar: ver a janela Salvar Como
     // Reading never requests write access. A folder star authorizes only its
     // metadata update in the tap/click turn, without requiring a prior Save.
     const pendingStars=new Set(),starChanges=new Map(),selected=new Map();
@@ -414,6 +425,7 @@ function pick(options={}){
         mode==='starred'?'Nada com estrela ainda. Toque na estrela ao lado de uma pasta para favoritar.':want.empty;
     }
     function render(keepScroll){
+      {const bv=bg.querySelector('.gdb-back');if(bv)bv.disabled=!hist.length;}
       const top=list.scrollTop;
       // A folder star can finish while Favorites is being listed. Keep that
       // confirmed metadata change even if the listing started beforehand.
@@ -438,7 +450,7 @@ function pick(options={}){
     async function load(work,onError){
       const mine=++seq;loading=true;
       list.innerHTML='<div class="gdb-vazio">Carregando…</div>';
-      try{const next=await work();if(done||mine!==seq)return;next();loading=false;render();}
+      try{const next=await work();if(done||mine!==seq)return;const antes=temVista?{mode,trail,items,label}:null;next();if(antes&&!(antes.mode==='search'&&mode==='search')){hist.push(antes);if(hist.length>40)hist.shift();}temVista=true;loading=false;render();}
       catch(error){
         if(done||mine!==seq)return;
         loading=false;
@@ -532,6 +544,7 @@ function pick(options={}){
     bg.querySelectorAll('.gdb-root').forEach(b=>b.onclick=()=>({recent:showRecent,starred:showStarred,shared:showDrives,mine:()=>enter('root')})[b.dataset.root]());
     $('.gdb-search').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();search(e.target.value);}});
     $('.gdb-search').addEventListener('search',e=>{if(e.target.value)search(e.target.value);});
+    bg.querySelector('.gdb-back').onclick=()=>{const v=hist.pop();if(!v)return;++seq;loading=false;mode=v.mode;trail=v.trail;items=v.items;label=v.label;render();};
     path.onclick=e=>{const b=e.target.closest('.gdb-crumb[data-i]');if(!b)return;const i=+b.dataset.i,chain=trail.slice(0,i+1);
       if(i===trail.length-1)return;load(async()=>setFolder(chain,await listFolder(chain[i].id)));};
     list.onclick=e=>{
