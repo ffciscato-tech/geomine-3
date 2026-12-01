@@ -1969,6 +1969,27 @@ mapa, sobre uma linha de fluxo ou em qualquer ponto do MDT.
 Testes do motor: `node src/modules/hydrology/continuous-catchment.test.cjs` e
 `node src/modules/hydrology/point-catchment.test.cjs`.
 
+## Projeto novo: a pasta de trabalho é a mesma do Salvar
+
+Pedido de 01/12/2026 (print 24135, janela "Novo projeto CCMGIS"): "quando
+escolher a pasta de trabalho nessa janela deve ser a mesma do Google". No
+tablet e no iPad o Salvar grava no Google Drive, mas a janela do projeto novo
+abria o seletor de pastas do aparelho.
+
+- Onde o Salvar usa o Drive (`GeoMineDriveSave.available()` e `fsApiOK()`
+  falso), **Selecionar pasta no Google Drive** abre a mesma janela de pastas do
+  Salvar Como (`GeoMineDriveFolderBrowser.open({folderOnly:true})`: sem o campo
+  de nome, botão "Usar esta pasta"). A pasta é obrigatória para criar.
+- A escolha vai com o projeto (`S.projectMeta.driveFolder = {id, name, path}`) e
+  o **primeiro Salvar grava nela sem perguntar** (`newProjectFolder` em
+  `GeoMineDriveSave.prepare`). Se já houver arquivo com o mesmo nome, ou a
+  pasta não existir mais, abre o Salvar Como já nessa pasta.
+- No computador, onde o Salvar usa a pasta do aparelho, nada mudou: continua a
+  pasta local com `ALAGIS/rasters`.
+- No Drive não é criada a pasta `ALAGIS/rasters`: os TIFF originais são
+  procurados no Drive pelo nome (seção abaixo).
+
+
 ## Originais buscados no Google Drive
 
 O projeto guarda só a prévia dos rasters; os TIFF originais do MDT e da

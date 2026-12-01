@@ -154,8 +154,21 @@ async function prepare(options){
     return r.found[0]?.parent||'';
   };
   if(options.saveAs===true)return planSaveAs(token,options.name,signal,projectFolder);
-  // Projeto novo, que nunca veio de um arquivo: a pessoa indica onde gravar.
-  if(!record)return planSaveAs(token,options.name,signal,null);
+  /* Projeto novo, que nunca veio de um arquivo. Se a pasta de trabalho foi escolhida no Google
+     Drive ao criar o projeto (janela Novo projeto, 01/12/2026), o primeiro Salvar grava nela sem
+     perguntar de novo; só pergunta se já houver um arquivo com o mesmo nome. Sem pasta escolhida,
+     ou se ela não existir mais, a pessoa indica onde gravar. */
+  if(!record){
+    const alvo=options.newProjectFolder;
+    if(alvo&&ID.test(alvo.id||'')){
+      try{
+        const existing=(await list(token,"name = '"+quote(options.name)+"' and '"+alvo.id+"' in parents and trashed = false",signal,5))[0];
+        if(!existing)return {mode:'create',folder:{id:alvo.id,name:alvo.name||''},name:options.name};
+      }catch(error){if(error&&error.name==='AbortError')throw error;}
+      return planSaveAs(token,options.name,signal,async()=>alvo.id);
+    }
+    return planSaveAs(token,options.name,signal,null);
+  }
   let target=null,base=0;
   if(drive.isSource(record?.source)){
     target=await metadata(token,record.source,signal);

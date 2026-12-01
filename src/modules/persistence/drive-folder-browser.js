@@ -174,6 +174,13 @@ function open(options={}){
       </div></div>`;
     const $=s=>bg.querySelector(s),list=$('.gdb-list'),path=$('.gdb-path'),nameInput=$('.gdb-name-input'),ok=$('.gdb-ok'),novo=$('.gdb-new'),msg=$('.gdb-msg');
     nameInput.value=String(options.name||'projeto').replace(PROJECT,'');
+    /* folderOnly: a mesma janela, para escolher só a pasta (pasta de trabalho do projeto novo). */
+    const soPasta=options.folderOnly===true;
+    if(soPasta){
+      bg.querySelector('.modal').setAttribute('aria-label',options.title||'Pasta de trabalho no Google Drive');
+      bg.querySelector('.modal-h b').textContent=options.title||'Pasta de trabalho';
+      $('.gdb-namebox').style.display='none';ok.textContent=options.okLabel||'Usar esta pasta';
+    }
     /* mode: 'folder' (dentro de uma pasta), 'drives' (lista de drives
        compartilhados) ou 'search' (resultado da busca). */
     let mode='folder',trail=[],items={folders:[],files:[]},seq=0,done=false,label='';
@@ -185,7 +192,7 @@ function open(options={}){
     }
     function controls(){
       const here=current(),canSave=!!here&&here.canAdd!==false;
-      ok.disabled=!canSave||!clean(nameInput.value);novo.disabled=!canSave;
+      ok.disabled=!canSave||(!soPasta&&!clean(nameInput.value));novo.disabled=!canSave;
       bg.querySelectorAll('.gdb-root').forEach(b=>b.classList.toggle('gdb-atual',
         b.dataset.root==='shared'?mode==='drives'||(mode==='folder'&&!!trail[0]?.sharedDrive):mode==='folder'&&!!trail.length&&!trail[0].sharedDrive));
       msg.textContent=mode==='drives'?'Escolha um drive compartilhado.':mode==='search'?'Escolha uma pasta do resultado.':
@@ -255,7 +262,7 @@ function open(options={}){
       if(row.dataset.folder!=null){const f=items.folders[+row.dataset.folder];if(!f)return;
         if(f.drive)load(async()=>{const kids=await children(f.id);return setFolder([{id:f.id,name:f.name,canAdd:true,sharedDrive:true}],kids);});
         else enterChild(f);
-      }else if(row.dataset.file!=null){const f=items.files[+row.dataset.file];if(f){nameInput.value=f.name.replace(PROJECT,'');controls();}}
+      }else if(row.dataset.file!=null&&!soPasta){const f=items.files[+row.dataset.file];if(f){nameInput.value=f.name.replace(PROJECT,'');controls();}}
     };
     novo.onclick=async()=>{
       const here=current();if(!here)return;
@@ -266,7 +273,9 @@ function open(options={}){
       catch(error){toast('Não foi possível criar a pasta: '+(error.message||error));}
     };
     ok.onclick=()=>{
-      const here=current(),name=clean(nameInput.value);if(!here||!name||here.canAdd===false)return;
+      const here=current(),name=clean(nameInput.value);if(!here||here.canAdd===false)return;
+      if(soPasta){finish({folder:{id:here.id,name:here.name},path:trail.map(f=>f.name)});return;}
+      if(!name)return;
       const full=name+'.ccmgis';
       finish({folder:{id:here.id,name:here.name},name:full,existing:items.files.find(f=>f.name.toLowerCase()===full.toLowerCase())||null});
     };

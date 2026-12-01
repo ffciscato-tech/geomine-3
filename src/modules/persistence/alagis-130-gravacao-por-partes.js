@@ -221,7 +221,7 @@ window.saveProject=async function(salvarComo,opcoes){
   if(!copiaLocal&&!handleAtual&&window.GeoMineDriveSave?.available()&&(!seletorDeGravacao||(vinculoDrive&&!pediuSalvarComo))){
     try{
       /* No Drive o nome não precisa ser "limpo": vale o nome do projeto como a pessoa o vê. */
-      planoDrive=await GeoMineDriveSave.prepare({saveAs:pediuSalvarComo,name:String(base).replace(/\.(ccmgis|geocampo|alagis)$/i,'')+'.ccmgis',projectId:projectIdAtual});
+      planoDrive=await GeoMineDriveSave.prepare({saveAs:pediuSalvarComo,name:String(base).replace(/\.(ccmgis|geocampo|alagis)$/i,'')+'.ccmgis',projectId:projectIdAtual,newProjectFolder:(S.projectMeta&&S.projectMeta.driveFolder)||null});
       fname=planoDrive.name||fname;
     }catch(error){
       if(error&&error.name==='AbortError'){toast('Salvamento cancelado');return false;}

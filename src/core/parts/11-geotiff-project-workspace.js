@@ -204,7 +204,13 @@ function projectCRSOptions(selected){
 async function startNewProjectWizard(){
   if((typeof hasContent==='function'?hasContent():(S.layers.length||S.rasters.length||S.img)) &&
      !confirm('Iniciar um projeto novo? O trabalho atual não salvo será perdido.')) return;
-  let loc={lat:-14.2,lng:-51.9}, marker=null, miniMap=null, folderOK=false;
+  let loc={lat:-14.2,lng:-51.9}, marker=null, miniMap=null, folderOK=false, driveFolder=null;
+  /* PASTA DE TRABALHO = A MESMA DO SALVAR (pedido de 01/12/2026, print 24135: "quando escolher a
+     pasta de trabalho nessa janela deve ser a mesma do Google"). Onde o Salvar grava no Google
+     Drive (tablet e iPad: sem seletor de gravação do aparelho), "Selecionar pasta" abre a mesma
+     janela de pastas do Drive do Salvar Como, e o primeiro Salvar grava nela. No computador, onde
+     o Salvar usa a pasta do aparelho, continua a pasta do aparelho. */
+  const pastaNoDrive=!!(window.GeoMineDriveSave&&GeoMineDriveSave.available()&&window.GeoMineDriveFolderBrowser&&(typeof fsApiOK!=='function'||!fsApiOK()));
   const bg=document.createElement('div');bg.className='modal-bg on';bg.id='newProjectWizard';
   bg.innerHTML=`<div class="modal" style="width:min(900px,97vw);max-height:95vh">
     <div class="modal-h"><b>🗺 Novo projeto CCMGIS</b><span class="tag">localização · SIRGAS 2000 · pasta</span>
@@ -229,14 +235,16 @@ async function startNewProjectWizard(){
       </div>
       <div style="border-top:1px dashed var(--line);margin-top:10px;padding-top:9px">
         <label class="field">Pasta de trabalho</label>
-        <div style="display:flex;gap:8px;align-items:center">
-          <button class="tbtn" data-np="folder" style="min-width:210px;justify-content:center">📁 Selecionar pasta</button>
-          <div class="hout" id="npFolder" style="margin:0;flex:1">Obrigatória para guardar os rasters em resolução máxima.</div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button class="tbtn" data-np="folder" style="min-width:210px;justify-content:center">📁 ${pastaNoDrive?'Selecionar pasta no Google Drive':'Selecionar pasta'}</button>
+          <div class="hout" id="npFolder" style="margin:0;flex:1 1 220px;min-width:0">${pastaNoDrive?'Pasta do Google Drive onde o projeto será gravado.':'Obrigatória para guardar os rasters em resolução máxima.'}</div>
         </div>
-        <div class="hint">Será criada <b>ALAGIS/rasters</b> com os GeoTIFFs nativos e o
+        <div class="hint">${pastaNoDrive?`O arquivo <b>.ccmgis</b> será gravado nessa pasta no primeiro Salvar, sem perguntar de novo.
+          Os TIFF originais do MDT e da ortofoto continuam no Google Drive e são procurados lá pelo nome;
+          guardá-los na mesma pasta facilita.`:`Será criada <b>ALAGIS/rasters</b> com os GeoTIFFs nativos e o
           <b>catalogo.json</b>. Os vetores continuam dentro do arquivo .ccmgis. Ao transferir ou
           publicar o projeto, envie também essa pasta: ela é a base de dados para gerar visualizações
-          em resoluções diferentes.</div>
+          em resoluções diferentes.`}</div>
       </div>
       <div class="row2" style="margin-top:10px">
         <button class="mini" data-np="close" style="justify-content:center">Cancelar</button>
@@ -279,20 +287,31 @@ async function startNewProjectWizard(){
   };
   bg.querySelector('#npCity').addEventListener('keydown',e=>{if(e.key==='Enter')bg.querySelector('[data-np="search"]').click();});
   bg.querySelector('[data-np="folder"]').onclick=async()=>{
-    folderOK=await projectChooseFolder();
     const out=bg.querySelector('#npFolder');
+    if(pastaNoDrive){
+      try{
+        await window.GeoMineCloudProvider.driveAccess(true,{write:true});       // ainda dentro do toque
+        const r=await GeoMineDriveFolderBrowser.open({folderOnly:true,title:'Pasta de trabalho',okLabel:'Usar esta pasta',
+          startFolder:driveFolder?driveFolder.id:'',fallbackFolder:window.GeoMineDriveProject?.lastFolder?.()||''});
+        driveFolder={id:r.folder.id,name:r.folder.name,path:(r.path||[r.folder.name]).slice(-4)};
+        out.innerHTML=`<span style="color:#27964b">✓ Google Drive › ${esc(driveFolder.path.join(' › '))}</span>`;
+      }catch(e){if(e&&e.name!=='AbortError')out.innerHTML=`<span style="color:#d33">${esc('Não foi possível abrir o Google Drive: '+(e.message||e))}</span>`;}
+      return;
+    }
+    folderOK=await projectChooseFolder();
     if(folderOK)out.innerHTML=`<span style="color:#27964b">✓ ${esc(PROJECT_DIR_HANDLE.name||'pasta')} / CCMGIS / rasters</span>`;
   };
   bg.querySelector('[data-np="start"]').onclick=async()=>{
     if(S.auto?.dirty&&!confirm('Há alterações não salvas. Criar outro projeto e descartar essas alterações?'))return;
-    if(window.showDirectoryPicker&&!folderOK){
+    if(pastaNoDrive?!driveFolder:(window.showDirectoryPicker&&!folderOK)){
       bg.querySelector('#npFolder').innerHTML='<span style="color:#d33">Selecione a pasta de trabalho antes de criar o projeto.</span>';return;
     }
     const meta={name:bg.querySelector('#npName').value.trim()||'Novo projeto',
       city:bg.querySelector('#npCity').value.trim(),crs:crs.value,datum:'SIRGAS 2000',
-      location:{lat:loc.lat,lng:loc.lng},folder:PROJECT_DIR_HANDLE&&PROJECT_DIR_HANDLE.name||''};
+      location:{lat:loc.lat,lng:loc.lng},folder:pastaNoDrive?driveFolder.name:(PROJECT_DIR_HANDLE&&PROJECT_DIR_HANDLE.name||'')};
+    if(pastaNoDrive){ meta.driveFolder=driveFolder; try{window.GeoMineDriveProject?.rememberFolder?.(driveFolder.id);}catch(_){} }
     try{
-      const ds=await projectDirs(true);
+      const ds=pastaNoDrive?null:await projectDirs(true);
       if(ds)await projectWrite(ds.raiz,'projeto.json',JSON.stringify({
         type:'ALAGIS_PROJECT_DATABASE',version:1,created:new Date().toISOString(),...meta,
         note:'Envie esta pasta CCMGIS junto com o arquivo .ccmgis. Os vetores estão no projeto; os rasters nativos ficam em rasters/.'
