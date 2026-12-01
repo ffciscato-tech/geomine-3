@@ -14,7 +14,7 @@ const quadrado=m=>[{x:-m,y:-m},{x:m,y:-m},{x:m,y:m},{x:-m,y:m}];
 function ambiente(opcoes={}){
   const ctx={Math,JSON,console};vm.createContext(ctx);
   vm.runInContext(`
-    let ferramenta="editar", sel=null, editando=null, ladoCongelado=null, ultimaEdicao="", marcas=0, regens=0, limpas=0;
+    let congelada=null, ferramenta="editar", sel=null, editando=null, ladoCongelado=null, ultimaEdicao="", marcas=0, regens=0, limpas=0;
     const cv={clientWidth:${opcoes.W||800}, clientHeight:${opcoes.H||600}};
     const escala=1, W2S=(x,y)=>[x+cv.clientWidth/2, cv.clientHeight/2-y];
     const visibilidade={cava:{on:true},pilha:{on:true}}, tipoDe=k=>k.indexOf("pilha")===0?"pilha":"cava";

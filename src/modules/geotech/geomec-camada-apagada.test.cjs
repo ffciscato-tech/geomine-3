@@ -8,8 +8,10 @@ const i=src.indexOf('function sincronizaMapa('),f=src.indexOf('function removeCa
 const corpo=src.slice(i,f);
 test('a camada que já existiu e não está mais lá não é recriada sozinha',()=>{
   assert(/const pedida=op\.criar===s\.id\|\|op\.zoom===s\.id\|\|\(op\.zoom===true&&s===sec\(\)\);/.test(corpo));
-  assert(/if\(!L&&s\.camadaNoMapa&&!pedida\) continue;/.test(corpo));
-  assert(corpo.indexOf('if(!L&&s.camadaNoMapa&&!pedida) continue;')<corpo.indexOf('L=addLayer('),'a decisão vem antes de criar');
+  /* 01/12/2026: a versão externa acrescentou a exceção das seções migradas da camada compartilhada antiga */
+  const decide=/if\(!L&&s\.camadaNoMapa&&!pedida(&&!migradas\.has\(s\.id\))?\) continue;/.exec(corpo);
+  assert(decide);
+  assert(decide.index<corpo.indexOf('L=addLayer('),'a decisão vem antes de criar');
 });
 test('toda camada criada ou encontrada marca a seção; a marca vai no projeto com a seção',()=>{
   assert(/L\._geomecSecao=s\.id; s\.camadaNoMapa=true;/.test(corpo));
@@ -19,5 +21,5 @@ test('toda camada criada ou encontrada marca a seção; a marca vai no projeto c
 test('"Ver no mapa", seção nova e seção duplicada pedem a camada de volta',()=>{
   assert(/a==='no-mapa'\)\{ sincronizaMapa\(\{criar:s\.id, zoom:s\.id\}\)/.test(src));
   assert(/GM\.duplica\(s\);[^\n]*sincronizaMapa\(\{criar:c\.id\}\)/.test(src));
-  assert(/trocaSecao\(\); sincronizaMapa\(\{criar:s\.id\}\)/.test(src));
+  assert(/trocaSecao\(\); sincronizaMapa\(\{criar:s\.id\}\)|sincronizaMapa\(\{criar:s\.id\}\); trocaSecao\(\)/.test(src));
 });

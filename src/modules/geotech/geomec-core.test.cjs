@@ -288,7 +288,7 @@ test('banco de litologias: valores aplicados ao material, fontes e faixas; rocha
   assert.ok(GM.LITOLOGIAS.length>=40); assert.equal(new Set(GM.LITOLOGIAS.map(x=>x.id)).size,GM.LITOLOGIAS.length,'ids únicos');
   for(const b of GM.LITOLOGIAS){
     assert.ok(b.oculta||GM.GRUPOS_LITO.includes(b.grupo),b.id); assert.ok(GM.FONTES_LITO[b.fonte],b.id+' sem fonte');
-    assert.ok(b.gama>=14&&b.gama<=30,b.id);
+    assert.ok(b.gama>=10&&b.gama<=30,b.id);   /* 01/12/2026: areia muito fofa natural (FHWA) fica abaixo de 14 */
     if(b.modelo==='mc'){ assert.ok(b.phi>=8&&b.phi<=45&&b.c>=0,b.id); if(b.faixa&&b.faixa.phi) assert.ok(b.phi>=b.faixa.phi[0]&&b.phi<=b.faixa.phi[1],b.id); if(b.faixa&&b.faixa.c) assert.ok(b.c>=b.faixa.c[0]&&b.c<=b.faixa.c[1],b.id); }
     if(b.modelo==='hb') assert.ok(b.sci>=b.faixa.sci[0]&&b.sci<=b.faixa.sci[1]&&b.mi>0,b.id);
     assert.ok(GM.faixaLitologia(b).length>5);

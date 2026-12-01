@@ -7,9 +7,11 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const fonte=fs.readFileSync(path.join(__dirname,'cava-pilha-v106.html'),'utf8');
 const i0=fonte.indexOf('function dedup('),g0=fonte.indexOf('function geraDesign(',i0),f0=fonte.indexOf('\n}\n',g0);
 assert(i0>0&&g0>i0&&f0>g0,'trecho do gerador');
+/* funções de apoio que a versão de 01/12/2026 pôs antes do gerador */
+const corpoDe=n=>{const i=fonte.indexOf('function '+n+'(');if(i<0||(i>=i0&&i<f0))return'';const f=fonte.indexOf('\n}\n',i);return fonte.slice(i,f+3);};
 const ctx={window:{}};vm.createContext(ctx);
 vm.runInContext('const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));const rad=g=>g*Math.PI/180;const fmt=(n,c=1)=>(isFinite(n)?n:0).toFixed(c);'
-  +fonte.slice(i0,f0+3)+';this.api={geraDesign,anelComRampaInt,garanteDentro,offsetU,segInt};',ctx);
+  +corpoDe('anelDeBancadaValido')+corpoDe('contornoSeCruza')+corpoDe('bancadaContida')+fonte.slice(i0,f0+3)+';this.api={geraDesign,anelComRampaInt,garanteDentro,offsetU,segInt};',ctx);
 const G=ctx.api;
 
 const hyp=(a,b)=>Math.hypot(b.x-a.x,b.y-a.y);
