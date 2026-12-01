@@ -147,7 +147,7 @@ async function query(r,latlng,options={}){
       const i=y*d.nc+x,k=dir[i];out[(y-b)*(c-a)+x-a]=!Number.isFinite(d.z[i])?-128:k<0?0:code.get([k%d.nc-x,Math.floor(k/d.nc)-y].join(','))||0;
     }return out;}};
   const result=await root.GeoMinePointCatchmentEngine.analyze(source,{seed:{col:Math.floor((p[0]-d.xll)/cs),row:Math.floor((d.yll+d.nr*csy-p[1])/csy)},
-    signal:options.signal,isCurrent:current,seeds:network?.seeds,blockedCells:network?.blocked,maxMemoryMB:96,decodedCacheMB:12,tileSize:256,onProgress:options.onProgress});
+    signal:options.signal,isCurrent:current,seeds:network?.seeds,maxMemoryMB:96,decodedCacheMB:12,tileSize:256,onProgress:options.onProgress});
   const outer=result.ringInfo.map((info,i)=>({...info,i})).filter(x=>!x.hole).sort((a,b)=>b.areaM2-a.areaM2)[0];
   return {...result,ring:result.rings[outer?.i||0],raster:r,model:r,crs:S.workCRS,point:p,snap:picked.snap,snapM:picked.snap?.distance||0,
     fonte:'D8 local'+(network?' + rede dirigida':'')+' · '+r.name,nome:'Bacia de '+r.name,method:'D8 local'+(network?' e rede dirigida a montante':'')+' · sem acesso ao Drive',reusedD8:ready.reused};

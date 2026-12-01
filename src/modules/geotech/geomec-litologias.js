@@ -105,9 +105,53 @@
     mc('foliacao',G5,'Foliação ou junta em xisto, filito, ardósia',26,0,25,[0,0],[25,30],'barton','com mica, talco ou clorita pode ficar bem abaixo'),
     mc('argila-residual',G5,'Contato ou falha com argila (resistência residual)',18,0,15,[0,0],[8,25],'skempton','quanto mais argila, menor: perto de 8–12° acima de 50% de fração argila')
   ];
+  /* Reviewed references extend presets; saved section parameters are not migrated. */
+  const G6='Fundação: solos granulares naturais',G7='Fundação: litologias rochosas resistentes';
+  FONTES['fhwa-sand']='FHWA NHI-06-089 (2006), tabela 8-1: solos sem coesão, por compacidade';
+  FONTES['fhwa-rock']='FHWA, Earthwork Design, Exhibit 5.1 A: densidades in situ; γ = ρ × 9,80665 / 1000';
+  FONTES['uffs-basalto']='Biavati (2017), UFFS/Erechim: cisalhamento direto de solo residual de basalto, condição inundada';
+  FONTES.geomine='Estimativa herdada da biblioteca GeoMine; sem ensaio local associado';
+  const LINKS={
+    navfac:'https://www.usbr.gov/tsc/techreferences/mands/mands-pdfs/FndtnInv.pdf',
+    'fhwa-sand':'https://highways.dot.gov/sites/fhwa.dot.gov/files/FHWA-NHI-06-089.pdf',
+    'fhwa-rock':'https://highways.dot.gov/federal-lands/pddm/dpg/earthwork-design',
+    'uffs-basalto':'https://rd.uffs.edu.br/handle/prefix/1693',
+    hoek:'https://www.rocscience.com/help/rsdata/documentation/materials/strength-criterion/generalized-hoek-brown-criterion'
+  };
+  GM.linkLitologia=b=>b?LINKS[b.fonte]||'':'';
+  /* NAVFAC's two cohesion columns are different moisture conditions, not a
+     confidence interval. Its dry Proctor density is not a natural bulk weight. */
+  for(const b of L.filter(b=>b.fonte==='navfac')){
+    if(b.faixa?.c?.[1]>b.c){b.cCompactado=b.faixa.c[1];delete b.faixa.c;}
+    if(b.faixa&&!Object.keys(b.faixa).length)b.faixa=null;
+    b.nota=(b.nota?b.nota+'. ':'')+'c′ inicial: condição saturada da tabela. '+
+      (b.cCompactado!=null?'c como compactado: '+b.cCompactado+' kPa (outra condição, não uma faixa de c′). ':'')+
+      'γ é uma estimativa inicial de peso total, não o peso seco máximo Proctor.';
+  }
+  const granular=[
+    ['muito-fofo','muito fofo',25,30,70,100],['fofo','fofo',27,32,90,115],
+    ['medio','medianamente compacto',30,35,110,130],['compacto','compacto',35,40,120,140],
+    ['muito-compacto','muito compacto',38,43,130,150]
+  ];
+  for(const [id,nome,p0,p1,g0,g1] of granular){
+    const conv=.157087463846246,
+      b=mc('fundacao-granular-'+id,G6,'Areia / solo granular '+nome,+(((g0+g1)/2)*conv).toFixed(2),0,(p0+p1)/2,[0,0],[p0,p1],'fhwa-sand',
+        'Valor inicial no centro da faixa da tabela; confirme a compacidade. Sem coesão e sem extrapolar a siltes plásticos ou argilas.');
+    b.faixa.gama=[+(g0*conv).toFixed(2),+(g1*conv).toFixed(2)];L.push(b);
+  }
+  const basalt=mc('residual-basalto-inundado',G1,'Solo residual de basalto — referência inundada (Erechim)',15.15,17.5,18.26,null,null,'uffs-basalto',
+    'Exemplo de um solo ensaiado em Erechim, não um parâmetro universal do basalto. γ natural medido; γsat estimado por Gs 2,89 e e 1,72. Não combina a coesão aparente da condição natural com a condição inundada.');
+  basalt.gamaSat=+((2.89+1.72)/(1+1.72)*9.81).toFixed(2);L.push(basalt);
+  for(const [id,nome,rho] of [
+    ['granito','Granito',2695],['basalto','Basalto',2935],['gnaisse','Gnaisse',2700],
+    ['quartzito','Quartzito',2680],['calcario','Calcário',2600],['dolomito','Dolomito',2890],
+    ['arenito','Arenito',2415],['xisto','Xisto',2685],['folhelho','Folhelho',2640]
+  ])L.push({id:'fundacao-'+id,grupo:G7,nome:nome+' — base rochosa resistente',modelo:'rocha',gama:+(rho*9.80665/1000).toFixed(2),
+    faixa:null,fonte:'fhwa-rock',nota:'A busca não atravessa esta base. Rocha alterada ou fraturada exige resistência do maciço ou das juntas, não esta hipótese.'});
+
   GM.LITOLOGIAS=L;
   GM.FONTES_LITO=FONTES;
-  GM.GRUPOS_LITO=[G1,G2,G3,G5];
+  GM.GRUPOS_LITO=[G1,G2,G3,G6,G7,G5];
   GM.litologia=id=>L.find(x=>x.id===id)||null;
   /* o que aparece para escolher: as rochas por nome ficam de fora */
   GM.biblioteca=()=>L.filter(b=>!b.oculta);
@@ -118,10 +162,11 @@
   GM.faixaLitologia=b=>{
     if(!b) return '';
     const f=b.faixa||{};
-    if(b.modelo==='mc') return 'φ′ '+(f.phi?faixaTxt(f.phi,'°'):v(b.phi)+'°')+' · c′ '+(f.c?faixaTxt(f.c,'kPa'):v(b.c)+' kPa')+' · γ '+v(b.gama);
+    if(b.fonte==='navfac') return 'φ′ '+v(b.phi)+'° · c′ saturado '+v(b.c)+' kPa'+(b.cCompactado!=null?' · c como compactado '+v(b.cCompactado)+' kPa':'')+' · γ inicial '+v(b.gama)+' kN/m³';
+    if(b.modelo==='mc') return 'φ′ '+(f.phi?faixaTxt(f.phi,'°'):v(b.phi)+'°')+' · c′ '+(f.c?faixaTxt(f.c,'kPa'):v(b.c)+' kPa')+' · γ '+(f.gama?faixaTxt(f.gama,'kN/m³'):v(b.gama)+' kN/m³');
     if(b.modelo==='hb') return 'σci '+faixaTxt(f.sci,'MPa')+' · mi '+b.mi+' ± '+b.miDp+' · γ '+v(b.gama);
     if(b.modelo==='leps') return 'φ0 '+v(b.phi0)+'° a 100 kPa, −'+v(b.dphi)+'° por ciclo log · γ '+v(b.gama);
-    if(b.modelo==='rocha') return 'a ruptura não passa · γ '+v(b.gama);
+    if(b.modelo==='rocha') return 'a ruptura não passa · γ '+v(b.gama)+' kN/m³';
     if(b.modelo==='su') return 'Su '+(f.su?faixaTxt(f.su,'kPa'):v(b.su)+' kPa')+' · γ '+v(b.gama);
     return '';
   };
@@ -130,7 +175,7 @@
   GM.aplicaLitologia=(m,id)=>{
     const b=GM.litologia(id); if(!m||!b) return false;
     /* o papel da camada na seção (pilha, fundação) fica no nome */
-    Object.assign(m,{nome:m.papel?m.papel+' — '+b.nome:b.nome, modelo:b.modelo, gama:b.gama, gamaSat:'', ru:0, lito:b.id});
+    Object.assign(m,{nome:m.papel?m.papel+' — '+b.nome:b.nome, modelo:b.modelo, gama:b.gama, gamaSat:b.gamaSat??'', ru:0, lito:b.id});
     if(b.modelo==='mc') Object.assign(m,{c:b.c, phi:b.phi});
     else if(b.modelo==='hb') Object.assign(m,{sci:b.sci, mi:b.mi, GSI:b.GSI, D:b.D});
     else if(b.modelo==='leps') Object.assign(m,{phi0:b.phi0, dphi:b.dphi});

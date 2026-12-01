@@ -523,6 +523,7 @@ function containerCountLegendSync(){
 }
 function refreshUI(){
   window.GeoMineLayoutLive?.change();
+  window.GeoMineGeomec?.layersChanged?.();
   try{if(typeof profSyncSources==='function')profSyncSources();}catch(e){console.warn('fontes do perfil:',e);}
   if(typeof refreshCivilMdt==='function')refreshCivilMdt();
   /* refresh explícito satisfaz qualquer atualização deferida por addLayer. */
@@ -1006,4 +1007,5 @@ function fitAll(){ const b=L2.latLngBounds([]);
   // rasters (MDE) e ortofoto também entram no enquadramento
   (S.rasters||[]).forEach(r=>{ if(r.visible && r.overlay && r.overlay.getBounds) b.extend(r.overlay.getBounds()); });
   if(S.img && S.img.overlay && S.img.visible!==false && S.img.overlay.getBounds) b.extend(S.img.overlay.getBounds());
+  (S.solidos||[]).forEach(sol=>{if(sol.visible!==false){const p=solPlano2D(sol);if(p?.bounds.isValid())b.extend(p.bounds);}});
   if(b.isValid()) map.fitBounds(b.pad(0.1)); }

@@ -3,7 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>CCMGIS 3.1 — Atual 117 · espeleologia CANIE/CECAV</title>
+<title>CCMGIS 3.1 — Atual 135 · cava paramétrica v2</title>
+<!-- Mesmo símbolo da tela de entrada do GeoMine. Versão explícita evita ícones antigos em cache. -->
+<link rel="icon" type="image/x-icon" href="/favicon.ico?v=geomine-20261130">
+<link rel="icon" type="image/png" sizes="32x32" href="/geomine-icon-32.png?v=geomine-20261130">
+<link rel="icon" type="image/svg+xml" sizes="any" href="/geomine-icon.svg?v=geomine-20261130">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=geomine-20261130">
+<link rel="mask-icon" href="/geomine-icon.svg?v=geomine-20261130" color="#e09a23">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Signika:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <!-- CCMGIS_MODULE:asset-001 -->
@@ -16,6 +22,14 @@
 <!-- CCMGIS_MODULE:asset-008 -->
 <!-- CCMGIS_MODULE:asset-009 -->
 <!-- CCMGIS_MODULE:asset-010 -->
+
+<style id="geomine-tablet-workspace-tabs">
+@media (pointer:coarse) and (min-width:760px){
+ body.alagis3 #a3ViewTabs{overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain;touch-action:pan-x;min-width:0}
+ body.alagis3 #a3ViewTabs::-webkit-scrollbar{height:0}
+ body.alagis3 #a3ViewTabs>[data-view]{flex-shrink:0}
+}
+</style>
 </head>
 <body class="alagis3 acad">
 <div id="app">
@@ -3167,7 +3181,7 @@ Pode usar a mesma linha ou linhas diferentes.</div>
 
     <aside id="right">
       <div id="layoutDock" aria-hidden="true"></div>
-      <div class="rsec">
+      <div class="rsec" id="layerSection">
         <h3><span>Camadas</span>
           <span class="a3-layer-actions">
             <button class="xbtn a3-layer-tool" title="Recolher painel">⌄</button>
@@ -4391,5 +4405,252 @@ DWG precisa ser convertido para DXF antes (formato fechado da Autodesk).</div>
 <!-- CCMGIS_MODULE:asset-162 -->
 <!-- CCMGIS_MODULE:asset-163 -->
 <!-- CCMGIS_MODULE:asset-164 -->
-<!-- GEOMINE_GATE:SCRIPT --></body>
+<!-- GEOMINE_GATE:SCRIPT --><style id="geomine-project-properties-style">
+/* Título sempre visível e fechamento acessível por toque. */
+#ribbonPop>.gm-command-title{position:sticky;top:-9px;z-index:50;box-sizing:border-box;margin:-9px -9px 8px!important;padding:5px 9px;min-height:42px;background:var(--panel);border-bottom:1px solid var(--line);isolation:isolate}
+#ribbonPop>.gm-command-title>b{min-width:0;overflow-wrap:anywhere}
+#ribbonPop #ribX{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:0 0 32px;width:32px!important;height:32px!important;min-width:32px!important;min-height:32px!important;box-sizing:border-box;padding:0!important;margin:0!important;font-size:18px!important;line-height:1!important;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--ink);cursor:pointer;touch-action:manipulation}
+#ribbonPop #ribX:focus-visible{outline:2px solid var(--amber);outline-offset:1px}
+
+#ribbonPop #ribX::after{content:"";position:absolute;inset:-6px}
+/* Cabeçalho e busca fixos: somente a árvore de camadas rola. */
+body.alagis3 #right{overflow-y:hidden}
+body.alagis3 #right>#layerSection{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:hidden}
+body.alagis3 #layerSection>:not(#layerList){flex-shrink:0}
+body.alagis3 #layerSection>#layerList{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+body.alagis3 #layerSection>.gm-layer-hscroll{position:relative;top:auto}
+
+/* A coluna de navegação acompanha o tamanho escolhido em Aparência. */
+body.alagis3.gm-project-appearance #a3MapNav{
+  width:var(--gm-project-mapControl)!important;box-sizing:border-box;
+  margin:var(--gm-project-mapGap) var(--gm-project-mapGap) 0 0!important
+}
+body.alagis3.gm-project-appearance #a3MapNav button{
+  width:100%;height:var(--gm-project-mapControl)!important;
+  min-height:var(--gm-project-mapControl)!important;flex:0 0 var(--gm-project-mapControl);
+  padding:0;box-sizing:border-box
+}
+body.alagis3.gm-project-appearance #a3MapNav svg{
+  width:var(--gm-project-mapIcon)!important;height:var(--gm-project-mapIcon)!important
+}
+body.alagis3.gm-project-appearance #a3Compass{
+  width:var(--gm-project-mapControl)!important;height:var(--gm-project-mapCompassH)!important;
+  min-width:0;box-sizing:border-box;
+  margin:var(--gm-project-mapGap) var(--gm-project-mapGap) 0 0!important
+}
+body.alagis3.gm-project-appearance #a3Compass svg{
+  width:calc(var(--gm-project-mapControl) - 6px)!important;
+  height:calc(var(--gm-project-mapCompassH) - 4px)!important
+}
+body.alagis3.gm-project-appearance #a3Compass::after{inset:3px}
+body.alagis3.gm-project-appearance #map .leaflet-top.leaflet-right>.leaflet-control-layers{
+  margin:var(--gm-project-mapGap) var(--gm-project-mapGap) 0 0!important
+}
+body.alagis3.gm-project-appearance #map .leaflet-control-layers:not(.leaflet-control-layers-expanded){
+  width:var(--gm-project-mapControl);box-sizing:border-box;border-width:1px
+}
+body.alagis3.gm-project-appearance #map .leaflet-control-layers-toggle{
+  width:calc(var(--gm-project-mapControl) - 2px)!important;
+  height:calc(var(--gm-project-mapControl) - 2px)!important;
+  background-size:var(--gm-project-mapIcon) var(--gm-project-mapIcon)!important
+}
+
+
+/* O tamanho escolhido em Aparência alcança as janelas já abertas e as
+   criadas depois, inclusive os campos que antes fixavam a fonte em px. */
+body.alagis3.gm-project-appearance :is(.modal,.gmp,#ribbonPop,.feat-menu,.a3-float-menu,#edBox,#right,#propDock){
+  font-size:var(--gm-project-font)!important
+}
+body.alagis3.gm-project-appearance :is(.modal,.gmp,#ribbonPop,.feat-menu,.a3-float-menu,#edBox,#right,#propDock) :is(div,section,article,header,footer,form,span,p,label,button,input,select,textarea,table,thead,tbody,tr,th,td,summary,details,small,b,strong,em,i,pre,code,dl,dt,dd,ul,ol,li,h1,h2,h3,h4,h5,h6,a,output,fieldset,legend){
+  font-size:inherit!important
+}
+body.alagis3.gm-project-appearance :is(.modal,.gmp,#ribbonPop,.feat-menu,.a3-float-menu,#edBox,#right,#propDock) :is(.hint,small,.gdb-meta,.gdb-sub,.gdb-msg){
+  font-size:calc(var(--gm-project-font)*.85)!important
+}
+body.alagis3.gm-project-appearance :is(.modal,.gmp,#ribbonPop,.feat-menu,.a3-float-menu,#edBox,#right,#propDock) :is(.hint,small,.gdb-meta,.gdb-sub,.gdb-msg) :is(b,strong,span,a){
+  font-size:inherit!important
+}
+
+
+body.alagis3.gm-project-appearance #layerList :is(.layer,.grp,.clsrow){height:var(--gm-project-row)!important;min-height:var(--gm-project-row)!important;padding-top:var(--gm-project-padding)!important;padding-bottom:var(--gm-project-padding)!important;margin-top:0!important;margin-bottom:var(--gm-project-gap)!important;box-sizing:border-box}
+body.alagis3.gm-project-appearance #layerList .grp{margin-top:var(--gm-project-groupGap)!important}
+body.alagis3.gm-project-appearance #layerList .nm{font-size:var(--gm-project-font)!important;line-height:1.4}
+body.alagis3.gm-project-appearance #layerList :is(.cnt,.area){font-size:var(--gm-project-meta)!important;line-height:1.3}
+body.alagis3.gm-project-appearance #layerList :is(.swatch,.clsrow .sw){width:var(--gm-project-icon)!important;height:var(--gm-project-icon)!important;min-width:var(--gm-project-icon)!important;flex-shrink:0!important;box-sizing:border-box}
+body.alagis3.gm-project-appearance #layerList :is(.swatch,.clsrow .sw)>svg{width:calc(var(--gm-project-icon) - 4px)!important;height:calc(var(--gm-project-icon) - 4px)!important}
+body.alagis3.gm-project-appearance #layerList .gchev{font-size:var(--gm-project-icon)!important;width:var(--gm-project-icon)!important;min-width:var(--gm-project-icon)!important;flex-shrink:0;line-height:1;text-align:center}
+body.alagis3.gm-project-appearance #layerList .eye{display:inline-flex!important;align-items:center!important;justify-content:center!important;width:var(--gm-project-hit)!important;min-width:var(--gm-project-hit)!important;height:var(--gm-project-content)!important;min-height:var(--gm-project-content)!important;max-width:none!important;max-height:none!important;flex:0 0 var(--gm-project-hit)!important;padding:0!important;border:0!important;border-radius:6px!important;background:transparent!important;font-size:0!important;line-height:1!important;cursor:pointer;touch-action:manipulation;box-sizing:border-box;opacity:1!important}
+body.alagis3.gm-project-appearance #layerList .eye::before{content:none!important}
+body.alagis3.gm-project-appearance #layerList .eye::after{content:''!important;display:block!important;width:var(--gm-project-visibility)!important;height:var(--gm-project-visibility)!important;border:var(--gm-project-ring) solid var(--ink-dim,#7e98ac)!important;border-radius:50%!important;background:transparent!important;box-shadow:none!important;box-sizing:border-box;font-size:0!important}
+body.alagis3.gm-project-appearance #layerList .eye.on::after{border-color:var(--blue,#168ed8)!important;background:var(--blue,#168ed8)!important;box-shadow:inset 0 0 0 var(--gm-project-inset) var(--panel,#fff)!important}
+body.alagis3.gm-project-appearance #layerList .eye:focus-visible{outline:2px solid var(--blue,#168ed8);outline-offset:-2px}
+#gmAppearancePreferences .modal{width:min(390px,94vw);max-height:88vh;display:flex;flex-direction:column;font-size:13px}
+#gmAppearancePreferences .modal-h{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#gmAppearancePreferences .modal-b{overflow:auto;padding:10px;display:flex;flex-direction:column;gap:9px;min-height:0}
+#gmAppearancePreferences .gm-panel-card{margin:0;padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--panel2)}
+#gmAppearancePreferences .gm-card-heading{display:flex;align-items:center;gap:7px;margin-bottom:8px}
+#gmAppearancePreferences .gpp-control{display:flex;align-items:center;gap:12px}
+#gmAppearancePreferences input[type=range]{flex:1;min-width:0;min-height:32px;width:100%;accent-color:var(--amber);touch-action:pan-x}
+#gmAppearancePreferences output{flex:none;min-width:44px;text-align:right;font-variant-numeric:tabular-nums}
+#gmAppearancePreferences p{font-size:11px;color:var(--ink-dim);line-height:1.4;margin:6px 0 0}
+#gmAppearancePreferences .gpp-actions{display:flex;gap:7px;flex-wrap:wrap}
+#gmAppearancePreferences .gpp-actions button{flex:1;min-height:34px;justify-content:center}
+#gmAppearancePreferences .gpp-preview{padding:8px;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+#gmAppearancePreferences .gpp-preview>div{display:flex;align-items:center;gap:7px;min-height:var(--gm-project-row);font-size:var(--gm-project-font);white-space:nowrap;box-sizing:border-box;padding-block:var(--gm-project-padding);margin-bottom:var(--gm-project-gap)}
+#gmAppearancePreferences .gpp-preview>div:last-child{padding-left:15px}
+#gmAppearancePreferences .gpp-chevron{font-size:var(--gm-project-icon)}
+#gmAppearancePreferences .gpp-swatch{width:var(--gm-project-icon);height:var(--gm-project-icon);background:#3b92d0;border:1px solid #27628a;flex:none}
+#gmAppearancePreferences .gpp-eye{display:grid;place-items:center;width:var(--gm-project-hit);height:var(--gm-project-content);flex:none}
+#gmAppearancePreferences .gpp-eye::after{content:'';width:var(--gm-project-visibility);height:var(--gm-project-visibility);border:var(--gm-project-ring) solid var(--blue,#168ed8);border-radius:50%;background:var(--blue,#168ed8);box-shadow:inset 0 0 0 var(--gm-project-inset) var(--panel,#fff);box-sizing:border-box}
+
+#gmAppearancePreferences .gpp-slider{display:grid;grid-template-columns:1fr auto;align-items:center;gap:3px 10px;margin-top:9px;font-size:12px}
+#gmAppearancePreferences .gpp-slider input{grid-column:1/-1;margin:0}
+#gmAppearancePreferences .gpp-choice{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:9px;font-size:12px}
+#gmAppearancePreferences .gpp-choice select{min-width:100px;width:auto}
+#gmAppearancePreferences .gpp-choice input[type=checkbox]{width:auto;min-width:18px;height:18px}
+#gmAppearancePreferences #prReset{justify-content:center;min-height:32px}
+body.alagis3.gm-project-appearance #layerList :is(.mini,.lfreeze){height:var(--gm-project-content)!important;min-height:var(--gm-project-content)!important;padding-block:0!important;box-sizing:border-box;line-height:1!important}
+body.alagis3.gm-project-appearance #layerList :is(.gdel,.drag,.lcfg){line-height:1!important}
+</style>
+<script id="geomine-project-properties">
+(function(root){
+'use strict';
+if(root.GeoMineProjectProperties)return;
+const DEFAULTS=Object.freeze({version:1,fontSize:14,iconSize:20,visibilitySize:18,menuIconSize:34,mapControlSize:36});
+const LIMITS={fontSize:[11,24],iconSize:[14,36],visibilitySize:[8,30],menuIconSize:[18,52],mapControlSize:[28,54]};
+function normalize(value){
+ const out={...DEFAULTS};
+ for(const [key,[min,max]] of Object.entries(LIMITS)){
+  const raw=value?.[key],n=(typeof raw==='number'||typeof raw==='string'&&raw.trim())?Number(raw):NaN;
+  if(Number.isFinite(n))out[key]=Math.min(max,Math.max(min,Math.round(n)));
+ }
+ return out;
+}
+function preferences(){
+ const p=typeof prefsGet==='function'?prefsGet():{};
+ return {fontSize:p.fontUI,iconSize:p.layerIconSize,visibilitySize:p.layerVisibilitySize,menuIconSize:p.ricsz,mapControlSize:p.mapControlSize};
+}
+function snapshot(){return normalize(S.projectAppearance||preferences());}
+function apply(){
+ const a=snapshot(),padding=Math.max(2,Math.round(a.fontSize*.28));
+ const content=Math.max(Math.ceil(a.fontSize*1.4),a.iconSize,a.visibilitySize+2);
+ const hit=Math.max(a.visibilitySize+8,a.iconSize+4),row=content+padding*2+2;
+ const style=document.body.style;document.body.classList.add('gm-project-appearance');
+ const dimensions={font:a.fontSize,icon:a.iconSize,visibility:a.visibilitySize,hit,row,content,padding,
+  mapControl:a.mapControlSize,mapIcon:Math.round(a.mapControlSize*.55),
+  mapCompassH:Math.round(a.mapControlSize*66/52),mapGap:Math.round(a.mapControlSize*.15),
+  ring:a.visibilitySize<=12?1:2,inset:Math.min(3,Math.max(1,Math.round(a.visibilitySize/6))),
+  gap:Math.max(1,Math.round(a.fontSize*.14)),groupGap:Math.max(2,Math.round(a.fontSize*.35)),
+  meta:Math.max(9,Math.round(a.fontSize*.78))};
+ for(const [key,val] of Object.entries(dimensions))style.setProperty('--gm-project-'+key,val+'px');
+ style.fontSize=a.fontSize+'px';
+ style.setProperty('--ricsz',a.menuIconSize+'px');
+ style.setProperty('--png-step',a.menuIconSize+'px');
+ style.setProperty('--ric-scale',String(a.menuIconSize/48));
+ if(typeof ribbonFitOneRow==='function')ribbonFitOneRow();
+ root.GeoMineCompactWorkspace?.sync?.();
+ root.GeoMineTouchWorkspace?.sync?.();
+}
+function close(){document.querySelector('#gmAppearancePreferences #prefX')?.click();}
+function restore(value){close();S.projectAppearance=normalize({...preferences(),...value});apply();}
+function set(value){
+ const next=normalize(value);if(JSON.stringify(next)===JSON.stringify(snapshot()))return;
+ S.projectAppearance=next;apply();root.GeoMineSessionAutosave?.markDirty?.('aparência');
+}
+function open(){if(typeof abrePrefs==='function')abrePrefs();}
+function decorateVisibility(){
+ for(const eye of document.querySelectorAll('#layerList .eye')){
+  const group=eye.closest('.grp'),row=group||eye.closest('.layer,.clsrow')||eye.parentElement;
+  const name=row?.querySelector('.nm')?.textContent?.trim()||'';
+  eye.setAttribute('role','button');eye.setAttribute('tabindex','0');eye.setAttribute('aria-pressed',String(eye.classList.contains('on')));
+  eye.setAttribute('aria-label',(eye.classList.contains('on')?'Ocultar ':'Mostrar ')+(group?'grupo':'camada')+(name?' '+name:''));
+ }
+}
+function install(){
+ apply();const list=document.getElementById('layerList');
+ if(list){
+  new MutationObserver(decorateVisibility).observe(list,{childList:true,subtree:true});decorateVisibility();
+  list.addEventListener('keydown',e=>{
+   if(e.repeat||!['Enter',' '].includes(e.key))return;
+   const eye=e.target.closest('.eye');if(!eye)return;
+   e.preventDefault();e.stopPropagation();eye.click();
+  });
+ }
+}
+root.GeoMineProjectProperties={open,close,snapshot,restore,set,defaults:DEFAULTS};
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
+})(window);
+</script>
+<script id="geomine-ana-nearest-station">
+/* ANA/SNIRH: estações pluviométricas do inventário oficial, por distância geográfica. */
+(function(root){
+'use strict';
+const $=id=>document.getElementById(id),section=$('secHidroSerie');if(!section)return;
+let catalog=null,loading=null,serial=0;
+const generation=()=>root.GeoMineSessionAutosave?.state?.generation;
+const box=document.createElement('div');box.className='hout';box.id='hANAStation';box.style.margin='8px 0';
+const title=document.createElement('b');title.textContent='Estação ANA mais próxima';
+const status=document.createElement('div');status.id='hANAStationStatus';status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.style.cssText='margin:5px 0;white-space:pre-line';
+const again=document.createElement('button');again.type='button';again.className='mini';again.id='hANAStationAgain';again.textContent='Usar estação mais próxima';
+box.append(title,status,again);section.querySelector('h2').after(box);
+const valid=v=>v!=null&&String(v).trim()!==''&&Number.isFinite(Number(v));
+function reference(){
+ const convert=(x,y,crs,label)=>{try{const p=toWGS(crs||S.workCRS,x,y);return p.every(Number.isFinite)&&Math.abs(p[0])<=180&&Math.abs(p[1])<=90?{lon:p[0],lat:p[1],label}:null;}catch(_){return null;}};
+ const image=S.img;
+ if(image&&Array.isArray(image.b)&&image.b.length===4&&image.b.every(valid)){
+  const p=convert((+image.b[0]+ +image.b[2])/2,(+image.b[1]+ +image.b[3])/2,typeof orthoCRS==='function'?orthoCRS(image):S.workCRS,'centro da ortofoto do projeto');if(p)return p;
+ }
+ const rasters=(S.rasters||[]).filter(r=>r.d&&root.GeoMineChannelDEM?.isElevation(r));
+ const requested=rasters.find(r=>String(r.id)===String(S.hidro?.sourceRasterId));
+ const ordered=requested?[requested,...rasters.filter(r=>r!==requested)]:rasters;
+ for(const r of ordered){const d=r.d;if(![d.xll,d.yll,d.nc,d.nr,d.cs].every(valid)||!(d.nc>0&&d.nr>0&&d.cs>0))continue;
+  const p=convert(d.xll+d.nc*d.cs/2,d.yll+d.nr*(d.csy||d.cs)/2,d.crs||r.crs||d.srcCRS||r.srcCRS||S.workCRS,'centro do MDT do projeto');if(p)return p;
+ }
+ const active=(S.layers||[]).find(l=>l.id===S.activeId),layers=active?[active,...S.layers.filter(l=>l!==active&&l.visible!==false)]:S.layers.filter(l=>l.visible!==false);
+ for(const layer of layers){let xmin=Infinity,ymin=Infinity,xmax=-Infinity,ymax=-Infinity;
+  const walk=g=>{if(!Array.isArray(g))return;if(g.length>=2&&typeof g[0]==='number'&&typeof g[1]==='number'){if(Number.isFinite(g[0])&&Number.isFinite(g[1])){xmin=Math.min(xmin,g[0]);xmax=Math.max(xmax,g[0]);ymin=Math.min(ymin,g[1]);ymax=Math.max(ymax,g[1]);}}else g.forEach(walk);};
+  for(const f of layer.features||[])walk(f.geom);
+  if(Number.isFinite(xmin)){const p=convert((xmin+xmax)/2,(ymin+ymax)/2,layer.crs||S.workCRS,'centro da camada '+layer.name);if(p)return p;}
+ }
+ return null;
+}
+function distance(a,b){const rad=Math.PI/180,lat=(b.lat-a.lat)*rad,lon=(b.lon-a.lon)*rad,
+ h=Math.sin(lat/2)**2+Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin(lon/2)**2;
+ return 6371.0088*2*Math.asin(Math.sqrt(Math.max(0,Math.min(1,h))));}
+function nearest(point,rows){let found=null;for(const r of rows){const km=distance(point,{lat:r[2],lon:r[3]});if(!found||km<found.distanceKm||km===found.distanceKm&&r[0]<found.code)found={code:r[0],name:r[1],lat:r[2],lon:r[3],municipality:r[4],state:r[5],operating:r[6],distanceKm:km};}return found;}
+async function loadCatalog(){
+ if(catalog)return catalog;if(loading)return loading;
+ loading=(async()=>{const response=await fetch('/ana-pluviometricas.json?v=20261130',{cache:'force-cache'});if(!response.ok)throw Error('Cadastro da ANA indisponível.');const data=await response.json();
+  if(data.version!==1||data.filter!=='TipoEstacaoCodigo=2'||!Array.isArray(data.stations)||!data.stations.length||data.stations.length>100000)throw Error('Cadastro da ANA inválido.');
+  for(const r of data.stations)if(!Array.isArray(r)||!/^\d{8}$/.test(r[0])||typeof r[1]!=='string'||!Number.isFinite(r[2])||!Number.isFinite(r[3])||Math.abs(r[2])>90||Math.abs(r[3])>180)throw Error('Estação ANA inválida no cadastro.');
+  catalog=data;return data;
+ })();try{return await loading;}finally{loading=null;}
+}
+async function open(force=false){
+ const token=++serial,project=S.projectId,gen=generation(),point=reference(),input=$('hEst'),before=input.value,existing=S.hidro?.anaStation;
+ const current=()=>token===serial&&project===S.projectId&&gen===generation()&&section.parentElement?.id==='ribbonPop';
+ if(!point){status.textContent='Abra um projeto com uma área georreferenciada para localizar a estação mais próxima.';return false;}
+ status.textContent='Localizando a estação pluviométrica mais próxima…';
+ try{
+  const data=await loadCatalog();if(!current())return false;
+  const station=nearest(point,data.stations);if(!station)throw Error('Nenhuma estação pluviométrica encontrada.');
+  const manual=existing?.manual&&existing.code;
+  const unchanged=input.value===before;
+  const apply=unchanged&&(force||!manual);
+  if(apply){input.value=station.code;S.hidro.anaStation={...station,manual:false,reference:point,catalogDate:data.fetchedAt,source:data.source};root.GeoMineSessionAutosave?.markDirty?.('estação ANA mais próxima');}
+  const place=[station.municipality,station.state].filter(Boolean).join(' · ');
+  status.textContent=station.code+' — '+station.name+(place?'\n'+place:'')+'\n'+station.distanceKm.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+' km do '+point.label+
+   (apply?'\nCódigo preenchido automaticamente.':'\nSeu código foi mantido. Use o botão abaixo para selecionar esta estação.')+
+   (S.hidro.serie?.length?'\nA série já carregada foi mantida.':'')+'\nCadastro ANA consultado em '+new Date(data.fetchedAt).toLocaleDateString('pt-BR')+'.';
+  again.title='Usar a estação '+station.code;return station;
+ }catch(e){if(current())status.textContent='Não foi possível localizar a estação. Tente novamente ou informe o código manualmente.';return false;}
+}
+again.onclick=()=>void open(true);
+$('hEst').addEventListener('input',()=>{const code=$('hEst').value.trim().replace(/\D/g,'');S.hidro.anaStation=code?{code,manual:true}:null;root.GeoMineSessionAutosave?.markDirty?.('código da estação ANA');});
+status.textContent='A estação mais próxima será localizada ao abrir este painel.';
+root.GeoMineANAStation={open,reference,nearest,distance,loadCatalog};
+})(window);
+
+</script>
+</body>
 </html>

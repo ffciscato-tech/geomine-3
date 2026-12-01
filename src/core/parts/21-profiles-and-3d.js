@@ -402,6 +402,14 @@ function v3AtributoZ(f){
    real. Sem Z, o vetor continua válido e é exibido num plano local Z=0.
    Assim Visão 3D e Mina funcionam somente com vetores, sem MDT obrigatório. */
 function v3VectorExtent(){
+  const surfaces=v3SuperficiesAtivas().map(r=>r.d),valid=v=>v!=null&&String(v).trim()!==''&&Number.isFinite(Number(v));
+  let base=Infinity;
+  for(const d of surfaces){
+    const nd=[d.noData,d.nodata,d._nd].filter(valid).map(Number);
+    for(const z of d.z||[])if(Number.isFinite(z)&&!nd.some(n=>z===n||z===Math.fround(n)))base=Math.min(base,z);
+  }
+  if(!Number.isFinite(base))base=0;
+  const surfaceZ=(x,y)=>{let z=Infinity;for(const d of surfaces){const v=v3SampleZ(d,x,y);if(Number.isFinite(v))z=Math.min(z,v);}return Number.isFinite(z)?z:base;};
   const e={xmin:Infinity,ymin:Infinity,zmin:Infinity,
     xmax:-Infinity,ymax:-Infinity,zmax:-Infinity,n:0,n3:0,n2:0};
   const add=(L,p,z,temZ,drape=null)=>{
@@ -409,7 +417,7 @@ function v3VectorExtent(){
     const q=reproj(L.crs,S.workCRS,+p[0],+p[1]);
     if(!isFinite(q[0])||!isFinite(q[1]))return;
     if(drape){z=GeoMineVectorDrape.sample(drape,q[0],q[1]);if(!Number.isFinite(z))return;temZ=true;}
-    if(!isFinite(z))z=0;
+    if(!temZ||!valid(z))z=surfaces.length?surfaceZ(q[0],q[1]):0;
     e.xmin=Math.min(e.xmin,q[0]);e.xmax=Math.max(e.xmax,q[0]);
     e.ymin=Math.min(e.ymin,q[1]);e.ymax=Math.max(e.ymax,q[1]);
     e.zmin=Math.min(e.zmin,+z);e.zmax=Math.max(e.zmax,+z);e.n++;
@@ -418,8 +426,8 @@ function v3VectorExtent(){
   const scan=(L,g,z,drape=null)=>{
     if(!Array.isArray(g))return;
     if(g.length>=2&&isFinite(g[0])&&isFinite(g[1])){
-      const zg=isFinite(z)?+z:(g.length>2&&isFinite(g[2])?+g[2]:NaN);
-      add(L,g,isFinite(zg)?zg:0,isFinite(zg),drape);
+      const zg=valid(z)?+z:(g.length>2&&valid(g[2])?+g[2]:NaN);
+      add(L,g,Number.isFinite(zg)?zg:NaN,Number.isFinite(zg),drape);
       return;
     }
     g.forEach((q,i)=>scan(L,q,Array.isArray(z)?z[i]:z,drape));
@@ -437,7 +445,7 @@ function v3VectorExtent(){
         rings=nested?f.geom:[f.geom];
       rings.forEach((ring,ri)=>{
         const zr=typeof resolveFeatureZRing==='function'?
-          resolveFeatureZRing(f,ring,ri,nested,true):null;
+          resolveFeatureZRing(f,ring,ri,nested,false):null;
         scan(L,ring,zr||v3AtributoZ(f),window.GeoMineVectorDrape?.resolve(L,f)||null);
       });
     });
@@ -750,7 +758,7 @@ async function v3NativeSource(r,isCurrent,loadedGrid=null){
   let closed=false,converter=null;
   if(crs&&workCRS&&String(crs)!==String(workCRS)){
     if(typeof proj4!=='function')throw new Error('Conversor de coordenadas indisponível.');
-    converter=proj4(crs,workCRS);
+    try{converter=proj4(crs,workCRS);}catch(error){throw new Error('Não foi possível converter o CRS da superfície 3D: '+crs+' → '+workCRS+'.');}
   }
   const current=()=>!closed&&isCurrent()&&r.d===d&&d.z===data&&d._full===f&&
     d._img0===image&&r._rev===rev&&S.workCRS===workCRS&&keys.every((k,i)=>Object.is(grid[k],values[i]));
@@ -849,6 +857,20 @@ async function* v3NativeGridTiles(source,limRings,modoRec,check,onProgress){
   }
 }
 
+/* A extensão regional dos vetores não é o enquadramento inicial do MDT.
+   A câmera salva pode ainda apontar ao antigo plano Z=0 de uma cena 2D.
+   Recuperar só essa câmera obsoleta ao reabrir; órbita, zoom e atualizações
+   de uma cena já aberta continuam preservados. */
+function v3InitialFrame(surfaceBox,sceneBox,camera,restoring){
+  const box=surfaceBox&&!surfaceBox.isEmpty()?surfaceBox:sceneBox;
+  const center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3());
+  const span=Math.max(size.x,size.y,size.z,10);
+  const zMargin=Math.max(size.y*2,10);
+  const stale=!!(restoring&&surfaceBox&&!surfaceBox.isEmpty()&&camera&&
+    camera.radius>span*8&&
+    (camera.localY<box.min.y-zMargin||camera.localY>box.max.y+zMargin));
+  return {center,span,restore:!!camera&&!stale,recovered:stale};
+}
 async function build3D(){
   const out=document.getElementById('v3dOut');
   const diag=(html)=>{ if(out) out.innerHTML=html; };
@@ -1318,16 +1340,41 @@ async function build3D(){
   const cx=(bboxMin[0]+bboxMax[0])/2-OX, cz=-((bboxMin[1]+bboxMax[1])/2-OY);
   if(!Number.isFinite(zminScene))zminScene=zmnG;
   const span=Math.max(bboxMax[0]-bboxMin[0], bboxMax[1]-bboxMin[1], (zmax-zminScene)*VE, 10);
-  V3.size=span;
+  const surfaceBox=new THREE.Box3();
+  for(const root of V3.meshes){
+    root.updateMatrixWorld(true);
+    root.traverse(mesh=>{
+      if(!mesh.visible||!mesh.geometry)return;
+      for(let parent=mesh.parent;parent;parent=parent.parent)if(!parent.visible)return;
+      /* Blocos raster conservam vértices sem face nas células NoData.
+         O boundingBox padrão inclui esses zeros; só as faces desenhadas
+         podem definir a altura e o enquadramento do terreno. */
+      const g=mesh.geometry,position=g.attributes?.position;if(!position)return;
+      const indices=g.index,local=new THREE.Box3(),point=new THREE.Vector3();
+      for(let k=0,n=indices?indices.count:position.count;k<n;k++){
+        const i=indices?indices.getX(k):k;
+        point.fromBufferAttribute(position,i);
+        if(Number.isFinite(point.x)&&Number.isFinite(point.y)&&Number.isFinite(point.z))local.expandByPoint(point);
+      }
+      if(!local.isEmpty())surfaceBox.union(local.applyMatrix4(mesh.matrixWorld));
+    });
+  }
+  const sceneBox=new THREE.Box3(
+    new THREE.Vector3(bboxMin[0]-OX,(zminScene-zmnG)*VE,-(bboxMax[1]-OY)),
+    new THREE.Vector3(bboxMax[0]-OX,(zmax-zmnG)*VE,-(bboxMin[1]-OY)));
+  const frame=v3InitialFrame(surfaceBox,sceneBox,
+    camAnterior?{...camAnterior,localY:(camAnterior.z-zmnG)*VE}:null,!!savedCamera);
+  V3.size=frame.restore?span:frame.span;
   if(!V3.cam){ V3.cam=new THREE.PerspectiveCamera(55,1,1,span*40); }
-  if(camAnterior){
+  if(frame.restore){
     V3.tgt=[camAnterior.e-OX,(camAnterior.z-zmnG)*VE,-(camAnterior.n-OY)];
     V3.radius=Math.max(.01,camAnterior.radius||span*1.1);
     V3.theta=camAnterior.theta; V3.phi=camAnterior.phi;
     V3.topNorth=camAnterior.topNorth;
   }else{
-    V3.tgt=[cx,(zminScene-zmnG+(zmax-zminScene)*0.4)*VE,cz];
-    V3.radius=span*1.1; V3.theta=Math.PI*0.75; V3.phi=Math.PI*0.22;
+    V3.tgt=frame.center.toArray();
+    V3.radius=frame.span*1.1; V3.theta=Math.PI*0.75; V3.phi=Math.PI*0.22;
+    V3.topNorth=false;
   }
   V3.cam.far=Math.max(span*40,V3.radius*12,100); V3.cam.updateProjectionMatrix();
   v3Resize(); v3ApplyCam();
@@ -1713,7 +1760,7 @@ function v3BuildVectors(){
            f.zg fazia o vetor crescer a cada abertura do 3D e, depois de
            algumas atualizações dinâmicas, dessincronizava XY e Z. */
         const zr0=typeof resolveFeatureZRing==='function'?
-          resolveFeatureZRing(f,ring,ri,nested,true):
+          resolveFeatureZRing(f,ring,ri,nested,false):
           (f.zg?(nested?f.zg[ri]:f.zg):null),
           zr=Array.isArray(zr0)?zr0.slice():null;
         if(L.gtype==='polygon' && pr.length>2){

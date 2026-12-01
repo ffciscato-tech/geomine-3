@@ -2936,7 +2936,7 @@ function imgSecStatusSync(){
     if(e.target.checked&&!(S.img&&S.img._img0&&S.img._tiff)){
       e.target.checked=false;
       const fi=document.getElementById('ortoReligarFile');
-      if(fi) abrirSeletorGeoTIFF(fi);
+      if(fi) GeoMineRasterSourceUI.choose(S.img,'ortho');
       toast('Localize o GeoTIFF original para ligar os tiles em alta resolução');
       return;
     }
@@ -2993,7 +2993,7 @@ function imgSecStatusSync(){
   {
     const bt=g('btnOrtoReligar'), fi=g('ortoReligarFile');
     if(bt&&fi){
-      bt.onclick=()=>abrirSeletorGeoTIFF(fi);
+      bt.onclick=()=>GeoMineRasterSourceUI.choose(S.img,'ortho');
       fi.onchange=async e=>{
         const f=e.target.files&&e.target.files[0];
         e.target.value='';
@@ -3124,7 +3124,7 @@ function imgResInfoSync(){
   if(cb) cb.onchange=()=>{
     if(cb.checked&&!(S.img&&S.img._img0&&S.img._tiff)){
       cb.checked=false;
-      if(fi) abrirSeletorGeoTIFF(fi);
+      if(fi) GeoMineRasterSourceUI.choose(S.img,'ortho');
       toast('Localize o GeoTIFF original para ligar os tiles em alta resolução');
       return;
     }
@@ -3135,7 +3135,7 @@ function imgResInfoSync(){
     toast(cb.checked?'Ortofoto por TILES: resolução acompanha o zoom':'Ortofoto: usando a prévia fixa');
   };
   if(bt&&fi){
-    bt.onclick=()=>abrirSeletorGeoTIFF(fi);
+    bt.onclick=()=>GeoMineRasterSourceUI.choose(S.img,'ortho');
     fi.onchange=async e=>{
       const f=e.target.files&&e.target.files[0]; e.target.value='';
       if(!f) return;

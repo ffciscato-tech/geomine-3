@@ -32,7 +32,7 @@ function selectFile(item){
   const finish=v=>{input.remove();resolve(v);};input.onchange=()=>finish(input.files?.[0]?{file:input.files[0]}:null);input.addEventListener('cancel',()=>finish(null),{once:true});abrirSeletorGeoTIFF(input);
  });
 }
-function choose(item,kind){
+function chooseLocal(item,kind){
  const viewCurrent=current(item,kind),choice=kind==='ortho'?(item._nativeSourceChoice=(item._nativeSourceChoice||0)+1):null,
   valid=()=>viewCurrent()&&(kind!=='ortho'||item._nativeSourceChoice===choice);
  if(kind==='raster')return rasEscolherNativoAgora(item).then(ok=>{if(ok&&valid()){item.dispFull=true;item.demHD=true;renderRaster(item);syncDemTiles(item);refreshUI();}return ok;});
@@ -48,6 +48,25 @@ function choose(item,kind){
    if(remembered===false||!chosen())return false;await preferLocal(item,chosen);if(!chosen())return false;S.orthoHD=true;S.orthoDispFull=true;syncOrthoTiles();refreshUI();root.GeoMineWorkspaceResume?.request();return true;
   }finally{hideLoad();}
  }).catch(e=>{if(e?.name!=='AbortError'&&valid())toast('Não foi possível carregar o TIFF: '+(e.message||e));return false;});
+}
+function choose(item,kind){
+ if(!item)return Promise.resolve(false);
+ const valid=current(item,kind);
+ return root.GeoMineProjectOpenSource.open({original:{current:valid,
+  device:()=>chooseLocal(item,kind),
+  drive:async()=>{
+   try{
+    const result=await root.GeoMineDriveOriginals.choose(item,kind);
+    if(!valid())return false;
+    if(result?.linked){
+     if(kind==='ortho'){S.orthoHD=true;S.orthoDispFull=true;syncOrthoTiles();if(typeof imgModalSyncExtras==='function')imgModalSyncExtras();}
+     else{item.dispFull=true;item.demHD=true;renderRaster(item);syncDemTiles(item);}
+     refreshUI();return true;
+    }
+    return false;
+   }catch(e){if(e?.name!=='AbortError'&&valid())toast('Não foi possível vincular o original: '+(e.message||e));return false;}
+  }
+ }});
 }
 function boot(){
  document.addEventListener('click',e=>{const b=e.target.closest?.('[data-raster-source],#rasName,#imModName');if(!b)return;

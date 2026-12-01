@@ -41,8 +41,8 @@
 if(window.GeoMineTileRuntime)return;
 const MiB=1024*1024;
 const nav=typeof navigator==='object'?navigator:{};
-const mobile=/Android|iPhone|iPad|iPod/i.test(nav.userAgent||'')||
-  (/Mac/i.test((nav.platform||'')+' '+(nav.userAgent||''))&&Number(nav.maxTouchPoints)>1);
+const mobile=(typeof geoMineTabletBrowser==='function'?geoMineTabletBrowser():(/Android|iPhone|iPad|iPod/i.test(nav.userAgent||'')||
+  (/Mac/i.test((nav.platform||'')+' '+(nav.userAgent||''))&&Number(nav.maxTouchPoints)>1)));
 const MOBILE_READ_BYTES=32*MiB,MOBILE_BLOCK_BYTES=8*MiB;
 let budgetBytes=(mobile?32:96)*MiB;
 let readBudgetBytes=(mobile?32:96)*MiB;

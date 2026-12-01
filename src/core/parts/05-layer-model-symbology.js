@@ -1701,6 +1701,7 @@ function finishVertexRender(L){
 }
 function drawLayer(L,options){
   window.GeoMineLayoutLive?.change();
+  if(L&&(L._geomecSecao||Array.isArray(L.fields)&&L.fields.some(f=>(f?.name||f)==='GEOMEC')))window.GeoMineGeomec?.layersChanged?.();
   window.GeoMineDimensions?.beginRender?.(L);
   // Appending an operation result must not rebuild a million unchanged
   // vertices. Reuse the rendered group only while its prefix and renderer

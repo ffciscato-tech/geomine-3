@@ -1,3 +1,37 @@
+(function(root){
+'use strict';
+const batches=new WeakMap();let project=null,chosen='';
+function sync(){if(project!==S.projectId){project=S.projectId;chosen='';const c=document.getElementById('pointCatchmentTogether');if(c)c.checked=false;}}
+function choices(){sync();const select=document.getElementById('pointCatchmentDestination');if(!select)return;const old=chosen||select.value;
+ select.replaceChildren(new Option('Criar camada: Áreas contribuintes',''));
+ for(const l of S.layers||[])if(l.gtype==='polygon'&&!l.locked)select.add(new Option(l.name,String(l.id)));
+ select.value=[...select.options].some(o=>o.value===old)?old:'';chosen=select.value;
+}
+function add(o){sync();const together=document.getElementById('pointCatchmentTogether')?.checked;
+ if(!together){const l=addLayer(o);if(l)batches.set(l,{features:o.features,appended:false});return l;}
+ const select=document.getElementById('pointCatchmentDestination'),id=select?.value||chosen;
+ let l=(S.layers||[]).find(l=>String(l.id)===id&&l.gtype==='polygon'&&!l.locked);
+ if(!l){l=addLayer({...o,name:'Áreas contribuintes'});if(l)batches.set(l,{features:o.features,appended:false});}
+ else{
+  const convert=p=>{if(typeof p[0]==='number')return proj4(o.crs,l.crs,p);return p.map(convert);};
+  const features=o.features.map(f=>({...f,props:{...f.props},geom:o.crs&&l.crs&&o.crs!==l.crs?convert(f.geom):f.geom}));
+  l.fields=l.fields||[];for(const field of o.fields||[])if(!l.fields.some(f=>f.name===field.name))l.fields.push({...field});
+  l.features.push(...features);l.visible=true;batches.set(l,{features,appended:true});drawLayer(l);
+ }
+ if(l){chosen=String(l.id);choices();select.value=chosen;S.activeId=l.id;}return l;
+}
+function init(){const mark=document.getElementById('pointCatchmentMark');if(!mark)return;
+ const box=document.createElement('div');box.style.cssText='margin:8px 0';
+ const label=document.createElement('label');label.className='gmp-sw';label.textContent='Inserir áreas na mesma camada';
+ const check=document.createElement('input');check.type='checkbox';check.id='pointCatchmentTogether';label.append(check);
+ const select=document.createElement('select');select.id='pointCatchmentDestination';select.setAttribute('aria-label','Camada das áreas contribuintes');select.style.display='none';
+ const hint=document.createElement('div');hint.className='hint';hint.textContent='Cada área mantém seus atributos e seu exutório; as áreas não são dissolvidas.';hint.style.display='none';
+ box.append(label,select,hint);mark.before(box);
+ check.onchange=()=>{const enabled=check.checked;choices();check.checked=enabled;select.style.display=hint.style.display=enabled?'block':'none';};select.onfocus=choices;select.onchange=()=>{chosen=select.value;};choices();
+}
+root.GeoMineCatchmentDestination={add,features:l=>batches.get(l)?.features||l.features,undo:l=>{const b=batches.get(l);return b?.appended?b.features:null;},init};
+})(window);
+
 /* One point, one contributing area. Independent of the filled hydrology grid,
    rain, CN, barriers and stored D8/accumulation products. */
 (function(root){
@@ -39,6 +73,7 @@ panel.innerHTML=`<h2>Área contribuinte no ponto</h2>
 <div class="hint" style="margin-top:8px">Com o ímã (snap) ligado, o toque gruda na linha de fluxo mais próxima, e o painel avisa na hora. O marcador fica no ponto marcado. Como a linha quase nunca cai exatamente sobre a célula por onde a água passa na grade, a bacia é calculada a partir da célula de maior escoamento ao lado do ponto, sem descer o rio. A área é toda a que drena até ela.</div>
 <button class="mini" id="pointCatchmentRain" style="margin-top:12px">Chuva e inundação…</button>`;
 ($('secHidroBacia')?.parentElement||document.body).appendChild(panel);
+root.GeoMineCatchmentDestination.init();
 // statusHead: primeira linha fixa durante um cálculo (o aviso do snap).
 let statusHead='';
 const status=t=>{$('pointCatchmentResult').textContent=statusHead?statusHead+'\n'+t:t;};
@@ -105,7 +140,7 @@ function registerOutlet(crs,point,info,sourceLayer){
 function linkOutlet(layer,outlet){
   if(!layer||!outlet)return;
   Object.assign(outlet.feature.props,{BACIA_ID:String(layer.id),BACIA:layer.name});
-  for(const f of layer.features||[])Object.assign(f.props||(f.props={}),{EXUTORIO:outlet.nome});
+  for(const f of root.GeoMineCatchmentDestination.features(layer)||[])Object.assign(f.props||(f.props={}),{EXUTORIO:outlet.nome});
   layer.fields=layer.fields||[];
   if(!layer.fields.some(f=>f.name==='EXUTORIO'))layer.fields.push({name:'EXUTORIO',type:'C',length:40});
 }
@@ -115,7 +150,7 @@ function recordOutlet(layer,info){
   const previous=info.previousActive??S.activeId,outlet=registerOutlet(layer.crs,info.point,info,info.sourceLayer);
   linkOutlet(layer,outlet);
   S.activeId=layer.id;
-  undoPush({t:'catchmentresult',L:layer,project:S.projectId,active:previous,outlet});
+  undoPush({t:'catchmentresult',L:layer,appended:root.GeoMineCatchmentDestination.undo(layer),project:S.projectId,active:previous,outlet});
   return outlet;
 }
 /* Desfazer a área contribuinte tira também o exutório que ela registrou (e a
@@ -301,9 +336,10 @@ function arm(){
   if(job||armed&&S.tool==='basin'){cancel();status('Consulta cancelada.');return;}
   const r=selected(),pronto=selectedD8();if(!r&&!pronto){status(rasters().length?'Escolha o MDT no campo acima e toque em Marcar ponto.':'Carregue um MDT original para marcar o ponto.');$('pointCatchmentRaster').focus();return;}
   if(!mapaVista2D())switchView('map');
+  S.snapOn=true;root.GeoMineSnapSync?.();
   markerClear();   // o ponto anterior sai quando um novo vai ser marcado
   armed={r:r||null,d8:pronto||null,project:S.projectId,generation:gen()};setTool('basin');controls();
-  status('Toque no exutório: na linha de fluxo ou em qualquer ponto do MDT. O marcador fica no ponto marcado e some sozinho depois do resultado.');
+  status('Snap ativo: aproxime o cursor ou toque perto da linha de fluxo para fixar o exutório exatamente sobre ela. A mira mostra onde o ponto será colocado.');
 }
 /* O MESMO SNAP DO TOQUE, MOSTRADO ANTES DO TOQUE. Com a marcação armada, o
    cursor do ímã (a mira verde das outras ferramentas) aparece sobre a linha
@@ -311,6 +347,10 @@ function arm(){
    de click(): o que a mira mostra é o que o toque usa. */
 function snapPreview(latlng){
   if(!armed||S.tool!=='basin'||S.snapOn===false||job)return null;
+  if(root.GeoMineOriginalD8?.snap){
+    const picked=root.GeoMineOriginalD8.snap(latlng);
+    return picked.snap?{latlng:picked.latlng,snapped:true,kind:'linha de fluxo',layer:picked.snap.layer}:null;
+  }
   try{
     const crs=S.workCRS,tap=fromWGS(crs,latlng.lng,latlng.lat),screen=map.latLngToContainerPoint(latlng),
       side=map.containerPointToLatLng([screen.x+10,screen.y]),sideXY=fromWGS(crs,side.lng,side.lat),
@@ -412,10 +452,10 @@ async function clickD8(fonte,latlng){
       fields=Object.entries(props).map(([name,value])=>({name,type:typeof value==='number'?'N':'C',length:typeof value==='number'?20:100,decimal:['CELULAS','ACUM_CEL'].includes(name)?0:6}));
     const activeBefore=S.activeId,origem=S.hidro?.sourceRasterId!=null?'R:'+S.hidro.sourceRasterId:null,
       exutorio=registerOutlet(q.crs,p,{areaM2:result.areaM2,cells:props.ACUM_CEL,z:result.seedZ,adjust},origem);
-    const layer=addLayer({...(origem?{sourceLayer:origem}:{}),name:'Área contribuinte — '+fmt(props.AREA_HA,4)+' ha',gtype:'polygon',crs:q.crs,
+    const layer=root.GeoMineCatchmentDestination.add({...(origem?{sourceLayer:origem}:{}),name:'Área contribuinte — '+fmt(props.AREA_HA,4)+' ha',gtype:'polygon',crs:q.crs,
       features:[{geom:result.rings.map(ring=>ring.map(xy=>[xy[0],xy[1]])),multi:true,props}],fields,color:'#328ad6'});
-    if(layer){layer.weight=2;if(layer.sym){layer.sym.weight=2;layer.sym.fillOpacity=.14;}drawLayer(layer);}
-    if(layer){linkOutlet(layer,exutorio);undoPush({t:'catchmentresult',L:layer,project:S.projectId,active:activeBefore,outlet:exutorio});}else unregisterOutlet(exutorio);
+    if(layer&&!root.GeoMineCatchmentDestination.undo(layer)){layer.weight=2;if(layer.sym){layer.sym.weight=2;layer.sym.fillOpacity=.14;}drawLayer(layer);}
+    if(layer){linkOutlet(layer,exutorio);undoPush({t:'catchmentresult',L:layer,appended:root.GeoMineCatchmentDestination.undo(layer),project:S.projectId,active:activeBefore,outlet:exutorio});}else unregisterOutlet(exutorio);
     refreshUI();
     const text='Área contribuinte: '+fmt(props.AREA_HA,4)+' ha\n'+fmt(props.AREA_M2,4)+' m² · '+fmt(props.CELULAS,0)+' células'+
       (partial?'\nA área toca a borda ou células sem dados da grade; pode haver contribuição fora dos dados disponíveis.':'')+
@@ -447,8 +487,8 @@ async function click(latlng){
           E_PONTO:w.point[0],N_PONTO:w.point[1],E_CELULA:w.outlet[0],N_CELULA:w.outlet[1],AJUSTE_M:w.snapM,METODO:w.method},
           fields=Object.entries(props).map(([name,v])=>({name,type:typeof v==='number'?'N':'C',length:typeof v==='number'?20:160,decimal:6})),
           previous=S.activeId,outlet=registerOutlet(q.crs,w.point,{areaM2:w.areaM2,cells:w.cells,adjust:w.snapM},'R:'+r.id),
-          layer=addLayer({sourceLayer:'R:'+r.id,name:'Área contribuinte — '+fmt(props.AREA_HA,4)+' ha',gtype:'polygon',crs:q.crs,features:[{geom:w.rings,multi:true,props}],fields,color:'#328ad6'});
-        if(layer){linkOutlet(layer,outlet);undoPush({t:'catchmentresult',L:layer,project:S.projectId,active:previous,outlet});}else unregisterOutlet(outlet);
+          layer=root.GeoMineCatchmentDestination.add({sourceLayer:'R:'+r.id,name:'Área contribuinte — '+fmt(props.AREA_HA,4)+' ha',gtype:'polygon',crs:q.crs,features:[{geom:w.rings,multi:true,props}],fields,color:'#328ad6'});
+        if(layer){linkOutlet(layer,outlet);undoPush({t:'catchmentresult',L:layer,appended:root.GeoMineCatchmentDestination.undo(layer),project:S.projectId,active:previous,outlet});}else unregisterOutlet(outlet);
         const ll=toWGS(q.crs,...w.point);markerPlace(L.latLng(ll[1],ll[0]));refreshUI();
         status('Área contribuinte: '+fmt(props.AREA_HA,4)+' ha · '+(w.reusedD8?'D8 existente reutilizado':'D8 calculado automaticamente')+' · '+r.name);concluido=true;return;
     }
@@ -587,10 +627,10 @@ async function click(latlng){
     check();
     const activeBefore=S.activeId,
       exutorio=registerOutlet(q.crs,p,{areaM2:result.areaM2,cells:props.ACUM_CEL,z:result.seedZ,adjust},'R:'+r.id);
-    const layer=addLayer({sourceLayer:'R:'+r.id,name:'Área contribuinte — '+fmt(props.AREA_HA,4)+' ha',gtype:'polygon',crs:q.crs,
+    const layer=root.GeoMineCatchmentDestination.add({sourceLayer:'R:'+r.id,name:'Área contribuinte — '+fmt(props.AREA_HA,4)+' ha',gtype:'polygon',crs:q.crs,
       features:[{geom,multi:true,props}],fields,color:'#328ad6'});
-    if(layer){layer.weight=2;if(layer.sym){layer.sym.weight=2;layer.sym.fillOpacity=.14;}drawLayer(layer);}
-    if(layer){linkOutlet(layer,exutorio);undoPush({t:'catchmentresult',L:layer,project:S.projectId,active:activeBefore,outlet:exutorio});}else unregisterOutlet(exutorio);
+    if(layer&&!root.GeoMineCatchmentDestination.undo(layer)){layer.weight=2;if(layer.sym){layer.sym.weight=2;layer.sym.fillOpacity=.14;}drawLayer(layer);}
+    if(layer){linkOutlet(layer,exutorio);undoPush({t:'catchmentresult',L:layer,appended:root.GeoMineCatchmentDestination.undo(layer),project:S.projectId,active:activeBefore,outlet:exutorio});}else unregisterOutlet(exutorio);
     refreshUI();
     const text='Área contribuinte: '+fmt(props.AREA_HA,4)+' ha\n'+fmt(props.AREA_M2,4)+' m² · '+fmt(props.CELULAS,0)+' células'+
       (partial?'\nA área toca a borda ou células sem dados do MDT; pode haver contribuição fora dos dados disponíveis.':'')+
@@ -616,6 +656,11 @@ function undo(a){
   if(a.project!==S.projectId||!S.layers.includes(L)){toast('Desfazer: a área contribuinte já não está no projeto.');return false;}
   if(S.selFeat&&(S.selFeat.layer===L||S.selFeat.layerId===L.id)){S.selFeat=null;try{clearVertices();highlightSel();}catch(_){}}
   if((S.msel?.items||[]).some(i=>i.layerId===L.id))try{mselClear(true);}catch(_){}
+  if(a.appended){
+    const removed=new Set(a.appended);L.features=L.features.filter(f=>!removed.has(f));
+    unregisterOutlet(a.outlet);drawLayer(L);S.activeId=L.id;markerClear();
+    refreshUI();zApply();toast('Desfeito: área contribuinte removida');return true;
+  }
   if(L.llayer)try{map.removeLayer(L.llayer);}catch(_){}
   S.layers=S.layers.filter(x=>x!==L);S.stack=(S.stack||[]).filter(k=>k!=='L:'+L.id);
   unregisterOutlet(a.outlet);

@@ -146,7 +146,7 @@ function addCatchment(result){
     AJUSTE_M:result.snapM,FONTE_D8:result.raster.name,METODO:result.method,
     RES_X_M:result.resolution.x,RES_Y_M:result.resolution.y};
   const fields=Object.entries(props).map(([name,v])=>({name,type:typeof v==='number'?'N':'C',length:typeof v==='number'?20:160,decimal:typeof v==='number'?6:0}));
-  const previousActive=S.activeId,layer=addLayer({sourceLayer:'R:'+result.raster.id,name:'Área contribuinte — '+fmt(result.areaM2/10000,4)+' ha · D8 original',
+  const previousActive=S.activeId,layer=root.GeoMineCatchmentDestination.add({sourceLayer:'R:'+result.raster.id,name:'Área contribuinte — '+fmt(result.areaM2/10000,4)+' ha · D8 original',
     gtype:'polygon',crs:result.crs,features:[{geom:result.rings,multi:true,props}],fields,color:'#328ad6'});
   root.GeoMinePointCatchment.recordOutlet(layer,{point:result.point,areaM2:result.areaM2,cells:result.cells,z:result.seedZ,adjust:result.snapM,sourceLayer:'R:'+result.raster.id,previousActive});
   return layer;

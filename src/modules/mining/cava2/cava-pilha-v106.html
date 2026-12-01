@@ -85,7 +85,8 @@
   /* descongelar à vista: aparece com a ferramenta de selecionar/editar linhas, ao lado da mãozinha */
   #b_descongelar{left:80px;width:auto;max-width:calc(100% - 96px);padding:0 10px 0 7px;gap:6px;white-space:nowrap;overflow:hidden;
     font:600 12.5px "Signika",system-ui,Arial,sans-serif;color:#17212b}
-  #b_descongelar[hidden]{display:none}
+  #b_reparar_bancadas{top:auto;bottom:10px;width:auto;padding:0 10px;font:600 13px system-ui;color:#663d08;background:#fff4dd}
+  #b_reparar_bancadas[hidden],.ccmgis-cut-preview #b_reparar_bancadas,#b_descongelar[hidden]{display:none}
   #b_descongelar:disabled{color:#6b7782;background:rgba(255,255,255,.84);border-color:#c3cad0;box-shadow:none;cursor:default}
   #b_descongelar:disabled svg{opacity:.5}
   /* nota curta sobre o desenho: no iPad a barra de status fica escondida atrás do painel de comandos */
@@ -469,6 +470,7 @@
   <div id="wrap"><canvas id="cv"></canvas>
     <button type="button" id="b_feito" class="cv-acao" title="Terminado: fecha o desenho ou encerra a edição da linha" aria-label="Terminado">✓</button>
     <button type="button" id="b_mao" class="cv-acao" title="Mover a vista sem perder a linha selecionada nem o lado congelado" aria-label="Mover a vista" aria-pressed="false"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 11.5V5a1.5 1.5 0 0 1 3 0v6"/><path d="M12.5 10V6.500a1.500 1.500 0 0 1 3 0V11"/><path d="M15.500 10.500V8.500a1.500 1.500 0 0 1 3 0V14a6 6 0 0 1-6 6h-1.200a6 6 0 0 1-4.700-2.300L4 13.500a1.500 1.500 0 0 1 2.400-1.800l1.600 1.800V7a1.500 1.500 0 0 1 3 0"/></svg></button>
+    <button type="button" id="b_reparar_bancadas" class="cv-acao" hidden title="Reconstruir as cristas e os pés a partir do limite e dos parâmetros. Desfazer restaura o traçado anterior.">Reparar cristas e pés</button>
     <button type="button" id="b_descongelar" class="cv-acao" hidden title="Descongelar as linhas congeladas: elas ficam onde estão e passam a acompanhar a próxima linha que você mover" aria-label="Descongelar as linhas congeladas"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#2c7fb8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9M12 6.4 9.8 4.2M12 6.400l2.200-2.200M12 17.600l-2.200 2.200M12 17.600l2.200 2.200"/><path d="M5 20 19 4" stroke="#b45309" stroke-width="2.3"/></svg><span id="b_descongelar_txt">Nenhuma linha congelada</span></button>
     <div id="cv_nota" role="status" aria-live="polite" hidden></div>
   </div>
@@ -478,6 +480,580 @@
 
 <script>
 "use strict";
+// A free edit changes the design itself. Frozen lines are explicit boundaries;
+// numerical guards used by the parametric generator do not clip this movement.
+function chaveEdicaoLivre(base,p,tipo,anc,retornos){
+  return JSON.stringify([base,p,tipo,anc||null,retornos||[]]);
+}
+function deslocaCotaEdicaoLivre(d,dz){
+  if(!dz)return d;
+  const feitos=new Set(),move=q=>{if(q&&q.z!=null&&!feitos.has(q)){q.z+=dz;feitos.add(q);}};
+  for(const a of d.aneis){a.z+=dz;for(const q of a.P)move(q);}
+  for(const c of d.corredores||[]){
+    c.zIni+=dz;c.zFim+=dz;
+    if(c.entradaExterna?.pontoJuncao)move(c.entradaExterna.pontoJuncao);
+    for(const L of [c.centro,c.borda1,c.borda2,c.poly])for(const q of L||[])move(q);
+  }
+  for(const q of d.curvasAgudas||[])move(q);
+  for(const L of d.contornoExterior?.partes||[])for(const q of L)move(q);
+  return d;
+}
+function atualizaMedidasDasBancadas(d){
+  const an=d.aneis;d.vol=0;
+  for(let i=0;i<an.length-1;i++){
+    const h=Math.abs(an[i+1].z-an[i].z),A=Math.abs(areaAssinada(an[i].P)),B=Math.abs(areaAssinada(an[i+1].P));
+    if(h>1e-9)d.vol+=h/3*(A+B+Math.sqrt(A*B));
+  }
+  d.areaBase=Math.abs(areaAssinada(an[0].P));d.areaFinal=Math.abs(areaAssinada(an.at(-1).P));
+}
+function recalculaEdicaoLivre(d){
+  atualizaMedidasDasBancadas(d);
+  let L=0,H=0,Z=0;
+  for(const c of d.corredores||[]){
+    const P=c.centro||[];
+    for(let i=1;i<P.length;i++){
+      const h=Math.hypot(P[i].x-P[i-1].x,P[i].y-P[i-1].y),z=(+P[i].z||0)-(+P[i-1].z||0);
+      L+=Math.hypot(h,z);if(!c.gancho&&!c.entrada&&!c.boca){H+=h;Z+=Math.abs(z);}
+    }
+    c.eixoL=P.slice(1).reduce((n,q,i)=>n+Math.hypot(q.x-P[i].x,q.y-P[i].y),0);
+  }
+  d.rampaDesenv=L;d.gradEfetivo=H>0?100*Z/H:0;
+  // These audits describe the old geometry; do not keep obsolete annotations.
+  d.rampaAud=null;d.curvasAgudas=[];d.raioMinReal=null;d.gargalo=null;
+  d.avisos=(d.avisos||[]).filter(s=>!String(s).includes('curva fechada demais')&&!String(s).startsWith('nos cantos a borda'));
+  return d;
+}
+function gravaEdicaoLivre(k,validada=false,parametrico=false){
+  const o=objs[k],d=JSON.parse(JSON.stringify(o.design));
+  deslocaCotaEdicaoLivre(d,-(+o.z0||0));
+  o.bermas=o.bermas||{};
+  o.bermas._edicaoLivre={v:1,versaoOffset:2,validada,parametrico,chave:chaveEdicaoLivre(o.base,parametrosDe(k),tipoDe(k),o.anc,o.retornos),design:d};
+}
+function intervaloEdicaoLivre(k,g,ignora=null){
+  const o=objs[k],n=o.design.aneis.length;
+  const fixas=travasFixas(k).filter(t=>!t.solta&&t.g!==ignora).map(t=>t.g);
+  if(travaSk?.alvo===k&&travaSk.g!==ignora)fixas.push(travaSk.g);
+  if(blocoCongelado(k))fixas.push(0);
+  if(fixas.includes(g))return null;
+  return {lo:Math.max(-1,...fixas.filter(x=>x<g))+1,hi:Math.min(n,...fixas.filter(x=>x>g))-1};
+}
+// Map all lines of a bank from the same old and new perimeter. A point shared by
+// the crest, the toe or the ramp must have the same image in plan.
+function campoDoContorno(A, B, comGiro) {
+  const dx0=B[0].x-A[0].x, dy0=B[0].y-A[0].y;
+  if(A.every((q,i)=>Math.abs(B[i].x-q.x-dx0)<1e-9&&Math.abs(B[i].y-q.y-dy0)<1e-9))
+    return q=>({...q,x:q.x+dx0,y:q.y+dy0});
+  const lados = [];
+  for (let i = 0; i < A.length; i++) {
+    const j = (i + 1) % A.length, a = A[i], b = B[i];
+    const ux = A[j].x - a.x, uy = A[j].y - a.y, vx = B[j].x - b.x, vy = B[j].y - b.y;
+    const len = Math.hypot(ux, uy), novo = Math.hypot(vx, vy);
+    if (len < 1e-7) continue;
+    lados.push({a, b, ux, uy, len2: len * len, dx: b.x - a.x, dy: b.y - a.y,
+      ex: vx - ux, ey: vy - uy,
+      cos: novo ? (ux * vx + uy * vy) / (len * novo) : 1,
+      sin: novo ? (ux * vy - uy * vx) / (len * novo) : 0});
+  }
+  return q => {
+    let sx = 0, sy = 0, soma = 0;
+    for (const e of lados) {
+      const x = q.x - e.a.x, y = q.y - e.a.y;
+      const t = clamp((x * e.ux + y * e.uy) / e.len2, 0, 1);
+      const rx = x - t * e.ux, ry = y - t * e.uy, d2 = rx * rx + ry * ry;
+      let dx = e.dx + t * e.ex, dy = e.dy + t * e.ey;
+      if (d2 < 1e-14) return {...q, x: q.x + dx, y: q.y + dy};
+      if (comGiro) {
+        const f = e.len2 / (e.len2 + d2);
+        dx += f * ((e.cos - 1) * rx - e.sin * ry);
+        dy += f * (e.sin * rx + (e.cos - 1) * ry);
+      }
+      const w = 1 / (d2 * Math.sqrt(d2));
+      soma += w; sx += w * dx; sy += w * dy;
+    }
+    return soma ? {...q, x: q.x + sx / soma, y: q.y + sy / soma} : {...q};
+  };
+}
+
+// When the same corners survive in cyclic order, carry the two signed offsets
+// at each corner. This preserves unequal, previously edited berm widths as well
+// as the horizontal run of a planar face. Ramps use their common continuous map.
+function transfereParalelas(A, B, L, base, campo) {
+  if (!L || L.length !== A.length || A.length !== B.length) return L?.map(campo);
+  const ids = new Map(A.map((q, i) => [q.si ?? (base ? i : null), i]));
+  if (ids.size !== A.length || ids.has(null)) return L.map(campo);
+  const idx = L.map((q, i) => ids.get(q.si ?? i)), n = A.length;
+  if (!idx.every((j, i) => Number.isInteger(j) && (idx[(i + 1) % n] === (j + 1) % n ||
+      idx[(i + n - 1) % n] === (j + 1) % n)) || new Set(idx).size !== n) return L.map(campo);
+  const normal = (a, b) => {
+    const x = b.x - a.x, y = b.y - a.y, l = Math.hypot(x, y);
+    return l > 1e-6 ? {x: -y / l, y: x / l} : null;
+  };
+  let movimento=0;
+  for(let i=0;i<n;i++)movimento=Math.max(movimento,Math.hypot(B[i].x-A[i].x,B[i].y-A[i].y));
+  const hull = [];
+  for (let i = 0; i < n; i++) {
+    const j = idx[i], a = (j + n - 1) % n, b = (j + 1) % n, q = L[i];
+    const m = normal(A[a], A[j]), l = normal(A[j], A[b]);
+    const u = normal(B[a], B[j]), v = normal(B[j], B[b]);
+    if (!m || !l || !u || !v) return L.map(campo);
+    const det = u.x * v.y - u.y * v.x;
+    if (Math.abs(det) < 0.08 || det * (m.x * l.y - m.y * l.x) <= 0) return L.map(campo);
+    const x = q.x - A[j].x, y = q.y - A[j].y, h = m.x * x + m.y * y, k = l.x * x + l.y * y;
+    hull.push({...q, x: B[j].x + (h * v.y - k * u.y) / det,
+                     y: B[j].y + (k * u.x - h * v.x) / det});
+  }
+  if(hull.some((p,i)=>Math.hypot(p.x-L[i].x,p.y-L[i].y)>3*movimento+0.01))return L.map(campo);
+  return hull;
+}
+
+// Touching at a ramp junction is legitimate. A proper crossing, a folded ring,
+// or the inner edge escaping a bank is not. Test edges as well as vertices.
+function anelDeBancadaValido(P) {
+  if(!P || P.length<3 || P.some(q=>!Number.isFinite(q.x)||!Number.isFinite(q.y)))return false;
+  // CAD can keep several handles at one location. A true backtrack is an
+  // overlapping pair of segments even when the intersection is not transverse.
+  const distintos=P.filter((q,i)=>Math.hypot(q.x-P[(i+1)%P.length].x,q.y-P[(i+1)%P.length].y)>1e-7);
+  if(distintos.length<3)return false;
+  for(let i=0;i<distintos.length;i++){
+    const a=distintos[(i+distintos.length-1)%distintos.length],b=distintos[i],c=distintos[(i+1)%distintos.length];
+    const x=b.x-a.x,y=b.y-a.y,u=c.x-b.x,v=c.y-b.y;
+    if(x*u+y*v<0 && Math.abs(x*v-y*u)<=1e-8*Math.min(Math.hypot(x,y),Math.hypot(u,v)))return false;
+  }
+  return !contornoSeCruza(distintos);
+}
+function linhasDeBancadaValidas(d) {
+  if (!d?.aneis?.length) return false;
+  let anterior = null;
+  for (let i = d.aneis.length - 1; i >= 0; i--) {
+    const P = d.aneis[i].P;
+    if (!anelDeBancadaValido(P) || areaAssinada(P) <= 1e-6) return false;
+    if (anterior && !bancadaContida(P, anterior)) return false;
+    anterior = P;
+  }
+  return true;
+}
+function bancadaContida(P, Q) {
+  // Centimetric tolerance only for points coincident on the same ramp edge.
+  const fora = q => !dentroDe(Q, q) && distAoAnel(Q, q) > 0.01;
+  for (let i = 0; i < P.length; i++) {
+    const a = P[i], b = P[(i + 1) % P.length];
+    if (fora(a) || fora({x: (a.x + b.x) / 2, y: (a.y + b.y) / 2})) return false;
+    for (let j = 0; j < Q.length; j++) {
+      const c = Q[j], e = Q[(j + 1) % Q.length];
+      if (Math.max(a.x,b.x) < Math.min(c.x,e.x) || Math.max(c.x,e.x) < Math.min(a.x,b.x) ||
+          Math.max(a.y,b.y) < Math.min(c.y,e.y) || Math.max(c.y,e.y) < Math.min(a.y,b.y)) continue;
+      if (segInt(a,b,c,e)) return false;
+    }
+  }
+  return true;
+}
+
+function paresDeEdicao(A, B, de) {
+  if (A.length === B.length) return [A,B];
+  const inserindo = B.length === A.length + 1, retirando = A.length === B.length + 1;
+  if (inserindo || retirando) {
+    const curta = inserindo ? A : B, longa = inserindo ? B : A;
+    const igual = (p,q) => Math.hypot(p.x-q.x,p.y-q.y) < 1e-7;
+    let j = 0;
+    while (j < curta.length && igual(curta[j],longa[j])) j++;
+    if (curta.slice(j).every((p,i) => igual(p,longa[j+i+1]))) {
+      const a = curta[(j+curta.length-1)%curta.length], b = curta[j%curta.length];
+      const q = inserindo ? de : longa[j], x = b.x-a.x, y = b.y-a.y;
+      const t = clamp(((q.x-a.x)*x+(q.y-a.y)*y) / (x*x+y*y || 1),0,1);
+      const comPonto = curta.slice();
+      comPonto.splice(j,0,{x:a.x+t*x,y:a.y+t*y});
+      return inserindo ? [comPonto,B] : [A,comPonto];
+    }
+  }
+  // CAD substitution can have thousands of points. Use monotone perimeter
+  // stationing without allocating a quadratic alignment matrix.
+  const c0=cumulativo(A),c1=cumulativo(B),p0=c0.at(-1),p1=c1.at(-1);
+  const frac=[...new Set([...c0.slice(0,-1).map(s=>s/p0),...c1.slice(0,-1).map(s=>s/p1)])].sort((a,b)=>a-b);
+  return [frac.map(s=>pontoNoArco(A,c0,s*p0)),frac.map(s=>pontoNoArco(B,c1,s*p1))];
+}
+
+function moveEstadoDaRampa(est, leva) {
+  if (!est) return;
+  const gira = (u,p) => {
+    if (!u || !p) return u;
+    const a=leva(p),b=leva({x:p.x+u.x,y:p.y+u.y}),dx=b.x-a.x,dy=b.y-a.y,l=Math.hypot(dx,dy);
+    return l>1e-9 ? {x:dx/l,y:dy/l} : u;
+  };
+  if (est.tBoca) est.tBoca=gira(est.tBoca,est.bocaR);
+  if (est.arestaFim?.b1) {
+    est.arestaFim.dir=gira(est.arestaFim.dir,est.arestaFim.b1);
+    est.arestaFim.b1=leva(est.arestaFim.b1);
+  }
+  for(const key of ['anc','ancBoca','bocaR']) if(est[key]) est[key]=leva(est[key]);
+}
+
+function validaCoorteDeEdicao(planos) {
+  for (const [k,x] of planos) {
+    if (!linhasDeBancadaValidas(x.design)) return false;
+  }
+  for(const k of alvos()){
+    const x=planos.get(k)||objs[k],pai=objs[x.paiDe];
+    if(!x.design||!pai?.design||(!planos.has(k)&&!planos.has(x.paiDe)))continue;
+    const externo = d => d.aneis.find(a => Math.abs(a.z-x.z0)<1e-6)?.P;
+    const antes = externo(pai.design), depois = externo((planos.get(x.paiDe)||pai).design);
+    const b0=objs[k].design.aneis.at(-1).P, b1=x.design.aneis.at(-1).P;
+    if (antes && depois && bancadaContida(b0,antes) && !bancadaContida(b1,depois)) return false;
+  }
+  return true;
+}
+
+function modeloDaReceita(k, x, pai) {
+  const p=parametrosDe(k);
+  const d=geraDesign(x.base,p,tipoDe(k),x.anc,x.bermas,x.bermas._travas||null,x.retornos,
+    !pai?.base?.length,entradaHerdadaDoBloco(k,p,pai?.design));
+  return deslocaCotaEdicaoLivre(d,+x.z0||0);
+}
+function mesmasBancadas(d, anterior) {
+  return d.aneis.length===anterior.aneis.length && d.aneis.every((a,i)=>
+    Math.abs(a.z-anterior.aneis[i].z)<1e-6 && a.tp===anterior.aneis[i].tp);
+}
+
+// For models still represented by the construction parameters, let the original
+// slope/berm/ramp generator calculate the offsets from the new perimeter.
+function tentaReceitaDoLimite(planos, coortes, recuperandoLimite=false, permiteAnelIntacto=false) {
+  for(const [k,f] of coortes){
+    const o=objs[k],manual=o.bermas?._edicaoLivre;
+    if(f.lo!==0 || f.hi!==o.design.aneis.length-1 || (manual&&!manual.parametrico&&!recuperandoLimite)) return null;
+  }
+  const resultado=new Map();
+  for(const k of alvos()){
+    if(!planos.has(k))continue;
+    const o=objs[k],x={...planos.get(k)},pai=resultado.get(x.paiDe)||objs[x.paiDe];
+    const apoio=linhaDeApoio(k);
+    if(resultado.has(x.paiDe)&&apoio?.N){
+      const novo=linhaDeApoio(k,pai.design);
+      if(!novo?.N)return null;
+      if(!anelMudou(o.base,apoio.N,0.02)) x.base=novo.N;
+      else{
+        // Os pontos digitalizados da continuação acompanham a sua linha de
+        // apoio imediata. Usar o contorno externo da pilha aqui perde a berma.
+        const suporte=pai.design.aneis.find(t=>Math.abs(t.z-x.z0)<1e-6);
+        for(const [A,B] of [[apoio.N,novo.N],[apoio.L,novo.L]]){
+          // N perde os identificadores na exportação. Mesmo com o mesmo número
+          // de pontos, a nova poligonal pode começar em outro canto.
+          const identificada=A===apoio.L;
+          if(A.length*B.length>2e6 && !(identificada && A.length===B.length &&
+             A.every((q,i)=>q.si===B[i].si)))continue;
+          const [antes,depois]=alinhaFormas(A,B,identificada);
+          const r=acompanhaParalelo(antes,depois,o.base);
+          const base=o.base.map((q,i)=>({...q,...r.pos[i]}));
+          for(const v of r.novos.sort((a,b)=>b.i-a.i||b.s-a.s))base.splice(v.i+1,0,{x:v.x,y:v.y});
+          if(suporte && anelDeBancadaValido(base) && bancadaContida(base,suporte.P)){
+            x.base=base;
+            const ajustar=campoDoContorno(antes,depois,true);
+            if(o.anc)x.anc=ajustar(o.anc);
+            if(o.retornos)x.retornos=o.retornos.map(ajustar);
+            break;
+          }
+        }
+      }
+    }
+    // Uma junta descongelada que nunca alterou a largura acompanha a receita.
+    // Conservar as juntas manuais e recolocar os controles da nominal na nova bancada.
+    x.bermas={...x.bermas};
+    if(x.bermas._travas)x.bermas._travas=x.bermas._travas.map(t=>({...t}));
+    const juntas=x.bermas._travas||[],livres=new Set((o.bermas?._travas||[])
+      .filter(t=>juntaSegueBermaNominal(o,t,parametrosDe(k))).map(t=>t.g));
+    const receita=livres.size?{...x,bermas:{...x.bermas,_travas:juntas.filter(t=>!livres.has(t.g))}}:x;
+    try{x.design=modeloDaReceita(k,receita,pai);}catch{return null;}
+    for(const t of juntas)if(livres.has(t.g)){
+      const a=anelDaGeracao(x.design,t.g);if(!a?.Sk?.length)return null;
+      t.S=a.Sk.map(q=>({...q}));t.Sin=a.Sk.map(q=>({...q}));t.P=a.P.map(q=>({...q}));
+      t.est=a.est?JSON.parse(JSON.stringify(a.est)):null;
+      t.projecaoEntrada=a.projecaoEntrada?JSON.parse(JSON.stringify(a.projecaoEntrada)):null;
+    }
+    // Um vértice inserido pode desaparecer num offset mais profundo. A
+    // bancada resultante continua válida mesmo conservando seu traçado.
+    if(!mesmasBancadas(x.design,o.design) || (!recuperandoLimite && !permiteAnelIntacto &&
+      x.design.aneis.some((a,i)=>!anelMudou(a.P,o.design.aneis[i].P,1e-5))))return null;
+    resultado.set(k,x);
+  }
+  return validaCoorteDeEdicao(resultado)?resultado:null;
+}
+
+const diagnosticoDeBancadas=new WeakMap();
+function precisaRepararBancadas(k) {
+  const o=objs[k],d=o.design,livre=o.bermas?._edicaoLivre;
+  if(!d||!livre||livre.validada)return false;
+  if(!diagnosticoDeBancadas.has(d))diagnosticoDeBancadas.set(d,
+    livre.chave===chaveEdicaoLivre(o.base,parametrosDe(k),tipoDe(k),o.anc,o.retornos) &&
+    !linhasDeBancadaValidas(d));
+  return diagnosticoDeBancadas.get(d);
+}
+function reparaBancadasDoDesenho(){
+  const planos=new Map(),tipo=tipoDe(blocoAtivo);
+  for(const k of alvos()){
+    const o=objs[k],mau=precisaRepararBancadas(k);
+    if(tipoDe(k)!==tipo||!o.design||(!mau&&!(o.solto&&planos.has(o.paiDe))))continue;
+    const pai=planos.get(o.paiDe)||objs[o.paiDe],x={...o,bermas:{...o.bermas}};
+    delete x.bermas._edicaoLivre;
+    let baseDoPai;
+    if(pai&&o.solto)baseDoPai=linhaDeApoio(k,pai.design)?.N;
+    if(!mau){
+      const apoio=pai.design.aneis.find(r=>Math.abs(r.z-o.z0)<1e-6);
+      if(apoio&&bancadaContida(o.design.aneis.at(-1).P,apoio.P))continue;
+      // An intact manually drawn child must not lose its control points in a
+      // repair of the parent. Keep the operation reversible as a single unit.
+      if(o.bermas?._edicaoLivre&&!o.bermas._edicaoLivre.parametrico){
+        mostraNota('A continuação tem uma edição manual que impede o encaixe neste limite.',true);
+        return false;
+      }
+    }
+    // Prefer the digitized base. A continuation displaced by the old edit may
+    // itself be folded. Its parent's start line is a second recoverable source.
+    const bases=[x.base];
+    if(baseDoPai?.length&&(!mau||contornoSeCruza(x.base)))bases.unshift(baseDoPai);
+    else if(baseDoPai?.length)bases.push(baseDoPai);
+    const juntas=travasFixas(k),fixas=juntas.filter(t=>!t.solta);
+    let encontrou=false;
+    for(const base of bases){
+      if(contornoSeCruza(base))continue;
+      x.base=base;
+      for(const sementes of (juntas.length===fixas.length?[juntas]:[juntas,fixas])){
+        x.bermas._travas=JSON.parse(JSON.stringify(sementes));
+        if(!sementes.length)delete x.bermas._travas;
+        try{x.design=modeloDaReceita(k,x,pai);}catch{continue;}
+        if(!mesmasBancadas(x.design,o.design)||!linhasDeBancadaValidas(x.design))continue;
+        if(pai&&o.solto){
+          const apoio=pai.design.aneis.find(r=>Math.abs(r.z-x.z0)<1e-6);
+          if(apoio&&!bancadaContida(x.design.aneis.at(-1).P,apoio.P))continue;
+        }
+        encontrou=true;break;
+      }
+      if(encontrou)break;
+    }
+    if(!encontrou){
+      mostraNota('Não foi possível reconstruir todas as bancadas com o limite e as linhas fixas deste desenho.',true);
+      return false;
+    }
+    planos.set(k,x);
+  }
+  if(!planos.size||!validaCoorteDeEdicao(planos))return false;
+  marcaHistorico();
+  for(const [k,x] of planos){
+    Object.assign(objs[k],{base:x.base,bermas:x.bermas,design:x.design});
+    gravaEdicaoLivre(k,true,true);
+  }
+  for(const k of alvos()){
+    const x=objs[k];if(!planos.has(k)&&!planos.has(x.paiDe))continue;
+    const ap=linhaDeApoio(k);x._apoio=ap?{pai:x.paiDe,...ap}:null;
+  }
+  regen();mostraNota('Cristas e pés reconstruídos. Desfazer recupera o desenho anterior.',false);
+  return true;
+}
+
+// A short edge can turn through a large angle in a single mouse gesture. Advect
+// the same geometry in small increments and retain the bend of long segments.
+function transporteGradual(A,B) {
+  let razao=0;
+  for(let i=0;i<A.length;i++){
+    const j=(i+1)%A.length,len=Math.hypot(A[j].x-A[i].x,A[j].y-A[i].y);
+    if(len>1e-5)razao=Math.max(razao,Math.hypot((B[j].x-A[j].x)-(B[i].x-A[i].x),
+      (B[j].y-A[j].y)-(B[i].y-A[i].y))/len);
+  }
+  const passos=clamp(Math.ceil(razao*8),3,24),campos=[];
+  let antes=A;
+  for(let i=1;i<=passos;i++){
+    const f=i/passos,apos=i===passos?B:A.map((p,j)=>({x:p.x+f*(B[j].x-p.x),y:p.y+f*(B[j].y-p.y)}));
+    campos.push(campoDoContorno(antes,apos,false));antes=apos;
+  }
+  return q=>{let r=q;for(const campo of campos)r=campo(r);return r;};
+}
+function transportaTrechos(L,leva,fechada) {
+  if(!L||L.length<2)return L?.map(leva);
+  const nos=L.map(leva),out=[];
+  function dobra(a,b,u,v,restam){
+    if(!restam||Math.hypot(a.x-b.x,a.y-b.y)<.5)return;
+    const m={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+    if(Number.isFinite(a.z)&&Number.isFinite(b.z))m.z=(a.z+b.z)/2;
+    const n=leva(m);
+    if(Math.hypot(n.x-(u.x+v.x)/2,n.y-(u.y+v.y)/2)<0.035)return;
+    dobra(a,m,u,n,restam-1);out.push(n);dobra(m,b,n,v,restam-1);
+  }
+  for(let i=0;i<L.length;i++){
+    out.push(nos[i]);const j=(i+1)%L.length;
+    if(fechada||j>0)dobra(L[i],L[j],nos[i],nos[j],5);
+  }
+  return out;
+}
+
+function arrastaEdicaoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=null){
+  const o=objs[k],D=o?.design,n=D?.aneis?.length||0,g=n-1-idx;
+  if(!n)return {ok:false,motivo:'não há desenho nesta linha',andou:0};
+  let faixa=intervaloEdicaoLivre(k,g);
+  if(lado){
+    const pl=planoDoLado(D.aneis,idx,lado);
+    if(!pl)return {ok:false,motivo:'não há berma deste lado',andou:0};
+    const ga=n-1-pl.anda;
+    faixa=intervaloEdicaoLivre(k,ga,ga)||{lo:ga,hi:ga};
+    if(lado==='fora')faixa.lo=Math.max(faixa.lo,ga);else faixa.hi=Math.min(faixa.hi,ga);
+  }
+  if(!faixa)return {ok:false,motivo:'esta linha ainda está congelada; descongele para mover',andou:0};
+  const R0=(baseWork?o.base:D.aneis[idx].P).map(q=>({...q})),R1=(baseWork||ringWork||R0).map(q=>({...q}));
+  let vi=-1,md=Infinity;
+  R0.forEach((q,i)=>{const dd=Math.hypot(q.x-de.x,q.y-de.y);if(dd<md){md=dd;vi=i;}});
+  if(vi<0||![para.x,para.y].every(Number.isFinite))return {ok:false,motivo:'ponto de destino inválido',andou:0};
+  if(!baseWork&&!ringWork)R1[vi]={...R1[vi],x:para.x,y:para.y};
+  // Coincident handles for a collapsed corner still describe one point.
+  if(!baseWork&&!ringWork) for(let i=0;i<R0.length;i++)
+    if(Math.hypot(R0[i].x-R0[vi].x,R0[i].y-R0[vi].y)<1e-7)
+      R1[i]={...R1[i],x:para.x,y:para.y};
+  if(!anelDeBancadaValido(R1)||Math.abs(areaAssinada(R1))<1e-6||areaAssinada(R0)*areaAssinada(R1)<=0)
+    return {ok:false,motivo:'o destino faz a linha arrastada cruzar ou inverter o próprio traçado',andou:0};
+  const [A,B]=paresDeEdicao(R0,R1,de);
+  const coortes=new Map([[k,faixa]]),fila=[k];
+  while(fila.length){
+    const a=fila.shift(),x=objs[a],f=coortes.get(a),nn=x.design.aneis.length;
+    if(f.lo===0&&x.solto&&ehContinuacao(a)&&!coortes.has(x.paiDe)){
+      const p=objs[x.paiDe];if(p.design?.aneis?.length){const ff=intervaloEdicaoLivre(x.paiDe,p.design.aneis.length-1);if(ff){coortes.set(x.paiDe,ff);fila.push(x.paiDe);}}
+    }
+    if(f.hi===nn-1)for(const b of alvos())if(objs[b].paiDe===a&&objs[b].solto&&objs[b].design?.aneis?.length&&!coortes.has(b)){
+      const ff=intervaloEdicaoLivre(b,0);if(ff){coortes.set(b,ff);fila.push(b);}
+    }
+  }
+  let planos,parametrico=false;
+  // Try true parallel supports first, then one continuous displacement for the
+  // whole cohort (including ramp and continuation). Stage before committing.
+  for(const modo of ['paralelo','suave','gradual']){
+    const leva=modo==='gradual'?transporteGradual(A,B):campoDoContorno(A,B,modo==='paralelo');
+    planos=new Map();
+    for(const [a,f] of coortes){
+      const original=objs[a],x={...original,bermas:{...original.bermas}};
+      delete x.bermas._edicaoLivre;
+      x.bermas._travas=travasFixas(a).map(t=>JSON.parse(JSON.stringify(t)));
+      if(!x.bermas._travas.length) delete x.bermas._travas;
+      const d=JSON.parse(JSON.stringify(original.design)),nn=d.aneis.length;
+      const paralelo=(L,fechada=true)=>modo==='paralelo' && !d.corredores?.length ?
+        transfereParalelas(A,B,L,!!baseWork,leva) : (modo==='gradual'?transportaTrechos(L,leva,fechada):L?.map(leva));
+      const mov=gg=>gg>=f.lo&&gg<=f.hi;
+      for(let i=0;i<nn;i++)if(mov(nn-1-i)){
+        const ring=d.aneis[i];ring.P=(!baseWork&&a===k&&i===idx)?R1.map(q=>({...q})):paralelo(ring.P);
+        if(ring.Sk)ring.Sk=paralelo(ring.Sk);
+        if(ring.handles)ring.handles=modo==='gradual'?ring.handles.map(leva):paralelo(ring.handles);
+        moveEstadoDaRampa(ring.est,leva);ring.projecaoEntrada=null;
+      }
+      if(a===k && baseWork && !d.baseDerivadaEntrada && !anelMudou(original.design.aneis.at(-1).P,R0,1e-6)){
+        d.aneis.at(-1).P=garanteCCW(R1.map((q,i)=>({...q,si:i})));
+      }
+      for(const [generation,edits] of Object.entries(x.bermas)){
+        if(!generation.startsWith('_')&&Array.isArray(edits)&&mov(+generation))
+          x.bermas[generation]=edits.map(e=>e.V?{...e,V:leva(e.V)}:e);
+      }
+      const pesos=[];
+      for(let i=0;i<nn;i++){
+        const z=d.aneis[i].z,gg=nn-1-i,peso=mov(gg)?1:0,antes=pesos.find(q=>Math.abs(q.z-z)<1e-8);
+        if(antes)antes.peso=Math.max(antes.peso,peso);else pesos.push({z,peso});
+      }
+      pesos.sort((a,b)=>a.z-b.z);
+      const pesoZ=z=>{
+        if(z<=pesos[0].z)return pesos[0].peso;if(z>=pesos.at(-1).z)return pesos.at(-1).peso;
+        for(let i=1;i<pesos.length;i++)if(z<=pesos[i].z){const u=pesos[i-1],v=pesos[i],t=(z-u.z)/(v.z-u.z);return u.peso*(1-t)+v.peso*t;}
+        return 0;
+      };
+      for(const c of d.corredores||[]){
+        const levaNaCota=q=>{
+          const z=Number.isFinite(q.z)?q.z:(c.zIni+c.zFim)/2,w=pesoZ(z),p=leva(q);
+          return {...q,x:q.x+(p.x-q.x)*w,y:q.y+(p.y-q.y)*w};
+        };
+        for(const key of ['centro','borda1','borda2','poly'])if(c[key])
+          c[key]=c[key].map(levaNaCota);
+        if(c.entradaExterna?.pontoJuncao)c.entradaExterna.pontoJuncao=levaNaCota(c.entradaExterna.pontoJuncao);
+      }
+      for(const t of x.bermas._travas||[])if(mov(t.g)){
+        moveEstadoDaRampa(t.est,leva);
+        t.S=paralelo(t.S);if(t.Sin)t.Sin=paralelo(t.Sin);
+        const ring=anelDaGeracao(d,t.g);t.P=ring.P.map(q=>({...q}));t.projecaoEntrada=null;t.reto=2;
+      }
+      if(f.lo===0){
+        x.base=(baseWork&&a===k)?baseWork.map(q=>({...q})):paralelo(x.base);if(x.anc)x.anc=leva(x.anc);if(x.retornos)x.retornos=x.retornos.map(leva);
+        if(d.limiteExterior)d.limiteExterior=paralelo(d.limiteExterior);
+        if(d.baseDerivadaEntrada)d.baseDerivadaEntrada=paralelo(d.baseDerivadaEntrada);
+        if(d.contornoExterior){
+          for(const key of ['aneis','partes'])if(d.contornoExterior[key])d.contornoExterior[key]=d.contornoExterior[key].map(L=>paralelo(L,key==='aneis'));
+        }
+        if(d.ancInicial)d.ancInicial=leva(d.ancInicial);
+        if(d.entradaProjecao){
+          const e=d.entradaProjecao;
+          if(e.portal)e.portal=leva(e.portal);
+          const c=e.sourceRamp;
+          if(c){
+            for(const key of ['centro','borda1','borda2','poly'])if(c[key])c[key]=c[key].map(leva);
+            if(c.entradaExterna?.pontoJuncao)c.entradaExterna.pontoJuncao=leva(c.entradaExterna.pontoJuncao);
+          }
+        }
+      }
+      // Em uma edição livre preservar a linha escolhida e cada berma manual.
+      // Ajustar as faces que acompanharam o movimento somente dentro do bloco livre.
+      const aneisEditados=d.aneis.slice().reverse();
+      for(let gPar=1;gPar<aneisEditados.length;gPar++){
+        const par=aneisEditados[gPar];
+        if(Math.abs(par.z-aneisEditados[gPar-1].z)<1e-7 && mov(gPar)!==mov(gPar-1))
+          par.larguraManual=true;
+      }
+      x.design=recalculaEdicaoLivre(d);
+      planos.set(a,x);
+    }
+    if(modo==='paralelo' && !lado && g===0 && (baseWork||(!ringWork&&!anelMudou(R0,o.base,1e-5)))){
+      const daReceita=tentaReceitaDoLimite(planos,coortes,false,R0.length!==R1.length);
+      if(daReceita){planos=daReceita;parametrico=true;break;}
+    }
+    for(const [a,x] of planos){
+      const d=x.design,aneis=d.aneis.slice().reverse(),f=coortes.get(a);
+      const mov=gPar=>gPar>=f.lo && gPar<=f.hi;
+      const continuacoes=[];
+      for(const b of alvos()){
+        const filho=planos.get(b)||objs[b];
+        if(filho.paiDe!==a || !filho.design)continue;
+        const suporte=aneis.find(r=>Math.abs(r.z-filho.z0)<1e-6);
+        const borda=filho.design.aneis.at(-1);
+        if(suporte && bancadaContida(borda.P,suporte.P))continuacoes.push(borda);
+      }
+      if(ajustaAfastamentosDasBancadas(aneis,d.corredores,parametrosDe(a),x.bermas,
+        x.bermas._travas||[],true,gPar=>mov(gPar) && !(a===k && gPar===g),continuacoes,true))
+        atualizaMedidasDasBancadas(d);
+      for(const t of x.bermas._travas||[]){
+        if(t.solta && mov(t.g) && aneis[t.g]) t.P=aneis[t.g].P.map(q=>({...q}));
+      }
+    }
+    if(validaCoorteDeEdicao(planos)) break;
+    planos=null;
+  }
+  if(!planos) return {ok:false,motivo:'este destino cruzaria uma crista ou um pé da bancada',andou:0};
+  for(const [a,x] of planos){
+    const original=objs[a];
+    Object.assign(original,{design:x.design,base:x.base,anc:x.anc,retornos:x.retornos,bermas:x.bermas});
+    gravaEdicaoLivre(a,true,parametrico);
+  }
+  // The whole connected cohort was moved already; regeneration must not move
+  // its continuation a second time through the legacy follow-parent solver.
+  for(const a of coortes.keys()){
+    const x=objs[a],ap=linhaDeApoio(a);x._apoio=ap?{pai:x.paiDe,L:ap.L,N:ap.N,tp:ap.tp}:null;
+  }
+  const andou=Math.hypot(para.x-de.x,para.y-de.y);
+  return {ok:true,andou,pedido:andou,falta:0,motivo:null,completo:true};
+}
+function editaTopologiaLivre(k,idx,lado,op){
+  const P=objs[k]?.design?.aneis?.[idx]?.P;if(!P)return {ok:false,erro:'linha não encontrada'};
+  const W=P.map(q=>({...q}));let de=op.de||op.em;
+  if(op.tipo==='insere'){
+    const cum=cumulativo(P),per=cum[P.length],a=arcoMaisProximo(P,cum,op.em),q=pontoNoArco(P,cum,((a.s%per)+per)%per);
+    const si=Math.max(999999,...P.map(q=>Number.isFinite(q.si)?q.si:0))+1;
+    W.splice(q.i+1,0,{x:q.x,y:q.y,si});de={x:q.x,y:q.y};
+  }else{
+    if(W.length<=3)return {ok:false,erro:'a linha precisa de pelo menos três vértices'};
+    let i=W.findIndex(q=>q.si===op.rot&&Math.hypot(q.x-de.x,q.y-de.y)<0.5);
+    if(i<0){let md=Infinity;W.forEach((q,j)=>{const d=Math.hypot(q.x-de.x,q.y-de.y);if(d<md){md=d;i=j;}});}
+    W.splice(i,1);
+  }
+  const r=arrastaEdicaoLivre(k,idx,lado,op.rot,de,de,null,W);
+  return r.ok?r:{...r,erro:r.motivo};
+}
+
 /* ================= base ================= */
 const $ = id => document.getElementById(id);
 const cv = $("cv"), ctx = cv.getContext("2d");
@@ -667,7 +1243,7 @@ function geraDoBloco(k){
 function alcasDoAnel(k, idx, cantos){
   const o=objs[k], an=o && o.design && o.design.aneis, a=an && an[idx]; if(!a) return [];
   const T=familiaDoAnel(k, an.length-1-idx), tem=T ? new Set(T.S.map(q=>q.si)) : null;
-  const H=T ? a.P.filter(q=>q.si!=null && tem.has(q.si)) : (a.handles || a.P.filter(q=>q.si!=null));
+  const H=o.bermas?._edicaoLivre ? a.P.filter(q=>q.si!=null) : (T ? a.P.filter(q=>q.si!=null && tem.has(q.si)) : (a.handles || a.P.filter(q=>q.si!=null)));
   if(!cantos) return H;
   /* CANTOS SEM VÉRTICE PRÓPRIO (print IMG_0256, "veja agora para o lado de fora"): a linha livre
      do ❄ de dentro é gerada por afastamento, e onde uma aresta curta some duas arestas passam a
@@ -744,7 +1320,7 @@ function campoEntre(R0, R1){
    comparação antes × depois de uma edição. Medido em 35 arrastos de teste: os limpos criam 0 m;
    os que deixavam linhas encostadas junto da rampa ou do entalhe criavam 26–40 m por passo. */
 const LIM_APERTO_TALUDE=20;
-function taludeApertado(d, w){
+function taludeApertado(d, w, fracao=0.6){
   if(!d || !d.aneis || !(w>0)) return 0; let tot=0;
   for(let i=0;i<d.aneis.length-1;i++){
     const A=d.aneis[i], B=d.aneis[i+1]; if(Math.abs(A.z-B.z)<1e-9) continue;
@@ -752,7 +1328,7 @@ function taludeApertado(d, w){
     for(let a=0;a<n;a++){
       const p1=P[a], p2=P[(a+1)%n], L=Math.hypot(p2.x-p1.x,p2.y-p1.y); if(L<1e-6) continue;
       const m=Math.max(1,Math.ceil(L/2));
-      for(let j=0;j<m;j++){ const q={x:p1.x+(p2.x-p1.x)*(j+0.5)/m, y:p1.y+(p2.y-p1.y)*(j+0.5)/m}; if(distAoAnel(Q,q)<0.6*w) tot+=L/m; }
+      for(let j=0;j<m;j++){ const q={x:p1.x+(p2.x-p1.x)*(j+0.5)/m, y:p1.y+(p2.y-p1.y)*(j+0.5)/m}; if(distAoAnel(Q,q)<fracao*w) tot+=L/m; }
     }
   }
   return tot;
@@ -891,10 +1467,12 @@ function acompanhaParalelo(s0, s1, L0){
   for(const e of novos){ const q={x:e.x0,y:e.y0}, p=confere(q, peloCanto(q,e.c)); e.x=p.x; e.y=p.y; }
   return {pos, novos};
 }
-function transportaParaFora(k, T, S0, D0){
+function transportaParaFora(k, T, S0, D0, apenasSoltas=false){
   const o=objs[k]; let t=T, s0=S0;
   while(t){
-    const fam=familiaDoAnel(k, t.g-1), listas=fam ? [fam.S,fam.Sin] : [o.base];
+    const fam=familiaDoAnel(k, t.g-1);
+    if(apenasSoltas && (fam ? !fam.solta : blocoCongelado(k))) break;
+    const listas=fam ? [fam.S,fam.Sin] : [o.base];
     const L0=listas[0].map(q=>({x:q.x, y:q.y, si:q.si})), nL=L0.length;      // o contorno de fora, antes
     const n0=s0.length; if(n0<3 || nL<3) return false;
     const alinhado=n0===t.S.length && s0.every((q,i)=>q.si===t.S[i].si);
@@ -928,6 +1506,8 @@ function transportaParaFora(k, T, S0, D0){
    ela sair do lugar (um arrasto de 26 m parava a 15 m do dedo); e o passo que não cabe encerra o
    arrasto ali, com o que já andou, em vez de recusar tudo. */
 function arrastaPorPassos(k, idx, lado, rot, de, para){
+  return arrastaEdicaoLivre(k,idx,lado,rot,de,para);
+  /* legacy parametric solver retained below for reference */
   const o=objs[k], nA0=o.design.aneis.length, gEd=nA0-1-idx;
   const total=Math.hypot(para.x-de.x, para.y-de.y), passo=Math.max(5, +parametrosDe(k).berma||8);
   const n=Math.max(1, Math.min(8, Math.ceil(total/passo)));
@@ -969,6 +1549,7 @@ function arrastaPorPassos(k, idx, lado, rot, de, para){
    op = {tipo:"move", rot, de:{x,y}, para:{x,y}} | {tipo:"apaga", rot} | {tipo:"insere", em:{x,y}}.
    Devolve {ok, erro, andou} e já deixa tudo como estava quando não dá. */
 function editaPorSementes(k, idxAnel, lado, op){
+  if(op.tipo==='insere'||op.tipo==='apaga')return editaTopologiaLivre(k,idxAnel,lado,op);
   const o=objs[k], D0=o.design, nA=D0.aneis.length, gEd=nA-1-idxAnel;
   o.bermas=o.bermas||{};
   const copia=JSON.stringify({b:o.base, t:o.bermas._travas||null});
@@ -991,6 +1572,7 @@ function editaPorSementes(k, idxAnel, lado, op){
   // vértices que cada junta mostrava antes: nenhum deles pode sumir com esta edição
   const antesTinha=new Map(travasFixas(k).map(t=>[t.g, rotulosNoDesenho(D0,t)]));
   const T=familiaDoAnel(k,gEd), listas=T ? [T.S,T.Sin] : [o.base];
+  if(!lado && T && !T.solta) return volta("esta linha pertence a um trecho congelado; descongele a linha que o limita para mover");
   const acha=(L,rot)=>T ? L.findIndex(q=>q.si===rot) : (Number.isInteger(rot) && L[rot] ? rot : -1);
   const S0=T ? T.S.map(q=>({x:q.x,y:q.y,si:q.si})) : null;
   let erro=null, andou=0;
@@ -1007,15 +1589,16 @@ function editaPorSementes(k, idxAnel, lado, op){
      3 m para 12 m de empurrão — e eram os 12 m que as linhas de fora acompanhavam. */
   let naoResponde=null;
   const responde=(pus,foi)=>{ if(!segueFora || pus<=3*foi+1) return true; naoResponde="ali a linha quase não responde (bico ou trecho espremido) — puxe um vértice vizinho"; return false; };
-  const fora0=(lado==="dentro" && T) ? JSON.stringify({b:o.base, t:travasFixas(k).filter(t=>t.g<T.g).map(t=>({g:t.g, S:t.S, Sin:t.Sin}))}) : null;
+  const fora0=((lado==="dentro" || (!lado && T && T.solta)) && T) ? JSON.stringify({b:o.base, t:travasFixas(k).filter(t=>t.g<T.g).map(t=>({g:t.g, S:t.S, Sin:t.Sin, P:t.P, projecaoEntrada:t.projecaoEntrada, est:t.est}))}) : null;
   const segueFora=fora0 ? ()=>{
     const c=JSON.parse(fora0);
     o.base=c.b;
     for(const t of travasFixas(k)) if(t.g<T.g){
       const c0=c.t.find(q=>q.g===t.g); if(!c0) continue;
       t.S=c0.S; t.Sin=c0.Sin;
+      if(!lado){ t.P=c0.P; t.projecaoEntrada=c0.projecaoEntrada; t.est=c0.est; }
     }
-    transportaParaFora(k, T, S0, D0);
+    transportaParaFora(k, T, S0, D0, !lado);
   } : null;
   if(op.tipo==="insere"){
     const novo=T ? Math.max(0,...T.S.map(q=>Number.isFinite(q.si)?q.si:0))+1 : null;
@@ -1131,11 +1714,18 @@ function editaPorSementes(k, idxAnel, lado, op){
   // o resto do lado que anda acompanha; o congelado não é tocado
   if(lado==="fora") transportaParaDentro(k, gEd, D0);
   else if(segueFora) segueFora();
+  if(!lado){
+    const ate=Math.min(Infinity,...travasFixas(k).filter(t=>!t.solta && t.g>gEd).map(t=>t.g));
+    if(!transportaParaDentro(k, gEd, D0, t=>!!t.solta && t.g<ate))
+      return volta("as linhas descongeladas não comportam este movimento");
+  }
   let dV=null; try{ dV=geraDoBloco(k); }catch(e){ dV=null; }
   if(!dV || !dV.aneis || !dV.aneis.length) return volta("a linha não comporta esse movimento");
   // o projeto tem de continuar com as MESMAS linhas: se um banco deixa de caber o gerador corta
   // tudo dali para dentro (o lado congelado inclusive) e as conferências abaixo comparariam linhas trocadas
   if(dV.aneis.length!==nA) return volta("um banco deixaria de caber ali");
+  if(!lado && invasaoDasFixadas(k,null,dV)>inv0+0.3)
+    return volta("a linha passaria por cima de uma linha ainda congelada");
   /* O LADO CONGELADO NÃO MUDA — conferido linha por linha. O contorno dele não é tocado, mas o
      gerador reacomoda a projeção da entrada da rampa olhando o projeto inteiro, e uma mudança do
      lado livre junto da rampa podia redesenhar uma linha do lado congelado (medido: 10 m numa
@@ -1147,6 +1737,11 @@ function editaPorSementes(k, idxAnel, lado, op){
     for(let i=i0;i<=i1;i++) if(anelMudou(D0.aneis[i].P, dV.aneis[i].P, 0.3)) return volta("o lado congelado mudaria (a rampa se reacomodaria nele)");
   }
   if(cruzamentosDoDesign(dV)>cruz0+6) return volta("as linhas se cruzariam");
+  if(!lado){
+    const pr=parametrosDe(k), wT=(+pr.banco||0)/Math.tan(rad(+pr.face||45));
+    if(taludeApertado(dV,wT,0.97)>taludeApertado(D0,wT,0.97)+0.5)
+      return volta("um talude ficaria mais íngreme que o projeto naquele trecho");
+  }
   if(lado){
     const pr=parametrosDe(k), wT=(+pr.banco||0)/Math.tan(rad(+pr.face||45)), bN=+pr.berma||0;
     const ap0=taludeApertado(D0,wT), ap1=taludeApertado(dV,wT);
@@ -1548,6 +2143,14 @@ function linhasCongeladas(){
       if(a && a.P && a.P.length>=3) out.push({alvo:k, g:t.g, idx, t, a});
     }
   }
+  if(congelada){
+    const k=congelada.alvo, an=objs[k]?.design?.aneis, a=an?.[congelada.idx];
+    if(a?.P?.length>=3){
+      const g=an.length-1-congelada.idx, existente=out.find(c=>c.alvo===k && !c.bloco && c.g===g);
+      if(existente) existente.sessao=true;
+      else out.push({alvo:k,g,idx:congelada.idx,a,t:{},sessao:true});
+    }
+  }
   return out;
 }
 function desenhaFlocoRiscado(x, y){
@@ -1620,8 +2223,20 @@ function desenhaBotoesDeDescongelar(){
 function descongelaLinhas(quais){
   const L=linhasCongeladas().filter(c=>!quais || quais.some(q=>q.alvo===c.alvo && !!q.bloco===!!c.bloco && (c.bloco || q.g===c.g)));
   if(!L.length) return 0;
+  // Preserve the shape held by F as a normal joint before releasing the session pin.
+  // The joint also lets Undo restore the freeze without an invisible session-only flag.
+  for(const c of L) if(c.sessao){
+    const t=travasFixas(c.alvo).find(t=>t.g===c.g)||fixaAnel(c.alvo,c.idx,false);
+    if(!t) return 0;
+    delete t.solta; delete t.nova; c.t=t;
+    if(typeof gravaEdicaoLivre==='function') gravaEdicaoLivre(c.alvo);
+  }
+  if(L.some(c=>c.sessao)) estadoAnterior=estadoAtual();
   marcaHistorico();
-  for(const c of L){ if(c.bloco) objs[c.alvo].solto=1; else c.t.solta=1; }
+  for(const c of L){
+    if(c.bloco) objs[c.alvo].solto=1; else c.t.solta=1;
+    if(c.sessao){ congelada=null; travaSk=null; }
+  }
   ladoCongelado=null; limpaJuntasNovas();
   ultimaEdicao=(L.length===1
       ? (L[0].bloco
@@ -1651,6 +2266,8 @@ function escondeNota(){ const n=$("cv_nota"); if(n && !n.hidden){ clearTimeout(n
 function atualizaBotaoDescongelar(){
   const b=$("b_descongelar"); if(!b) return;
   const liga=ferramenta==="editar";
+  const reparar=$("b_reparar_bancadas");
+  if(reparar)reparar.hidden=!(liga&&alvos().some(k=>tipoDe(k)===tipoDe(blocoAtivo)&&precisaRepararBancadas(k)));
   if(b.hidden===liga) b.hidden=!liga;
   if(!liga) return;
   const n=linhasCongeladas().length, txt=n ? (n===1 ? "Descongelar a linha congelada" : `Descongelar todas (${n})`) : "Nenhuma linha congelada";
@@ -1736,9 +2353,9 @@ function blocoCongelado(k){
    L = o contorno dela sem o entalhe da rampa (é por ele que se mede o que andou);
    N = a linha de partida que o ✂ criaria agora a partir dela (a própria linha, ou a uma berma para
        dentro quando ela é do tipo contrário), com o entalhe da rampa; tp = o tipo com que N nasce. */
-function linhaDeApoio(k){
+function linhaDeApoio(k, desenhoPai=objs[objs[k]?.paiDe]?.design){
   if(!ehContinuacao(k)) return null;
-  const o=objs[k], d=objs[o.paiDe].design, an=d && d.aneis; if(!an || !an.length) return null;
+  const o=objs[k], d=desenhoPai, an=d && d.aneis; if(!an || !an.length) return null;
   const a=an.find(r=>Math.abs(r.z-(+o.z0||0))<1e-6); if(!a) return null;
   const Lf=(a.Sk && a.Sk.length>=4) ? a.Sk : a.P; if(!Lf || Lf.length<3) return null;
   let N=null, tp=null;
@@ -1754,9 +2371,9 @@ function linhaDeApoio(k){
    casar um par, e 30 m deixar um vértice sem par. O vértice sem par ganha, na outra forma, o
    ponto em frente a ele (no trecho entre os dois pares casados vizinhos). Devolve as duas listas
    com o mesmo número de pontos, par a par. */
-function alinhaFormas(R0, R1){
+function alinhaFormas(R0, R1, origemConhecida=true){
   const n=R0.length, m=R1.length;
-  if(n===m && R0.every((q,i)=>q.si===R1[i].si)) return [R0, R1];
+  if(origemConhecida && n===m && R0.every((q,i)=>q.si===R1[i].si)) return [R0, R1];
   // âncora: o par de mesmo rótulo (único nas duas formas) que menos andou; sem rótulo comum, o par mais próximo
   const conta=L=>{ const c=new Map(); for(const q of L) if(q.si!=null) c.set(q.si,(c.get(q.si)||0)+1); return c; };
   const c0=conta(R0), c1=conta(R1);
@@ -3871,7 +4488,243 @@ function projetaArcoEntradaFisico({P,Sk,corr,sourceRamp,z,tanFace,tanReference,s
  return {ok:true,P:out,meta,changed:true,...meta};
 }
 
+// As linhas de uma bancada são paralelas entre as concordâncias da pista.
+// Um trecho de rampa só abre a face nas cotas e no local em que passa.
+function arcosParalelosDaBancada(externo, atual, largura, pistas, interior, livre=false, larguraEditada=null) {
+  const ref = offsetU(externo, -largura);
+  if (ref.length < 3 || !anelDeBancadaValido(ref) || !bancadaContida(ref, externo)) return atual;
+  const ca = cumulativo(atual), cr = cumulativo(ref);
+  let ancora = [];
+  const tolerancia = .012;
+  const margem = livre ? Math.max(.18,.22*largura) : tolerancia;
+  const alinhamento = livre ? .996 : .999999;
+  // Costurar sobre trechos de reta comuns, na mesma direção. Um cruzamento
+  // isolado entre as duas linhas nunca serve como ponto de ligação.
+  for (let i = 0; i < atual.length; i++) {
+    const a = atual[i], b = atual[(i + 1) % atual.length], l = ca[i+1] - ca[i];
+    if (l < .1) continue;
+    const ux = (b.x-a.x)/l, uy = (b.y-a.y)/l;
+    for (let j = 0; j < ref.length; j++) {
+      const c = ref[j], d = ref[(j+1) % ref.length], lr = cr[j+1]-cr[j];
+      if (lr < .1 || (d.x-c.x)*ux + (d.y-c.y)*uy < alinhamento*lr) continue;
+      const nc = (c.y-a.y)*ux - (c.x-a.x)*uy, nd = (d.y-a.y)*ux - (d.x-a.x)*uy;
+      const sc = (c.x-a.x)*ux + (c.y-a.y)*uy, sd = (d.x-a.x)*ux + (d.y-a.y)*uy;
+      const ini = Math.max(0,sc), fim = Math.min(l,sd);
+      if (fim-ini < .08) continue;
+      const normal = v => nc+(nd-nc)*(v-sc)/(sd-sc);
+      if(Math.max(Math.abs(normal(ini)),Math.abs(normal(fim)))>margem) continue;
+      const meio=(ini+fim)/2;
+      ancora.push({a:ca[i]+meio,r:cr[j]+lr*(meio-sc)/(sd-sc),
+        p:{x:a.x+meio*ux,y:a.y+meio*uy},peso:(fim-ini)/(1+Math.abs(normal(meio)))});
+    }
+  }
+  if (ancora.length < 2) return atual;
+  ancora.sort((a,b)=>a.a-b.a);
+  const volta = (s,p)=>(s%p+p)%p;
+  let voltaRef = 0;
+  for (let i=0;i<ancora.length;i++) voltaRef += volta(ancora[(i+1)%ancora.length].r-ancora[i].r,cr.at(-1));
+  if (Math.abs(voltaRef-cr.at(-1)) > tolerancia) {
+    if(!livre) return atual;
+    // Vários segmentos quase paralelos num canto editado podem corresponder
+    // ao mesmo apoio. Percorrer cada anel uma única vez a partir do melhor par.
+    const origem=ancora.reduce((a,b)=>a.peso>b.peso?a:b);
+    const ordem=ancora.slice(ancora.indexOf(origem)).concat(ancora.slice(0,ancora.indexOf(origem)));
+    ancora=[origem];
+    let ultimo=0,estacao=0;
+    for(const q of ordem.slice(1)){
+      const r=volta(q.r-origem.r,cr.at(-1)), a=volta(q.a-origem.a,ca.at(-1));
+      if(r-ultimo>.05 && a-estacao>.05 && r<cr.at(-1)-.05){
+        ancora.push(q);ultimo=r;estacao=a;
+      }
+    }
+    if(ancora.length<2)return atual;
+  }
+
+  function trecho(P,c,de,ate) {
+    const per = c.at(-1), comp = volta(ate-de,per), dentro = [];
+    let i = (pontoNoArco(P,c,de).i+1)%P.length;
+    for (let k=0;k<P.length;k++,i=(i+1)%P.length) {
+      if (volta(c[i]-de,per) >= comp-1e-7) break;
+      dentro.push(P[i]);
+    }
+    return dentro;
+  }
+  function projeta(q,linha) {
+    let melhor = {d:Infinity};
+    for(let i=1;i<linha.length;i++){
+      const a=linha[i-1],b=linha[i],dx=b.x-a.x,dy=b.y-a.y,l2=dx*dx+dy*dy;
+      const t = l2 ? clamp(((q.x-a.x)*dx+(q.y-a.y)*dy)/l2,0,1) : 0;
+      const x=a.x+t*dx,y=a.y+t*dy,d=Math.hypot(x-q.x,y-q.y);
+      if(d<melhor.d) melhor={x,y,d,s:i-1+t};
+    }
+    return melhor;
+  }
+  const naPista=q=>pistas.some(c=>c.poly?.length && (dentroDe(c.poly,q) || distAoAnel(c.poly,q)<=largura+.05));
+  function divergencias(L,M) {
+    const pontos=[];
+    for (let i=1;i<L.length;i++) {
+      const a=L[i-1],b=L[i], meio={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+      if(projeta(a,M).d>tolerancia)pontos.push(a);
+      if(projeta(meio,M).d>tolerancia)pontos.push(meio);
+    }
+    return pontos;
+  }
+  // Mesmo sem um vértice da bancada perto da pista, um segmento comprido
+  // pode atravessá-la. Conferir também os pés das perpendiculares das bordas.
+  function atingePista(L,M) {
+    for(const c of pistas) for(const q of c.poly||[]){
+      const h=projeta(q,L);
+      if(h.d<=largura+.05 && projeta(h,M).d>tolerancia) return true;
+    }
+    return false;
+  }
+  const arcos=ancora.map((a,i)=>{
+    const b=ancora[(i+1)%ancora.length];
+    const original=trecho(atual,ca,a.a,b.a), paralelo=trecho(ref,cr,a.r,b.r);
+    const L=[a.p,...original,b.p];
+    const M=[pontoNoArco(ref,cr,a.r),...paralelo,pontoNoArco(ref,cr,b.r)];
+    const dif=divergencias(L,M).concat(divergencias(M,L));
+    // Uma berma desenhada à mão admite larguras locais. Só recuperar uma
+    // dobra que volta sobre o próprio traçado e estrangula a faixa.
+    const dobra=!larguraEditada || original.some((q,j)=>{
+      let i=j, k=j+2;
+      while(i>0 && Math.hypot(q.x-L[i].x,q.y-L[i].y)<.015) i--;
+      while(k<L.length-1 && Math.hypot(q.x-L[k].x,q.y-L[k].y)<.015) k++;
+      const u=L[i],v=L[k],volta=(q.x-u.x)*(v.x-q.x)+(q.y-u.y)*(v.y-q.y);
+      if(volta>=0) return false;
+      const folga=distAoAnel(externo,q);
+      return folga<.7*largura && folga<.55*larguraEditada(q);
+    });
+    const usar=dif.length>0 && dobra && !dif.some(naPista) && !atingePista(L,M) && !atingePista(M,L);
+    return {a,b,original,paralelo,M,usar};
+  });
+  if(!arcos.some(t=>t.usar))return atual;
+  const resultado=[];
+  for(let i=0;i<arcos.length;i++){
+    const {original,paralelo,M,a,b,usar}=arcos[i];
+    if(!usar){resultado.push(...original);continue;}
+    // Na transição para um trecho manual ou para a pista, terminar no apoio
+    // existente. Entre dois trechos corrigidos, usar a mesma paralela exata.
+    const inicia=livre && !arcos[(i+arcos.length-1)%arcos.length].usar &&
+      Math.hypot(M[0].x-a.p.x,M[0].y-a.p.y)>.001;
+    const termina=livre && !arcos[(i+1)%arcos.length].usar &&
+      Math.hypot(M.at(-1).x-b.p.x,M.at(-1).y-b.p.y)>.001;
+    if(inicia){M[0]=a.p;resultado.push({...a.p});}
+    if(termina)M[M.length-1]=b.p;
+    const nos=paralelo.map((q,j)=>({p:{x:q.x,y:q.y},s:j+1}));
+    for(const q of original) if(q.si!=null){
+      const h=projeta(q,M);
+      let p={...q,x:h.x,y:h.y};
+      const j=Math.round(h.s);
+      if(j>0 && j<M.length-1 && Math.hypot(M[j].x-h.x,M[j].y-h.y)<tolerancia){
+        p={...q,x:M[j].x,y:M[j].y};
+        if(nos[j-1].p.si==null){nos[j-1].p=p;continue;}
+      }
+      nos.push({p,s:h.s});
+    }
+    nos.sort((a,b)=>a.s-b.s);
+    // Um ponto auxiliar sobre uma reta não vira outro vértice no próximo arrasto.
+    let anterior=M[0];
+    for(let j=0;j<nos.length;j++){
+      const q=nos[j].p,proximo=nos[j+1]?.p||M.at(-1);
+      if(q.si==null && projeta(q,[anterior,proximo]).d<.0005)continue;
+      resultado.push(q);anterior=q;
+    }
+    if(termina)resultado.push({...b.p});
+  }
+  if(!anelDeBancadaValido(resultado) || areaAssinada(resultado)<=0 ||
+     !bancadaContida(resultado,externo) || (interior && !bancadaContida(interior,resultado))) return atual;
+  // Conservar a origem da numeração usada nos controles de edição e exportação.
+  const j=resultado.findIndex(q=>atual[0].si!=null ? q.si===atual[0].si :
+    Math.hypot(q.x-atual[0].x,q.y-atual[0].y)<tolerancia);
+  return j>0 ? resultado.slice(j).concat(resultado.slice(0,j)) : resultado;
+}
+
+function ajustaAfastamentosDasBancadas(aneis,corredores,p,bermas,travas,livre=false,podeMover=null,continuacoes=[],emConjunto=false) {
+  if(!corredores?.length || aneis.length<2) return false;
+  const tanFace=Math.tan(rad(p.face)), iniciais=aneis.map(a=>a.P);
+  // Uma correção pode liberar o canto da bancada anterior. Conferir de novo
+  // até a cadeia estabilizar, com limite pelo número de bancadas.
+  for(let passagem=0;passagem<aneis.length;passagem++){
+    const originais=aneis.map(a=>a.P);
+    for(let g=1;g<aneis.length;g++){
+      const a=aneis[g],anterior=aneis[g-1],h=Math.abs(a.z-anterior.z);
+      if((podeMover && !podeMover(g)) || a.projecaoEntrada || travas.some(t=>t?.g===g && t.P && (!t.solta || !livre)) ||
+         (h<1e-7 && (a.ov || bermas?.[g]?.length)))continue;
+      const dist=h<1e-7 ? p.berma : h/tanFace;
+      if(!(dist>0.02 && Number.isFinite(dist)))continue;
+      const locais=corredores.filter(c=>Math.abs(c.zFim-a.z)<1e-5 ||
+        (h<1e-7 && Math.abs(c.zIni-a.z)<1e-5));
+      // Em arquivos antigos a largura local está nos esqueletos guardados
+      // com a edição. Usá-los como testemunha antes de alterar uma berma livre.
+      let larguraEditada=null;
+      if(h<1e-7 && a.larguraManual){
+        const interno=a.Sk,externo=anterior.Sk;
+        if(!interno?.length || !externo?.length) continue;
+        const arcos=cumulativo(interno);
+        larguraEditada=q=>{
+          const s=arcoMaisProximo(interno,arcos,q).s;
+          return distAoAnel(externo,pontoNoArco(interno,arcos,s));
+        };
+      }
+      const limiteInterno=emConjunto ? null : aneis[g+1]?.P;
+      const Q=arcosParalelosDaBancada(anterior.P,a.P,dist,locais,limiteInterno,livre,larguraEditada);
+      if(Q!==a.P && continuacoes.every(c=>Math.abs(c.z-a.z)>.00001 || bancadaContida(c.P,Q))) a.P=Q;
+    }
+    // Ajustar o bloco livre inteiro antes de conferir seus vizinhos. Usar
+    // a posição antiga do próximo banco como barreira impedia os dois de andar.
+    // Se uma concordância ou linha fixa não couber, conservar ali o par anterior.
+    if(emConjunto){
+      let restaurou;
+      do{
+        restaurou=false;
+        for(let g=1;g<aneis.length;g++){
+          const a=aneis[g],b=aneis[g-1],mudouA=a.P!==originais[g],mudouB=b.P!==originais[g-1];
+          if((!mudouA&&!mudouB)||bancadaContida(a.P,b.P))continue;
+          if(mudouB && bancadaContida(a.P,originais[g-1])) b.P=originais[g-1];
+          else if(mudouA && bancadaContida(originais[g],b.P)) a.P=originais[g];
+          else{a.P=originais[g];b.P=originais[g-1];}
+          restaurou=true;
+        }
+      }while(restaurou);
+    }
+    if(aneis.every((a,g)=>a.P===originais[g]))break;
+  }
+  return aneis.some((a,g)=>a.P!==iniciais[g]);
+}
+
+// Identificar uma junta liberada que ainda tem a mesma largura da receita.
+// Conferir nos dois sentidos para reconhecer anéis com ponto inicial diferente.
+function juntaSegueBermaNominal(o,t,p){
+  if(!t.solta || o.bermas?.[t.g]?.length || !t.S?.length || !t.Sin?.length)return false;
+  const a=anelDaGeracao(o.design,t.g), anterior=anelDaGeracao(o.design,t.g-1);
+  if(!a || !anterior?.Sk || a.larguraManual || a.ov || Math.abs(a.z-anterior.z)>1e-7)return false;
+  const ideal=offsetU(anterior.Sk,-p.berma);
+  if(ideal.length<3)return false;
+  const acompanha=(P,Q)=>P.every((u,i)=>{
+    const v=P[(i+1)%P.length];
+    return distAoAnel(Q,u)<.025 && distAoAnel(Q,{x:(u.x+v.x)/2,y:(u.y+v.y)/2})<.025;
+  });
+  return [t.S,t.Sin].every(L=>acompanha(L,ideal)&&acompanha(ideal,L));
+}
+
 function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno=true, entradaHerdada=null){
+  const livre=bermas?._edicaoLivre;
+  if(livre?.v===1 && livre.chave===chaveEdicaoLivre(base0,p,tipo,anc0,retornos)){
+    const d=JSON.parse(JSON.stringify(livre.design));
+    if(livre.versaoOffset!==2 && (!livre.versaoOffset || livre.parametrico) && d.corredores?.length && linhasDeBancadaValidas(d)){
+      const juntas=Array.isArray(trava)?trava:(trava?[trava]:[]);
+      const fixas=juntas.filter(t=>!livre.parametrico ||
+        !juntaSegueBermaNominal({design:d,bermas},t,p));
+      const aneis=d.aneis.slice().reverse();
+      if(!livre.parametrico)for(let g=1;g<aneis.length;g++)
+        if(Math.abs(aneis[g].z-aneis[g-1].z)<1e-7)aneis[g].larguraManual=true;
+      if(ajustaAfastamentosDasBancadas(aneis,d.corredores,p,bermas,fixas,!livre.parametrico))
+        atualizaMedidasDasBancadas(d);
+      livre.design=JSON.parse(JSON.stringify(d));livre.versaoOffset=2;
+    }
+    return d;
+  }
   // `trava` pode ser uma só (a string congelada pela tecla F) ou uma LISTA: as linhas fixadas
   // pelo ❄ de dentro, guardadas em bermas._travas. Cada uma vale na sua geração.
   const travas=Array.isArray(trava)?trava.filter(Boolean):(trava?[trava]:[]);
@@ -4416,6 +5269,11 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
     if(recusou&&entradaFisica&&!avisos.some(s=>s.startsWith('Projeção da entrada:')))
       avisos.push('Projeção da entrada: alguns bancos exigiriam alterar outra parte da cava/DCE; esses trechos foram preservados. Reposicione R.');
     for(const tP of travas)if(tP.P&&aneis[tP.g]){
+      // A junta solta mantém seu esqueleto editado. Depois de mover o perímetro,
+      // reaproveitar o corte anterior da pista só se ainda couber nas novas faces.
+      const fora=aneis[tP.g-1],dentro=aneis[tP.g+1];
+      if(tP.solta && (!anelDeBancadaValido(tP.P) || (fora && !bancadaContida(tP.P,fora.P)) ||
+         (dentro && !bancadaContida(dentro.P,tP.P)))) continue;
       aneis[tP.g].P=tP.P.map(q=>({...q}));
       aneis[tP.g].projecaoEntrada=tP.projecaoEntrada?JSON.parse(JSON.stringify(tP.projecaoEntrada)):null;
     }
@@ -4476,6 +5334,7 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
       if(entradaHerdada)avisos.push('Entrada ajustada à parede do trecho superior; os pontos manuais permanecem na receita, inclusive os limitados pela parede neste arco.');
     }else avisos.push('Projeção da entrada: não foi possível ajustar somente o arco da entrada ('+motivo+'); geometria anterior preservada.');
   }
+  ajustaAfastamentosDasBancadas(aneis,corredores,p,bermas,travas);
   // o resto do app espera [0] = fundo/topo ... [fim] = linha desenhada
   aneis.reverse();
 
@@ -4788,8 +5647,8 @@ function limitaPaisNasContinuacoes(){
     if(pai.ovMeta)pai.ovMeta={...pai.ovMeta,H:altura};
   }
 }
-function entradaHerdadaDoBloco(k,pk){
-  const o=objs[k],pai=objs[o?.paiDe],D=pai?.design,entrada=D?.entradaProjecao,
+function entradaHerdadaDoBloco(k,pk,D=objs[objs[k]?.paiDe]?.design){
+  const o=objs[k],pai=objs[o?.paiDe],entrada=D?.entradaProjecao,
     fundo=D?.aneis?.[0];
   if(!o?.base?.length||!pai?.base?.length||!entrada||!fundo||tipoDe(k)!==tipoDe(o.paiDe))return null;
   // Um limite independente em outra cota não recebe uma ligação inventada.
@@ -4801,9 +5660,65 @@ function entradaHerdadaDoBloco(k,pk){
   return {...entrada,sourceRamp:entrada.sourceRamp?JSON.parse(JSON.stringify(entrada.sourceRamp)):null,portal:entrada.portal?{...entrada.portal}:null,
     offsetBase:+entrada.offsetBottom+berma,sourceParent:o.paiDe};
 }
+// A primeira versão do arrasto livre guardava uma deformação quando um
+// vértice inserido desaparecia numa bancada profunda. Os alargamentos manuais
+// têm larguraManual, janelas de berma ou uma junta fixa e seguem guardados.
+function edicaoAntigaDoLimite(k) {
+  const o=objs[k],cache=o.bermas?._edicaoLivre;
+  if(cache?.versaoOffset!==1 || cache.parametrico || !cache.design?.corredores?.length ||
+     cache.chave!==chaveEdicaoLivre(o.base,parametrosDe(k),tipoDe(k),o.anc,o.retornos) ||
+     blocoCongelado(k) || travaSk?.alvo===k || travasFixas(k).some(t=>!t.solta))return false;
+  if(cache.design.aneis.some(a=>a.larguraManual || a.ov))return false;
+  return !Object.entries(o.bermas).some(([g,janelas])=>!g.startsWith('_') && janelas?.length);
+}
+function recuperaReceitaDeEdicoesDoLimite() {
+  const pendentes=new Set(alvos().filter(edicaoAntigaDoLimite));
+  if(!pendentes.size)return;
+  // A geração em etapas precisa da antiga linha de apoio em cada continuação.
+  // Só as representações em memória participam desta atualização.
+  for(const k of alvos()){
+    const o=objs[k],cache=o.bermas?._edicaoLivre;
+    if(!o.design && cache?.design && cache.chave===chaveEdicaoLivre(o.base,parametrosDe(k),tipoDe(k),o.anc,o.retornos))
+      o.design=deslocaCotaEdicaoLivre(JSON.parse(JSON.stringify(cache.design)),+o.z0||0);
+  }
+  for(const raiz of pendentes){
+    // Uma continuação carregou também as escolhas manuais do trecho anterior.
+    const pai=objs[objs[raiz].paiDe],cachePai=pai?.bermas?._edicaoLivre;
+    if(cachePai && !cachePai.parametrico && !pendentes.has(objs[raiz].paiDe))continue;
+    const planos=new Map(),coortes=new Map(),fila=[raiz];
+    let permitida=true;
+    while(fila.length){
+      const k=fila.shift();if(planos.has(k))continue;
+      const o=objs[k],cache=o.bermas?._edicaoLivre;
+      if(!o.design || (!cache?.parametrico && !pendentes.has(k)) || blocoCongelado(k) || travaSk?.alvo===k ||
+         travasFixas(k).some(t=>!t.solta)){permitida=false;break;}
+      const x={...o,bermas:{...o.bermas}};
+      delete x.bermas._edicaoLivre;
+      if(pendentes.has(k))delete x.bermas._travas;
+      planos.set(k,x);coortes.set(k,{lo:0,hi:o.design.aneis.length-1});
+      for(const f of alvos())if(objs[f].paiDe===k){
+        if(!objs[f].solto){permitida=false;break;}
+        fila.push(f);
+      }
+      if(!permitida)break;
+    }
+    if(!permitida)continue;
+    const corrigidos=tentaReceitaDoLimite(planos,coortes,true);
+    if(!corrigidos)continue;
+    for(const [k,x] of corrigidos){
+      Object.assign(objs[k],{base:x.base,anc:x.anc,retornos:x.retornos,bermas:x.bermas,design:x.design});
+      gravaEdicaoLivre(k,true,true);pendentes.delete(k);
+    }
+    for(const k of corrigidos.keys()){
+      const apoio=linhaDeApoio(k);objs[k]._apoio=apoio?{pai:objs[k].paiDe,...apoio}:null;
+    }
+  }
+}
+
 function regen(){
   limitaPaisNasContinuacoes();
   limpaJuntasNovas();
+  recuperaReceitaDeEdicoesDoLimite();
   const prm=parametros();
   // nº de strings ANTES de regenerar, p/ remapear a seleção pelo índice de
   // geração (um override que trunca a geração muda o comprimento do array)
@@ -6888,7 +7803,9 @@ function insereEmTodas(alvo, p){
     if(Math.hypot(q.x-P[j].x,q.y-P[j].y)<0.3) return P;
     const R=P.slice(); R.splice(q.i+1,0,{x:q.x,y:q.y}); return R;
   };
-  o.base=ins(o.base);   // as strings nascem dela: o ponto vale para todas
+  const R=ins(o.base);
+  if(o.design?.aneis?.length)arrastaEdicaoLivre(alvo,o.design.aneis.length-1,null,null,p,p,R);
+  else o.base=R;
 }
 function removeDeTodas(alvo, p){
   const o=objs[alvo];
@@ -6903,7 +7820,9 @@ function removeDeTodas(alvo, p){
     }
     const R=P.slice(); R.splice(bi,1); return R;
   };
-  o.base=rem(o.base);   // idem: some de todas as linhas
+  const R=rem(o.base);
+  if(o.design?.aneis?.length&&R!==o.base)arrastaEdicaoLivre(alvo,o.design.aneis.length-1,null,null,p,p,R);
+  else o.base=R;
 }
 // desloca UM anel por uma "tenda" (A→V→B) medida no arco DELE, na direção da
 // normal DELE: anéis distantes deformam igual sem depender de projeção
@@ -7027,12 +7946,20 @@ function replaceBasePoints(alvo,points){
   }
   const antes=JSON.stringify(o.base),depois=JSON.stringify(P);
   if(antes===depois)return {before:P.length,after:P.length,changed:false};
+  if(o.design?.aneis?.length){
+    marcaHistorico();const before=o.base.length,de=o.base[0],para=P[0];
+    const r=arrastaEdicaoLivre(alvo,o.design.aneis.length-1,null,null,de,para,P);
+    if(!r.ok){histUndo.pop();atualizaBotoesHist();throw Error(r.motivo);}
+    editando=null;desenho=null;modoLinha=null;selecaoMultipla=[];
+    blocoAtivo=alvo;vistaManual=true;defineTool("editar");regen();
+    return {before,after:P.length,changed:true};
+  }
   const bermas=JSON.parse(JSON.stringify(o.bermas||{}));
   // si é o índice da fonte: remapear os pontos preservados; nos removidos,
   // manter a âncora espacial existente da edição de berma, sem índice velho.
   const ids=new Map(P.map((p,i)=>[p.x+','+p.y,i]));
   const remapeia=e=>{ const old=o.base[e.si]; e.si=old?(ids.get(old.x+','+old.y)??null):null; };
-  for(const [kk,edits] of Object.entries(bermas)) if(kk!=="_travas") for(const e of edits||[]) remapeia(e);
+  for(const [kk,edits] of Object.entries(bermas)) if(!kk.startsWith("_")&&Array.isArray(edits)) for(const e of edits||[]) remapeia(e);
   const trial=geraDesign(P,parametrosDe(alvo),tipoDe(alvo),o.anc,bermas,Array.isArray(bermas._travas)?bermas._travas:null,o.retornos,!objs[o.paiDe]?.base?.length);
   if(!trial?.aneis?.length)throw Error("Não foi possível reconstruir as bancadas com essa linha.");
   marcaHistorico();const before=o.base.length;
@@ -7140,7 +8067,7 @@ cv.addEventListener("pointerup", e=>{
       // só grava override se houve movimento real — clique parado não congela a string
       const mudou=editando.work.some((p,j)=>
         Math.abs(p.x-editando.orig[j].x)>0.01 || Math.abs(p.y-editando.orig[j].y)>0.01);
-      const porSementes=!(congelada && congelada.alvo===editando.alvo) && (editando.lado || travasFixas(editando.alvo).length>0);
+      const porSementes=!(congelada && congelada.alvo===editando.alvo);
       if(mudou && porSementes){
         // LADO LIVRE / LADO CONGELADO: a edição vai para a semente do bloco desta linha
         if(!editando.jaMarcado) marcaHistorico();
@@ -7150,7 +8077,7 @@ cv.addEventListener("pointerup", e=>{
         viaSementes=true;
         if(!r.ok){ histUndo.pop(); atualizaBotoesHist(); ultimaEdicao=`<b>arrasto recusado</b> — ${r.motivo||"a linha não comporta esse movimento"}. Puxe menos, ou em outra direção.`; }
         else if(!r.completo) ultimaEdicao=`<b>foi até onde cabia</b>: ${fmt(r.andou,1)} m dos ${fmt(r.pedido,1)} m puxados`+(r.motivo?` — além disso ${r.motivo}`:` — ali a linha não comporta mais`)+` (Ctrl+Z desfaz)`;
-        else ultimaEdicao=`vértice movido ${fmt(r.andou,1)} m` + (lado ? ` — o lado de ${lado==="fora"?"fora":"dentro"} ficou <b>congelado</b>, sem mexer em nada; o de ${lado==="fora"?"dentro":"fora"} acompanhou` : ` — só o bloco desta linha andou; a berma da junta absorveu`);
+        else ultimaEdicao=`vértice movido ${fmt(r.andou,1)} m` + (lado ? ` — o lado de ${lado==="fora"?"fora":"dentro"} ficou <b>congelado</b>, sem mexer em nada; o de ${lado==="fora"?"dentro":"fora"} acompanhou` : ` — as linhas livres do trecho acompanharam o movimento`);
       }else if(mudou){
         if(!editando.jaMarcado) marcaHistorico();
         const o=objs[editando.alvo];
@@ -7635,8 +8562,19 @@ cv.addEventListener("pointerup", e=>{
       const v=editando.work?.[editando.idx],mudou=v&&editando.p0&&
         (Math.abs(v.x-editando.p0.x)>0.01||Math.abs(v.y-editando.p0.y)>0.01);
       if(v&&(editando.insercao||mudou)){
-        if(!editando.jaMarcado)marcaHistorico();
-        objs[editando.alvo].base=editando.work.map(p=>({...p}));
+        const ob=objs[editando.alvo];
+        if(ob.design?.aneis?.length){
+          const r=arrastaEdicaoLivre(editando.alvo,ob.design.aneis.length-1,null,null,editando.p0,v,editando.work);
+          viaSementes=true;
+          if(!r.ok){ultimaEdicao=r.motivo;mostraNota(r.motivo,true);}
+          else {
+            if(!editando.jaMarcado)marcaHistorico();
+            ultimaEdicao="Linha externa movida. As linhas livres acompanharam.";
+          }
+        }else{
+          if(!editando.jaMarcado)marcaHistorico();
+          ob.base=editando.work.map(p=>({...p}));
+        }
       }
     }
     const D0solta=(objs[alvoEd] && objs[alvoEd].design) || null;
@@ -8000,6 +8938,7 @@ $("b_novo_lim").onclick=()=>{
 $("b_diag").onclick=rodaDiagnostico;
 /* botão de congelar removido — substituído por Finalizar cava aqui */
 $("b_reverter").onclick=reverteSel;
+$("b_reparar_bancadas").onclick=reparaBancadasDoDesenho;
 $("b_descongelar").onclick=()=>{ descongelaLinhas(null); };
 $("b_desfazer").onclick=desfaz;
 $("b_refazer").onclick=refaz;

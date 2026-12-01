@@ -42,8 +42,8 @@ const ICON={
   star:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>'
 };
 /* readOnly: a janela Abrir só lê e usa o acesso de leitura; o Salvar Como usa o de gravação. */
-async function call(url,params,init,readOnly){
-  const token=await provider().driveAccess(false,readOnly?undefined:{write:true}),u=new URL(url);
+async function call(url,params,init,readOnly,accessToken){
+  const token=accessToken||await provider().driveAccess(false,readOnly?undefined:{write:true}),u=new URL(url);
   u.search=new URLSearchParams({...(params||{}),supportsAllDrives:'true'});
   const r=await fetch(u,{...(init||{}),headers:{Authorization:'Bearer '+token,...(init?.headers||{})},cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
   if(r.status===401){provider().clearDriveAccess?.();throw Error('A autorização do Google Drive venceu. Feche esta janela e toque em '+(readOnly?'Abrir':'Salvar Como')+' de novo.');}
@@ -133,12 +133,22 @@ function css(){
 #gmDriveOpen .gdb-line:last-child{border-bottom:0}
 #gmDriveOpen .gdb-line .gdb-row{flex:1;min-width:0;height:38px;border-bottom:0}
 #gmDriveOpen .gdb-row.arquivo{color:var(--ink)}
+#gmDriveOpen .gdb-row[aria-pressed=true]{background:color-mix(in srgb,var(--amber) 16%,transparent)}
+#gmDriveOpen .gdb-check{width:18px;flex:none;font-size:18px;color:var(--blue,#2789ba)}
+#gmDriveOpen .gdb-import{background:var(--amber);border-color:var(--amber);color:#1a1206;font-weight:600}
+#gmDriveOpen .gdb-import:disabled{opacity:.45;cursor:default}
 #gmDriveOpen .gdb-row.arquivo>svg:first-child{color:var(--blue,#4aa3df)}
+#gmDriveOpen:has(.gdb-import) .gdb-foot{flex-wrap:wrap;gap:6px}
+#gmDriveOpen:has(.gdb-import) .gdb-msg{order:-1;flex:1 0 100%;display:block}
+#gmDriveOpen:has(.gdb-import) .gdb-foot>.tbtn{flex:none}
+#gmDriveOpen:has(.gdb-import) .gdb-foot>div{display:none}
+#gmDriveOpen .gdb-import{margin-left:auto}
 #gmDriveOpen .gdb-star{flex:none;width:42px;display:grid;place-items:center;padding:0;background:none;border:0;border-left:1px solid var(--line);color:var(--ink-dim);cursor:pointer}
 #gmDriveOpen .gdb-star svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}
 #gmDriveOpen .gdb-star.on{color:var(--amber)}
 #gmDriveOpen .gdb-star.on svg{fill:currentColor}
-#gmDriveOpen .gdb-star:disabled{cursor:default}
+#gmDriveOpen .gdb-star:disabled{cursor:progress;opacity:.55}
+#gmDriveOpen .gdb-star:focus-visible{outline:2px solid var(--amber);outline-offset:-3px;border-radius:5px}
 #gmDriveOpen .gdb-group{padding:6px 10px 4px;font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-dim);background:color-mix(in srgb,var(--line) 40%,transparent);border-bottom:1px solid var(--line)}
 #gmDriveOpen .gdb-google{color:var(--ink-dim)}`;
   document.head.append(style);
@@ -300,8 +310,10 @@ function rememberRecent(file,kind){
 function pick(options={}){
   css();
   document.getElementById('gmDriveOpen')?.remove();
-  const tiff=options.files==='tiff',kind=tiff?'tiff':'project';
-  const want=tiff
+  const importing=options.files==='import',multiple=!!options.multiple,kind=importing?'import':options.files==='tiff'?'tiff':'project',tiff=kind==='tiff';
+  const want=importing
+    ?{accept:name=>/\.(shp|dbf|shx|prj|cpg|zip|geojson|json|kml|kmz|gpx|dxf|dwg|csv|txt|tif|tiff|qgs|qgz|png|jpg|jpeg|webp|str|stx|dtm)$/i.test(name),q:"mimeType != '"+FOLDER+"'",what:'arquivo',choose:'Escolha os arquivos',empty:'Pasta sem subpastas e sem arquivos para importar.',search:'Buscar arquivo ou pasta…'}
+    :tiff
     ?{accept:name=>TIFF.test(name),q:"name contains 'tif'",what:'arquivo TIFF',choose:'Escolha o arquivo TIFF',empty:'Pasta sem subpastas e sem arquivos TIFF.',search:'Buscar TIFF ou pasta…'}
     :{accept:name=>PROJECT_OPEN.test(name),q:"(name contains 'ccmgis' or name contains 'alagis' or name contains 'geocampo')",what:'projeto',choose:'Escolha o projeto',empty:'Pasta sem subpastas e sem projetos.',search:'Buscar projeto ou pasta…'};
   const navKey=(options.memoryKey||NAV_KEY)+':'+account(),title=String(options.title||'Abrir projeto');
@@ -313,7 +325,7 @@ function pick(options={}){
       <div class="modal-b gm-card-stack">
         <section class="gm-work-card gm-panel-card" role="group" aria-label="Onde procurar">
           <div class="gm-card-heading"><span class="gm-card-step" aria-hidden="true"></span><b>Onde procurar</b></div>
-          <div class="gdb-top"><div class="gdb-chips"><button type="button" class="tbtn gdb-root" data-root="recent">Recentes</button><button type="button" class="tbtn gdb-root" data-root="starred">Com estrela</button><button type="button" class="tbtn gdb-root" data-root="mine">Meu Drive</button><button type="button" class="tbtn gdb-root" data-root="shared">Drives compartilhados</button></div>
+          <div class="gdb-top"><div class="gdb-chips"><button type="button" class="tbtn gdb-root" data-root="recent">Recentes</button><button type="button" class="tbtn gdb-root" data-root="starred">★ Com estrela</button><button type="button" class="tbtn gdb-root" data-root="mine">Meu Drive</button><button type="button" class="tbtn gdb-root" data-root="shared">Drives compartilhados</button></div>
             <input type="search" class="gdb-search" placeholder="${html(want.search)}" aria-label="Buscar pelo nome" enterkeyhint="search" autocomplete="off"></div>
         </section>
         <section class="gm-work-card gm-panel-card gdb-card-list" role="group" aria-label="${html(want.choose)}">
@@ -322,13 +334,15 @@ function pick(options={}){
           <div class="gdb-list"></div>
         </section>
         <div class="gdb-foot"><button type="button" class="tbtn gdb-google" title="Abrir o seletor de arquivos do Google">Seletor do Google</button><span class="gdb-msg" role="status"></span><div style="flex:1"></div>
-          <button type="button" class="tbtn gdb-cancel">Cancelar</button></div>
+          ${multiple?'<button type="button" class="tbtn gdb-import" disabled>Importar</button>':''}<button type="button" class="tbtn gdb-cancel">Cancelar</button></div>
       </div></div>`;
     const $=selector=>bg.querySelector(selector),list=$('.gdb-list'),path=$('.gdb-path'),msg=$('.gdb-msg');
     /* mode: 'folder' (dentro de uma pasta), 'drives', 'recent', 'starred' ou 'search'. */
-    let mode='folder',trail=[],items={folders:[],files:[]},seq=0,done=false,label='',canStar=false;
-    // A estrela só pode ser mudada com o acesso de gravação (pedido no primeiro Salvar).
-    Promise.resolve().then(()=>provider().driveAccess(false,{write:true})).then(()=>{canStar=true;if(!done&&list.querySelector('.gdb-line'))render(true);},()=>{});
+    let mode='folder',trail=[],items={folders:[],files:[]},seq=0,done=false,label='',loading=false;
+    // Reading never requests write access. A folder star authorizes only its
+    // metadata update in the tap/click turn, without requiring a prior Save.
+    const pendingStars=new Set(),starChanges=new Map(),selected=new Map();
+    const starId=f=>f.starId||f.id;
     function finish(value,error){
       if(done)return;done=true;document.removeEventListener('keydown',keys,true);bg.remove();
       value?resolve(value):reject(error||new DOMException('Seleção cancelada.','AbortError'));
@@ -338,7 +352,7 @@ function pick(options={}){
       for(const f of files||[]){
         if(!f||!ID.test(f.id||''))continue;
         if(f.mimeType===SHORTCUT){
-          if(f.shortcutDetails?.targetMimeType===FOLDER&&ID.test(f.shortcutDetails.targetId||''))folders.push({id:f.shortcutDetails.targetId,name:f.name,shortcut:true});
+          if(f.shortcutDetails?.targetMimeType===FOLDER&&ID.test(f.shortcutDetails.targetId||''))folders.push({id:f.shortcutDetails.targetId,name:f.name,shortcut:true,starId:f.id,starred:!!f.starred});
         }else if(f.mimeType===FOLDER)folders.push({id:f.id,name:f.name,starred:!!f.starred});
         else if(want.accept(f.name||''))docs.push({id:f.id,resourceKey:f.resourceKey||'',name:f.name,size:Number(f.size)||0,
           modified:Date.parse(f.modifiedTime)||0,parent:f.parents?.[0]||''});
@@ -348,29 +362,42 @@ function pick(options={}){
     const BASE={corpora:'allDrives',includeItemsFromAllDrives:'true'};
     async function listFolder(id){
       const inside="'"+quote(id)+"' in parents and trashed = false",page={...BASE,pageSize:'200',orderBy:'name_natural',fields:LIST_FIELDS};
+      const collect=async q=>{let pageToken='',files=[];do{
+        const r=await call(FILES,{...page,q,pageToken,fields:'nextPageToken,'+LIST_FIELDS},null,true);
+        files.push(...(r.files||[]));pageToken=importing?r.nextPageToken||'':'';
+      }while(pageToken&&!done);return {files};};
       const [a,b]=await Promise.all([
-        call(FILES,{...page,q:inside+" and (mimeType = '"+FOLDER+"' or mimeType = '"+SHORTCUT+"')"},null,true),
-        call(FILES,{...page,q:inside+" and mimeType != '"+FOLDER+"' and "+want.q},null,true)]);
+        collect(inside+" and (mimeType = '"+FOLDER+"' or mimeType = '"+SHORTCUT+"')"),
+        collect(inside+" and mimeType != '"+FOLDER+"' and "+want.q)]);
       return {folders:split(a.files).folders,files:split(b.files).files};
     }
     const starLabel=f=>(f.starred?'Tirar a estrela de ':'Marcar com estrela: ')+f.name;
     function rowFolder(f,i){
-      // Sem o acesso de gravação a estrela só aparece, parada, nas pastas que já a têm.
-      const star=f.drive||f.shortcut||(!canStar&&!f.starred)?''
-        :'<button type="button" class="gdb-star'+(f.starred?' on':'')+'" data-star="'+i+'"'+(canStar?'':' disabled')+' aria-pressed="'+(f.starred?'true':'false')+'" aria-label="'+html(starLabel(f))+'">'+ICON.star+'</button>';
+      const id=starId(f),change=starChanges.get(id),busy=pendingStars.has(id);
+      if(change)f.starred=change.starred;
+      const star=f.drive?''
+        :'<button type="button" class="gdb-star'+(f.starred?' on':'')+'" data-star="'+i+'"'+(busy?' disabled aria-busy="true"':'')+
+          ' aria-pressed="'+(f.starred?'true':'false')+'" aria-label="'+html(starLabel(f))+'" title="'+html(starLabel(f))+'">'+ICON.star+'</button>';
       return '<div class="gdb-line"><button type="button" class="gdb-row pasta" data-folder="'+i+'">'+(f.drive?ICON.drive:ICON.folder)+
         '<span class="gdb-nome">'+html(f.name)+'</span>'+ICON.go.replace('<svg','<svg class="gdb-go"')+'</button>'+star+'</div>';
     }
     const rowFile=(f,i)=>(f.group?'<div class="gdb-group">'+html(f.group)+'</div>':'')+
-      '<div class="gdb-line"><button type="button" class="gdb-row arquivo" data-file="'+i+'">'+ICON.file+'<span class="gdb-nome">'+html(f.name)+'</span>'+
+      '<div class="gdb-line"><button type="button" class="gdb-row arquivo" data-file="'+i+'"'+(multiple?' aria-pressed="'+selected.has(f.id)+'"':'')+'>'+
+      (multiple?'<span class="gdb-check" aria-hidden="true">'+(selected.has(f.id)?'☑':'☐')+'</span>':ICON.file)+'<span class="gdb-nome">'+html(f.name)+'</span>'+
       '<span class="gdb-meta">'+html([megas(f.size),day(f.modified)].filter(Boolean).join(' · '))+'</span></button></div>';
     function emptyText(){
       return mode==='search'?'Nada encontrado com esse nome.':mode==='drives'?'Nenhum drive compartilhado nesta conta.':
         mode==='recent'?'Nenhum '+want.what+' recente.':
-        mode==='starred'?'Nada com estrela ainda. '+(canStar?'Toque na estrela ao lado de uma pasta para marcá-la.':'Marque as pastas com estrela no Google Drive.'):want.empty;
+        mode==='starred'?'Nada com estrela ainda. Toque na estrela ao lado de uma pasta para favoritar.':want.empty;
     }
     function render(keepScroll){
       const top=list.scrollTop;
+      // A folder star can finish while Favorites is being listed. Keep that
+      // confirmed metadata change even if the listing started beforehand.
+      if(mode==='starred')for(const [id,change] of starChanges){
+        items.folders=items.folders.filter(item=>starId(item)!==id);
+        if(change.starred)items.folders.push({...change});
+      }
       path.innerHTML=mode==='folder'
         ?trail.map((f,i)=>'<button type="button" class="gdb-crumb" data-i="'+i+'">'+html(f.name)+'</button>').join('<span class="gdb-sep">›</span>')
         :'<span class="gdb-crumb" style="cursor:default">'+html(label)+'</span>';
@@ -381,14 +408,17 @@ function pick(options={}){
       const shared=mode==='drives'||(mode==='folder'&&!!trail[0]?.sharedDrive);
       bg.querySelectorAll('.gdb-root').forEach(b=>b.classList.toggle('gdb-atual',
         b.dataset.root==='recent'?mode==='recent':b.dataset.root==='starred'?mode==='starred':b.dataset.root==='shared'?shared:mode==='folder'&&!!trail.length&&!shared));
-      msg.textContent=mode==='drives'?'Escolha um drive compartilhado.':items.files.length?'Toque no '+want.what+' para abrir.':'';
+      msg.textContent=multiple?(selected.size?selected.size+' arquivo(s) selecionado(s)':'Selecione os arquivos para importar.'):
+        mode==='drives'?'Escolha um drive compartilhado.':items.files.length?'Toque no '+want.what+' para abrir.':'';
+      if(multiple){const b=$('.gdb-import');b.disabled=!selected.size;b.textContent='Importar'+(selected.size?' ('+selected.size+')':'');}
     }
     async function load(work,onError){
-      const mine=++seq;
+      const mine=++seq;loading=true;
       list.innerHTML='<div class="gdb-vazio">Carregando…</div>';
-      try{const next=await work();if(done||mine!==seq)return;next();render();}
+      try{const next=await work();if(done||mine!==seq)return;next();loading=false;render();}
       catch(error){
         if(done||mine!==seq)return;
+        loading=false;
         if(onError&&onError(error)!==false)return;
         list.innerHTML='<div class="gdb-vazio">'+html(error.message||error)+'</div>';msg.textContent='';
       }
@@ -416,7 +446,7 @@ function pick(options={}){
     }
     function showStarred(){
       return load(async()=>{const r=await call(FILES,{...BASE,pageSize:'100',orderBy:'name_natural',fields:LIST_FIELDS,
-          q:"starred = true and trashed = false and (mimeType = '"+FOLDER+"' or "+want.q+")"},null,true);
+          q:"starred = true and trashed = false and (mimeType = '"+FOLDER+"' or mimeType = '"+SHORTCUT+"' or "+want.q+")"},null,true);
         return ()=>{mode='starred';label='Com estrela';trail=[];items=split(r.files);};});
     }
     function showRecent(){
@@ -435,21 +465,43 @@ function pick(options={}){
         return ()=>{mode='search';label='Busca: “'+text+'”';trail=[];items=split(r.files);};});
     }
     async function toggleStar(f,button){
-      if(!f||!canStar||button.disabled)return;
-      button.disabled=true;
+      if(!f||f.drive||button.disabled||done)return;
+      const id=starId(f);if(!ID.test(id)||pendingStars.has(id))return;
+      const owner=account(),access=provider(),desired=!f.starred;
+      pendingStars.add(id);button.disabled=true;button.setAttribute('aria-busy','true');
       try{
-        await call(FILES+'/'+encodeURIComponent(f.id),{fields:'id,starred'},{method:'PATCH',headers:{'Content-Type':'application/json; charset=UTF-8'},body:JSON.stringify({starred:!f.starred})});
-        f.starred=!f.starred;button.classList.toggle('on',f.starred);button.setAttribute('aria-pressed',String(f.starred));button.setAttribute('aria-label',starLabel(f));
-        toast(f.starred?'“'+f.name+'” marcada com estrela.':'Estrela retirada de “'+f.name+'”.');
-      }catch(error){toast('Não foi possível mudar a estrela: '+(error.message||error));}
-      finally{button.disabled=false;}
+        const token=await access.driveAccess(true,{write:true});
+        if(done||account()!==owner||provider()!==access)return;
+        const saved=await call(FILES+'/'+encodeURIComponent(id),{fields:'id,starred'},
+          {method:'PATCH',headers:{'Content-Type':'application/json; charset=UTF-8'},body:JSON.stringify({starred:desired})},false,token);
+        if(account()!==owner||provider()!==access)return;
+        if(saved?.id!==id||saved.starred!==desired)throw Error('O Google Drive não confirmou a alteração.');
+        f.starred=saved.starred;starChanges.set(id,{...f});
+        for(const item of items.folders)if(starId(item)===id)item.starred=saved.starred;
+        if(!done)toast(saved.starred?'“'+f.name+'” adicionada aos favoritos.':'“'+f.name+'” removida dos favoritos.');
+      }catch(error){
+        if(!done&&account()===owner&&provider()===access&&error?.name!=='AbortError')
+          toast('Não foi possível mudar a estrela: '+(error.message||error));
+      }finally{
+        pendingStars.delete(id);
+        if(!done&&account()===owner&&provider()===access&&!loading)render(true);
+      }
     }
-    function choose(f){
+    function chosenFile(f){
       const here=mode==='folder'?trail[trail.length-1]:null,parent=ID.test(f.parent||'')?f.parent:here?.id||'';
       rememberRecent({...f,parent},kind);
       if(ID.test(parent))try{localStorage.setItem(navKey,parent);}catch(_){}
-      finish({kind:'drive',id:f.id,resourceKey:f.resourceKey||'',name:f.name,parent});
+      return {kind:'drive',id:f.id,resourceKey:f.resourceKey||'',name:f.name,parent};
     }
+    function choose(f){
+      if(multiple){
+        if(selected.has(f.id))selected.delete(f.id);
+        else {const here=mode==='folder'?trail.at(-1):null;selected.set(f.id,{...f,parent:f.parent||here?.id||''});}
+        render(true);return;
+      }
+      finish(chosenFile(f));
+    }
+    if(multiple)$('.gdb-import').onclick=()=>{if(selected.size)finish([...selected.values()].map(chosenFile));};
     function keys(e){if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();finish(null);}}
     document.addEventListener('keydown',keys,true);
     $('.gdb-x').onclick=$('.gdb-cancel').onclick=()=>finish(null);

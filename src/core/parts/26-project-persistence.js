@@ -49,6 +49,7 @@ function projectData(options){
     workCRS:S.workCRS,
     screen:window.GeoMineProjectScreen?.capture()||null,
     projectMeta:S.projectMeta||null,
+    appearance:window.GeoMineProjectProperties?.snapshot()||null,
     environmentalLicenses:window.GeoMineLicenses?.snapshot()??{version:1,licenses:[]},
     researchRequest:S.researchRequest||null,
     civil:window.GeoMineCivil?.snapshot()||null,
@@ -237,7 +238,7 @@ function projectData(options){
         ?projectNativeForSave(S.img,'ortho'):(S.img.projectNativeSource||null),
       projectSavePending:!!S.img.projectSavePending,
       srcCRS:S.img._crsFixo||null,orthoHD:!!S.orthoHD,orthoDispFull:!!S.orthoDispFull}:null,
-    hidro:{ cnProduct:document.getElementById('hCnProduct')?.value||'cn',cSettings:cCoverageSettings(),cZoneRasterId:document.getElementById('hCZoneRaster')?.value||null,cZoneLayerId:document.getElementById('hCZoneLayer')?.value||null,cnGroup:document.getElementById('hCnGrupoOrto')?.value||'C',cnOrthoId:S.hidro.cnOrthoId||null,cnRasterId:S._cnRaster?.id??null,cRasterId:S._runoffRaster?.id??null,inundRasterId:S.hidro.inundRasterId||null, sourceRasterId:S.hidro.sourceRasterId??null,
+    hidro:{ anaStation:S.hidro.anaStation||null,cnProduct:document.getElementById('hCnProduct')?.value||'cn',cSettings:cCoverageSettings(),cZoneRasterId:document.getElementById('hCZoneRaster')?.value||null,cZoneLayerId:document.getElementById('hCZoneLayer')?.value||null,cnGroup:document.getElementById('hCnGrupoOrto')?.value||'C',cnOrthoId:S.hidro.cnOrthoId||null,cnRasterId:S._cnRaster?.id??null,cRasterId:S._runoffRaster?.id??null,inundRasterId:S.hidro.inundRasterId||null, sourceRasterId:S.hidro.sourceRasterId??null,
       rainUpstreamOnly:document.getElementById('hLamUpstreamOnly')?.checked!==false,
       inundDestination:S.hidro.inundDestination||null,inundDissolve:S.hidro.inundDissolve===true,inundBarrierId:S.hidro.inundBarrierId||null,serie:S.hidro.serie||null,
       idf:S.hidro.idf?{K:S.hidro.idf.K,a:S.hidro.idf.a,b:S.hidro.idf.b,c:S.hidro.idf.c,
@@ -591,7 +592,7 @@ function loadProject(d){
   window.GeoMineProjectScreen?.prepare(d);
   window.GeoMineNativeFlood?.resetProject();
   if(typeof hShadeOff==='function')hShadeOff(true);
-  S.hidro=S.hidro||{};S.hidro.serie=null;S.hidro.idf=null;S.hidro.inundRasterId=null;S.hidro.sourceRasterId=null;S.hidro.inundDestination=null;S.hidro.inundDissolve=false;S.hidro.inundBarrierId=null;S.hidro.cnOrthoId=null;S._cnRaster=null;S._runoffRaster=null;
+  S.hidro=S.hidro||{};S.hidro.serie=null;S.hidro.anaStation=d.hidro?.anaStation||null;if(document.getElementById('hEst'))document.getElementById('hEst').value=S.hidro.anaStation?.code||'';S.hidro.idf=null;S.hidro.inundRasterId=null;S.hidro.sourceRasterId=null;S.hidro.inundDestination=null;S.hidro.inundDissolve=false;S.hidro.inundBarrierId=null;S.hidro.cnOrthoId=null;S._cnRaster=null;S._runoffRaster=null;
   if(document.getElementById('hCnProduct'))document.getElementById('hCnProduct').value='cn';
   cCoverageRestore(null);S.hidro.cZoneRasterId=d.hidro?.cZoneRasterId||null;S.hidro.cZoneLayerId=d.hidro?.cZoneLayerId||null;
   if(document.getElementById('hCnGrupoOrto'))document.getElementById('hCnGrupoOrto').value='C';
@@ -638,6 +639,7 @@ function loadProject(d){
   gid=S.groups.reduce((m,g)=>Math.max(m,g.id+1),gid);
   if(d.workCRS && CRS_DEFS[d.workCRS]) S.workCRS=d.workCRS;
   S.projectMeta=d.projectMeta||null;
+  window.GeoMineProjectProperties?.restore(d.appearance);
   S.researchRequest=d.researchRequest&&typeof d.researchRequest==='object'?layoutClone(d.researchRequest):null;
   if(window.GeoMineTitleblockLogo)window.GeoMineTitleblockLogo.restore(d);
   setOpenProjectName(d.projectFileName||S.projectMeta?.name||'Projeto aberto');

@@ -293,9 +293,25 @@ async function reopen(options){
       return false;
     }
     if(opening)opening.phase('Acessando a versão atual do arquivo…');else{showLoad('Reabrindo a versão atual do arquivo…');shown=true;}
-    if(remote){const download=await opening.wait(drive.read(source,opening.signal));file=download.file;source=download.source;}
-    if(!file.size)throw Error('O arquivo está vazio ou ainda não está disponível no provedor.');
-    const text=opening?await opening.read(file):await readProjectFileCompat(file);if(!valid())return false;
+    let text;
+    if(remote&&typeof drive.readText==='function'){
+      const number=n=>Number(n).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+      const download=await opening.wait(drive.readText(source,opening.signal,p=>{
+        const fraction=p.total>0?p.loaded/p.total:NaN;
+        const title=p.loaded>0?'Baixando do Drive — '+number(p.loaded/1e6)+' de '+number(p.total/1e6)+' MB · '+
+          number(p.loaded*8/1e6/Math.max(p.elapsedMs/1000,.001))+' Mbps':'Aguardando dados do Drive…';
+        opening.phase(title,fraction);
+      }));
+      source=download.source;text=download.text;
+      file={name:download.name,size:download.stats.bytes,lastModified:source.lastModified};
+      try{cmdLog('Download do Drive: '+number(file.size/1e6)+' MB em '+number(download.stats.elapsedMs/1000)+
+        ' s · média '+number(file.size*8/1e6/Math.max(download.stats.elapsedMs/1000,.001))+' Mbps.','info');}catch(_){}
+    }else{
+      if(remote){const download=await opening.wait(drive.read(source,opening.signal));file=download.file;source=download.source;}
+      if(!file.size)throw Error('O arquivo está vazio ou ainda não está disponível no provedor.');
+      text=opening?await opening.read(file):await readProjectFileCompat(file);
+    }
+    if(!valid())return false;
     const data=opening?await opening.parse(text):JSON.parse(text);
     if(!data||!['ALAGIS','CCMGIS','CCMGeoCampo'].includes(data.app))throw Error('O arquivo atual não é um projeto GeoMine válido.');
     if(!valid())return false;
