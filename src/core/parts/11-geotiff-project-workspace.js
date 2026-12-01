@@ -97,17 +97,35 @@ function projectFolderStatus(txt,ok){
   const e=document.getElementById('projectFolderOut');if(e)e.innerHTML=
     `<span style="color:${ok?'#39a85b':'var(--amber)'}">${txt}</span>`;
 }
+/* A PASTA DE TRABALHO CHAMA-SE GEOMINE (pedido de 01/12/2026: "por que quando crio uma pasta
+   geomine ele cria subpastas com o nome alagis?… troque tudo"). ALAGIS era o nome antigo do
+   programa e continuou escrito aqui. Pasta nova ganha GEOMINE/rasters. Quem já tem ALAGIS/rasters
+   continua sendo lido e gravado nela — nada é movido nem renomeado no disco da pessoa: procura-se
+   GEOMINE; não havendo, usa-se a ALAGIS que existir; só sem nenhuma das duas é que GEOMINE é
+   criada. Os caminhos guardados nos projetos ("ALAGIS/rasters/x.tif") continuam valendo. */
+const PROJECT_ROOT_NEW='GEOMINE',PROJECT_ROOT_OLD='ALAGIS';
+let PROJECT_ROOT_NAME=PROJECT_ROOT_NEW;
+const PROJECT_RASTER_PATH=/^(?:GEOMINE|ALAGIS)\/rasters\/([^/\\]+\.tiff?)$/i;
+function projectRasterPath(name){return PROJECT_ROOT_NAME+'/rasters/'+name;}
+async function projectRootDir(create){
+  const tem=async n=>{try{return await PROJECT_DIR_HANDLE.getDirectoryHandle(n);}catch(_){return null;}};
+  let raiz=await tem(PROJECT_ROOT_NEW),nome=PROJECT_ROOT_NEW;
+  if(!raiz){const antiga=await tem(PROJECT_ROOT_OLD);if(antiga){raiz=antiga;nome=PROJECT_ROOT_OLD;}}
+  if(!raiz){if(!create)return null;raiz=await PROJECT_DIR_HANDLE.getDirectoryHandle(PROJECT_ROOT_NEW,{create:true});}
+  PROJECT_ROOT_NAME=nome;
+  return raiz;
+}
 async function projectDirs(ask,readOnly=false){
   if(!PROJECT_DIR_HANDLE)PROJECT_DIR_HANDLE=await projectHandleLoad();
   if(readOnly){
     try{
       if(!PROJECT_DIR_HANDLE||await PROJECT_DIR_HANDLE.queryPermission({mode:'read'})!=='granted')return null;
-      const raiz=await PROJECT_DIR_HANDLE.getDirectoryHandle('ALAGIS');
+      const raiz=await projectRootDir(false);if(!raiz)return null;
       return {raiz,rasters:await raiz.getDirectoryHandle('rasters')};
     }catch(_){return null;}
   }
   if(!await projectPerm(PROJECT_DIR_HANDLE,ask))return null;
-  const raiz=await PROJECT_DIR_HANDLE.getDirectoryHandle('ALAGIS',{create:true});
+  const raiz=await projectRootDir(true);
   return {raiz,rasters:await raiz.getDirectoryHandle('rasters',{create:true})};
 }
 async function projectWrite(dir,name,data){
@@ -185,8 +203,8 @@ async function projectChooseFolder(){
     await projectHandleStore(PROJECT_DIR_HANDLE);
     const ds=await projectDirs(true);
     if(!ds)throw new Error('permissão de escrita não concedida');
-    projectFolderStatus('✓ ALAGIS/rasters pronta',true);
-    toast('Pasta de trabalho CCMGIS configurada');
+    projectFolderStatus('✓ '+PROJECT_ROOT_NAME+'/rasters pronta',true);
+    toast('Pasta de trabalho do GeoMine configurada');
     return true;
   }catch(e){if(e&&e.name!=='AbortError')toast('Não foi possível preparar a pasta: '+(e.message||e));return false;}
 }
@@ -213,7 +231,7 @@ async function startNewProjectWizard(){
   const pastaNoDrive=!!(window.GeoMineDriveSave&&GeoMineDriveSave.available()&&window.GeoMineDriveFolderBrowser&&(typeof fsApiOK!=='function'||!fsApiOK()));
   const bg=document.createElement('div');bg.className='modal-bg on';bg.id='newProjectWizard';
   bg.innerHTML=`<div class="modal" style="width:min(900px,97vw);max-height:95vh">
-    <div class="modal-h"><b>🗺 Novo projeto CCMGIS</b><span class="tag">localização · SIRGAS 2000 · pasta</span>
+    <div class="modal-h"><b>🗺 Novo projeto GeoMine</b><span class="tag">localização · SIRGAS 2000 · pasta</span>
       <div style="flex:1"></div><button class="tbtn" data-np="close">Fechar</button></div>
     <div class="modal-b">
       <div class="row2">
@@ -224,7 +242,7 @@ async function startNewProjectWizard(){
       </div>
       <div id="npSearchOut" class="hint" style="min-height:18px;margin:4px 0"></div>
       <div id="npMap" style="height:280px;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#dce7ef"></div>
-      <div class="hint">Clique no mapa ou pesquise a cidade. O CCMGIS escolhe automaticamente o fuso UTM
+      <div class="hint">Clique no mapa ou pesquise a cidade. O GeoMine escolhe automaticamente o fuso UTM
         SIRGAS 2000; você ainda pode alterá-lo abaixo. O sistema geodésico oficial do Brasil é o
         <b>SIRGAS 2000</b>.</div>
       <div class="row2" style="margin-top:8px">
@@ -241,7 +259,7 @@ async function startNewProjectWizard(){
         </div>
         <div class="hint">${pastaNoDrive?`O arquivo <b>.ccmgis</b> será gravado nessa pasta no primeiro Salvar, sem perguntar de novo.
           Os TIFF originais do MDT e da ortofoto continuam no Google Drive e são procurados lá pelo nome;
-          guardá-los na mesma pasta facilita.`:`Será criada <b>ALAGIS/rasters</b> com os GeoTIFFs nativos e o
+          guardá-los na mesma pasta facilita.`:`Será criada <b>GEOMINE/rasters</b> com os GeoTIFFs nativos e o
           <b>catalogo.json</b>. Os vetores continuam dentro do arquivo .ccmgis. Ao transferir ou
           publicar o projeto, envie também essa pasta: ela é a base de dados para gerar visualizações
           em resoluções diferentes.`}</div>
@@ -299,7 +317,7 @@ async function startNewProjectWizard(){
       return;
     }
     folderOK=await projectChooseFolder();
-    if(folderOK)out.innerHTML=`<span style="color:#27964b">✓ ${esc(PROJECT_DIR_HANDLE.name||'pasta')} / CCMGIS / rasters</span>`;
+    if(folderOK)out.innerHTML=`<span style="color:#27964b">✓ ${esc(PROJECT_DIR_HANDLE.name||'pasta')} / ${esc(PROJECT_ROOT_NAME)} / rasters</span>`;
   };
   bg.querySelector('[data-np="start"]').onclick=async()=>{
     if(S.auto?.dirty&&!confirm('Há alterações não salvas. Criar outro projeto e descartar essas alterações?'))return;
@@ -314,7 +332,7 @@ async function startNewProjectWizard(){
       const ds=pastaNoDrive?null:await projectDirs(true);
       if(ds)await projectWrite(ds.raiz,'projeto.json',JSON.stringify({
         type:'ALAGIS_PROJECT_DATABASE',version:1,created:new Date().toISOString(),...meta,
-        note:'Envie esta pasta CCMGIS junto com o arquivo .ccmgis. Os vetores estão no projeto; os rasters nativos ficam em rasters/.'
+        note:'Envie esta pasta '+PROJECT_ROOT_NAME+' junto com o arquivo .ccmgis. Os vetores estão no projeto; os rasters nativos ficam em rasters/.'
       },null,2));
     }catch(e){toast('A pasta foi escolhida, mas o manifesto não pôde ser gravado: '+(e.message||e));return;}
     try{if(window.GeoMineSessionAutosave&&typeof window.GeoMineSessionAutosave.prepareNewProject==='function')await window.GeoMineSessionAutosave.prepareNewProject(meta);}catch(e){console.warn('preparação da nova sessão',e);}
@@ -326,14 +344,14 @@ async function projectWriteCatalog(ds){
   if(!ds)return;
   const meta=S.projectMeta||{};
   const rasters=(S.rasters||[]).filter(r=>r&&r.projectFile).map(r=>({
-    id:r.id,name:r.name,file:r.projectFile.replace(/^CCMGIS\/rasters\//,''),
+    id:r.id,name:r.name,file:r.projectFile.replace(/^(?:GEOMINE|ALAGIS|CCMGIS)\/rasters\//,''),
     /* O catálogo descreve o arquivo persistido, não a miniatura usada no mapa. */
     crs:S.workCRS,nc:(r._projectGrid||r.d).nc,nr:(r._projectGrid||r.d).nr,
     cellX:(r._projectGrid||r.d).cs,cellY:(r._projectGrid||r.d).csy||(r._projectGrid||r.d).cs,
     xll:r.d.xll,yll:r.d.yll,nodata:-9999
   }));
   const catalogo={type:'ALAGIS_RASTER_DATABASE',version:1,updated:new Date().toISOString(),
-    project:{name:meta.name||'Projeto CCMGIS',city:meta.city||'',crs:S.workCRS,
+    project:{name:meta.name||'Projeto GeoMine',city:meta.city||'',crs:S.workCRS,
       datum:'SIRGAS 2000',location:meta.location||null},rasters};
   await projectWrite(ds.rasters,'catalogo.json',JSON.stringify(catalogo,null,2));
 }
@@ -514,7 +532,7 @@ async function projectAutoSaveRaster(r,askPermission,queued=false){
     }
     if(!current())return false;
     if(!ds){
-      projectFolderStatus('Raster pendente — escolha a pasta do projeto para gravar ALAGIS/rasters.',false);
+      projectFolderStatus('Raster pendente — escolha a pasta do projeto para gravar '+PROJECT_ROOT_NAME+'/rasters.',false);
       return false;
     }
     const reused=await window.GeoMineNativeReuse?.reuse(ds,r,'raster',current);
@@ -546,7 +564,7 @@ async function projectAutoSaveRaster(r,askPermission,queued=false){
     const saved=await projectNativeWrite(ds,r,arquivoNativo,'raster',current);
     if(!saved)return false;
     const nome=saved.name;
-    r.projectFile='ALAGIS/rasters/'+nome;r.projectNativeSource=saved.descriptor;
+    r.projectFile=projectRasterPath(nome);r.projectNativeSource=saved.descriptor;
     if(!saved.reused)r.projectSavedAt=new Date().toISOString();
     r.projectSavePending=false;
     r._projectGrid={nc:grade.nc,nr:grade.nr,cs:grade.cs,csy:grade.csy,
@@ -558,7 +576,7 @@ async function projectAutoSaveRaster(r,askPermission,queued=false){
 }
 /* Sincroniza todas as superfícies antes de salvar o .ccmgis. A escolha da
    pasta é necessária apenas na primeira vez; depois o handle fica associado ao
-   navegador e qualquer raster novo é guardado automaticamente em ALAGIS/rasters. */
+   navegador e qualquer raster novo é guardado automaticamente em GEOMINE/rasters (ou na ALAGIS/rasters que já existir). */
 async function projectSyncNativeRasters(askPermission){
   const lista=(S.rasters||[]).filter(r=>r&&r.d&&!r.tinPuro);
   if(!lista.length)return {ok:true,total:0,salvos:0};
@@ -689,7 +707,7 @@ async function projectRestoreNativeRaster(r){
   const unchanged=projectNativeContext(r,'raster'),descriptor=r.projectNativeSource,
     originalDescriptor=r.originalSource,identity=projectNativeRasterIdentity(r);
   const current=()=>unchanged()&&r.projectNativeSource===descriptor&&r.originalSource===originalDescriptor&&projectNativeRasterIdentity(r)===identity;
-  const path=String(r.projectFile),match=/^ALAGIS\/rasters\/([^/\\]+\.tiff?)$/i.exec(path);
+  const path=String(r.projectFile),match=/^(?:GEOMINE|ALAGIS)\/rasters\/([^/\\]+\.tiff?)$/i.exec(path);   /* a mesma regra de PROJECT_RASTER_PATH, escrita aqui porque a função é testada isolada */
   if(!raw&&!match&&!window.GeoMineOriginalSources)return false;
   const job={current};
   job.promise=(async()=>{
@@ -771,7 +789,7 @@ async function projectAutoSaveOrtho(askPermission,queued=false){
     }
     if(!current())return false;
     if(!ds){
-      projectFolderStatus('Ortofoto pendente — escolha a pasta do projeto para gravar ALAGIS/rasters.',false);
+      projectFolderStatus('Ortofoto pendente — escolha a pasta do projeto para gravar '+PROJECT_ROOT_NAME+'/rasters.',false);
       return false;
     }
     const reused=await window.GeoMineNativeReuse?.reuse(ds,I,'ortho',current);
@@ -783,7 +801,7 @@ async function projectAutoSaveOrtho(askPermission,queued=false){
     const saved=await projectNativeWrite(ds,I,arquivoNativo,'ortho',current);
     if(!saved)return false;
     const nome=saved.name;
-    I.projectFile='ALAGIS/rasters/'+nome;I.projectNativeSource=saved.descriptor;
+    I.projectFile=projectRasterPath(nome);I.projectNativeSource=saved.descriptor;
     if(!saved.reused)I.projectSavedAt=new Date().toISOString();
     I.projectSavePending=false;
     await projectWriteCatalog(ds);

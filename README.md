@@ -2024,6 +2024,32 @@ abria o seletor de pastas do aparelho.
   procurados no Drive pelo nome (seção abaixo).
 
 
+**"Com estrela" na janela de pastas (01/12/2026, print IMG_0374).** A janela
+de pastas do Drive usada no Salvar Como e na pasta de trabalho ganhou o atalho
+**★ Com estrela** (`showStarred` em `drive-folder-browser.js`), que lista as
+pastas e os atalhos de pasta marcados com estrela; a janela Abrir já tinha. A
+estrela continua sendo posta na janela Abrir ou no próprio Google Drive.
+
+## A pasta de trabalho local chama-se GEOMINE
+
+Pedido de 01/12/2026: "por que quando crio uma pasta geomine ele cria
+subpastas com o nome alagis?… troque tudo". ALAGIS era o nome antigo do
+programa e continuava escrito no código da pasta de trabalho
+(`11-geotiff-project-workspace.js`).
+
+- Pasta nova ganha `GEOMINE/rasters`. **Quem já tem `ALAGIS/rasters` continua
+  sendo lido e gravado nela**: nada é movido nem renomeado no disco. A regra é
+  de `projectRootDir`: procura `GEOMINE`; não havendo, usa a `ALAGIS` que
+  existir; só sem nenhuma das duas `GEOMINE` é criada.
+- O caminho gravado no projeto sai de `projectRasterPath(nome)`, com o nome da
+  pasta em uso. Os caminhos antigos (`ALAGIS/rasters/x.tif`) continuam
+  valendo: quem lê aceita os dois prefixos (`PROJECT_RASTER_PATH`).
+- **Não foi trocado, de propósito:** `app:'ALAGIS'` dentro do arquivo
+  `.ccmgis`, os tipos `ALAGIS_PROJECT_DATABASE`/`ALAGIS_RASTER_DATABASE` e o
+  banco local `ALAGIS_WORKSPACE`. São identificadores do formato; trocá-los
+  faria projetos gravados deixarem de abrir.
+- Os textos da janela Novo projeto passaram a dizer GeoMine e GEOMINE/rasters.
+
 ## Originais buscados no Google Drive
 
 O projeto guarda só a prévia dos rasters; os TIFF originais do MDT e da

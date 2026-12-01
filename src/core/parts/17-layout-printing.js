@@ -3020,7 +3020,7 @@ function imgSecStatusSync(){
       let ok=false;
       try{ ok=await projectAutoSaveOrtho(true); }catch(e){ console.warn('salvar ortofoto:',e); }
       hideLoad(); sb.disabled=false; try{ imgModalSyncExtras(); }catch(_){}
-      toast(ok?'Ortofoto salva na pasta de trabalho (ALAGIS/rasters)':'Ortofoto não foi salva — religue o .tif original ou autorize a pasta de trabalho');
+      toast(ok?'Ortofoto salva na pasta de trabalho ('+PROJECT_ROOT_NAME+'/rasters)':'Ortofoto não foi salva — religue o .tif original ou autorize a pasta de trabalho');
     }; }
   { const be=g('btnImModExp');
     if(be) be.onclick=async()=>{

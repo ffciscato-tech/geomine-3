@@ -31,7 +31,7 @@ async function reuse(ds,item,kind,current,fingerprint){
   }catch(_){return null;}
 }
 function commit(item,saved){
-  item.projectFile='ALAGIS/rasters/'+saved.name;
+  item.projectFile=typeof projectRasterPath==='function'?projectRasterPath(saved.name):'GEOMINE/rasters/'+saved.name;
   item.projectNativeSource=saved.descriptor;item.projectSavePending=false;
   remember(item);
 }

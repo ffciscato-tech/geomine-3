@@ -88,7 +88,8 @@ function css(){
 #gmDriveSaveAs .gdb-sub{font-size:11px;color:var(--ink-dim)}
 #gmDriveSaveAs .gdb-x{height:26px;min-width:28px;padding:0 7px;justify-content:center}
 #gmDriveSaveAs .modal-b{padding:10px 12px 12px;display:flex;flex-direction:column;gap:8px;min-height:0;overflow:hidden}
-#gmDriveSaveAs .gdb-top{display:flex;gap:6px;align-items:center}
+#gmDriveSaveAs .gdb-top{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+#gmDriveSaveAs .gdb-top .gdb-search{flex:1 1 150px;min-width:120px}
 #gmDriveSaveAs .tbtn{height:28px;padding:0 10px;font-size:12px;white-space:nowrap}
 #gmDriveSaveAs .gdb-root.gdb-atual{border-color:var(--amber);color:var(--amber);background:color-mix(in srgb,var(--amber) 12%,transparent)}
 #gmDriveSaveAs input{height:28px;font-size:12.5px;box-sizing:border-box;background:var(--bg,var(--panel2,#0d1117));color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:0 9px;-webkit-appearance:none;appearance:none;outline:0}
@@ -164,7 +165,7 @@ function open(options={}){
     bg.innerHTML=`<div class="modal" role="dialog" aria-modal="true" aria-label="Salvar como no Google Drive">
       <div class="modal-h"><b>Salvar como</b><span class="gdb-sub">Google Drive</span><div style="flex:1"></div><button type="button" class="tbtn gdb-x" aria-label="Fechar">✕</button></div>
       <div class="modal-b">
-        <div class="gdb-top"><button type="button" class="tbtn gdb-root" data-root="mine">Meu Drive</button><button type="button" class="tbtn gdb-root" data-root="shared">Drives compartilhados</button>
+        <div class="gdb-top"><button type="button" class="tbtn gdb-root" data-root="starred">★ Com estrela</button><button type="button" class="tbtn gdb-root" data-root="mine">Meu Drive</button><button type="button" class="tbtn gdb-root" data-root="shared">Drives compartilhados</button>
           <input type="search" class="gdb-search" placeholder="Buscar pasta…" aria-label="Buscar pasta pelo nome" enterkeyhint="search" autocomplete="off"></div>
         <div class="gdb-path" aria-label="Pasta atual"></div>
         <div class="gdb-list"></div>
@@ -194,8 +195,8 @@ function open(options={}){
       const here=current(),canSave=!!here&&here.canAdd!==false;
       ok.disabled=!canSave||(!soPasta&&!clean(nameInput.value));novo.disabled=!canSave;
       bg.querySelectorAll('.gdb-root').forEach(b=>b.classList.toggle('gdb-atual',
-        b.dataset.root==='shared'?mode==='drives'||(mode==='folder'&&!!trail[0]?.sharedDrive):mode==='folder'&&!!trail.length&&!trail[0].sharedDrive));
-      msg.textContent=mode==='drives'?'Escolha um drive compartilhado.':mode==='search'?'Escolha uma pasta do resultado.':
+        b.dataset.root==='starred'?mode==='starred':b.dataset.root==='shared'?mode==='drives'||(mode==='folder'&&!!trail[0]?.sharedDrive):mode==='folder'&&!!trail.length&&!trail[0].sharedDrive));
+      msg.textContent=mode==='drives'?'Escolha um drive compartilhado.':mode==='starred'?'Escolha uma pasta com estrela.':mode==='search'?'Escolha uma pasta do resultado.':
         !here?'':here.canAdd===false?'Sua conta não pode gravar nesta pasta.':'';
     }
     function render(){
@@ -206,7 +207,7 @@ function open(options={}){
           '<span class="gdb-nome">'+html(f.name)+'</span>'+ICON.go.replace('<svg','<svg class="gdb-go"')+'</button>')
         .concat(items.files.map((f,i)=>'<button type="button" class="gdb-row arquivo" data-file="'+i+'" title="Usar este nome para gravar por cima">'+ICON.file+
           '<span class="gdb-nome">'+html(f.name)+'</span><span class="gdb-meta">'+html([megas(f.size),day(f.modified)].filter(Boolean).join(' · '))+'</span></button>'));
-      list.innerHTML=rows.length?rows.join(''):'<div class="gdb-vazio">'+(mode==='search'?'Nenhuma pasta com esse nome.':mode==='drives'?'Nenhum drive compartilhado nesta conta.':'Pasta sem subpastas e sem projetos.')+'</div>';
+      list.innerHTML=rows.length?rows.join(''):'<div class="gdb-vazio">'+(mode==='search'?'Nenhuma pasta com esse nome.':mode==='starred'?'Nenhuma pasta com estrela. Marque a estrela de uma pasta na janela Abrir ou no Google Drive.':mode==='drives'?'Nenhum drive compartilhado nesta conta.':'Pasta sem subpastas e sem projetos.')+'</div>';
       if(mode!=='search')$('.gdb-search').value='';
       list.scrollTop=0;path.scrollLeft=path.scrollWidth;controls();
     }
@@ -240,6 +241,19 @@ function open(options={}){
         return ()=>{mode='drives';label='Drives compartilhados';trail=[];
           items={folders:(r.drives||[]).filter(d=>ID.test(d.id||'')).map(d=>({id:d.id,name:d.name,drive:true})),files:[]};};});
     }
+    /* PASTAS COM ESTRELA também para gravar e para a pasta de trabalho (pedido de 01/12/2026, print
+       IMG_0374: "nessa janela tem que aparecer a opção de selecionar com estrela também"). A janela
+       Abrir já tinha; aqui entram só pastas e atalhos de pasta. A estrela continua sendo posta na
+       janela Abrir ou no próprio Google Drive. */
+    function showStarred(){
+      return load(async()=>{const r=await call(FILES,{corpora:'allDrives',includeItemsFromAllDrives:'true',pageSize:'100',orderBy:'name',
+          q:"starred = true and trashed = false and (mimeType = '"+FOLDER+"' or mimeType = '"+SHORTCUT+"')",
+          fields:'files(id,name,mimeType,shortcutDetails(targetId,targetMimeType))'});
+        return ()=>{mode='starred';label='Com estrela';trail=[];
+          items={folders:(r.files||[]).map(f=>f.mimeType===FOLDER?{id:f.id,name:f.name}
+            :f.shortcutDetails?.targetMimeType===FOLDER&&ID.test(f.shortcutDetails.targetId||'')?{id:f.shortcutDetails.targetId,name:f.name,shortcut:true}:null)
+            .filter(f=>f&&ID.test(f.id||'')),files:[]};};});
+    }
     function search(text){
       text=String(text||'').trim();if(text.length<2){toast('Digite ao menos 2 letras do nome da pasta.');return;}
       return load(async()=>{const r=await call(FILES,{corpora:'allDrives',includeItemsFromAllDrives:'true',pageSize:'40',
@@ -250,7 +264,7 @@ function open(options={}){
     function keys(e){if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();finish(null);}}
     document.addEventListener('keydown',keys,true);
     $('.gdb-x').onclick=$('.gdb-cancel').onclick=()=>finish(null);
-    bg.querySelectorAll('.gdb-root').forEach(b=>b.onclick=()=>b.dataset.root==='shared'?showDrives():enter('root'));
+    bg.querySelectorAll('.gdb-root').forEach(b=>b.onclick=()=>b.dataset.root==='shared'?showDrives():b.dataset.root==='starred'?showStarred():enter('root'));
     $('.gdb-search').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();search(e.target.value);}});
     $('.gdb-search').addEventListener('search',e=>{if(e.target.value)search(e.target.value);});
     nameInput.addEventListener('input',controls);

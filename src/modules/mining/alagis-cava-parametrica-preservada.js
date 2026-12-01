@@ -5012,8 +5012,8 @@ async function cavaCortarMDT(){
       S.rasters.push(rc);placeProductAbove(rc,R);
     }
     if(salvo.saved){
-      R.projectFile='ALAGIS/rasters/'+salvo.nome0;R.projectSavedAt=new Date().toISOString();
-      rc.projectFile='ALAGIS/rasters/'+salvo.nomeC;rc.projectSavedAt=new Date().toISOString();
+      R.projectFile=projectRasterPath(salvo.nome0);R.projectSavedAt=new Date().toISOString();
+      rc.projectFile=projectRasterPath(salvo.nomeC);rc.projectSavedAt=new Date().toISOString();
     }else{
       delete rc.projectFile;delete rc.projectSavedAt;
     }
@@ -5028,7 +5028,7 @@ async function cavaCortarMDT(){
     out.innerHTML=`<b>MDT consolidado: ${esc(nome)}</b><br>`+
       `${alteradas.toLocaleString('pt-BR')} célula(s) cortada(s) · profundidade máxima ${deltaMax.toFixed(2)} m.<br>`+
       (salvo.saved
-        ?`Arquivos <b>${esc(salvo.nome0)}</b> e <b>${esc(salvo.nomeC)}</b> gravados em ALAGIS/rasters.`
+        ?`Arquivos <b>${esc(salvo.nome0)}</b> e <b>${esc(salvo.nomeC)}</b> gravados em ${esc(PROJECT_ROOT_NAME)}/rasters.`
         :`Resultado <b>${esc(salvo.nomeC)}</b> criado em memória, sem abrir janela para salvar.`);
     toast('✅ Cava cortada: MDT original preservado e '+nome+' gerado');
   }catch(e){

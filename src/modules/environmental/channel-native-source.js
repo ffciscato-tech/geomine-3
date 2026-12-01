@@ -150,7 +150,7 @@ async function resolve(r,options={}){
       });
       if(lease){check(true);return lease;}
     }
-    const descriptor=r.projectNativeSource,path=String(r.projectFile||''),match=/^ALAGIS\/rasters\/([^/\\]+\.tiff?)$/i.exec(path),
+    const descriptor=r.projectNativeSource,path=String(r.projectFile||''),match=/^(?:GEOMINE|ALAGIS)\/rasters\/([^/\\]+\.tiff?)$/i.exec(path),
       usableName=match&&match[1]!=='.'&&match[1]!=='..'&&!/[\u0000-\u001f]/.test(match[1]);
     if(usableName&&descriptor?.v===1&&typeof root.projectNativeRestoreAllowed==='function'&&root.projectNativeRestoreAllowed(r,'raster')&&
       typeof root.projectDirs==='function'&&typeof root.projectNativeMatches==='function'){
