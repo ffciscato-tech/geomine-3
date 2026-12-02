@@ -5605,6 +5605,14 @@ function painelParaBloco(){
      editável: o nº de bancadas do painel mudava na tela e nada era redesenhado. Sem continuação
      apoiada nele não há o que proteger — o nº de bancadas do painel volta a valer. Com
      continuação, a altura continua presa, para o trecho de cima não sair do lugar. */
+  /* Continuação VAZIA não prende nada (02/12/2026, "ainda não funcionou"): um trecho de cima que
+     ficou só com a linha de partida — todas as bancadas dele foram apagadas — e não tem outro
+     trecho apoiado nele sai do desenho quando o painel muda este trecho; senão a altura daqui
+     ficava presa por uma linha solta e o nº de bancadas não redesenhava nada. */
+  const filhosDaqui=Object.keys(objs).filter(c=>objs[c] && objs[c].paiDe===blocoAtivo);
+  if(raiz && filhosDaqui.length && filhosDaqui.every(c=>!(+(objs[c].prm && objs[c].prm.H)>1e-6) && !Object.keys(objs).some(g=>objs[g] && objs[g].paiDe===c))){
+    for(const c of filhosDaqui) delete objs[c];
+  }
   const temContinuacao=Object.keys(objs).some(c=>objs[c] && objs[c].paiDe===blocoAtivo);
   o.prm = raiz ? Object.assign({}, p, {H:temContinuacao ? o.prm.H : p.H}) : Object.assign({}, p);
 }
@@ -7443,9 +7451,28 @@ document.querySelectorAll("aside input:not(#ccmgisEmpolamento), aside select").f
   el.addEventListener("input", ()=>{
     marcaHistorico("campo:"+el.id);
     if(/^(cava|pilha)_(nb|banco)$/.test(el.id)) sincNb(el.id.split("_")[0], /_banco$/.test(el.id));
+    /* O CAMPO EDITADO DIZ DE QUEM É A MUDANÇA (02/12/2026, "ainda não funcionou"): os campos da
+       pilha e os da cava ficam lado a lado no painel. Se o trecho ativo era de outro tipo — ou não
+       existia mais, como depois de reabrir o desenho —, a edição de um campo da pilha ia para lugar
+       nenhum: o número mudava na tela e nada era redesenhado. Agora ela vai para o primeiro trecho
+       do tipo do campo. */
+    const tipoCampo=(/^(cava|pilha)_/.exec(el.id)||[])[1];
+    if(tipoCampo && objs[tipoCampo] && objs[tipoCampo].base && !(objs[blocoAtivo] && objs[blocoAtivo].base && tipoDe(blocoAtivo)===tipoCampo)) blocoAtivo=tipoCampo;
     // o painel edita o BLOCO ATIVO: mexer no talude do bloco que continua não
     // pode mexer no primeiro
     painelParaBloco();
+    /* Nunca "nada acontece": com outro trecho apoiado em cima, a altura deste fica presa (o de cima
+       não pode sair do lugar). O campo volta ao valor real e um aviso diz onde mudar. */
+    if(tipoCampo && /_nb$/.test(el.id)){
+      const ob=objs[blocoAtivo], presa=ob && ob.prm && !ehExtra(blocoAtivo) && Object.keys(objs).some(c=>objs[c] && objs[c].paiDe===blocoAtivo);
+      if(presa){
+        const real=Math.max(0, Math.round(ob.prm.H/Math.max(1, ob.prm.banco||1)));
+        if(String(real)!==String(el.value)){
+          el.value=real; const iH=$(tipoCampo+"_H"); if(iH) iH.value=+(+ob.prm.H).toFixed(2);
+          mostraNota(`<b>Este trecho tem ${real} bancada(s) e termina onde começa o trecho de cima.</b> Para mudar o nº de bancadas, toque numa linha do <b>trecho de cima</b> (o painel passa a ser dele) ou apague esse trecho.`, true, 9000);
+        }
+      }
+    }
     regen();
   }));
 sincNb("cava"); sincNb("pilha");
