@@ -1886,90 +1886,6 @@ function botoesDeLado(){
    terminar na linha, com a rampa dele, e a linha vira o limite de um bloco novo, que leva as
    bancadas que faltavam e tem ângulo, berma e rampa próprios. O botão ✂ é a porta de entrada
    junto da linha, ao lado dos ❄. */
-/* JANELA "NOVA RAMPA A PARTIR DESTA LINHA" (pedido de 02/12/2026: "quando eu for selecionar a nova
-   rampa, vai ter que aparecer uma janela de diálogo para eu escolher um ponto e também checar se a
-   rampa que estiver desenhada será apagada a partir daquela linha ou continuará também"). O toque
-   numa crista ou num pé com a ferramenta Início da rampa não divide mais o desenho direto: abre esta
-   janela, que diz qual linha foi tocada (tipo e cota), marca o ponto no desenho e pergunta o que
-   fazer com a rampa que já existe. Hoje o motor desenha UMA rampa por trecho: "apagar a rampa atual
-   daqui para cima" é o que ele faz (divide na linha; a rampa do trecho novo começa no ponto);
-   "manter as duas" aparece na janela, desligada, até o motor aceitar duas rampas no mesmo trecho. */
-let novaRampaPendente=null;
-function fechaJanelaNovaRampa(){ const j=$("ccmgisNovaRampa"); if(j) j.remove(); novaRampaPendente=null; redesenha(); }
-function abreJanelaNovaRampa(alvo, ponto){
-  const antigo=$("ccmgisNovaRampa"); if(antigo) antigo.remove();
-  const o=objs[alvo.k], a=o && o.design && o.design.aneis[alvo.idx]; if(!a) return false;
-  const P=a.P, cum=cumulativo(P), pt=pontoNoArco(P, cum, arcoMaisProximo(P, cum, ponto).s);
-  const selAntes=sel; sel={alvo:alvo.k, idx:alvo.idx, toque:{x:pt.x, y:pt.y}};
-  const pode=podeDividirNaSelecao();
-  novaRampaPendente={k:alvo.k, idx:alvo.idx, x:pt.x, y:pt.y};
-  const temRampa=!!(parametrosDe(alvo.k).rampaOn), cota=fmt(cotaAbsolutaDoDesign(a.z),0), tipo=a.tp==="pe"?"pé":"crista";
-  const j=document.createElement("div"); j.id="ccmgisNovaRampa"; j.setAttribute("role","dialog"); j.setAttribute("aria-label","Nova rampa a partir desta linha");
-  j.style.cssText="position:fixed;z-index:10001;left:50%;top:10px;transform:translateX(-50%);box-sizing:border-box;width:min(380px,calc(100vw - 20px));max-height:min(70vh,calc(100vh - 20px));overflow:auto;padding:14px;border:1px solid #627c90;border-radius:10px;background:var(--painel,#152532);color:var(--texto,#edf4fa);box-shadow:0 10px 34px #000a;font:13px Segoe UI,Arial,sans-serif;line-height:1.45";
-  const card="border:1px solid #627c9088;border-radius:8px;padding:9px 10px;margin:8px 0", num="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:5px;background:#1d6fd6;color:#fff;font-weight:700;font-size:12px;margin-right:7px";
-  j.innerHTML=`<strong style="font-size:14px">Nova rampa a partir desta linha</strong>
-    <div style="${card}"><div><span style="${num}">1</span><b>Ponto de início</b></div>
-      <div style="margin-top:5px">Linha tocada: <b>${tipo} da cota ${cota} m</b>. A rampa nova começa no ponto marcado no desenho (círculo). Para outro ponto, toque em <b>Escolher outro ponto</b> e toque de novo na linha.</div></div>
-    <div style="${card}"><div><span style="${num}">2</span><b>Rampa que já existe</b></div>
-      <label style="display:flex;gap:8px;align-items:flex-start;margin-top:6px;cursor:pointer"><input type="radio" name="ccmgisNR" value="apaga" checked style="margin-top:3px"><span><b>Apagar daqui para cima</b> — a rampa atual termina nesta linha e, acima dela, fica só a rampa nova.${temRampa?"":" (Este trecho está sem rampa ativa.)"}</span></label>
-      <label style="display:flex;gap:8px;align-items:flex-start;margin-top:6px;opacity:.55"><input type="radio" name="ccmgisNR" value="duas" disabled style="margin-top:3px"><span><b>Manter as duas</b> — a atual continua e a nova é acrescentada. <i>Ainda não disponível: o gerador desenha uma rampa por trecho.</i></span></label></div>
-    ${pode?"":`<div style="color:#f0b429;margin:6px 0">Esta linha não aceita o início de uma rampa: é a primeira ou a última do trecho. Escolha outra linha.</div>`}
-    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:10px">
-      <button type="button" data-nr="cancela" style="padding:8px 12px;cursor:pointer">Cancelar</button>
-      <button type="button" data-nr="outro" style="padding:8px 12px;cursor:pointer">Escolher outro ponto</button>
-      <button type="button" data-nr="cria" ${pode?"":"disabled"} style="padding:8px 14px;cursor:pointer;font-weight:700;background:#e5a92f;color:#17212b;border:1px solid #e5a92f;border-radius:6px">Criar rampa aqui</button></div>`;
-  document.body.appendChild(j);
-  /* no iPad, o mesmo toque que abriu a janela ainda gera um "click" logo depois, no ponto do dedo:
-     nos primeiros instantes os botões não respondem, para a janela não se confirmar sozinha */
-  const abertaEm=Date.now();
-  j.addEventListener("click", e=>{ if(Date.now()-abertaEm<450){ e.stopPropagation(); e.preventDefault(); } }, true);
-  // o toque nos botões da janela não pode chegar ao desenho que está por baixo
-  for(const ev of ["pointerdown","pointerup","mousedown","mouseup","touchstart","touchend","click","dblclick"]) j.addEventListener(ev, e=>e.stopPropagation());
-  j.querySelector('[data-nr="cancela"]').onclick=()=>{ sel=selAntes; fechaJanelaNovaRampa(); $("st_dica").innerHTML="nova rampa cancelada — nada foi alterado."; };
-  j.querySelector('[data-nr="outro"]').onclick=()=>{ sel=selAntes; fechaJanelaNovaRampa(); $("st_dica").innerHTML="<b>RAMPA</b> — toque de novo na linha, no ponto onde a rampa nova deve começar."; };
-  j.querySelector('[data-nr="cria"]').onclick=()=>{
-    const pend=novaRampaPendente; const jj=$("ccmgisNovaRampa"); if(jj) jj.remove(); novaRampaPendente=null;
-    if(!pend){ redesenha(); return; }
-    sel={alvo:pend.k, idx:pend.idx, toque:{x:pend.x, y:pend.y}};
-    const antesK=new Set(Object.keys(objs));
-    let feito=false, falha="";
-    try{ feito=podeDividirNaSelecao() && divideNaSelecao(); }catch(err){ falha="erro interno: "+(err && err.message || err); }
-    /* O RESULTADO FICA NA TELA (02/12/2026: "aparece um novo card com essa opção, só que não está
-       sendo criada"). Antes o resultado ia só para a barra de dica, que passa despercebida; agora
-       um aviso diz o que foi criado — quantas linhas tem o trecho novo e se a rampa dele saiu — ou
-       por que não foi possível, com Desfazer à mão. */
-    const nk=Object.keys(objs).find(q=>!antesK.has(q)), filho=nk && objs[nk], dF=filho && filho.design;
-    const nRampa=dF && Array.isArray(dF.corredores) ? dF.corredores.length : 0, nLin=dF && dF.aneis ? dF.aneis.length : 0;
-    let titulo, corpo, cor="#2e9d57";
-    if(feito && filho){
-      const semRampa=!nRampa, PF=parametrosDe(nk);
-      titulo=semRampa ? "Trecho novo criado, mas sem rampa" : "Rampa nova criada";
-      if(semRampa) cor="#b45309";
-      corpo=`O desenho foi dividido na <b>${tipo} da cota ${cota} m</b>. O trecho de cima (${nk}) tem ${nLin} linha(s)`+
-        (semRampa ? (PF.rampaOn ? ` e a rampa <b>não coube</b> nele com os parâmetros atuais (largura ${fmt(PF.rampaL,0)} m, ${fmt(PF.rampaG,0)} %). `+((dF.avisos||[]).slice(0,2).join(" ")||"Reduza a largura ou aumente o gradiente no painel.")
-                                : ` e está com <b>Rampa ativa desligada</b> no painel: marque essa caixa para a rampa aparecer.`)
-                  : ` e a rampa dele começa no ponto que você marcou (R). A rampa que existia termina nesta linha.`);
-      ultimaEdicao=`<b>${titulo.toLowerCase()}</b> — ${tipo}, cota ${cota} m. `+ultimaEdicao;
-    }else{
-      titulo="Não foi possível criar a rampa aqui"; cor="#c0392b";
-      corpo=falha || ((ultimaEdicao||"").replace(/^<b>não foi possível dividir aqui<\/b> — /,"") || "esta linha não aceita o início de uma rampa.")+" Nada foi alterado.";
-      ultimaEdicao=`<span style="color:#f0b429"><b>${titulo}</b> — ${corpo}</span>`;
-    }
-    $("st_dica").innerHTML=ultimaEdicao;
-    const r=document.createElement("div"); r.id="ccmgisNovaRampa"; r.setAttribute("role","alertdialog"); r.setAttribute("aria-label",titulo);
-    r.style.cssText=j.style.cssText+";border-left:6px solid "+cor;
-    r.innerHTML=`<strong style="font-size:14px">${titulo}</strong><div style="margin:8px 0 12px">${corpo}</div>
-      <div style="display:flex;gap:8px;justify-content:flex-end">${feito?'<button type="button" data-nr="desfaz" style="padding:8px 12px;cursor:pointer">Desfazer</button>':''}
-      <button type="button" data-nr="ok" style="padding:8px 16px;cursor:pointer;font-weight:700;background:#e5a92f;color:#17212b;border:1px solid #e5a92f;border-radius:6px">OK</button></div>`;
-    for(const ev of ["pointerdown","pointerup","mousedown","mouseup","touchstart","touchend","click","dblclick"]) r.addEventListener(ev, e=>e.stopPropagation());
-    document.body.appendChild(r);
-    r.querySelector('[data-nr="ok"]').onclick=()=>{ r.remove(); redesenha(); };
-    const bd=r.querySelector('[data-nr="desfaz"]'); if(bd) bd.onclick=()=>{ r.remove(); if(typeof desfaz==="function") desfaz(); $("st_dica").innerHTML="rampa nova desfeita — o desenho voltou ao que era."; redesenha(); };
-    redesenha();
-  };
-  $("st_dica").innerHTML=`<b>NOVA RAMPA</b> — ${tipo} da cota ${cota} m: confirme na janela.`;
-  redesenha(); return true;
-}
 function podeDividirNaSelecao(){
   if(!sel) return false;
   const o=objs[sel.alvo], a=o && o.design && o.design.aneis[sel.idx]; if(!a) return false;
@@ -6908,10 +6824,6 @@ function redesenha(){
     ctx.fillText("Use ✏️ Desenhar cava / pilha e clique para digitalizar a linha fechada.", W/2, H/2);
   }
   window.GeoMineCavaBasemap?.drawCredit();
-  // ponto escolhido para a rampa nova, enquanto a janela de confirmação está aberta
-  if(novaRampaPendente){ const m=W2S(novaRampaPendente.x, novaRampaPendente.y);
-    ctx.save(); ctx.beginPath(); ctx.arc(m[0], m[1], 9, 0, Math.PI*2); ctx.fillStyle="#e5a92fcc"; ctx.fill(); ctx.lineWidth=2.5; ctx.strokeStyle="#17212b"; ctx.stroke();
-    ctx.font="bold 12px system-ui,sans-serif"; ctx.fillStyle="#17212b"; ctx.textAlign="center"; ctx.textBaseline="middle"; ctx.fillText("R", m[0], m[1]+0.5); ctx.restore(); }
 }
 
 /* ================= seção ================= */
@@ -7150,7 +7062,7 @@ const DICAS={
   cava:"clique para digitalizar o LIMITE EXTERIOR da cava (crista do topo) · clique no 1º ponto ou Enter para fechar · Backspace desfaz · Esc cancela",
   pilha:"clique para digitalizar o LIMITE EXTERIOR da pilha (pé no terreno) · clique no 1º ponto ou Enter para fechar · Backspace desfaz · Esc cancela",
   editar:"Ctrl+Z desfaz · + insere vértice em TODAS as linhas · duplo clique num vértice apaga em todas · clique numa crista/pé para selecioná-la e arraste seus vértices (as strings seguintes regeneram a partir dela) · quadrados magenta = linha-base · clique no + entre vértices para inserir um novo · R ou Delete reverte a edição da string selecionada",
-  rampa:"toque em qualquer linha do desenho: na linha-base, reposiciona o início da rampa (R); numa crista ou num pé, a rampa passa a começar ali (o desenho é dividido nessa linha)",
+  rampa:"clique perto da linha-base da cava ou da pilha para reposicionar o início da rampa (R)",
   retorno:"clique no ponto onde a rampa deve virar em gancho (switchback) · a curva é PLANA e usa o raio mínimo do painel · clique de novo em cima para remover",
   secao:"clique no ponto A e depois no ponto A' para cortar a seção",
   medir:"toque nos pontos para medir a distância · ↺ no painel Régua desfaz o último · Esc limpa · ✕ fecha a régua",
@@ -7639,7 +7551,6 @@ cv.addEventListener("pointerdown", e=>{
     }
     poligonoSelecao.push(q);redesenha();
   }else if(ferramenta==="rampa"){
-    if($("ccmgisNovaRampa")) return;      // janela de confirmação aberta: o desenho espera a resposta
     let melhor=null;
     for(const k of alvos()){
       const o=objs[k];
@@ -7648,23 +7559,7 @@ cv.addEventListener("pointerdown", e=>{
       const r=arcoMaisProximo(o.base,cum,q);
       if(!melhor || r.d<melhor.d) melhor={k, d:r.d, s:r.s, cum, base:o.base};
     }
-    /* RAMPA A PARTIR DE QUALQUER LINHA (pedido de 02/12/2026: "quando eu for selecionar o início da
-       rampa, ela pode ser de qualquer linha … de qualquer ponto do desenho, não somente da linha
-       selecionada"). O toque procura também as cristas e os pés já gerados. Se a linha mais próxima
-       for uma delas (e não uma linha-base), o desenho é dividido ali — a mesma operação do ✂ — e a
-       rampa do trecho novo começa no ponto tocado. Na linha-base continua só reposicionando o R. */
-    let anelPerto=null;
-    for(const k of alvos()){
-      const an=objs[k] && objs[k].design && objs[k].design.aneis; if(!an) continue;
-      for(let i=0;i<an.length;i++){
-        const P=an[i].P; if(!P || P.length<3) continue;
-        const r=arcoMaisProximo(P, cumulativo(P), q);
-        if(!anelPerto || r.d<anelPerto.d) anelPerto={k, idx:i, d:r.d};
-      }
-    }
-    if(anelPerto && anelPerto.d*escala<60 && (!melhor || anelPerto.d<melhor.d-0.5)){
-      abreJanelaNovaRampa(anelPerto, {x:q.x, y:q.y});
-    }else if(melhor && melhor.d*escala<60){
+    if(melhor && melhor.d*escala<60){
       let p=pontoNoArco(melhor.base, melhor.cum, melhor.s);
       // com o ímã, o R gruda no vértice (ou no meio do lado) da linha-base tocada
       const gR=encaixeNaLinhaBase(melhor.base, e.offsetX, e.offsetY, foiToque(e));
