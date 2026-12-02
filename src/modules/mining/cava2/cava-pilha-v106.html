@@ -6554,6 +6554,13 @@ function segmentosDaBaseParaEdicao(k){
   return out;
 }
 function tracaContornoObjeto(k,peso=LW_LIMITE){
+  /* LINHA DESCONGELADA VOLTA AO TRAÇO DELA (pedido de 02/12/2026: "quando eu descongelar uma linha,
+     ela deve voltar ao estilo que ela era antes … no caso de um pé, voltar a ser pontilhada; ela só
+     muda quando eu congelo, que fica mais grossa e contínua"). O limite de um trecho de continuação
+     era sempre redesenhado por cima em traço grosso e contínuo, congelado ou não. Descongelado, ele
+     não é mais redesenhado: fica só a linha comum do desenho (crista cheia, pé pontilhado). O limite
+     do primeiro trecho — a linha desenhada — continua em destaque, e o arrasto do limite também. */
+  if(ehContinuacao(k) && objs[k].solto && !(editando?.tipo==="base"&&editando.alvo===k)) return;
   const o=objs[k],base=baseParaDesenho(k),movendo=editando?.tipo==="base"&&editando.alvo===k,
     partes=movendo?null:o.design?.contornoExterior?.partes;
   if(partes?.length){
