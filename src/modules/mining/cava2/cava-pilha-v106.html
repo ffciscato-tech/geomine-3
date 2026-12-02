@@ -4654,6 +4654,59 @@ function arcosParalelosDaBancada(externo, atual, largura, pistas, interior, livr
   return j>0 ? resultado.slice(j).concat(resultado.slice(0,j)) : resultado;
 }
 
+/* QUINA AGUDA ABSORVIDA NO CANTO (decisão de 02/12/2026, depois do print IMG_0386: "ainda são geradas
+   quinas que não acompanham o offset certinho. Isso não pode acontecer" → "quinas agudas devem ser
+   absorvidas"). Onde um trecho de rampa começa ou termina, a linha da bancada ganha um degrau reto
+   da largura da rampa, e as linhas de dentro — afastamentos exatos dela — herdam o degrau. A cada
+   bancada o contorno encolhe e o degrau anda pela linha; quando encosta num canto, o degrau reto e
+   o canto se fundem numa quina de mais de 100° seguida de um resto curto do degrau (um "Z").
+   Aqui esse resto é absorvido: os dois vértices do resto dão lugar ao ENCONTRO dos dois lados
+   longos que o cercam — fica só o canto, com o ângulo que o contorno tem ali. A berma varia nesse
+   ponto em até o resto do degrau (menos que a largura da rampa), num triângulo curto; fora dele os
+   afastamentos continuam exatos. Não mexe em degrau reto (90°/90°) no meio de um lado, nem quando
+   o canto novo cruzaria a linha vizinha ou sairia do lado longo. */
+function absorveQuinasAgudas(aneis,p){
+  if(!p || !p.rampaOn || !Array.isArray(aneis)) return 0;
+  const W=Math.max(2,+p.rampaL||0)*1.2;
+  const vir=(P,k)=>{ const m=P.length,a=P[(k-1+m)%m],b=P[k],c=P[(k+1)%m],ux=b.x-a.x,uy=b.y-a.y,vx=c.x-b.x,vy=c.y-b.y;
+    return Math.atan2(ux*vy-uy*vx,ux*vx+uy*vy)*180/Math.PI; };
+  const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+  const cruza=(a,b,c,d)=>{ const o=(p,q,r)=>(q.x-p.x)*(r.y-p.y)-(q.y-p.y)*(r.x-p.x);
+    const d1=o(a,b,c),d2=o(a,b,d),d3=o(c,d,a),d4=o(c,d,b); return ((d1>0)!==(d2>0)) && ((d3>0)!==(d4>0)) && Math.abs(d1-d2)>1e-12 && Math.abs(d3-d4)>1e-12; };
+  const cruzaAnel=(a,b,Q)=>{ if(!Q) return false; for(let i=0;i<Q.length;i++) if(cruza(a,b,Q[i],Q[(i+1)%Q.length])) return true; return false; };
+  let total=0;
+  // várias voltas: a linha vizinha pode ainda estar com o "Z" dela e barrar esta; depois de tratada, libera
+  for(let volta=0;volta<4;volta++){ const antesDaVolta=total;
+  for(let i=0;i<aneis.length;i++){
+    let P=aneis[i] && aneis[i].P; if(!P || P.length<6) continue;
+    const viz=[aneis[i-1] && aneis[i-1].P, aneis[i+1] && aneis[i+1].P];
+    for(let passe=0;passe<12;passe++){
+      const m=P.length; let feito=false;
+      for(let k=0;k<m && !feito;k++){
+        const tB=vir(P,k); if(!(Math.abs(tB)>100 && Math.abs(tB)<172)) continue;
+        for(const s of [1,-1]){                       // o resto do degrau vem depois (s=1) ou antes (s=-1) da quina
+          const iC=(k+s+m)%m, B=P[k], C=P[iC], A=P[(k-s+m)%m], D=P[(k+2*s+m)%m];
+          const L=dist(B,C); if(!(L>0.05 && L<=W)) continue;
+          const tC=vir(P,iC); if(tB*tC>=0 || Math.abs(tC)<55 || Math.abs(tC)>125) continue;
+          const ux=B.x-A.x,uy=B.y-A.y,vx=D.x-C.x,vy=D.y-C.y,den=ux*vy-uy*vx,lu=Math.hypot(ux,uy),lv=Math.hypot(vx,vy);
+          if(lu<1e-6 || lv<1e-6 || Math.abs(den)<0.12*lu*lv) continue;   // lados quase paralelos: é degrau no meio de um lado
+          const t=((C.x-A.x)*vy-(C.y-A.y)*vx)/den, u=((C.x-A.x)*uy-(C.y-A.y)*ux)/den;   // X=A+t·(B−A)=C+u·(D−C)
+          if(!(t>0.03 && t<1.0005) || !(u<1e-6)) continue;               // o canto novo fica DENTRO do lado longo e atrás do degrau
+          const X={...(B.si!=null||C.si==null?B:C), x:A.x+t*ux, y:A.y+t*uy};
+          if(dist(X,C)>8*W) continue;
+          if(cruzaAnel(A,X,viz[0]) || cruzaAnel(X,D,viz[0]) || cruzaAnel(A,X,viz[1]) || cruzaAnel(X,D,viz[1])) continue;
+          const lo=Math.min(k,iC), hi=Math.max(k,iC);
+          if(lo===0 && hi===m-1) P=[X,...P.slice(1,m-1)]; else P=[...P.slice(0,lo),X,...P.slice(hi+1)];
+          feito=true; total++; break;
+        }
+      }
+      if(!feito) break;
+    }
+    aneis[i].P=P;
+  }
+  if(total===antesDaVolta) break; }
+  return total;
+}
 function ajustaAfastamentosDasBancadas(aneis,corredores,p,bermas,travas,livre=false,podeMover=null,continuacoes=[],emConjunto=false) {
   if(!corredores?.length || aneis.length<2) return false;
   const tanFace=Math.tan(rad(p.face)), iniciais=aneis.map(a=>a.P);
@@ -5349,6 +5402,7 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
     }else avisos.push('Projeção da entrada: não foi possível ajustar somente o arco da entrada ('+motivo+'); geometria anterior preservada.');
   }
   ajustaAfastamentosDasBancadas(aneis,corredores,p,bermas,travas);
+  absorveQuinasAgudas(aneis,p);
   // o resto do app espera [0] = fundo/topo ... [fim] = linha desenhada
   aneis.reverse();
 
