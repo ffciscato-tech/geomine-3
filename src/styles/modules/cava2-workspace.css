@@ -112,3 +112,23 @@ body.light .cava2-design-tab.on{background:#0f69c5;color:#fff;border-color:#0f69
 /* Feições apagadas pelo usuário neste desenho: o botão só aparece quando há alguma. */
 .cava2-design-nav>#cava2RestoreDeleted{width:auto;min-width:46px;padding:0 9px;font-size:13px;font-weight:600;white-space:nowrap}
 .cava2-design-nav>#cava2RestoreDeleted[hidden]{display:none}
+/* Copiar linha de outro desenho (01/12/2026) */
+#cava2CopiaLinha{position:fixed;inset:0;z-index:12000;display:flex;align-items:center;justify-content:center;padding:10px;background:#0009}
+#cava2CopiaLinha .c2cp-box{display:flex;flex-direction:column;width:min(430px,100%);max-height:calc(100dvh - 20px);border:1px solid var(--line,#627c90);border-radius:10px;background:var(--bg,#0f1c27);color:var(--ink,#edf4fa);box-shadow:0 10px 34px #000a;font:13px var(--sans,sans-serif)}
+#cava2CopiaLinha header,#cava2CopiaLinha footer{display:flex;align-items:center;gap:8px;padding:9px 12px;flex:none}
+#cava2CopiaLinha header{justify-content:space-between;border-bottom:1px solid var(--line,#627c90);font-size:14px}
+#cava2CopiaLinha footer{border-top:1px solid var(--line,#627c90)}#cava2CopiaLinha .c2cp-msg{flex:1;min-width:0;font-size:12px;opacity:.85}
+#cava2CopiaLinha .c2cp-x{width:30px;height:30px;border:1px solid var(--line,#627c90);border-radius:6px;background:transparent;color:inherit;font-size:18px;line-height:1;cursor:pointer}
+#cava2CopiaLinha .c2cp-body{overflow:auto;padding:10px 12px 2px;min-height:0}
+#cava2CopiaLinha h4{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:13px}
+#cava2CopiaLinha .c2cp-n{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:5px;background:var(--blue,#1d6fd6);color:#fff;font-weight:700;font-size:12px}
+#cava2CopiaLinha select{width:100%;box-sizing:border-box;min-height:34px}
+#cava2CopiaLinha .c2cp-dica{margin:0 0 6px;font-size:12px;line-height:1.4;opacity:.85}
+#cava2CopiaLinha .c2cp-fig{display:block;width:100%;height:auto;max-height:34vh;border:1px solid var(--line,#627c90);border-radius:6px;background:#f4f1e6;touch-action:none;cursor:pointer}
+#cava2CopiaLinha .c2cp-fig polygon{fill:none;stroke:#333;stroke-width:1.1;vector-effect:non-scaling-stroke;pointer-events:none}
+#cava2CopiaLinha .c2cp-fig polygon.crista{stroke-dasharray:4 3}
+#cava2CopiaLinha .c2cp-fig polygon.sel{stroke:#e0481f;stroke-width:3;stroke-dasharray:none}
+#cava2CopiaLinha .c2cp-lista{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:5px;margin-top:8px;max-height:132px;overflow:auto}
+#cava2CopiaLinha .c2cp-lista button{display:flex;flex-direction:column;align-items:flex-start;gap:1px;min-height:38px;padding:4px 8px;border:1px solid var(--line,#627c90);border-radius:6px;background:var(--panel,#152532);color:inherit;font:inherit;text-align:left;cursor:pointer}
+#cava2CopiaLinha .c2cp-lista button span{font-size:11px;opacity:.8}
+#cava2CopiaLinha .c2cp-lista button.sel{border-color:var(--amber,#e5a92f);background:var(--amber,#e5a92f);color:#17212b}

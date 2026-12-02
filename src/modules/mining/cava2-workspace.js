@@ -77,6 +77,7 @@ function criaInterface(){
     <select id="cava2NewDesign" aria-label="Criar cava ou DCE" title="Criar cava ou DCE" disabled>
       <option value="">＋ Nova</option><option value="cava">Nova cava</option><option value="pilha">Nova DCE</option>
       <option value="cava:feicao">Nova cava da linha selecionada no 2D</option><option value="pilha:feicao">Nova DCE da linha selecionada no 2D</option>
+      <option value="copia">Copiar linha de outro desenho…</option>
     </select>
     <button id="cava2TabsPrev" type="button" aria-label="Rolar abas para a esquerda" title="Abas anteriores" disabled>‹</button>
     <div class="cava2-design-tabs" id="cava2DesignTabs" role="tablist" aria-label="Desenhos da cava"></div>
@@ -90,7 +91,7 @@ function criaInterface(){
   const abas=document.getElementById('cava2DesignTabs'),novo=document.getElementById('cava2NewDesign'),listaAbas=document.getElementById('cava2DesignList');
   document.getElementById('cava2Basemap').value=fundoCava();
   document.getElementById('cava2Basemap').onchange=e=>selecionaFundoCava(e.target.value);
-  novo.onchange=()=>{const v=novo.value;novo.value='';if(!v)return;const [tipo,de]=v.split(':');if(de==='feicao')novoDesenhoDaFeicao(tipo);else criaNovoDesenho(tipo);};
+  novo.onchange=()=>{const v=novo.value;novo.value='';if(!v)return;const [tipo,de]=v.split(':');if(v==='copia')abreCopiaDeLinha();else if(de==='feicao')novoDesenhoDaFeicao(tipo);else criaNovoDesenho(tipo);};
   document.getElementById('cava2RestoreDeleted').onclick=restauraApagadas;
   listaAbas.onchange=()=>{const opt=listaAbas.selectedOptions[0];if(opt?.dataset.designId)trocaDesenho(opt.dataset.designId,opt.dataset.variant);};
   for(const [id,sentido] of [['cava2TabsPrev',-1],['cava2TabsNext',1]])document.getElementById(id).onclick=()=>{
@@ -812,6 +813,138 @@ function novoDesenhoDaFeicao(tipo){
   if(!rasterDoDesenho(d)){exigeMdt();return d;}
   importaSelecionada();
   return d;
+}
+/* COPIAR LINHA DE OUTRO DESENHO (pedido de 01/12/2026: "quando eu criei o DCE 2, eu devo poder
+   copiar as linhas do DCE 1, ou pelo menos uma linha, para usar lá como linha base … do outro
+   DCE ou outra versão do mesmo DCE"). No "＋ Nova" a opção abre uma janela em cards: 1) o desenho
+   de origem; 2) a linha, escolhida tocando na figura ou na lista (pé/crista e cota), ou "todas
+   as linhas" (duplica o desenho inteiro, com rampas e ajustes); 3) o destino — o desenho atual
+   quando ele ainda está vazio, ou uma DCE/cava nova. A linha copiada vira o limite, na cota
+   dela. O desenho de origem não é alterado. */
+function linhasDoDesenho(d){
+  const A=api(),atual=desenhoAtual();if(!A||!d||d.somenteRecortada)return [];
+  const mesmo=!!atual&&atual.id===d.id;
+  if(!mesmo){if(!d.engine)return [];salvaAtual(false);if(!carregaMotor(d)){if(atual)carregaMotor(atual);return [];}}
+  const out=[];
+  try{
+    const ordem=k=>k===d.tipo?-1:n(String(k).split('#')[1],0);
+    Object.keys(A.objs||{}).filter(k=>k===d.tipo||k.startsWith(d.tipo+'#')).sort((a,b)=>ordem(a)-ordem(b)).forEach(k=>{
+      for(const a of A.objs[k]?.design?.aneis||[]){
+        const P=(a.P||[]).map(q=>({x:+n(q.x).toFixed(3),y:+n(q.y).toFixed(3)}));
+        if(P.length>3&&Math.hypot(P[0].x-P.at(-1).x,P[0].y-P.at(-1).y)<1e-6)P.pop();
+        if(P.length>=3)out.push({P,z:n(d.baseZ)+n(a.z),tp:classe(a.tp)});
+      }
+    });
+  }finally{
+    if(!mesmo&&atual){estado.desenhoId=atual.id;carregaMotor(atual);configuraMdtNoMotor();}
+  }
+  return out;
+}
+function desenhoAtualVazio(){
+  const A=api(),d=desenhoAtual();if(!A||!d||d.somenteRecortada)return false;
+  return !Object.keys(A.objs||{}).some(k=>(k===d.tipo||k.startsWith(d.tipo+'#'))&&A.objs[k]?.base?.length);
+}
+function aplicaLinhaCopiada(linha,origem,destino){
+  if(!estado.ready||estado.busyCut)return false;
+  if(destino!=='atual'){if(!criaNovoDesenho(destino==='cava'?'cava':'pilha'))return false;}
+  const d=desenhoAtual(),A=api();if(!d||!A)return false;
+  if(!rasterDoDesenho(d)){exigeMdt();return false;}
+  const alvo=d.tipo,P=linha.P.map(q=>({x:q.x,y:q.y}));
+  estado.baseZ=linha.z;d.baseZ=linha.z;const el=document.getElementById('cava2BaseZ');if(el)el.value=String(linha.z);
+  estado.crs=origem.crs||S.workCRS;estado.fonte=null;d.crs=estado.crs;d.fonte=null;
+  if(typeof A.limpaCadeia==='function')A.limpaCadeia();
+  A.objs[alvo].base=P;A.objs[alvo].anc=null;A.objs[alvo].bermas={};A.objs[alvo].prm=null;A.objs[alvo].z0=0;A.blocoAtivo=alvo;A.regen();
+  salvaAtual(true);try{doc2D()?.getElementById('b_ajustar')?.click();}catch(e){}
+  status(`${linha.tp} da cota ${formataCota(linha.z)} de “${origem.nome}” copiada como limite de “${d.nome}”.`);
+  if(typeof toast==='function')toast('Linha copiada para “'+d.nome+'”');
+  return true;
+}
+function duplicaDesenho(origem){
+  if(!estado.ready||estado.busyCut||!origem?.engine)return false;
+  if(desenhoAtual()?.id===origem.id)salvaAtual(false);
+  const d=criaNovoDesenho(origem.tipo);if(!d)return false;
+  d.engine=clone(origem.engine);d.baseZ=n(origem.baseZ);d.crs=origem.crs||d.crs;d.fonte=null;d.mdtId=origem.mdtId||d.mdtId;
+  aplicaDesenho(d,true);salvaAtual(true);renderAbas();
+  status(`Todas as linhas de “${origem.nome}” copiadas para “${d.nome}”.`);
+  if(typeof toast==='function')toast('“'+origem.nome+'” duplicado em “'+d.nome+'”');
+  return true;
+}
+function abreCopiaDeLinha(){
+  if(!estado.ready||estado.busyCut)return;
+  document.getElementById('cava2CopiaLinha')?.remove();
+  salvaAtual(false);
+  const atual=desenhoAtual(),vazio=desenhoAtualVazio();
+  // só desenhos que têm linhas: os publicados no 2D e o atual, se já tiver limite
+  const origens=estado.desenhos.filter(d=>!d.somenteRecortada&&d.engine&&(atual&&d.id===atual.id?!vazio:!!camadaDoDesenho(d.id)?.features?.length));
+  if(!origens.length){status('Ainda não há desenho com linhas para copiar. Desenhe o limite de uma cava ou DCE primeiro.',true);
+    if(typeof toast==='function')toast('Nenhum desenho com linhas para copiar');return;}
+  const bg=document.createElement('div');bg.id='cava2CopiaLinha';bg.setAttribute('role','dialog');bg.setAttribute('aria-modal','true');bg.setAttribute('aria-label','Copiar linha de outro desenho');
+  bg.innerHTML=`<div class="c2cp-box">
+    <header><strong>Copiar linha de outro desenho</strong><button type="button" class="c2cp-x" aria-label="Fechar">×</button></header>
+    <div class="c2cp-body">
+      <section class="gm-work-card"><h4><span class="c2cp-n">1</span>Desenho de origem</h4>
+        <select class="c2cp-origem" aria-label="Desenho de origem">${origens.map(d=>`<option value="${esc(d.id)}">${esc(d.nome)}${atual&&d.id===atual.id?' (atual)':''}</option>`).join('')}</select></section>
+      <section class="gm-work-card"><h4><span class="c2cp-n">2</span>Linha a copiar</h4>
+        <p class="c2cp-dica">Toque na linha da figura ou escolha na lista. Ela vira o limite do desenho de destino, na cota dela.</p>
+        <svg class="c2cp-fig" viewBox="0 0 320 200" role="img" aria-label="Linhas do desenho de origem"></svg>
+        <div class="c2cp-lista" role="listbox" aria-label="Linhas do desenho de origem"></div></section>
+      <section class="gm-work-card"><h4><span class="c2cp-n">3</span>Destino</h4>
+        <select class="c2cp-destino" aria-label="Destino da cópia"></select></section>
+    </div>
+    <footer><span class="c2cp-msg" role="status"></span><button type="button" class="tbtn c2cp-cancela">Cancelar</button><button type="button" class="tbtn primary c2cp-ok" disabled>Copiar</button></footer></div>`;
+  document.body.appendChild(bg);
+  const $=q=>bg.querySelector(q),selO=$('.c2cp-origem'),selD=$('.c2cp-destino'),fig=$('.c2cp-fig'),lista=$('.c2cp-lista'),ok=$('.c2cp-ok'),msg=$('.c2cp-msg');
+  let linhas=[],escolha=-1,T=null;
+  const origem=()=>origens.find(d=>d.id===selO.value);
+  const fecha=()=>{bg.remove();document.removeEventListener('keydown',tecla,true);};
+  const tecla=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();fecha();}};
+  const destinos=()=>{
+    const o=origem(),ops=[];
+    if(escolha===-2)ops.push(['dup',`${tipoNome(o.tipo)} nova, cópia completa de “${o.nome}”`]);
+    else{
+      if(vazio&&atual&&atual.id!==o.id)ops.push(['atual',`No desenho atual, “${atual.nome}”`]);
+      ops.push(['pilha','Em uma DCE nova'],['cava','Em uma cava nova']);
+    }
+    const antes=selD.value;selD.innerHTML=ops.map(([v,t])=>`<option value="${v}">${esc(t)}</option>`).join('');
+    if(ops.some(([v])=>v===antes))selD.value=antes;
+  };
+  const marca=i=>{
+    escolha=i;ok.disabled=!(i>=0||i===-2);
+    fig.querySelectorAll('polygon[data-i]').forEach(pl=>pl.classList.toggle('sel',i===-2||+pl.dataset.i===i));
+    lista.querySelectorAll('button').forEach(b=>{const s=+b.dataset.i===i;b.classList.toggle('sel',s);b.setAttribute('aria-selected',String(s));});
+    destinos();
+    msg.textContent=i===-2?'Copia o desenho inteiro, com rampas e ajustes.':i>=0?`${linhas[i].tp} · cota ${formataCota(linhas[i].z)}`:'';
+  };
+  const monta=()=>{
+    const o=origem();linhas=linhasDoDesenho(o);escolha=-1;ok.disabled=true;
+    if(!linhas.length){fig.innerHTML='';lista.innerHTML='<p class="c2cp-dica">Este desenho ainda não tem linhas.</p>';destinos();msg.textContent='';return;}
+    let x0=1/0,y0=1/0,x1=-1/0,y1=-1/0;for(const l of linhas)for(const q of l.P){x0=Math.min(x0,q.x);x1=Math.max(x1,q.x);y0=Math.min(y0,q.y);y1=Math.max(y1,q.y);}
+    const k=Math.min(304/Math.max(1e-6,x1-x0),184/Math.max(1e-6,y1-y0)),ox=(320-(x1-x0)*k)/2,oy=(200-(y1-y0)*k)/2;
+    T=q=>[ox+(q.x-x0)*k,200-oy-(q.y-y0)*k];
+    fig.innerHTML=linhas.map((l,i)=>`<polygon data-i="${i}" class="${l.tp==='Pé'?'pe':'crista'}" points="${l.P.map(q=>T(q).map(v=>v.toFixed(1)).join(',')).join(' ')}"/>`).join('');
+    lista.innerHTML=`<button type="button" role="option" data-i="-2" aria-selected="false"><b>Todas as linhas</b><span>duplica o desenho</span></button>`+
+      linhas.map((l,i)=>`<button type="button" role="option" data-i="${i}" aria-selected="false"><b>${l.tp}</b><span>cota ${esc(formataCota(l.z))}</span></button>`).join('');
+    destinos();msg.textContent='';
+  };
+  const dSeg=(p,a,b)=>{const vx=b[0]-a[0],vy=b[1]-a[1],L=vx*vx+vy*vy,t=L?Math.max(0,Math.min(1,((p[0]-a[0])*vx+(p[1]-a[1])*vy)/L)):0;return Math.hypot(p[0]-a[0]-t*vx,p[1]-a[1]-t*vy);};
+  fig.addEventListener('pointerdown',e=>{
+    if(!linhas.length||!T)return;const r=fig.getBoundingClientRect(),sx=320/r.width,sy=200/r.height,esc2=Math.max(sx,sy);
+    const fx=Math.min(r.width/320,r.height/200),px=(e.clientX-r.left-(r.width-320*fx)/2)/fx,py=(e.clientY-r.top-(r.height-200*fx)/2)/fx;
+    let melhor=-1,dm=1/0;linhas.forEach((l,i)=>{const Q=l.P.map(T);for(let j=0;j<Q.length;j++){const d=dSeg([px,py],Q[j],Q[(j+1)%Q.length]);if(d<dm){dm=d;melhor=i;}}});
+    if(melhor>=0&&dm<=18*esc2){marca(melhor);lista.querySelector(`button[data-i="${melhor}"]`)?.scrollIntoView({block:'nearest'});}
+  });
+  lista.addEventListener('click',e=>{const b=e.target.closest('button[data-i]');if(b)marca(+b.dataset.i);});
+  selO.onchange=monta;
+  ok.onclick=()=>{
+    const o=origem(),dest=selD.value;let feito=false;
+    if(escolha===-2)feito=duplicaDesenho(o);else if(escolha>=0)feito=aplicaLinhaCopiada(linhas[escolha],o,dest);
+    if(feito||!rasterDoDesenho(desenhoAtual()))fecha();
+  };
+  $('.c2cp-x').onclick=$('.c2cp-cancela').onclick=fecha;
+  bg.addEventListener('pointerdown',e=>{if(e.target===bg)fecha();});
+  document.addEventListener('keydown',tecla,true);
+  const pref=origens.find(d=>!atual||d.id!==atual.id)||origens[0];selO.value=vazio?pref.id:(atual&&origens.some(d=>d.id===atual.id)?atual.id:pref.id);
+  monta();selO.focus();
 }
 function importaSelecionada(){
   if(!rasterDoDesenho(desenhoAtual()))return exigeMdt();
