@@ -85,7 +85,8 @@
   /* descongelar à vista: aparece com a ferramenta de selecionar/editar linhas, ao lado da mãozinha */
   #b_descongelar{left:80px;width:auto;max-width:calc(100% - 96px);padding:0 10px 0 7px;gap:6px;white-space:nowrap;overflow:hidden;
     font:600 12.5px "Signika",system-ui,Arial,sans-serif;color:#17212b}
-  #b_reparar_bancadas{top:auto;bottom:10px;width:auto;padding:0 10px;font:600 13px system-ui;color:#663d08;background:#fff4dd}
+  /* logo abaixo do ✓ e da mãozinha: no pé da área de desenho ele ficava escondido sob a caixa Comandos do GeoMine */
+  #b_reparar_bancadas{top:44px;left:8px;width:auto;max-width:calc(100% - 16px);padding:0 10px;white-space:nowrap;font:600 13px system-ui;color:#663d08;background:#fff4dd}
   #b_reparar_bancadas[hidden],.ccmgis-cut-preview #b_reparar_bancadas,#b_descongelar[hidden]{display:none}
   #b_descongelar:disabled{color:#6b7782;background:rgba(255,255,255,.84);border-color:#c3cad0;box-shadow:none;cursor:default}
   #b_descongelar:disabled svg{opacity:.5}
@@ -796,6 +797,34 @@ function precisaRepararBancadas(k) {
     livre.chave===chaveEdicaoLivre(o.base,parametrosDe(k),tipoDe(k),o.anc,o.retornos) &&
     !linhasDeBancadaValidas(d));
   return diagnosticoDeBancadas.get(d);
+}
+/* REFAZER AS LINHAS PELO LIMITE (02/12/2026, print IMG_0400: "está com essas projeções arredondadas
+   que não existem. Tem que ser conforme cada vértice"). Quando uma crista ou um pé é arrastado, o
+   desenho passa a guardar as linhas como ficaram (edição à mão), e é essa forma guardada que volta
+   a cada abertura — mesmo que ela tenha ficado torta ou arredondada. O botão, que antes só aparecia
+   quando o programa detectava linhas inválidas, aparece agora sempre que o desenho tem linhas
+   guardadas assim: ele descarta a forma guardada e gera de novo todas as cristas e pés a partir do
+   limite e dos parâmetros do painel, com um vértice para cada vértice do limite. As bermas
+   digitadas e as linhas congeladas continuam valendo; o desfazer devolve o traçado anterior. */
+function temLinhasEditadasAMao(k){
+  const c=objs[k] && objs[k].bermas && objs[k].bermas._edicaoLivre;
+  return !!(c && !c.parametrico);
+}
+function refazLinhasPeloLimite(){
+  const tipo=tipoDe(blocoAtivo), quais=alvos().filter(k=>tipoDe(k)===tipo);
+  if(quais.some(precisaRepararBancadas)) return reparaBancadasDoDesenho();
+  const manuais=quais.filter(temLinhasEditadasAMao);
+  if(!manuais.length) return false;
+  marcaHistorico();
+  for(const k of manuais) delete objs[k].bermas._edicaoLivre;
+  sel=null; ladoCongelado=null;
+  regen();
+  const erro=manuais.map(k=>objs[k].erro).find(Boolean);
+  ultimaEdicao=erro ? `<b>linhas refeitas pelo limite</b>, com aviso: ${erro}. O desfazer devolve o traçado anterior.`
+                    : `<b>linhas refeitas pelo limite</b> — cristas e pés gerados de novo a partir do limite e dos parâmetros do painel, um vértice para cada vértice do limite. O desfazer devolve o traçado anterior.`;
+  $("st_dica").innerHTML=ultimaEdicao;
+  mostraNota(erro ? `Linhas refeitas pelo limite, com aviso: ${erro}` : 'Cristas e pés refeitos a partir do limite e dos parâmetros. Desfazer recupera o traçado anterior.', !!erro);
+  redesenha(); return true;
 }
 function reparaBancadasDoDesenho(){
   const planos=new Map(),tipo=tipoDe(blocoAtivo);
@@ -2281,7 +2310,12 @@ function atualizaBotaoDescongelar(){
   const b=$("b_descongelar"); if(!b) return;
   const liga=ferramenta==="editar";
   const reparar=$("b_reparar_bancadas");
-  if(reparar)reparar.hidden=!(liga&&alvos().some(k=>tipoDe(k)===tipoDe(blocoAtivo)&&precisaRepararBancadas(k)));
+  if(reparar){
+    const doTipo=alvos().filter(k=>tipoDe(k)===tipoDe(blocoAtivo)), precisa=doTipo.some(precisaRepararBancadas), manual=doTipo.some(temLinhasEditadasAMao);
+    reparar.hidden=!(liga&&(precisa||manual));
+    const txt=precisa ? "Reparar cristas e pés" : "Refazer linhas pelo limite";
+    if(reparar.textContent!==txt) reparar.textContent=txt;
+  }
   if(b.hidden===liga) b.hidden=!liga;
   if(!liga) return;
   const n=linhasCongeladas().length, txt=n ? (n===1 ? "Descongelar a linha congelada" : `Descongelar todas (${n})`) : "Nenhuma linha congelada";
@@ -9004,7 +9038,7 @@ $("b_novo_lim").onclick=()=>{
 $("b_diag").onclick=rodaDiagnostico;
 /* botão de congelar removido — substituído por Finalizar cava aqui */
 $("b_reverter").onclick=reverteSel;
-$("b_reparar_bancadas").onclick=reparaBancadasDoDesenho;
+$("b_reparar_bancadas").onclick=refazLinhasPeloLimite;
 $("b_descongelar").onclick=()=>{ descongelaLinhas(null); };
 $("b_desfazer").onclick=desfaz;
 $("b_refazer").onclick=refaz;
