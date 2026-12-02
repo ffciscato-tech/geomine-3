@@ -1076,7 +1076,12 @@ function arrastaEdicaoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=null){
     if(validaCoorteDeEdicao(planos)) break;
     planos=null;
   }
-  if(!planos) return {ok:false,motivo:receitaCabe ? 'com a linha desenhada neste lugar as bancadas não fecham (as linhas se cruzariam) — puxe menos, ou mova por partes' : 'este destino cruzaria uma crista ou um pé da bancada',andou:0};
+  if(!planos){
+    const temCongelada=limiteEditado && (filhoCongelado || [...coortes.keys()].some(a=>travasFixas(a).some(t=>!t.solta) || travaSk?.alvo===a));
+    return {ok:false,andou:0,motivo:receitaCabe ? 'com a linha desenhada neste lugar as bancadas não fecham (as linhas se cruzariam) — puxe menos, ou mova por partes'
+      : temCongelada ? 'a linha passaria por cima de uma linha congelada ❄ (a azul). Puxe menos, ou descongele a linha no ❄ riscado: ela fica onde está e passa a acompanhar'
+      : 'este destino cruzaria uma crista ou um pé da bancada'};
+  }
   for(const [a,x] of planos){
     const original=objs[a];
     Object.assign(original,{design:x.design,base:x.base,anc:x.anc,retornos:x.retornos,bermas:x.bermas});
@@ -1296,7 +1301,8 @@ function geraDoBloco(k){
 function alcasDoAnel(k, idx, cantos){
   const o=objs[k], an=o && o.design && o.design.aneis, a=an && an[idx]; if(!a) return [];
   const T=familiaDoAnel(k, an.length-1-idx), tem=T ? new Set(T.S.map(q=>q.si)) : null;
-  const H=o.bermas?._edicaoLivre ? a.P.filter(q=>q.si!=null) : (T ? a.P.filter(q=>q.si!=null && tem.has(q.si)) : (a.handles || a.P.filter(q=>q.si!=null)));
+  const manual=!!(o.bermas?._edicaoLivre && !o.bermas._edicaoLivre.parametrico);   // desenho transportado: as alças são os vértices dele
+  const H=manual ? a.P.filter(q=>q.si!=null) : (T ? a.P.filter(q=>q.si!=null && tem.has(q.si)) : (a.handles || a.P.filter(q=>q.si!=null)));
   if(!cantos) return H;
   /* CANTOS SEM VÉRTICE PRÓPRIO (print IMG_0256, "veja agora para o lado de fora"): a linha livre
      do ❄ de dentro é gerada por afastamento, e onde uma aresta curta some duas arestas passam a
@@ -1559,8 +1565,79 @@ function transportaParaFora(k, T, S0, D0, apenasSoltas=false){
    ela sair do lugar (um arrasto de 26 m parava a 15 m do dedo); e o passo que não cabe encerra o
    arrasto ali, com o que já andou, em vez de recusar tudo. */
 function arrastaPorPassos(k, idx, lado, rot, de, para){
-  return arrastaEdicaoLivre(k,idx,lado,rot,de,para);
-  /* legacy parametric solver retained below for reference */
+  /* ARRASTO DE CRISTA E PÉ DE VOLTA AO MODO DE BERMA EM RETA (02/12/2026: "quer que eu volte esse
+     arrasto para o modo anterior (só a berma alarga, em linha reta)?" — "foi o que eu pedi desde o
+     começo"). A versão publicada por fora em 01/12 desviava daqui para o transporte da edição
+     livre (arrastaEdicaoLivre), que leva todas as linhas do trecho por um campo de deslocamento:
+     um arrasto de 6 m numa crista dobrava o número de vértices das vizinhas e as entortava. Volta
+     a valer o solucionador por sementes de 29/11, logo abaixo. O desenho guardado da edição livre
+     tem precedência no gerador (geraDesign devolve o guardado enquanto limite e parâmetros não
+     mudam) e faria o solucionador regenerar sempre a mesma coisa: ele sai do caminho aqui e só
+     volta se nenhum passo couber. */
+  const guardado=soltaEdicaoLivre(k);
+  const r=arrastaPorSementes(k, idx, lado, rot, de, para);
+  if(!r.ok) devolveEdicaoLivre(k, guardado);
+  return r;
+}
+/* O desenho guardado da edição livre sai do bloco (e é devolvido, para repor se a edição não couber).
+   Num trecho de continuação descongelado cujo desenho guardado é "manual" (transportado), o limite
+   do trecho também foi empurrado pelo campo de deslocamento: ele volta à linha de partida exata
+   sobre a linha de apoio (a que a tesoura criaria agora), como no limite editado. */
+function soltaEdicaoLivre(k){
+  const o=objs[k], g=o && o.bermas && o.bermas._edicaoLivre;
+  if(!g) return null;
+  delete o.bermas._edicaoLivre;
+  const volta={g, base:null, apoio:o._apoio||null};
+  if(!g.parametrico && ehContinuacao(k) && o.solto){
+    let ap=null; try{ ap=linhaDeApoio(k); }catch(_){ ap=null; }
+    if(ap && ap.N && ap.N.length>=3){ volta.base=o.base; o.base=ap.N.map(q=>({x:q.x,y:q.y})); o._apoio={pai:o.paiDe, L:ap.L, N:ap.N, tp:ap.tp}; }
+  }
+  return volta;
+}
+function devolveEdicaoLivre(k, volta){
+  const o=objs[k]; if(!o || !volta || !volta.g) return;
+  o.bermas=o.bermas||{}; o.bermas._edicaoLivre=volta.g;
+  if(volta.base){ o.base=volta.base; o._apoio=volta.apoio; }
+}
+/* DESENHO TRANSPORTADO (linhas em curva, marcado como "manual" pela edição livre da versão de
+   01/12): antes de uma crista ou um pé ser arrastado, a cadeia inteira — o trecho de baixo e os
+   de cima descongelados — é refeita pela receita, pelo MESMO caminho do limite editado
+   (arrastaEdicaoLivre com o limite parado → tentaReceitaDoLimite). Arrastar a crista só do trecho
+   de cima deixava o de baixo em curva, e o de cima nascia de uma linha de apoio em curva.
+   cadeiaTransportada devolve a raiz da cadeia que tem trecho transportado, ou null. */
+function cadeiaTransportada(k){
+  if(!objs[k]) return null;
+  let raiz=k, guarda=0;
+  while(ehContinuacao(raiz) && objs[raiz].solto && guarda++<64) raiz=objs[raiz].paiDe;
+  const fila=[raiz], vistos=new Set();
+  while(fila.length){
+    const c=fila.shift(); if(vistos.has(c)) continue; vistos.add(c);
+    const g=objs[c] && objs[c].bermas && objs[c].bermas._edicaoLivre;
+    if(g && !g.parametrico) return raiz;
+    for(const f of alvos()) if(objs[f] && objs[f].paiDe===c && objs[f].solto && ehContinuacao(f)) fila.push(f);
+  }
+  return null;
+}
+function refazCadeiaPelaReceita(raiz){
+  const o=objs[raiz]; if(!o || !o.base || !o.design || !o.design.aneis || !o.design.aneis.length) return false;
+  let r=null;
+  try{ r=arrastaEdicaoLivre(raiz, o.design.aneis.length-1, null, null, {x:o.base[0].x,y:o.base[0].y}, {x:o.base[0].x,y:o.base[0].y}, o.base.map(q=>({...q}))); }catch(e){ r=null; }
+  return !!(r && r.ok && r.refezManual);
+}
+/* Depois de uma edição de crista ou pé no bloco k: as continuações descongeladas que ainda trazem
+   desenho "manual" (transportado) passam a ser geradas pela receita, com o limite na linha de
+   partida exata. Devolve true se alguma mudou (quem chama regenera). */
+function limpaContinuacoesTransportadas(k){
+  let mudou=false;
+  for(const c of alvos()){
+    const o=objs[c]; if(!o || o.paiDe!==k || !o.solto || !ehContinuacao(c)) continue;
+    const g=o.bermas && o.bermas._edicaoLivre;
+    if(g && !g.parametrico && soltaEdicaoLivre(c)) mudou=true;
+    if(limpaContinuacoesTransportadas(c)) mudou=true;
+  }
+  return mudou;
+}
+function arrastaPorSementes(k, idx, lado, rot, de, para){
   const o=objs[k], nA0=o.design.aneis.length, gEd=nA0-1-idx;
   const total=Math.hypot(para.x-de.x, para.y-de.y), passo=Math.max(5, +parametrosDe(k).berma||8);
   const n=Math.max(1, Math.min(8, Math.ceil(total/passo)));
@@ -1602,7 +1679,6 @@ function arrastaPorPassos(k, idx, lado, rot, de, para){
    op = {tipo:"move", rot, de:{x,y}, para:{x,y}} | {tipo:"apaga", rot} | {tipo:"insere", em:{x,y}}.
    Devolve {ok, erro, andou} e já deixa tudo como estava quando não dá. */
 function editaPorSementes(k, idxAnel, lado, op){
-  if(op.tipo==='insere'||op.tipo==='apaga')return editaTopologiaLivre(k,idxAnel,lado,op);
   const o=objs[k], D0=o.design, nA=D0.aneis.length, gEd=nA-1-idxAnel;
   o.bermas=o.bermas||{};
   const copia=JSON.stringify({b:o.base, t:o.bermas._travas||null});
@@ -1625,7 +1701,6 @@ function editaPorSementes(k, idxAnel, lado, op){
   // vértices que cada junta mostrava antes: nenhum deles pode sumir com esta edição
   const antesTinha=new Map(travasFixas(k).map(t=>[t.g, rotulosNoDesenho(D0,t)]));
   const T=familiaDoAnel(k,gEd), listas=T ? [T.S,T.Sin] : [o.base];
-  if(!lado && T && !T.solta) return volta("esta linha pertence a um trecho congelado; descongele a linha que o limita para mover");
   const acha=(L,rot)=>T ? L.findIndex(q=>q.si===rot) : (Number.isInteger(rot) && L[rot] ? rot : -1);
   const S0=T ? T.S.map(q=>({x:q.x,y:q.y,si:q.si})) : null;
   let erro=null, andou=0;
@@ -1642,16 +1717,15 @@ function editaPorSementes(k, idxAnel, lado, op){
      3 m para 12 m de empurrão — e eram os 12 m que as linhas de fora acompanhavam. */
   let naoResponde=null;
   const responde=(pus,foi)=>{ if(!segueFora || pus<=3*foi+1) return true; naoResponde="ali a linha quase não responde (bico ou trecho espremido) — puxe um vértice vizinho"; return false; };
-  const fora0=((lado==="dentro" || (!lado && T && T.solta)) && T) ? JSON.stringify({b:o.base, t:travasFixas(k).filter(t=>t.g<T.g).map(t=>({g:t.g, S:t.S, Sin:t.Sin, P:t.P, projecaoEntrada:t.projecaoEntrada, est:t.est}))}) : null;
+  const fora0=(lado==="dentro" && T) ? JSON.stringify({b:o.base, t:travasFixas(k).filter(t=>t.g<T.g).map(t=>({g:t.g, S:t.S, Sin:t.Sin}))}) : null;
   const segueFora=fora0 ? ()=>{
     const c=JSON.parse(fora0);
     o.base=c.b;
     for(const t of travasFixas(k)) if(t.g<T.g){
       const c0=c.t.find(q=>q.g===t.g); if(!c0) continue;
       t.S=c0.S; t.Sin=c0.Sin;
-      if(!lado){ t.P=c0.P; t.projecaoEntrada=c0.projecaoEntrada; t.est=c0.est; }
     }
-    transportaParaFora(k, T, S0, D0, !lado);
+    transportaParaFora(k, T, S0, D0);
   } : null;
   if(op.tipo==="insere"){
     const novo=T ? Math.max(0,...T.S.map(q=>Number.isFinite(q.si)?q.si:0))+1 : null;
@@ -1767,18 +1841,11 @@ function editaPorSementes(k, idxAnel, lado, op){
   // o resto do lado que anda acompanha; o congelado não é tocado
   if(lado==="fora") transportaParaDentro(k, gEd, D0);
   else if(segueFora) segueFora();
-  if(!lado){
-    const ate=Math.min(Infinity,...travasFixas(k).filter(t=>!t.solta && t.g>gEd).map(t=>t.g));
-    if(!transportaParaDentro(k, gEd, D0, t=>!!t.solta && t.g<ate))
-      return volta("as linhas descongeladas não comportam este movimento");
-  }
   let dV=null; try{ dV=geraDoBloco(k); }catch(e){ dV=null; }
   if(!dV || !dV.aneis || !dV.aneis.length) return volta("a linha não comporta esse movimento");
   // o projeto tem de continuar com as MESMAS linhas: se um banco deixa de caber o gerador corta
   // tudo dali para dentro (o lado congelado inclusive) e as conferências abaixo comparariam linhas trocadas
   if(dV.aneis.length!==nA) return volta("um banco deixaria de caber ali");
-  if(!lado && invasaoDasFixadas(k,null,dV)>inv0+0.3)
-    return volta("a linha passaria por cima de uma linha ainda congelada");
   /* O LADO CONGELADO NÃO MUDA — conferido linha por linha. O contorno dele não é tocado, mas o
      gerador reacomoda a projeção da entrada da rampa olhando o projeto inteiro, e uma mudança do
      lado livre junto da rampa podia redesenhar uma linha do lado congelado (medido: 10 m numa
@@ -1790,11 +1857,6 @@ function editaPorSementes(k, idxAnel, lado, op){
     for(let i=i0;i<=i1;i++) if(anelMudou(D0.aneis[i].P, dV.aneis[i].P, 0.3)) return volta("o lado congelado mudaria (a rampa se reacomodaria nele)");
   }
   if(cruzamentosDoDesign(dV)>cruz0+6) return volta("as linhas se cruzariam");
-  if(!lado){
-    const pr=parametrosDe(k), wT=(+pr.banco||0)/Math.tan(rad(+pr.face||45));
-    if(taludeApertado(dV,wT,0.97)>taludeApertado(D0,wT,0.97)+0.5)
-      return volta("um talude ficaria mais íngreme que o projeto naquele trecho");
-  }
   if(lado){
     const pr=parametrosDe(k), wT=(+pr.banco||0)/Math.tan(rad(+pr.face||45)), bN=+pr.berma||0;
     const ap0=taludeApertado(D0,wT), ap1=taludeApertado(dV,wT);
@@ -7763,7 +7825,9 @@ cv.addEventListener("pointerdown", e=>{
       }
       if(melP && porSementes){
         marcaHistorico();
+        const guardado=soltaEdicaoLivre(sel.alvo);
         const r=editaPorSementes(sel.alvo, iM, ladoM, {tipo:"insere", em:melP.m});
+        if(!r.ok) devolveEdicaoLivre(sel.alvo, guardado);
         ultimaEdicao=r.ok ? "vértice novo na linha que anda — arraste-o" : `<b>não inseri</b> — ${r.erro}`;
         regen(); atualizaDicaSel(); return;
       }
@@ -8128,10 +8192,36 @@ cv.addEventListener("pointerup", e=>{
       ? invasaoDasFixadas(alvoEd, editando.tipo==="anel" && editando.orig ? {idx:editando.idx, P:editando.orig} : null) : 0;
     let viaSementes=false;      // edição feita em passos já conferidos um a um (arrastaPorPassos)
     if(editando.tipo==="anel"){
+      /* desenho transportado: primeiro a cadeia volta à receita; o arrasto é reposto no mesmo vértice
+         (pelo rótulo) da linha refeita. Sem ter como repor, fica o desenho refeito e o aviso. */
+      {
+        const moveu=editando.work.some((p,j)=>Math.abs(p.x-editando.orig[j].x)>0.01 || Math.abs(p.y-editando.orig[j].y)>0.01);
+        const raizT=moveu ? cadeiaTransportada(editando.alvo) : null;
+        if(raizT){
+          const de0=editando.orig[editando.vi], para0=editando.work[editando.vi], nA=objs[editando.alvo].design.aneis.length;
+          objs[editando.alvo].design.aneis[editando.idx].P=editando.orig;      // sem a prévia do arrasto
+          if(!editando.jaMarcado){ marcaHistorico(); editando.jaMarcado=true; }
+          if(refazCadeiaPelaReceita(raizT)){
+            const an=objs[editando.alvo].design.aneis, R=an.length===nA && an[editando.idx] ? an[editando.idx].P : null;
+            const j=(R && de0 && de0.si!=null) ? R.findIndex(q=>q.si===de0.si) : -1;
+            if(j>=0){
+              editando.orig=R.map(q=>({...q})); editando.work=R.map(q=>({...q}));
+              editando.work[j]={...R[j], x:R[j].x+(para0.x-de0.x), y:R[j].y+(para0.y-de0.y)}; editando.vi=j;
+            }else{
+              editando.orig=(R||editando.orig).map(q=>({...q})); editando.work=editando.orig.map(q=>({...q}));   // nada a mover
+              ultimaEdicao="as linhas deste desenho estavam transportadas (em curva) e foram <b>refeitas pelo limite</b>, com quina em cada vértice. Repita o arrasto. O desfazer devolve.";
+            }
+          }
+        }
+      }
       // só grava override se houve movimento real — clique parado não congela a string
       const mudou=editando.work.some((p,j)=>
         Math.abs(p.x-editando.orig[j].x)>0.01 || Math.abs(p.y-editando.orig[j].y)>0.01);
-      const porSementes=!(congelada && congelada.alvo===editando.alvo);
+      /* sem lado congelado e sem junta vale o caminho clássico (o "else if" abaixo): só a berma
+         alarga, em reta, e quando ela ficaria abaixo do nominal quem anda é a linha desenhada.
+         A versão de fora de 01/12 mandava todo arrasto para as sementes — e dali para a edição
+         livre. */
+      const porSementes=!(congelada && congelada.alvo===editando.alvo) && (editando.lado || travasFixas(editando.alvo).length>0);
       if(mudou && porSementes){
         // LADO LIVRE / LADO CONGELADO: a edição vai para a semente do bloco desta linha
         if(!editando.jaMarcado) marcaHistorico();
@@ -8141,11 +8231,12 @@ cv.addEventListener("pointerup", e=>{
         viaSementes=true;
         if(!r.ok){ histUndo.pop(); atualizaBotoesHist(); ultimaEdicao=`<b>arrasto recusado</b> — ${r.motivo||"a linha não comporta esse movimento"}. Puxe menos, ou em outra direção.`; }
         else if(!r.completo) ultimaEdicao=`<b>foi até onde cabia</b>: ${fmt(r.andou,1)} m dos ${fmt(r.pedido,1)} m puxados`+(r.motivo?` — além disso ${r.motivo}`:` — ali a linha não comporta mais`)+` (Ctrl+Z desfaz)`;
-        else ultimaEdicao=`vértice movido ${fmt(r.andou,1)} m` + (lado ? ` — o lado de ${lado==="fora"?"fora":"dentro"} ficou <b>congelado</b>, sem mexer em nada; o de ${lado==="fora"?"dentro":"fora"} acompanhou` : ` — as linhas livres do trecho acompanharam o movimento`);
+        else ultimaEdicao=`vértice movido ${fmt(r.andou,1)} m` + (lado ? ` — o lado de ${lado==="fora"?"fora":"dentro"} ficou <b>congelado</b>, sem mexer em nada; o de ${lado==="fora"?"dentro":"fora"} acompanhou` : ` — só o bloco desta linha andou; a berma da junta absorveu`);
       }else if(mudou){
         if(!editando.jaMarcado) marcaHistorico();
         const o=objs[editando.alvo];
         o.bermas=o.bermas||{};
+        soltaEdicaoLivre(editando.alvo);   // o gerador volta a responder às janelas de berma (ver arrastaPorPassos)
         const an=o.design.aneis, nA=an.length, g=nA-1-editando.idx;
         const orig=editando.orig, work=editando.work, vi=editando.vi, nO=orig.length;
         const cumO=cumulativo(orig), perO=cumO[nO];
@@ -8644,7 +8735,10 @@ cv.addEventListener("pointerup", e=>{
       }
     }
     const D0solta=(objs[alvoEd] && objs[alvoEd].design) || null;
+    const foiAnel=editando.tipo==="anel";
     editando=null; regen(); atualizaDicaSel();
+    // crista ou pé editado: as continuações que ainda estavam transportadas voltam à receita
+    if(foiAnel && histUndo.length!==nHist0 && limpaContinuacoesTransportadas(alvoEd)){ regen(); atualizaDicaSel(); }
     // LINHA FIXADA ❄ NÃO É ATROPELADA: se este arrasto fez a linha de fora entrar nela, é desfeito
     const marcou = histUndo.length!==nHist0 || histUndo[histUndo.length-1]!==topoHist0;
     // ...e as DESCONGELADAS acompanham o que andou (o arrasto com ❄ já leva as juntas do lado livre)
@@ -8697,7 +8791,9 @@ cv.addEventListener("dblclick", e=>{
         if(d<bd){ bd=d; alvoV=p; } }
       if(alvoV){
         marcaHistorico();
+        const guardado=soltaEdicaoLivre(k);
         const r=editaPorSementes(k, iEd, lado, {tipo:"apaga", rot:alvoV.si, de:{x:alvoV.x,y:alvoV.y}});
+        if(!r.ok) devolveEdicaoLivre(k, guardado);
         if(!r.ok){ histUndo.pop(); atualizaBotoesHist(); ultimaEdicao=`<b>não apaguei</b> — ${r.erro}.`; }
         else ultimaEdicao=lado ? `vértice apagado só do lado que anda — o lado de ${lado==="fora"?"fora":"dentro"} continua <b>congelado</b>, igual` : "vértice apagado só no bloco desta linha";
         regen(); atualizaDicaSel(); e.preventDefault(); return;
