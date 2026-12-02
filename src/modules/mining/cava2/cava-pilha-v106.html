@@ -693,8 +693,15 @@ function moveEstadoDaRampa(est, leva) {
   for(const key of ['anc','ancBoca','bocaR']) if(est[key]) est[key]=leva(est[key]);
 }
 
-function validaCoorteDeEdicao(planos) {
-  for (const [k,x] of planos) {
+function validaCoorteDeEdicao(planos, doGerador=false) {
+  /* doGerador: os desenhos saíram agora do gerador, pela receita do limite editado. O gerador tem
+     as guardas dele (encerra o desenho onde a parede fecha); num anel fundo, onde a rampa não cabe
+     mais, ele pode deixar um bico que esta conferência — feita para o transporte das linhas —
+     recusa. Recusar a receita por isso trocava o desenho exato por linhas transportadas (tortas)
+     e deixava o desenho marcado como manual: medido em 3 de 30 sequências de arrastos do limite.
+     Aqui vale o que o gerador dá para este limite, que é o que sairia desenhando do zero; a
+     conferência da continuação dentro da linha de apoio continua valendo. */
+  if(!doGerador) for (const [k,x] of planos) {
     if (!linhasDeBancadaValidas(x.design)) return false;
   }
   for(const k of alvos()){
@@ -721,10 +728,27 @@ function mesmasBancadas(d, anterior) {
 
 // For models still represented by the construction parameters, let the original
 // slope/berm/ramp generator calculate the offsets from the new perimeter.
-function tentaReceitaDoLimite(planos, coortes, recuperandoLimite=false, permiteAnelIntacto=false) {
+/* O LIMITE EDITADO REFAZ AS LINHAS PELO LIMITE — SEMPRE (02/12/2026, prints IMG_0400/0403/0404:
+   "está com essas projeções arredondadas que não existem. Tem que ser conforme cada vértice").
+   `doLimite` = quem mudou foi a linha desenhada (vértice movido, inserido ou apagado, ou comando
+   sobre a linha-base). Três recusas daqui deixavam de valer a receita e o arrasto caía no
+   transporte das linhas por um campo de deslocamento — que entorta crista e pé em curva e enche
+   as linhas de vértices que não são de nenhum vértice do limite:
+   (1) o desenho marcado como "manual": bastava UM arrasto de crista ou pé (2 m que fossem) para
+       todo movimento seguinte do limite deixar de refazer as linhas, para sempre;
+   (2) a quantidade de bancadas mudar com o limite novo (o topo fecha antes, ou cabe mais uma);
+   (3) um anel fundo não mudar (o vértice movido some antes de chegar nele).
+   Não era preciso tocar em crista nenhuma: por (2) e (3), em 30 sequências de arrastos só do
+   limite, 19 terminavam com o desenho marcado como manual e as linhas em arco (em geral entre o
+   2º e o 7º arrasto) — e a marca fica gravada no desenho, de modo que voltar o código não desfaz.
+   Com o limite editado as três deixam de recusar: as bancadas são as paralelas exatas do limite
+   novo, com um vértice por vértice dele. O que foi arrastado à mão em crista ou pé não é mantido
+   (não seria mais paralela de nada); linha congelada, berma digitada e junta continuam valendo,
+   porque fazem parte da receita. O desfazer devolve o desenho de antes. */
+function tentaReceitaDoLimite(planos, coortes, recuperandoLimite=false, permiteAnelIntacto=false, doLimite=false) {
   for(const [k,f] of coortes){
     const o=objs[k],manual=o.bermas?._edicaoLivre;
-    if(f.lo!==0 || f.hi!==o.design.aneis.length-1 || (manual&&!manual.parametrico&&!recuperandoLimite)) return null;
+    if(f.lo!==0 || f.hi!==o.design.aneis.length-1 || (manual&&!manual.parametrico&&!recuperandoLimite&&!doLimite)) return null;
   }
   const resultado=new Map();
   for(const k of alvos()){
@@ -734,7 +758,16 @@ function tentaReceitaDoLimite(planos, coortes, recuperandoLimite=false, permiteA
     if(resultado.has(x.paiDe)&&apoio?.N){
       const novo=linhaDeApoio(k,pai.design);
       if(!novo?.N)return null;
-      if(!anelMudou(o.base,apoio.N,0.02)) x.base=novo.N;
+      /* O LIMITE DO TRECHO DE CONTINUAÇÃO, COM O LIMITE DE FORA EDITADO (doLimite). O limite do
+         trecho é levado junto em todo transporte das linhas; num desenho marcado como manual ele
+         já foi empurrado pelo campo de deslocamento (fica cheio de vértices e ondulado) e, seguindo
+         "em paralelo", levaria a ondulação para todas as linhas do trecho. Aí ele volta a ser a
+         linha de partida exata sobre a linha de apoio nova — a que a tesoura criaria agora. O mesmo
+         vale quando, seguindo em paralelo, ele não cabe mais dentro da linha de apoio: antes a
+         receita inteira era recusada por isso. */
+      const manualK=!!(o.bermas?._edicaoLivre && !o.bermas._edicaoLivre.parametrico);
+      let coube=false;
+      if(!anelMudou(o.base,apoio.N,0.02) || (doLimite && manualK)){ x.base=novo.N.map(q=>({x:q.x,y:q.y})); coube=true; }
       else{
         // Os pontos digitalizados da continuação acompanham a sua linha de
         // apoio imediata. Usar o contorno externo da pilha aqui perde a berma.
@@ -754,10 +787,12 @@ function tentaReceitaDoLimite(planos, coortes, recuperandoLimite=false, permiteA
             const ajustar=campoDoContorno(antes,depois,true);
             if(o.anc)x.anc=ajustar(o.anc);
             if(o.retornos)x.retornos=o.retornos.map(ajustar);
+            coube=true;
             break;
           }
         }
       }
+      if(!coube && doLimite) x.base=novo.N.map(q=>({x:q.x,y:q.y}));
     }
     // Uma junta descongelada que nunca alterou a largura acompanha a receita.
     // Conservar as juntas manuais e recolocar os controles da nominal na nova bancada.
@@ -775,11 +810,14 @@ function tentaReceitaDoLimite(planos, coortes, recuperandoLimite=false, permiteA
     }
     // Um vértice inserido pode desaparecer num offset mais profundo. A
     // bancada resultante continua válida mesmo conservando seu traçado.
-    if(!mesmasBancadas(x.design,o.design) || (!recuperandoLimite && !permiteAnelIntacto &&
+    if(doLimite){
+      // tem de sobrar desenho: a linha desenhada e ao menos uma linha gerada
+      if(!x.design?.aneis || x.design.aneis.length<2) return null;
+    }else if(!mesmasBancadas(x.design,o.design) || (!recuperandoLimite && !permiteAnelIntacto &&
       x.design.aneis.some((a,i)=>!anelMudou(a.P,o.design.aneis[i].P,1e-5))))return null;
     resultado.set(k,x);
   }
-  return validaCoorteDeEdicao(resultado)?resultado:null;
+  return validaCoorteDeEdicao(resultado,doLimite)?resultado:null;
 }
 
 const diagnosticoDeBancadas=new WeakMap();
@@ -923,9 +961,18 @@ function arrastaEdicaoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=null){
     }
   }
   let planos,parametrico=false;
+  /* limite editado, sem linha congelada no caminho: a receita cabe (ver tentaReceitaDoLimite). Se
+     ainda assim ela não fechar (a continuação ficaria sem linha de apoio, as linhas se cruzariam),
+     vale só o transporte PARALELO; os modos "suave" e "gradual" — os que entortam as linhas — não
+     entram, e o destino é recusado com aviso. Com linha congelada tudo continua como era. */
+  const limiteEditado=!lado && g===0 && !!(baseWork||(!ringWork&&!anelMudou(R0,o.base,1e-5)));
+  const filhoCongelado=[...coortes.keys()].some(a=>alvos().some(b=>objs[b]?.paiDe===a && blocoCongelado(b) && objs[b].design?.aneis?.length));
+  const receitaCabe=limiteEditado && !filhoCongelado && [...coortes].every(([a,f])=>f.lo===0 && f.hi===objs[a].design.aneis.length-1);
+  const eraManual=[...coortes.keys()].some(a=>{ const c=objs[a].bermas?._edicaoLivre; return !!c && !c.parametrico; });
   // Try true parallel supports first, then one continuous displacement for the
   // whole cohort (including ramp and continuation). Stage before committing.
   for(const modo of ['paralelo','suave','gradual']){
+    if(receitaCabe && modo!=='paralelo') break;
     const leva=modo==='gradual'?transporteGradual(A,B):campoDoContorno(A,B,modo==='paralelo');
     planos=new Map();
     for(const [a,f] of coortes){
@@ -1004,8 +1051,8 @@ function arrastaEdicaoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=null){
       x.design=recalculaEdicaoLivre(d);
       planos.set(a,x);
     }
-    if(modo==='paralelo' && !lado && g===0 && (baseWork||(!ringWork&&!anelMudou(R0,o.base,1e-5)))){
-      const daReceita=tentaReceitaDoLimite(planos,coortes,false,R0.length!==R1.length);
+    if(modo==='paralelo' && limiteEditado){
+      const daReceita=tentaReceitaDoLimite(planos,coortes,false,R0.length!==R1.length,true);
       if(daReceita){planos=daReceita;parametrico=true;break;}
     }
     for(const [a,x] of planos){
@@ -1029,7 +1076,7 @@ function arrastaEdicaoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=null){
     if(validaCoorteDeEdicao(planos)) break;
     planos=null;
   }
-  if(!planos) return {ok:false,motivo:'este destino cruzaria uma crista ou um pé da bancada',andou:0};
+  if(!planos) return {ok:false,motivo:receitaCabe ? 'com a linha desenhada neste lugar as bancadas não fecham (as linhas se cruzariam) — puxe menos, ou mova por partes' : 'este destino cruzaria uma crista ou um pé da bancada',andou:0};
   for(const [a,x] of planos){
     const original=objs[a];
     Object.assign(original,{design:x.design,base:x.base,anc:x.anc,retornos:x.retornos,bermas:x.bermas});
@@ -1041,7 +1088,7 @@ function arrastaEdicaoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=null){
     const x=objs[a],ap=linhaDeApoio(a);x._apoio=ap?{pai:x.paiDe,L:ap.L,N:ap.N,tp:ap.tp}:null;
   }
   const andou=Math.hypot(para.x-de.x,para.y-de.y);
-  return {ok:true,andou,pedido:andou,falta:0,motivo:null,completo:true};
+  return {ok:true,andou,pedido:andou,falta:0,motivo:null,completo:true,refezManual:parametrico&&eraManual};
 }
 function editaTopologiaLivre(k,idx,lado,op){
   const P=objs[k]?.design?.aneis?.[idx]?.P;if(!P)return {ok:false,erro:'linha não encontrada'};
@@ -8586,7 +8633,9 @@ cv.addEventListener("pointerup", e=>{
           if(!r.ok){ultimaEdicao=r.motivo;mostraNota(r.motivo,true);}
           else {
             if(!editando.jaMarcado)marcaHistorico();
-            ultimaEdicao="Linha externa movida. As linhas livres acompanharam.";
+            ultimaEdicao=r.refezManual
+              ? "Linha externa movida: <b>cristas e pés refeitos pelo limite</b>, com quina em cada vértice dele. Ajuste que tivesse sido feito arrastando crista ou pé não é mantido — o desfazer devolve."
+              : "Linha externa movida. As linhas livres acompanharam.";
           }
         }else{
           if(!editando.jaMarcado)marcaHistorico();
