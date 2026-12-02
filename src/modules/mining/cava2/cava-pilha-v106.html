@@ -2094,7 +2094,8 @@ function apagaDaSelecaoEmDiante(){
   ultimaEdicao=`<b>${nLinhas} linha(s) apagada(s)</b> — a da cota ${fmt(cotaAbsolutaDoDesign(a.z),0)} m e as posteriores`+
     (filhos.length ? `, com ${filhos.length} continuação(ões)` : ``)+`. O desenho agora termina na cota ${fmt(cotaAbsolutaDoDesign(fica.z),0)} m`+
     ` (${ficou} linha(s)). O desfazer devolve.`+
-    (ficou<=1 ? ` <b>Ficou só a linha de partida:</b> escolha o <b>nº de bancadas</b> no painel para gerar um desenho novo a partir dela.` : ``);
+    (ficou<=1 ? ` <b>Ficou só a linha de partida:</b> escolha o <b>nº de bancadas</b> no painel para gerar um desenho novo a partir dela.`
+              : ` O painel mostra as <b>${Math.max(0,Math.round(usado/Math.max(1,+P0.banco||1)))} bancada(s)</b> que ficaram; mude o <b>nº de bancadas</b> para redesenhar as que faltam a partir da última linha.`);
   atualizaDicaSel(); redesenha(); return true;
 }
 function alternaLadoCongelado(lado, ok){
@@ -5314,7 +5315,15 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
           if(ENTRADA_FISICA&&tSeed.est.entradaFisica)entradaFisica=JSON.parse(JSON.stringify(tSeed.est.entradaFisica));
           if(Number.isFinite(tSeed.est.bermasEntrada))bermasEntrada=tSeed.est.bermasEntrada;
           bermasEntradaEditadas=!!tSeed.est.bermasEntradaEditadas;
-          z=tSeed.est.z; rest=tSeed.est.rest; Hef=tSeed.est.Hef;
+          /* A ALTURA QUE FALTA É A DE AGORA (02/12/2026, print IMG_0405: "e também continuar desenhando
+             a cava depois de apagar feições"). A linha congelada guarda o estado da rampa e a cota em
+             que está — e guardava junto a altura que faltava gerar NO DIA EM QUE FOI CONGELADA. Num
+             desenho com ❄, apagar da linha selecionada em diante, finalizar ou dividir mais adiante
+             mudava a altura do trecho e o desenho continuava indo até a altura antiga: o painel
+             mostrava menos bancadas e as linhas "apagadas" continuavam todas lá. O que a congelada
+             fixa é ela mesma e o que vem dela; QUANTAS bancadas vêm depois é a altura atual do trecho. */
+          z=tSeed.est.z; Hef=tSeed.est.Hef;
+          rest=Number.isFinite(Hef) ? Math.max(0, p.H-Hef) : tSeed.est.rest;
         }
       }else Sk = SkC2;
     }
@@ -5700,7 +5709,23 @@ function painelParaBloco(){
   // raiz FINALIZADA guarda a profundidade em que foi finalizada; um bloco da
   // cadeia (o pit de dentro) tem profundidade EDITÁVEL pelo painel — sem isso
   // ele nascia com a sobra e não dava para aprofundar
-  o.prm = raiz ? Object.assign({}, p, {H:o.prm.H}) : Object.assign({}, p);
+  /* A ALTURA SÓ FICA PRESA ENQUANTO HÁ UM TRECHO APOIADO NELE (print de 02/12/2026: "quando eu
+     apaguei as linhas, o programa tem que reconhecer quantas bancadas foram geradas e a partir de
+     qual linha … cliquei para redesenhar, porém ele não fez nada"). Apagar linhas deixava o
+     primeiro trecho "finalizado" na altura que sobrou, e altura de trecho finalizado não era
+     editável: o nº de bancadas do painel mudava na tela e nada era redesenhado. Sem continuação
+     apoiada nele não há o que proteger — o nº de bancadas do painel volta a valer. Com
+     continuação, a altura continua presa, para o trecho de cima não sair do lugar. */
+  /* Continuação VAZIA não prende nada (02/12/2026, "ainda não funcionou"): um trecho de cima que
+     ficou só com a linha de partida — todas as bancadas dele foram apagadas — e não tem outro
+     trecho apoiado nele sai do desenho quando o painel muda este trecho; senão a altura daqui
+     ficava presa por uma linha solta e o nº de bancadas não redesenhava nada. */
+  const filhosDaqui=Object.keys(objs).filter(c=>objs[c] && objs[c].paiDe===blocoAtivo);
+  if(raiz && filhosDaqui.length && filhosDaqui.every(c=>!(+(objs[c].prm && objs[c].prm.H)>1e-6) && !Object.keys(objs).some(g=>objs[g] && objs[g].paiDe===c))){
+    for(const c of filhosDaqui) delete objs[c];
+  }
+  const temContinuacao=Object.keys(objs).some(c=>objs[c] && objs[c].paiDe===blocoAtivo);
+  o.prm = raiz ? Object.assign({}, p, {H:temContinuacao ? o.prm.H : p.H}) : Object.assign({}, p);
 }
 // escreve os parâmetros do bloco ativo no painel
 // A partir do momento em que existe MAIS DE UM bloco, o painel não pode mais
@@ -5866,8 +5891,37 @@ function regen(){
     let avisoOv=null;
     o._estruturaMudou=!!(o.ovMeta && (o.ovMeta.H!==meta.H || o.ovMeta.banco!==meta.banco));
     if(o._estruturaMudou && Object.keys(o.bermas).length){
-      o.bermas={};
-      avisoOv="bermas editadas descartadas (a estrutura de bancos mudou)";
+      /* MUDAR SÓ A ALTURA NÃO DESMANCHA O QUE FICOU (02/12/2026, print IMG_0405: "continuar
+         desenhando a cava depois de apagar feições"). Com a mesma altura de bancada, a linha de
+         ordem g continua sendo a mesma linha, na mesma cota: pôr ou tirar bancadas no fim não muda
+         nenhuma das anteriores. Antes, qualquer mudança no nº de bancadas jogava fora TODAS as
+         linhas congeladas (❄) e bermas ajustadas, e o desenho inteiro voltava ao nominal — quem
+         apagava as linhas de cima para redesenhá-las perdia o ajuste das de baixo. Agora só sai o
+         que era de bancada que deixou de existir (como já faz o "apagar da linha em diante"). O
+         desenho guardado do arrasto livre vale para uma altura só e sai sempre. Mudou a ALTURA DA
+         BANCADA: aí a ordem das linhas é outra, e continua saindo tudo. */
+      if(o.ovMeta.banco===meta.banco){
+        let gMax=Infinity;
+        const an=o.design && o.design.aneis;
+        if(an && an.length){          // última linha que o desenho novo ainda tem: a primeira que alcança a altura nova
+          for(let g=0;g<an.length;g++){ if(Math.abs(an[an.length-1-g].z-(o.z0||0))>=meta.H-1e-6){ gMax=g; break; } }
+        }else if(meta.banco>1e-9) gMax=2*Math.ceil(meta.H/meta.banco-1e-9);
+        let saiu=0;
+        for(const key of Object.keys(o.bermas)){
+          if(key==="_edicaoLivre"){ delete o.bermas[key]; continue; }
+          if(key[0]!=="_" && +key>gMax){ delete o.bermas[key]; saiu++; }
+        }
+        if(Array.isArray(o.bermas._travas)){
+          const n=o.bermas._travas.length;
+          o.bermas._travas=o.bermas._travas.filter(t=>t.g<=gMax && !(t.est && Number.isFinite(t.est.Hef) && t.est.Hef>=meta.H-1e-6));
+          saiu+=n-o.bermas._travas.length;
+          if(!o.bermas._travas.length) delete o.bermas._travas;
+        }
+        if(saiu) avisoOv="linhas congeladas e bermas ajustadas das bancadas retiradas saíram junto";
+      }else{
+        o.bermas={};
+        avisoOv="bermas editadas descartadas (a estrutura de bancos mudou)";
+      }
     }
     o.ovMeta=meta;
     if(o.base && o.base.length>=3){
@@ -7530,9 +7584,28 @@ document.querySelectorAll("aside input:not(#ccmgisEmpolamento), aside select").f
   el.addEventListener("input", ()=>{
     marcaHistorico("campo:"+el.id);
     if(/^(cava|pilha)_(nb|banco)$/.test(el.id)) sincNb(el.id.split("_")[0], /_banco$/.test(el.id));
+    /* O CAMPO EDITADO DIZ DE QUEM É A MUDANÇA (02/12/2026, "ainda não funcionou"): os campos da
+       pilha e os da cava ficam lado a lado no painel. Se o trecho ativo era de outro tipo — ou não
+       existia mais, como depois de reabrir o desenho —, a edição de um campo da pilha ia para lugar
+       nenhum: o número mudava na tela e nada era redesenhado. Agora ela vai para o primeiro trecho
+       do tipo do campo. */
+    const tipoCampo=(/^(cava|pilha)_/.exec(el.id)||[])[1];
+    if(tipoCampo && objs[tipoCampo] && objs[tipoCampo].base && !(objs[blocoAtivo] && objs[blocoAtivo].base && tipoDe(blocoAtivo)===tipoCampo)) blocoAtivo=tipoCampo;
     // o painel edita o BLOCO ATIVO: mexer no talude do bloco que continua não
     // pode mexer no primeiro
     painelParaBloco();
+    /* Nunca "nada acontece": com outro trecho apoiado em cima, a altura deste fica presa (o de cima
+       não pode sair do lugar). O campo volta ao valor real e um aviso diz onde mudar. */
+    if(tipoCampo && /_nb$/.test(el.id)){
+      const ob=objs[blocoAtivo], presa=ob && ob.prm && !ehExtra(blocoAtivo) && Object.keys(objs).some(c=>objs[c] && objs[c].paiDe===blocoAtivo);
+      if(presa){
+        const real=Math.max(0, Math.round(ob.prm.H/Math.max(1, ob.prm.banco||1)));
+        if(String(real)!==String(el.value)){
+          el.value=real; const iH=$(tipoCampo+"_H"); if(iH) iH.value=+(+ob.prm.H).toFixed(2);
+          mostraNota(`<b>Este trecho tem ${real} bancada(s) e termina onde começa o trecho de cima.</b> Para mudar o nº de bancadas, toque numa linha do <b>trecho de cima</b> (o painel passa a ser dele) ou apague esse trecho.`, true, 9000);
+        }
+      }
+    }
     regen();
   }));
 sincNb("cava"); sincNb("pilha");

@@ -1454,6 +1454,49 @@ publicou de outro lugar e este repositório está desatualizado.
   banco. A pergunta é feita pela página, porque o quadro da aba Cava não tem
   permissão de abrir janelas (`confirm` dentro dele devolve "não" calado).
   Teste em `mining/cava2/cava-apaga-linha.test.cjs`.
+- **Aba Cava: continuar desenhando depois de apagar linhas.** Pedidos de
+  02/12/2026: "quando eu apaguei as linhas, o programa tem que reconhecer
+  quantas bancadas foram geradas e a partir de qual linha… cliquei para
+  redesenhar, porém ele não fez nada" e, com o print IMG_0405, "e também
+  continuar desenhando a cava depois de apagar feições". (A primeira correção,
+  das 07h04/07h12, saiu junto quando ele mandou desfazer tudo do dia; esta a
+  repõe e fecha o que faltava.) Regras:
+  - **Depois de apagar, o painel mostra as bancadas que ficaram e o nº de
+    bancadas redesenha as que faltam**, para mais ou para menos, a partir da
+    última linha. A altura do trecho só fica presa enquanto há um trecho de
+    continuação apoiado em cima (✂) — aí o campo volta ao valor real e um aviso
+    diz para mudar no trecho de cima. Um trecho de cima que ficou só com a linha
+    de partida não prende nada (`painelParaBloco`).
+  - **O campo editado decide de qual desenho é a mudança**: campo da pilha vai
+    para a pilha, campo da cava para a cava, mesmo que o painel estivesse ligado
+    a outro trecho. Antes a edição ia para lugar nenhum: o número mudava e nada
+    era redesenhado.
+  - **As linhas que ficaram não saem do lugar.** Com a mesma altura de bancada,
+    a linha de ordem g continua sendo a mesma linha: pôr ou tirar bancadas no
+    fim não muda as anteriores. Antes, qualquer mudança no nº de bancadas
+    descartava TODAS as linhas congeladas (❄) e bermas ajustadas e o desenho
+    inteiro voltava ao nominal. Agora (`regen`) só sai o que era de bancada que
+    deixou de existir; o desenho guardado do arrasto livre vale para uma altura
+    só e sai sempre. Mudar a **altura da bancada** continua descartando tudo
+    (a ordem das linhas muda).
+  - **Depois de uma linha congelada, quantas bancadas vêm é a altura de agora.**
+    A junta congelada guardava também a altura que faltava gerar no dia em que
+    foi congelada, e o gerador a usava: num desenho com ❄, apagar da linha em
+    diante, finalizar ou dividir (✂) mais adiante mudava a altura do trecho e o
+    desenho continuava indo até a altura antiga — o painel mostrava menos
+    bancadas e as linhas "apagadas" continuavam todas lá; no ✂, o trecho de cima
+    passava por dentro do de baixo. Agora a altura que falta é `p.H − Hef`
+    (`geraDesign`). Um projeto gravado nesse estado abre já com as linhas
+    apagadas fora do desenho.
+
+  Conferido no navegador (iPad emulado, terreno da CSN): apagar deixando 3
+  bancadas e pedir 4, 6 e de volta 3; com o limite editado antes; com linha
+  congelada; com ❄ de um lado e a linha puxada (berma alargada) — nos quatro as
+  linhas que ficaram não se movem (desvio 0) e as novas saem iguais às que o
+  desenho tinha; pela lixeira da tela; dividir e finalizar com linha congelada
+  antes. Os roteiros do lado congelado e do arrasto de crista dão saída idêntica
+  à da versão anterior. Teste em
+  `mining/cava2/cava-continua-depois-de-apagar.test.cjs`.
 - **GEOMEC: camada de seção apagada continua apagada.** Pedido de 28/11/2026
   (print IMG_0310): "eu apago essas camadas com as seções geotécnicas, mas
   quando atualizo a página elas aparecem novamente". Desde 23/11 toda seção
