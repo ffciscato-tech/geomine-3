@@ -347,24 +347,30 @@ function abreNovaGuia(){
   return true;
 }
 function solta(g){ if(g&&g.url){ try{ URL.revokeObjectURL(g.url); }catch(_){} g.url=null; } }
+/* Entrega de uma página pronta (g = {blob, html, nome, bytes, avisos, ajuste}): guarda para a guia
+   nova e abre o aviso "Publicação pronta". É a mesma para o Publicar HTML e para o Publicar
+   apresentação (apresentacao.js), que só muda a página gerada. */
+async function entrega(g){
+  const antes=gerado; gerado=g; solta(antes);
+  gerado.chave=null;
+  if(comSite()){ showLoad('Preparando a guia da publicação…'); try{ gerado.chave=await guardaPagina(gerado); }catch(err){ console.warn('publicador: banco local',err); try{ cmdLog('Publicar: o navegador não guardou a publicação para a guia nova ('+(err&&err.message||err)+'); usando o modo direto.','avisa'); }catch(_){} } }
+  hideLoad();
+  gerado.avisos.forEach(a=>{ try{ cmdLog('Publicar: '+a,'avisa'); }catch(_){} });
+  if(gerado.avisos.length) toast(gerado.avisos[0]);
+  const p=previa(), a=$('gpubAbre');
+  if(gerado.chave) a.setAttribute('href',new URL('publicacao.html?p='+gerado.chave,location.href).href); else a.removeAttribute('href');
+  $('gpubInfo').innerHTML='<b>'+h(gerado.nome)+'</b> · '+P.tamanho(gerado.bytes)+(gerado.ajuste?'<br><small>'+h(gerado.ajuste)+'</small>':'');
+  $('gpubBloqueio').hidden=true; estadoGrava('','');
+  p.classList.add('on');
+  try{ cmdLog('Publicação gerada: '+gerado.nome+' ('+P.tamanho(gerado.bytes)+')','info'); }catch(_){}
+  return true;
+}
 async function geraEVe(){
   if(ocupado) return false;
   const e=escolha(); if(!e.superficies.length){ toast('Escolha ao menos uma superfície para publicar.'); return false; }
   ocupado=true; lembra({assinatura:e.assinatura, malha:e.malha, lado:e.lado, celular:e.celular});
   try{
-    const antes=gerado; gerado=e.celular?await geraCabendo(e):await gera(e); solta(antes);
-    gerado.chave=null;
-    if(comSite()){ showLoad('Preparando a guia da publicação…'); try{ gerado.chave=await guardaPagina(gerado); }catch(err){ console.warn('publicador: banco local',err); try{ cmdLog('Publicar: o navegador não guardou a publicação para a guia nova ('+(err&&err.message||err)+'); usando o modo direto.','avisa'); }catch(_){} } }
-    hideLoad();
-    gerado.avisos.forEach(a=>{ try{ cmdLog('Publicar: '+a,'avisa'); }catch(_){} });
-    if(gerado.avisos.length) toast(gerado.avisos[0]);
-    const p=previa(), a=$('gpubAbre');
-    if(gerado.chave) a.setAttribute('href',new URL('publicacao.html?p='+gerado.chave,location.href).href); else a.removeAttribute('href');
-    $('gpubInfo').innerHTML='<b>'+h(gerado.nome)+'</b> · '+P.tamanho(gerado.bytes)+(gerado.ajuste?'<br><small>'+h(gerado.ajuste)+'</small>':'');
-    $('gpubBloqueio').hidden=true; estadoGrava('','');
-    p.classList.add('on');
-    try{ cmdLog('Publicação gerada: '+gerado.nome+' ('+P.tamanho(gerado.bytes)+')','info'); }catch(_){}
-    return true;
+    return await entrega(e.celular?await geraCabendo(e):await gera(e));
   }catch(err){
     hideLoad(); gerado=null;
     if(!err||err.name!=='AbortError') toast('Não foi possível gerar a publicação: '+(err&&err.message||err));
@@ -399,5 +405,9 @@ function open(){
   return true;
 }
 root.GeoMinePublisher={open, gera:()=>gera(escolha()), geraEVe, grava, fechaPrevia, abreNovaGuia, get ultimo(){ return gerado; },
-  __teste:{geraCabendo:(teto)=>geraCabendo(escolha(),teto), escolha, resumo, partesDaCamada, superficies, vetores, ortofotos, programa:PROGRAMA}};
+  __teste:{geraCabendo:(teto)=>geraCabendo(escolha(),teto), escolha, resumo, partesDaCamada, superficies, vetores, ortofotos, programa:PROGRAMA},
+  /* Para o Publicar apresentação (apresentacao.js): a leitura das camadas do projeto, as bibliotecas
+     do 3D já incorporadas aqui e a entrega são as mesmas — só a página gerada é outra. */
+  __interno:{PECAS, MALHAS, ORTOS, PASSOS_CEL, TETO_CEL, superficies, vetores, ortofotos, ehRecorte, origemDoRecorte, papelDe, nativoDe,
+    nomeDoProjeto, crsLegivel, leSuperficie, leOrtofoto, partesDaCamada, contaVertices, tamanhoDaOrto, entrega, lembrado, h, fmt, cede}};
 })(window);

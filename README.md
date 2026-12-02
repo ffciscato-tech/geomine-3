@@ -2495,6 +2495,109 @@ arquivo no computador, pasta do projeto no Google Drive no iPad.
 Testes: `publish/viewer-core.test.cjs` (contas) e
 `publish/publisher-pack.test.cjs` (empacotamento e página).
 
+## Publicar apresentação (GIS › Publicar)
+
+Pedido de 02/12/2026, com a apresentação "LOMP Ibiúna" como referência: "quero
+que você faça um publisher nesse estilo aqui… dentro dessa apresentação tem um
+momento que existe uma cava 3D com os cards de volume e outros dados
+relevantes. Eu quero que o nosso siga o mesmo padrão, de cor e de estilo. O
+nosso novo vai ser um novo ícone ali de publisher na aba GIS, para não estragar
+o que já foi feito."
+
+**O que faz.** GIS › Publicar › **Publicar apresentação** é um segundo comando,
+ao lado do Publicar HTML, que **continua como estava** (a página que ele gera é
+a mesma, byte a byte). A janela tem seis cards (Capa, Superfícies, Quantidades,
+Ortofoto, Linhas e pontos, Qualidade e tamanho) e gera um arquivo `.html` único,
+sem internet e sem login, com três telas no padrão da referência:
+
+1. **Capa** — fundo verde, título em Barlow Condensed com a linha de destaque em
+   laranja, texto livre e os cards com os números principais.
+2. **Modelo 3D** — o 3D à esquerda e, à direita, o painel da etapa: título,
+   frase-resumo, cards (volume, área, cotas, altura ou profundidade, massa),
+   rampa de cotas, camadas e medidas de inclinação. Os botões de **etapa** são o
+   terreno e **uma etapa por obra** (cada MDT recortado de cava ou DCE da aba
+   Cava, ou superfície marcada como projeto).
+3. **Quadro de quantidades** — uma linha por obra.
+
+Rodapé com a assinatura, setas, nomes das telas, tema claro/escuro e página;
+as setas do teclado também trocam de tela.
+
+| Arquivo (`src/modules/publish/`) | Papel |
+|---|---|
+| `apresentacao.js` | janela, quantidades na grade do projeto e geração (`GeoMinePublicaApresentacao`) |
+| `apresentacao-pack.js` | contas e textos dos cards, etapas, quadro, cobertura do recorte — sem tela (`GeoMinePublisherAp`); roda no GeoMine e vai dentro da página |
+| `apresentacao.html` | esqueleto e estilo da página entregue |
+| `apresentacao-app.js` | programa da página: capa, quadro, navegação e a vista 3D |
+| `apresentacao-fontes.css` | Barlow, Barlow Condensed e IBM Plex Mono embutidas (subconjunto latino) |
+| `FONTES-LICENCA.txt` | avisos de direitos e a SIL Open Font License 1.1 das fontes |
+
+As peças entram no mesmo módulo do Publicar HTML (`module-order.json`, `parts` e
+`embed_files`). A leitura das camadas do projeto, as bibliotecas do 3D (three.js,
+OrbitControls, linhas) e a entrega — guia nova por `publicacao.html`, Gravar o
+HTML, arquivo para celular abaixo de 10 MB — são as do Publicar HTML,
+emprestadas por `GeoMinePublisher.__interno`; nada é incorporado duas vezes.
+`viewer-core.js` (contas do visualizador) é usado como está.
+
+**Regras que não podem regredir**
+
+- **Os volumes dos cards são os do GeoMine.** O MDT recortado é medido na grade
+  que o projeto guarda (0,20 m), célula a célula contra o MDT de origem, com a
+  mesma conta do recorte (`cava2-terrain-contact.js`): pilha e DCE só somam o
+  que fica acima do terreno, cava o que fica abaixo, e a área é a de todas as
+  células da obra. É o número de "Recorte × MDT · 0,20 m" da aba Cava — no
+  teste, 4.376.019,7 m³ nos dois. A malha reduzida que vai para a página serve
+  só à figura e às medidas de inclinação; no arquivo para celular a malha muda
+  de passo em passo e os cards não mudam (medidos uma vez, `memo`). Se o
+  volume medido agora diferir do registrado no recorte (o MDT de origem mudou
+  depois), a apresentação sai com o de agora e a geração avisa, com os dois
+  números, para recortar de novo.
+- **Sem o MDT de origem no projeto** saem o volume e a área guardados no
+  recorte, sem a altura; a janela diz isso antes de gerar. **Superfície de
+  projeto avulsa** (não é recorte da aba Cava) é medida contra o primeiro
+  terreno marcado, dos dois lados, na malha lida.
+- **Card sem valor não aparece**, e coluna do quadro que seria zero em todas as
+  obras também não (só DCE: sem "Corte" nem "Prof. máx.").
+- **O nome da obra é limpo**: "DCE 1 — MDT recortado · 0,20 m" (nome da camada)
+  vira "DCE 1" nos botões, títulos, capa e quadro.
+- **Cada etapa mostra só a sua obra e o terreno.** O terreno tem uma máscara de
+  pontos escondidos **por recorte** (`ocultas`), não a máscara única do Publicar
+  HTML, que abriria buraco onde fica a obra de outra etapa. As linhas de um
+  desenho da aba Cava pertencem à etapa do recorte desse desenho (`v.etapa`) e
+  não ficam no ar nas outras.
+- **A cava fica à vista.** O terreno original é recortado **por pixel** no
+  contorno do recorte da etapa (`A.cobertura`, textura + `discard` nos dois
+  materiais do terreno). Só com a máscara por ponto, a faixa da borda do terreno
+  sobrava por cima da escavação e tampava o talude — com MDT de célula grande,
+  a cava inteira. O toque, as medidas e as linhas sem cota usam a mesma tabela
+  (`acerta`, `topoDaEtapa`): leem o que a tela desenha.
+- **Linha sem cota própria pousa na superfície da etapa** (terreno, topo da
+  pilha, fundo da cava) e é remontada por etapa; linha com cota é montada uma
+  vez.
+- **A etapa de uma obra enquadra a obra** (num terreno de quilômetros a pilha
+  não pode aparecer do tamanho de um botão), olhando do mesmo lado em que o
+  usuário já estava. A etapa do terreno não mexe na câmera: é o "antes", visto
+  do mesmo lugar. Perspectiva e Planta voltam ao quadro da etapa.
+- **A obra sai sempre na rampa de cotas da referência** (`A.RAMPA`, do
+  verde-escuro ao terra); a ortofoto vai só sobre o terreno e pode ser
+  desligada na página. Terreno sem foto fica num tom neutro, com a luz fazendo
+  o relevo.
+- **Cores e fontes são as da referência** (`--verde:#1B4332`, `--laranja:#E87722`,
+  `--menta:#E3EEE6`…; Barlow Condensed nos títulos, Barlow no texto, IBM Plex
+  Mono nos rótulos), com tema escuro. As fontes vão embutidas: **a página não
+  busca nada fora dela**.
+- **Tela estreita** (telefone, tablet em pé): o painel fica abaixo do modelo;
+  escolher uma medida traz o modelo de volta à vista e o resultado é dito sobre
+  o modelo. No quadro, a coluna da obra não pode ser espremida (largura mínima).
+- **A capa e a densidade ficam lembradas por projeto** neste aparelho
+  (`geomine.apresentacao.v1`); a assinatura, a malha e a opção de celular, para
+  todos.
+- O arquivo sai como `<título>_apresentacao.html`, para não se confundir com o
+  do Publicar HTML na mesma pasta.
+
+Testes: `publish/apresentacao-pack.test.cjs` (volumes exatos, conta de um lado
+só igual à do recorte, etapas, quadro, capa, cobertura do recorte, página sem
+nada de fora, ligação na montagem e no catálogo).
+
 ## Baixar satélite (GIS › Serviços e bases)
 
 Pedido de 28/11/2026: "também no GIS a opção de baixar a imagem de ortofoto que

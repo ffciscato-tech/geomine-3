@@ -155,5 +155,5 @@ test('arquivo para celular: do ajuste mais rico ao mais leve, sempre abaixo de 1
   assert.ok(teto&&+teto[1]<10&&+teto[1]>=9,'teto com folga abaixo de 10 MB'); assert.ok(passos);
   const P=eval(passos[1]); assert.ok(P.length>=4);
   for(let i=1;i<P.length;i++) assert.ok(P[i][0]<P[i-1][0]&&P[i][1]<=P[i-1][1]&&P[i][2]<=P[i-1][2],'cada passo é mais leve que o anterior');
-  assert.match(pub,/id="gpubCelular"/); assert.match(pub,/gerado=e\.celular\?await geraCabendo\(e\):await gera\(e\)/);
+  assert.match(pub,/id="gpubCelular"/); assert.match(pub,/entrega\(e\.celular\?await geraCabendo\(e\):await gera\(e\)\)/);
 });

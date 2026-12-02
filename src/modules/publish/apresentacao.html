@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title><!--GMPUB:TITULO--></title>
+<!--GMPUB:FONTES-->
+<style>
+/* GeoMine — Publicar apresentação. Padrão de cor e de estilo da apresentação de referência
+   (pedido de 02/12/2026): uma tela por slide, cabeçalho verde, cards "kpi" em menta, títulos em
+   Barlow Condensed, rótulos em IBM Plex Mono, navegação por setas e nomes no rodapé. */
+:root{
+  --bg:#F4F7F5; --surface:#FFFFFF; --ink:#14251C; --muted:#5B6D63; --line:#D5E0D9;
+  --verde:#1B4332; --verde2:#2D6A4F; --menta:#E3EEE6; --laranja:#E87722; --laranja-suave:#FCEBDC;
+  --alerta:#C2410C; --ok:#2D6A4F; --head-fg:#FFFFFF; --terreno:#CDD3C7;
+  --f-display:"Barlow Condensed","Arial Narrow",Arial,sans-serif;
+  --f-body:"Barlow",Arial,sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0E1A14; --surface:#15251C; --ink:#E4EEE7; --muted:#9DB0A5; --line:#2A3F33;
+  --verde:#10291F; --verde2:#5FA582; --menta:#1D3328; --laranja:#F08A3C; --laranja-suave:#3A2616;
+  --alerta:#F28C5B; --ok:#6FC197; --head-fg:#F1F6F2; --terreno:#8E978B; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0E1A14; --surface:#15251C; --ink:#E4EEE7; --muted:#9DB0A5; --line:#2A3F33;
+  --verde:#10291F; --verde2:#5FA582; --menta:#1D3328; --laranja:#F08A3C; --laranja-suave:#3A2616;
+  --alerta:#F28C5B; --ok:#6FC197; --head-fg:#F1F6F2; --terreno:#8E978B; color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.45;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
+button,select{font:inherit;color:inherit}
+.deck{height:100%;display:flex;flex-direction:column}
+.slide{flex:1;display:flex;flex-direction:column;min-height:0}
+.head{background:var(--verde);color:var(--head-fg);padding-block:14px 12px;padding-left:max(24px,env(safe-area-inset-left,0px));padding-right:max(24px,env(safe-area-inset-right,0px))}
+.eyebrow{font-family:var(--f-mono);font-size:11px;letter-spacing:.12em;text-transform:uppercase;opacity:.75;overflow-wrap:anywhere}
+.head h2{font-family:var(--f-display);font-weight:600;font-size:clamp(22px,3vw,32px);letter-spacing:.02em;text-transform:uppercase;margin:2px 0 0;text-wrap:balance;overflow-wrap:anywhere}
+.head p{margin:2px 0 0;font-size:14px;opacity:.85;max-width:90ch}
+.body{flex:1;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;padding-block:18px;padding-left:max(24px,env(safe-area-inset-left,0px));padding-right:max(24px,env(safe-area-inset-right,0px));display:grid;gap:18px;align-content:start}
+.cols{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,1fr);gap:18px;align-items:start}
+.lado{display:grid;gap:14px;align-content:start;min-width:0}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:14px 16px;min-width:0}
+.panel h3{font-family:var(--f-display);font-weight:600;font-size:15px;letter-spacing:.06em;text-transform:uppercase;color:var(--verde2);margin:0 0 8px;overflow-wrap:anywhere}
+.note{font-size:13px;color:var(--muted)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.kpis.k2{grid-template-columns:1fr 1fr}
+.kpi{background:var(--menta);border-radius:6px;padding:12px 14px;min-width:0}
+.kpi .l{font-family:var(--f-mono);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);overflow-wrap:anywhere}
+.kpi .v{font-family:var(--f-display);font-size:30px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.kpi .s{font-size:12.5px;color:var(--muted)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;margin-top:10px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:12px;height:12px;border-radius:2px;display:inline-block;flex:none}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--surface);max-width:100%;flex-wrap:wrap}
+.seg button{font-size:13px;border:0;background:var(--surface);color:var(--ink);padding:6px 12px;min-height:32px;cursor:pointer;white-space:nowrap}
+.seg button[aria-pressed="true"]{background:var(--verde2);color:#fff}
+:root[data-theme="dark"] .seg button[aria-pressed="true"]{color:#0E1A14}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .seg button[aria-pressed="true"]{color:#0E1A14}}
+.bt{font-size:13px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);padding:6px 12px;min-height:32px;cursor:pointer}
+button:focus-visible,a:focus-visible,canvas:focus-visible{outline:2px solid var(--laranja);outline-offset:2px}
+table.t{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+table.t th,table.t td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+table.t th:first-child,table.t td:first-child{text-align:left;white-space:normal;overflow-wrap:break-word;min-width:9em}
+table.t thead th{font-family:var(--f-mono);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:400}
+.tw{overflow-x:auto}
+/* capa */
+.cover{background:var(--verde);color:var(--head-fg);flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;justify-content:center;gap:28px;padding-block:32px;padding-left:max(24px,env(safe-area-inset-left,0px));padding-right:max(24px,env(safe-area-inset-right,0px))}
+.cover .eyebrow{opacity:.8}
+.cover h1{font-family:var(--f-display);font-weight:700;font-size:clamp(40px,8vw,96px);line-height:.95;letter-spacing:.01em;text-transform:uppercase;margin:0;overflow-wrap:anywhere}
+.cover h1 em{font-style:normal;color:var(--laranja);display:block}
+.cover .sub{font-size:clamp(15px,1.8vw,19px);opacity:.9;max-width:62ch;white-space:pre-line}
+.cover .kpis .kpi{background:rgba(255,255,255,.08);color:var(--head-fg)}
+.cover .kpi .l,.cover .kpi .s{color:inherit;opacity:.75}
+/* 3D */
+.view3d{position:sticky;top:0;height:min(74vh,760px);min-height:380px;border-radius:6px;overflow:hidden;background:var(--menta)}
+.view3d canvas{display:block;width:100%;height:100%;touch-action:none;outline-offset:-2px}
+.v3tools{position:absolute;top:10px;left:10px;right:10px;display:flex;flex-wrap:wrap;gap:8px;pointer-events:none}
+.v3tools>*{pointer-events:auto}
+.readout{position:absolute;bottom:10px;left:10px;max-width:calc(100% - 20px);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font-family:var(--f-mono);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.aviso{position:absolute;left:50%;bottom:48px;transform:translateX(-50%);max-width:min(520px,calc(100% - 20px));background:var(--laranja-suave);color:var(--ink);border-radius:6px;padding:8px 12px;font-size:13px;text-align:center;box-shadow:0 4px 14px rgba(0,0,0,.15)}
+.aviso:empty{display:none}
+.view3d.medindo canvas{cursor:crosshair}
+.ramp{height:10px;border-radius:3px;margin:6px 0 2px}
+.ramp-l{display:flex;justify-content:space-between;font-family:var(--f-mono);font-size:11px;color:var(--muted)}
+.chk{display:flex;gap:8px;align-items:center;font-size:13px;margin-top:8px;cursor:pointer;min-height:24px}
+.chk input{accent-color:var(--laranja);width:16px;height:16px;margin:0;flex:none}
+.chk span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chk i{flex:none;width:14px;height:0;border-top:3px solid #000;border-radius:1px}
+.chk i.q{height:12px;width:12px;border:0;border-radius:2px}
+/* medidas */
+.med{background:var(--menta);border-radius:6px;padding:10px 12px;margin-top:10px;font-size:13px}
+.med h4{margin:0 0 4px;display:flex;align-items:center;gap:8px;font-family:var(--f-display);font-weight:600;font-size:14px;letter-spacing:.06em;text-transform:uppercase;color:var(--verde2)}
+.med h4 i{flex:none;width:10px;height:10px;border-radius:50%}
+.med h4 button{margin-left:auto;border:0;background:none;color:var(--muted);font-size:18px;line-height:1;cursor:pointer;padding:0 4px}
+.med .big{font-family:var(--f-display);font-size:26px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
+.med .big small{font-family:var(--f-body);font-size:12.5px;font-weight:400;color:var(--muted)}
+.med .r{display:flex;justify-content:space-between;gap:14px;font-family:var(--f-mono);font-size:12px;font-variant-numeric:tabular-nums;padding:2px 0}
+.med .r span:first-child{color:var(--muted);font-family:var(--f-body);font-size:12.5px}
+.med .r.largo{display:block}
+.med .r.largo span{display:block;overflow-wrap:anywhere}
+.med canvas{display:block;width:100%;height:124px;margin-top:6px;border-radius:4px;background:var(--surface)}
+.med .p{font-size:11.5px;color:var(--muted);margin:6px 0 0}
+/* navegação */
+.nav{display:flex;align-items:center;gap:12px;border-top:1px solid var(--line);background:var(--surface);padding-block:8px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-bottom:max(8px,env(safe-area-inset-bottom,0px))}
+.nav button.arrow{font-size:18px;width:38px;height:34px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);cursor:pointer;flex:none;display:inline-flex;align-items:center;justify-content:center;padding:0}
+.nav button.arrow:disabled{opacity:.35;cursor:default}
+.dots{display:flex;gap:6px 10px;flex-wrap:wrap;flex:1;justify-content:center;min-width:0}
+.dots button{border:0;background:none;padding:4px 2px;cursor:pointer;color:var(--muted);font-family:var(--f-mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase}
+.dots button[aria-current="true"]{color:var(--laranja);font-weight:600}
+.pg{font-family:var(--f-mono);font-size:12px;color:var(--muted);min-width:44px;text-align:right;flex:none}
+.brand{font-family:var(--f-display);font-weight:600;letter-spacing:.08em;text-transform:uppercase;font-size:13px;color:var(--verde2);max-width:34vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:860px){
+  .cols{grid-template-columns:1fr}
+  .view3d{position:relative;height:56vh;min-height:300px}
+}
+@media (max-width:640px){
+  .dots button{display:none}.dots button[aria-current="true"]{display:inline}
+  .body{padding-block:12px}
+  .head,.body,.cover{padding-left:max(14px,env(safe-area-inset-left,0px));padding-right:max(14px,env(safe-area-inset-right,0px))}
+  .kpi .v{font-size:26px}
+  .brand{display:none}
+}
+@media (prefers-reduced-motion:no-preference){.slide:not([hidden]) .body,.slide:not([hidden]) .cover{animation:in .25s ease-out}@keyframes in{from{transform:translateY(6px)}to{transform:none}}}
+</style>
+</head>
+<body>
+<div class="deck">
+
+<section class="slide" id="capa" data-name="Capa">
+  <div class="cover">
+    <div class="eyebrow" id="capaSobre"></div>
+    <h1 id="capaTitulo"></h1>
+    <div class="sub" id="capaTexto"></div>
+    <div class="kpis" id="capaKpis"></div>
+  </div>
+</section>
+
+<section class="slide" id="modelo" data-name="Modelo 3D" hidden>
+  <div class="head"><div class="eyebrow" id="mSobre"></div><h2 id="mTitulo">Modelo em 3D</h2><p id="mTexto"></p></div>
+  <div class="body">
+    <div class="cols">
+      <div class="view3d" id="v3">
+        <canvas id="cena" tabindex="0" aria-label="Vista 3D do modelo"></canvas>
+        <div class="v3tools">
+          <div class="seg" role="group" aria-label="Etapa" id="stSeg"></div>
+          <div class="seg" role="group" aria-label="Vista"><button id="vPersp" aria-pressed="true">Perspectiva</button><button id="vTopo" aria-pressed="false">Planta</button></div>
+          <div class="seg" role="group" aria-label="Exagero vertical" id="veSeg"><button data-ve="1" aria-pressed="true" title="Escala vertical real">1×</button><button data-ve="2" aria-pressed="false" title="Exagero vertical de duas vezes">2×</button><button data-ve="3" aria-pressed="false" title="Exagero vertical de três vezes">3×</button></div>
+        </div>
+        <div class="aviso" id="aviso" role="status"></div>
+        <div class="readout" id="readout">Passe o mouse ou toque no modelo</div>
+      </div>
+      <div class="lado">
+        <div class="panel"><h3 id="stTit"></h3><p class="note" id="stTxt" style="margin:0"></p></div>
+        <div class="kpis k2" id="stKpis"></div>
+        <div class="panel" id="pLegenda"><h3 id="rampTit">Cota da superfície projetada</h3>
+          <div id="rampBox"><div class="ramp" id="ramp"></div><div class="ramp-l"><span id="rampA"></span><span id="rampB"></span><span id="rampC"></span></div></div>
+          <div class="legend" id="legenda"></div>
+          <div id="camadas"></div>
+        </div>
+        <div class="panel" id="pMedidas"><h3>Medidas de inclinação</h3>
+          <div class="seg" role="group" aria-label="Medida" id="medSeg"><button data-med="dois" aria-pressed="false" title="Inclinação da reta entre dois pontos">2 pontos</button><button data-med="ponto" aria-pressed="false" title="Inclinação do terreno num ponto">No ponto</button><button data-med="perfil" aria-pressed="false" title="Perfil do terreno entre dois pontos">Perfil</button></div>
+          <p class="note" id="dica" style="margin:8px 0 0"></p>
+          <div id="medidas"></div>
+          <button class="bt" id="limpa" hidden style="margin-top:10px;width:100%">Limpar medidas</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="quadro" data-name="Quadro" hidden>
+  <div class="head"><div class="eyebrow" id="qSobre"></div><h2>Quadro de quantidades</h2><p id="qTexto"></p></div>
+  <div class="body">
+    <div class="panel"><div class="tw"><table class="t" id="tQuadro"></table></div></div>
+    <div class="panel note" id="qNota"></div>
+  </div>
+</section>
+
+<nav class="nav" aria-label="Slides">
+  <span class="brand" id="marca"></span>
+  <button class="arrow" id="prev" aria-label="Slide anterior">‹</button>
+  <div class="dots" id="dots"></div>
+  <button class="arrow" id="next" aria-label="Próximo slide">›</button>
+  <button class="arrow" id="tema" title="Tema claro ou escuro" aria-label="Trocar entre tema claro e escuro"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="7.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 2.5a7.5 7.5 0 0 1 0 15z" fill="currentColor"/></svg></button>
+  <span class="pg" id="pg"></span>
+</nav>
+</div>
+<!--GMPUB:DADOS-->
+<!--GMPUB:SCRIPTS-->
+</body>
+</html>

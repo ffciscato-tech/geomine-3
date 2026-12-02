@@ -1681,7 +1681,9 @@
       "path": "modules/publish/publisher.js",
       "parts": [
         "modules/publish/publisher-pack.js",
-        "modules/publish/publisher.js"
+        "modules/publish/publisher.js",
+        "modules/publish/apresentacao-pack.js",
+        "modules/publish/apresentacao.js"
       ],
       "open_tag": "<script id=\"geomine-publisher\">",
       "close_tag": "</script>",
@@ -1708,6 +1710,22 @@
         },
         "__GMPUB_FILE_APP__": {
           "path": "modules/publish/viewer-app.js",
+          "close_tags": "all"
+        },
+        "__GMAP_FILE_ESQUELETO__": {
+          "path": "modules/publish/apresentacao.html",
+          "close_tags": "all"
+        },
+        "__GMAP_FILE_FONTES__": {
+          "path": "modules/publish/apresentacao-fontes.css",
+          "close_tags": "all"
+        },
+        "__GMAP_FILE_CARDS__": {
+          "path": "modules/publish/apresentacao-pack.js",
+          "close_tags": "all"
+        },
+        "__GMAP_FILE_PAGINA__": {
+          "path": "modules/publish/apresentacao-app.js",
           "close_tags": "all"
         }
       }
