@@ -3,14 +3,14 @@
 Código-fonte do GeoMine, o GIS web da CCM publicado em https://geomine-3.web.app/
 (projeto Firebase `geomine-3`).
 
-A raiz deste repositório corresponde à versão publicada em 02/12/2026 às 13h29
+A raiz deste repositório corresponde à versão publicada em 02/12/2026 às 15h19
 (horário de Brasília), e a montagem feita a partir daqui reproduz o site byte a
 byte:
 
 | Arquivo gerado | SHA-256 |
 |---|---|
-| `dist/GeoMine.html` | `a7a8896dadd51aef142baba22c962ed045044cc16d9ab61c1b627631c80d2b3a` |
-| `public/index.html` | `a35a9a78ad2ea7b13a7598c11b9ac494b24ed6986fef1fcd4676e381791b6742` |
+| `dist/GeoMine.html` | `704831fae39602c0b43aeec170947600a248ddba952a96b1908fd724d6a4b64a` |
+| `public/index.html` | `369d63448467e49c3b6526dbc0fafdec1e8b9bc22d4c1e9b4619d8005172a0ce` |
 
 Os mesmos valores estão em `CURRENT_RELEASE.json` (`distSha256` e
 `publishedSha256`), junto com o histórico de publicações e validações.
@@ -1623,7 +1623,13 @@ publicou de outro lugar e este repositório está desatualizado.
   desenho não muda nada e outro vértice continua andando depois; sentido
   trocado no painel; rampa com volta completa numa pilha pequena (início novo
   e de volta: desenho idêntico ao do começo); desenho de dois trechos (o de
-  cima não muda).
+  cima não muda). Regressões: os roteiros do apagar/religar a rampa (46, 21 e
+  19 conferências, pilha e cava, iPad e computador) passam inteiros; 23
+  roteiros dos pedidos anteriores dão saída idêntica à da versão anterior; os
+  seis que diferem são os do lado congelado, onde a versão anterior tinha
+  regredido e a nova volta ao resultado de 29/11 (vértice puxado 5 m: 1,2 m
+  antes, 5 m agora; puxão de 30 m: recusado antes, 26,3 m agora, 26,2 m em
+  29/11).
 
   Não mexido: a inclinação, a largura e o raio da rampa digitados no painel com
   linha congelada continuam valendo como antes (na inclinação fica um salto de
