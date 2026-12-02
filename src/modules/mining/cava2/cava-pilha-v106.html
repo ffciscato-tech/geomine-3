@@ -7043,7 +7043,7 @@ const DICAS={
   cava:"clique para digitalizar o LIMITE EXTERIOR da cava (crista do topo) · clique no 1º ponto ou Enter para fechar · Backspace desfaz · Esc cancela",
   pilha:"clique para digitalizar o LIMITE EXTERIOR da pilha (pé no terreno) · clique no 1º ponto ou Enter para fechar · Backspace desfaz · Esc cancela",
   editar:"Ctrl+Z desfaz · + insere vértice em TODAS as linhas · duplo clique num vértice apaga em todas · clique numa crista/pé para selecioná-la e arraste seus vértices (as strings seguintes regeneram a partir dela) · quadrados magenta = linha-base · clique no + entre vértices para inserir um novo · R ou Delete reverte a edição da string selecionada",
-  rampa:"clique perto da linha-base da cava ou da pilha para reposicionar o início da rampa (R)",
+  rampa:"toque em qualquer linha do desenho: na linha-base, reposiciona o início da rampa (R); numa crista ou num pé, a rampa passa a começar ali (o desenho é dividido nessa linha)",
   retorno:"clique no ponto onde a rampa deve virar em gancho (switchback) · a curva é PLANA e usa o raio mínimo do painel · clique de novo em cima para remover",
   secao:"clique no ponto A e depois no ponto A' para cortar a seção",
   medir:"toque nos pontos para medir a distância · ↺ no painel Régua desfaz o último · Esc limpa · ✕ fecha a régua",
@@ -7540,7 +7540,32 @@ cv.addEventListener("pointerdown", e=>{
       const r=arcoMaisProximo(o.base,cum,q);
       if(!melhor || r.d<melhor.d) melhor={k, d:r.d, s:r.s, cum, base:o.base};
     }
-    if(melhor && melhor.d*escala<60){
+    /* RAMPA A PARTIR DE QUALQUER LINHA (pedido de 02/12/2026: "quando eu for selecionar o início da
+       rampa, ela pode ser de qualquer linha … de qualquer ponto do desenho, não somente da linha
+       selecionada"). O toque procura também as cristas e os pés já gerados. Se a linha mais próxima
+       for uma delas (e não uma linha-base), o desenho é dividido ali — a mesma operação do ✂ — e a
+       rampa do trecho novo começa no ponto tocado. Na linha-base continua só reposicionando o R. */
+    let anelPerto=null;
+    for(const k of alvos()){
+      const an=objs[k] && objs[k].design && objs[k].design.aneis; if(!an) continue;
+      for(let i=0;i<an.length;i++){
+        const P=an[i].P; if(!P || P.length<3) continue;
+        const r=arcoMaisProximo(P, cumulativo(P), q);
+        if(!anelPerto || r.d<anelPerto.d) anelPerto={k, idx:i, d:r.d};
+      }
+    }
+    if(anelPerto && anelPerto.d*escala<60 && (!melhor || anelPerto.d<melhor.d-0.5)){
+      const selAntes=sel;
+      sel={alvo:anelPerto.k, idx:anelPerto.idx, toque:{x:q.x, y:q.y}};
+      if(podeDividirNaSelecao() && divideNaSelecao()){
+        ultimaEdicao=`<b>rampa começando nesta linha</b> — `+ultimaEdicao;
+        $("st_dica").innerHTML=ultimaEdicao; redesenha();
+      }else{
+        if(!sel || sel.alvo!==anelPerto.k) sel=selAntes;
+        const motivo=/não foi possível/.test(ultimaEdicao||"") ? ultimaEdicao : "esta linha não aceita o início de uma rampa (é a última do desenho ou já é o limite de um trecho). Toque em outra linha.";
+        $("st_dica").innerHTML=`<span style="color:#f0b429">${motivo}</span>`; redesenha();
+      }
+    }else if(melhor && melhor.d*escala<60){
       let p=pontoNoArco(melhor.base, melhor.cum, melhor.s);
       // com o ímã, o R gruda no vértice (ou no meio do lado) da linha-base tocada
       const gR=encaixeNaLinhaBase(melhor.base, e.offsetX, e.offsetY, foiToque(e));

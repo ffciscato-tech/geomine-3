@@ -2947,7 +2947,10 @@ function aplicaVarianteCava(d){
     if(source&&source!==surface&&d.resultadoCorte&&!mesma){source.visible=cut?false:d.resultadoCorte.sourceVisible!==false;
       cava2GaranteDesenhoDoRaster(source);
       if(source.overlay)source.overlay.setOpacity(source.visible?(source.style?.opacity??1):0);}
-    if(cut){A.sel=null;A.setTool('mover');S.activeId=camadasResultadoCava(d).line?.id??S.activeId;}
+    /* Só ao ENTRAR na Recortada: reaplicar a cada clique na árvore trocava a camada ativa (o
+       destaque "pulava" para a linha recortada e a lista rolava até ela — o toque seguinte caía
+       em outra camada) e derrubava a ferramenta em uso. */
+    if(cut&&!mesma){A.sel=null;A.setTool('mover');S.activeId=camadasResultadoCava(d).line?.id??S.activeId;}
   }
   D.body.classList.toggle('ccmgis-cut-preview',cut);
   /* a lixeira fica ligada nas duas subabas: na Bruta limpa o desenho, na Recortada apaga a Recortada */
