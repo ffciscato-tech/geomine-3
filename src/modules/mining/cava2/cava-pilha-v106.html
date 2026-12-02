@@ -1991,7 +1991,8 @@ function apagaDaSelecaoEmDiante(){
   ultimaEdicao=`<b>${nLinhas} linha(s) apagada(s)</b> — a da cota ${fmt(cotaAbsolutaDoDesign(a.z),0)} m e as posteriores`+
     (filhos.length ? `, com ${filhos.length} continuação(ões)` : ``)+`. O desenho agora termina na cota ${fmt(cotaAbsolutaDoDesign(fica.z),0)} m`+
     ` (${ficou} linha(s)). O desfazer devolve.`+
-    (ficou<=1 ? ` <b>Ficou só a linha de partida:</b> escolha o <b>nº de bancadas</b> no painel para gerar um desenho novo a partir dela.` : ``);
+    (ficou<=1 ? ` <b>Ficou só a linha de partida:</b> escolha o <b>nº de bancadas</b> no painel para gerar um desenho novo a partir dela.`
+              : ` O painel mostra as <b>${Math.max(0,Math.round(usado/Math.max(1,+P0.banco||1)))} bancada(s)</b> que ficaram; mude o <b>nº de bancadas</b> para redesenhar as que faltam a partir da última linha.`);
   atualizaDicaSel(); redesenha(); return true;
 }
 function alternaLadoCongelado(lado, ok){
@@ -5597,7 +5598,15 @@ function painelParaBloco(){
   // raiz FINALIZADA guarda a profundidade em que foi finalizada; um bloco da
   // cadeia (o pit de dentro) tem profundidade EDITÁVEL pelo painel — sem isso
   // ele nascia com a sobra e não dava para aprofundar
-  o.prm = raiz ? Object.assign({}, p, {H:o.prm.H}) : Object.assign({}, p);
+  /* A ALTURA SÓ FICA PRESA ENQUANTO HÁ UM TRECHO APOIADO NELE (print de 02/12/2026: "quando eu
+     apaguei as linhas, o programa tem que reconhecer quantas bancadas foram geradas e a partir de
+     qual linha … cliquei para redesenhar, porém ele não fez nada"). Apagar linhas deixava o
+     primeiro trecho "finalizado" na altura que sobrou, e altura de trecho finalizado não era
+     editável: o nº de bancadas do painel mudava na tela e nada era redesenhado. Sem continuação
+     apoiada nele não há o que proteger — o nº de bancadas do painel volta a valer. Com
+     continuação, a altura continua presa, para o trecho de cima não sair do lugar. */
+  const temContinuacao=Object.keys(objs).some(c=>objs[c] && objs[c].paiDe===blocoAtivo);
+  o.prm = raiz ? Object.assign({}, p, {H:temContinuacao ? o.prm.H : p.H}) : Object.assign({}, p);
 }
 // escreve os parâmetros do bloco ativo no painel
 // A partir do momento em que existe MAIS DE UM bloco, o painel não pode mais
