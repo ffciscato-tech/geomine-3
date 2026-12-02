@@ -1931,13 +1931,40 @@ function abreJanelaNovaRampa(alvo, ponto){
     const pend=novaRampaPendente; const jj=$("ccmgisNovaRampa"); if(jj) jj.remove(); novaRampaPendente=null;
     if(!pend){ redesenha(); return; }
     sel={alvo:pend.k, idx:pend.idx, toque:{x:pend.x, y:pend.y}};
-    if(podeDividirNaSelecao() && divideNaSelecao()){
-      ultimaEdicao=`<b>rampa nova começando nesta linha</b> (${tipo}, cota ${cota} m): a rampa que existia termina aqui. `+ultimaEdicao;
-      $("st_dica").innerHTML=ultimaEdicao;
+    const antesK=new Set(Object.keys(objs));
+    let feito=false, falha="";
+    try{ feito=podeDividirNaSelecao() && divideNaSelecao(); }catch(err){ falha="erro interno: "+(err && err.message || err); }
+    /* O RESULTADO FICA NA TELA (02/12/2026: "aparece um novo card com essa opção, só que não está
+       sendo criada"). Antes o resultado ia só para a barra de dica, que passa despercebida; agora
+       um aviso diz o que foi criado — quantas linhas tem o trecho novo e se a rampa dele saiu — ou
+       por que não foi possível, com Desfazer à mão. */
+    const nk=Object.keys(objs).find(q=>!antesK.has(q)), filho=nk && objs[nk], dF=filho && filho.design;
+    const nRampa=dF && Array.isArray(dF.corredores) ? dF.corredores.length : 0, nLin=dF && dF.aneis ? dF.aneis.length : 0;
+    let titulo, corpo, cor="#2e9d57";
+    if(feito && filho){
+      const semRampa=!nRampa, PF=parametrosDe(nk);
+      titulo=semRampa ? "Trecho novo criado, mas sem rampa" : "Rampa nova criada";
+      if(semRampa) cor="#b45309";
+      corpo=`O desenho foi dividido na <b>${tipo} da cota ${cota} m</b>. O trecho de cima (${nk}) tem ${nLin} linha(s)`+
+        (semRampa ? (PF.rampaOn ? ` e a rampa <b>não coube</b> nele com os parâmetros atuais (largura ${fmt(PF.rampaL,0)} m, ${fmt(PF.rampaG,0)} %). `+((dF.avisos||[]).slice(0,2).join(" ")||"Reduza a largura ou aumente o gradiente no painel.")
+                                : ` e está com <b>Rampa ativa desligada</b> no painel: marque essa caixa para a rampa aparecer.`)
+                  : ` e a rampa dele começa no ponto que você marcou (R). A rampa que existia termina nesta linha.`);
+      ultimaEdicao=`<b>${titulo.toLowerCase()}</b> — ${tipo}, cota ${cota} m. `+ultimaEdicao;
     }else{
-      const motivo=/não foi possível/.test(ultimaEdicao||"") ? ultimaEdicao : "não foi possível começar a rampa nesta linha. Escolha outra linha.";
-      $("st_dica").innerHTML=`<span style="color:#f0b429">${motivo}</span>`;
+      titulo="Não foi possível criar a rampa aqui"; cor="#c0392b";
+      corpo=falha || ((ultimaEdicao||"").replace(/^<b>não foi possível dividir aqui<\/b> — /,"") || "esta linha não aceita o início de uma rampa.")+" Nada foi alterado.";
+      ultimaEdicao=`<span style="color:#f0b429"><b>${titulo}</b> — ${corpo}</span>`;
     }
+    $("st_dica").innerHTML=ultimaEdicao;
+    const r=document.createElement("div"); r.id="ccmgisNovaRampa"; r.setAttribute("role","alertdialog"); r.setAttribute("aria-label",titulo);
+    r.style.cssText=j.style.cssText+";border-left:6px solid "+cor;
+    r.innerHTML=`<strong style="font-size:14px">${titulo}</strong><div style="margin:8px 0 12px">${corpo}</div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">${feito?'<button type="button" data-nr="desfaz" style="padding:8px 12px;cursor:pointer">Desfazer</button>':''}
+      <button type="button" data-nr="ok" style="padding:8px 16px;cursor:pointer;font-weight:700;background:#e5a92f;color:#17212b;border:1px solid #e5a92f;border-radius:6px">OK</button></div>`;
+    for(const ev of ["pointerdown","pointerup","mousedown","mouseup","touchstart","touchend","click","dblclick"]) r.addEventListener(ev, e=>e.stopPropagation());
+    document.body.appendChild(r);
+    r.querySelector('[data-nr="ok"]').onclick=()=>{ r.remove(); redesenha(); };
+    const bd=r.querySelector('[data-nr="desfaz"]'); if(bd) bd.onclick=()=>{ r.remove(); if(typeof desfaz==="function") desfaz(); $("st_dica").innerHTML="rampa nova desfeita — o desenho voltou ao que era."; redesenha(); };
     redesenha();
   };
   $("st_dica").innerHTML=`<b>NOVA RAMPA</b> — ${tipo} da cota ${cota} m: confirme na janela.`;
@@ -9045,6 +9072,8 @@ $("b_desfazer").onclick=desfaz;
 $("b_refazer").onclick=refaz;
 atualizaBotoesHist();
 window.addEventListener("resize", ()=>{redesenha(); desenhaSecPainel();});
+// toque em qualquer ponto desta área recolhe a janela de snap do GeoMine (que fica na página de fora)
+document.addEventListener("pointerdown", ()=>{ try{ const m=window.parent && window.parent!==window && window.parent.document.getElementById("snapMenu"); if(m) m.classList.remove("on"); }catch(_){} }, true);
 
 // Pressionar um ícone no toque identifica a ferramenta sem executá-la.
 (()=>{

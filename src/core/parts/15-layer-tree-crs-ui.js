@@ -630,7 +630,8 @@ function refreshUI(){
       const existe=()=>isRas?(S.rasters||[]).includes(o):S.img===o;
       const acoes={
         props:()=>{ if(existe()) isRas?openRasProps(o):openImgProps(); },
-        zoom:()=>{ if(existe()&&o.overlay&&o.overlay.getBounds) safeFit(o.overlay.getBounds());
+        zoom:()=>{ try{ if(existe()&&window.CCMGISCava2?.zoomToLayer?.(o))return; }catch(_){}
+          if(existe()&&o.overlay&&o.overlay.getBounds) safeFit(o.overlay.getBounds());
           else toast('Sem extensão no mapa para aproximar'); }
       };
       el.title='Um clique: selecionar · Dois cliques: propriedades · Três cliques: zoom';
@@ -693,6 +694,7 @@ function refreshUI(){
       /* camada de seção geotécnica: com o GEOMEC na tela, três cliques abrem a seção lá */
       zoom:()=>{ if(!S.layers.includes(L))return;
         try{ if(L._geomecSecao&&window.GeoMineGeomec?.abreDaCamada?.(L))return; }catch(_){}
+        try{ if(window.CCMGISCava2?.zoomToLayer?.(L))return; }catch(_){}   // aba Cava: enquadra o desenho da Cava
         fitLayer(L); }
     };
     el.title='Um clique: selecionar · Dois cliques: propriedades · Três cliques: zoom';
