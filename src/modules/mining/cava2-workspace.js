@@ -2933,8 +2933,18 @@ function aplicaVarianteCava(d){
       if(show!==undefined&&L.visible!==show){L.visible=show;if(typeof drawLayer==='function')drawLayer(L);}
     }
     const surface=S.rasters.find(r=>r.id===d.resultadoCorte?.surfaceId),source=rasterDoDesenho(d);
-    if(surface){surface.visible=cut;cava2GaranteDesenhoDoRaster(surface);if(surface.overlay)surface.overlay.setOpacity(cut?(surface.style?.opacity??1):0);}
-    if(source&&source!==surface&&d.resultadoCorte){source.visible=cut?false:d.resultadoCorte.sourceVisible!==false;
+    /* O OLHO DO MDT É DO USUÁRIO (02/12/2026: "eu desligo o MDT e quando eu arrasto um vértice
+       ele volta a aparecer"). Cada edição zera outputKey para reaplicar a variante, e isso
+       religava o MDT de trabalho (e o recortado). Agora a visibilidade dos MDTs só é imposta
+       quando a variante MUDA de fato (Bruta ⇄ Recortada, outro desenho, recorte novo); numa
+       simples reaplicação fica como o usuário deixou. Ao sair da Bruta, o estado do olho é
+       guardado para voltar igual. */
+    const mesma=estado.outputAplicado===key,antes=String(estado.outputAplicado||'');
+    estado.outputAplicado=key;
+    if(!mesma&&cut&&source&&source!==surface&&d.resultadoCorte&&antes.startsWith(`${d.id}/false/`))
+      d.resultadoCorte.sourceVisible=source.visible!==false;
+    if(surface&&!mesma){surface.visible=cut;cava2GaranteDesenhoDoRaster(surface);if(surface.overlay)surface.overlay.setOpacity(cut?(surface.style?.opacity??1):0);}
+    if(source&&source!==surface&&d.resultadoCorte&&!mesma){source.visible=cut?false:d.resultadoCorte.sourceVisible!==false;
       cava2GaranteDesenhoDoRaster(source);
       if(source.overlay)source.overlay.setOpacity(source.visible?(source.style?.opacity??1):0);}
     if(cut){A.sel=null;A.setTool('mover');S.activeId=camadasResultadoCava(d).line?.id??S.activeId;}
