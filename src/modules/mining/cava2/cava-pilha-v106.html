@@ -278,6 +278,11 @@
   #ccmgisV74Toolbar #b_escolher{--ccmgis-icon:#39d6d0;--ccmgis-icon-hover:#8cece8;}
   #ccmgisV74Toolbar #t_rampa{--ccmgis-icon:#ffd34e;--ccmgis-icon-hover:#ffe58f;}
   #ccmgisV74Toolbar #t_retorno{--ccmgis-icon:#ff8a3d;--ccmgis-icon-hover:#ffc08f;}
+  /* Retirados da barra a pedido (02/12/2026, print com os três circulados: "as funções circuladas
+     podem ser excluídas"): Traçar seção, Encerrar nesta bancada e Restaurar berma selecionada. Os
+     botões continuam no documento, escondidos, porque o código os consulta; a seção A–A′ segue
+     disponível pela ferramenta de linha da barra de baixo, e R/Delete ainda reverte a berma. */
+  #ccmgisV74Toolbar #t_secao,#ccmgisV74Toolbar #b_parar,#ccmgisV74Toolbar #b_reverter{display:none!important}
   #ccmgisV74Toolbar #t_secao{--ccmgis-icon:#45d69a;--ccmgis-icon-hover:#91edc7;}
   #ccmgisV74Toolbar #b_parar{--ccmgis-icon:#65dd72;--ccmgis-icon-hover:#a5efa9;}
   #ccmgisV74Toolbar #b_reverter{--ccmgis-icon:#f08cff;--ccmgis-icon-hover:#f7bfff;}
