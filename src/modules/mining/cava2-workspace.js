@@ -2091,6 +2091,7 @@ function feicoesCartograficasDoDesign(design,baseZ,meta){
         BANCO:t.banco,CLASSE:'rb31-rampa',ORIGEM:`Área 2D · Cava2 · ${fim?'Fim':'Início'} do trecho`})}});
   }
   (design.limites||[]).forEach((lim,i)=>{
+    if(lim.solto)return;        // limite de trecho descongelado: fica só a linha comum (ver designRuntime)
     const aberta=lim.aberta===true,P=lim.P||[],geom=aberta?limpaPontos(P):cava2GeomFechada(P);
     if(geom.length<(aberta?2:4))return;
     // As partes da união já carregam o deslocamento do bloco em cada Z.
@@ -2647,10 +2648,17 @@ function designRuntime(d){
     aneis:entradas.flatMap(q=>(q.design.aneis||[]).map(a=>({...a,_bloco:q.key,_blocoIndice:q.index}))),
     corredores:entradas.flatMap(q=>(q.design.corredores||[]).map(c=>({...c,_bloco:q.key,_blocoIndice:q.index}))),
     limites:entradas.flatMap(q=>{
+      /* LINHA DESCONGELADA VOLTA AO ESTILO DELA TAMBÉM NO 2D (pedido de 02/12/2026: "quando
+         descongelar uma feição ela deve voltar ao estilo anterior"). O limite de um trecho de
+         continuação (o que o ✂ cria) é uma linha de DENTRO do desenho: enquanto está congelado ele
+         sai em destaque, como na aba Cava; descongelado, deixa de sair como "Limite exterior" e
+         fica só a crista ou o pé que já passa ali. A entrada continua na lista, marcada, para as
+         chaves das outras feições de limite não mudarem de número. */
+      const solto=!!(q.o?.paiDe&&A.objs[q.o.paiDe]&&q.o.solto);
       const partes=q.design.contornoExterior?.partes;
       if(Array.isArray(partes)&&partes.length)return partes.filter(P=>Array.isArray(P)&&P.length>=2)
-        .map((P,parte)=>({key:q.key,index:q.index,parte,P,aberta:true,z0:n(q.o?.z0)}));
-      const P=q.o?.base;return Array.isArray(P)&&P.length>=3?[{key:q.key,index:q.index,P,z0:n(q.o?.z0)}]:[];
+        .map((P,parte)=>({key:q.key,index:q.index,parte,P,aberta:true,z0:n(q.o?.z0),solto}));
+      const P=q.o?.base;return Array.isArray(P)&&P.length>=3?[{key:q.key,index:q.index,P,z0:n(q.o?.z0),solto}]:[];
     }),
     _blocos:entradas.map(q=>({key:q.key,index:q.index,z0:n(q.o?.z0),base:q.o?.base||null,design:q.design,
       hasContinuation:entradas.some(c=>c.o?.paiDe===q.key)})),

@@ -1497,6 +1497,36 @@ publicou de outro lugar e este repositório está desatualizado.
   antes. Os roteiros do lado congelado e do arrasto de crista dão saída idêntica
   à da versão anterior. Teste em
   `mining/cava2/cava-continua-depois-de-apagar.test.cjs`.
+- **Aba Cava: nada sai do lugar quando o ponteiro se move.** Gravação de
+  02/12/2026 ("veja como a tela fica tremendo quando estou desenhando") e, no
+  mesmo dia, "corrija os pixels deslocados quando o mouse é movido" (a primeira
+  correção saiu quando ele mandou desfazer tudo do dia). Dois deslocamentos,
+  medidos movendo o ponteiro e comparando a posição de todos os elementos:
+  - a **barra de coordenadas e dica** (`#status`) crescia quando a dica passava
+    de uma para duas ou três linhas — com uma linha selecionada, a cada
+    movimento —, a área de desenho encolhia e o desenho pulava (14 px no
+    computador). A barra tem sempre duas linhas; o excesso da dica é cortado;
+  - o **bloco das coordenadas** mudava de largura com os algarismos (até 9 px)
+    e empurrava o texto da dica para os lados. Ele passa a ter a largura do
+    maior número com aquela quantidade de algarismos (`escreveCoordenadas`).
+
+  Teste em `mining/cava2/cava-ponteiro-e-descongelada.test.cjs`.
+- **Linha descongelada volta ao estilo dela, na aba Cava e no mapa 2D.** Pedido
+  de 02/12/2026: "quando eu descongelar uma linha, ela deve voltar ao estilo que
+  ela era antes… no caso de um pé, voltar a ser pontilhada; ela só muda quando
+  eu congelo", repetido como "quando descongelar uma feição ela deve voltar ao
+  estilo anterior". O limite de um trecho de continuação (o que o ✂ cria) era
+  sempre redesenhado por cima em traço grosso e contínuo, congelado ou não, e no
+  2D saía sempre como "Limite exterior". Agora, descongelado: na aba Cava não é
+  mais redesenhado (`tracaContornoObjeto`) e no 2D deixa de sair como limite
+  (`designRuntime` marca `solto`; a entrada fica na lista para as chaves
+  `L|limite|i` das outras não mudarem) — fica só a crista ou o pé que passa
+  ali. Congelado, continua em destaque nas duas telas; o limite de fora (a
+  linha desenhada) é sempre limite. As juntas do ❄ descongeladas já voltavam ao
+  traço comum. O recorte pelo MDT não muda (a Recortada nunca levou "Limite
+  exterior"; conferido: mesmo volume e mesmas linhas nos dois estados). Testes em
+  `mining/cava2/cava-ponteiro-e-descongelada.test.cjs` e
+  `mining/cava2-limite-descongelado.test.cjs`.
 - **GEOMEC: camada de seção apagada continua apagada.** Pedido de 28/11/2026
   (print IMG_0310): "eu apago essas camadas com as seções geotécnicas, mas
   quando atualizo a página elas aparecem novamente". Desde 23/11 toda seção

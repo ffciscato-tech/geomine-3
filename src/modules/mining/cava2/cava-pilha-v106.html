@@ -100,10 +100,17 @@
   }
   #painelSec.aberto{display:block;}
   #cvSec{position:absolute; inset:0; width:100%; height:100%;}
+  /* ALTURA FIXA (gravação de 02/12/2026: "veja como a tela fica tremendo quando estou desenhando").
+     A dica muda de texto a cada movimento do ponteiro; quando o texto passava de uma para duas ou
+     três linhas, esta barra crescia, a área de desenho encolhia e o desenho inteiro pulava uns
+     pixels — e voltava no quadro seguinte. A barra tem sempre duas linhas; o excesso é cortado. */
   #status{
     display:flex; gap:18px; padding:4px 12px; font-size:11.5px; color:var(--texto2);
     background:var(--painel); border-top:1px solid var(--borda);
+    flex:none; box-sizing:border-box; line-height:1.35; height:calc(2*1.35em + 9px); overflow:hidden;
   }
+  #status #st_coord{flex:none; white-space:nowrap; font-variant-numeric:tabular-nums;}
+  #status #st_dica{flex:1 1 0; min-width:0; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;}
   #status b{color:var(--texto); font-weight:600;}
 
   body.ccmgis-claro{
@@ -6627,6 +6634,13 @@ function segmentosDaBaseParaEdicao(k){
   return out;
 }
 function tracaContornoObjeto(k,peso=LW_LIMITE){
+  /* LINHA DESCONGELADA VOLTA AO TRAÇO DELA (pedido de 02/12/2026: "quando eu descongelar uma linha,
+     ela deve voltar ao estilo que ela era antes … no caso de um pé, voltar a ser pontilhada; ela só
+     muda quando eu congelo, que fica mais grossa e contínua"). O limite de um trecho de continuação
+     era sempre redesenhado por cima em traço grosso e contínuo, congelado ou não. Descongelado, ele
+     não é mais redesenhado: fica só a linha comum do desenho (crista cheia, pé pontilhado). O limite
+     do primeiro trecho — a linha desenhada — continua em destaque, e o arrasto do limite também. */
+  if(ehContinuacao(k) && objs[k].solto && !(editando?.tipo==="base"&&editando.alvo===k)) return;
   const o=objs[k],base=baseParaDesenho(k),movendo=editando?.tipo==="base"&&editando.alvo===k,
     partes=movendo?null:o.design?.contornoExterior?.partes;
   if(partes?.length){
@@ -6634,6 +6648,21 @@ function tracaContornoObjeto(k,peso=LW_LIMITE){
       tracaAnel(P,corLimite(k),peso,false,false);
   }else if(!tracaLinhaBasePorCota(base,true,cotaTrabalhoDoObjeto(k),{color:corLimite(k),weight:peso}))
     tracaLimite(base,corLimite(k),peso,false);
+}
+/* COORDENADAS COM LARGURA FIXA (pedido de 02/12/2026: "corrija os pixels deslocados quando o mouse é
+   movido"). O E e o N mudam a cada movimento do ponteiro e os algarismos não têm todos a mesma
+   largura: o bloco das coordenadas crescia e encolhia alguns pixels e empurrava o texto da dica,
+   que ficava andando para os lados. O bloco passa a ter a largura do maior número com aquela
+   quantidade de algarismos (medida uma vez, e de novo só se o número ganhar casas). */
+let casasDasCoordenadas=0;
+function escreveCoordenadas(e, n){
+  const el=$("st_coord"), txt=`E: <b>${e}</b> &nbsp; N: <b>${n}</b>`, casas=e.length+n.length;
+  if(casas>casasDasCoordenadas){
+    let maior=0; el.style.minWidth="0";
+    for(const d of "0123456789"){ el.innerHTML=txt.replace(/\d/g,d); maior=Math.max(maior, el.getBoundingClientRect().width); }
+    if(maior>0){ el.style.minWidth=Math.ceil(maior)+"px"; casasDasCoordenadas=casas; } else el.style.minWidth="";
+  }
+  el.innerHTML=txt;
 }
 function rotuloHalo(txt, sx, sy, cor, tam=10){
   ctx.font=`600 ${tam}px Signika, sans-serif`;
@@ -6850,7 +6879,7 @@ function agendaInteracao(pintar=false){
     cursorPendente=null;pinturaPendente=false;
     if(cursor){
       const q=S2W(cursor.x,cursor.y);
-      $("st_coord").innerHTML=`E: <b>${fmt(q.x,1)}</b> &nbsp; N: <b>${fmt(q.y,1)}</b>`;
+      escreveCoordenadas(fmt(q.x,1), fmt(q.y,1));
       window.dispatchEvent(new CustomEvent("cava2:cursor",{detail:{x:q.x,y:q.y,z:cotaTotal(q)}}));
     }
     if(pintarAgora)redesenha();
