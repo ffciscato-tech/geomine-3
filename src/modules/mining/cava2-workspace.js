@@ -513,9 +513,13 @@ function atualizaFundoCava(){
   ortho=isOrtho?fontesOrtoCava().find(q=>ORTO_FUNDO_CAVA+q.id===name)?.o:null;
  const imageState=[ortho,ortho?._workPreviewURL,ortho?.url,ortho?._crsFixo,ortho?._sourceCRS,...(ortho?.b||[]),ortho?._warpWM,...(ortho?._llbounds?.flat()||[])];
  if(imageState.length!==fundoCavaOrtoState.length||imageState.some((v,i)=>v!==fundoCavaOrtoState[i])){fundoCavaKey='';fundoCavaOrtoState=imageState;}
- const key=[S.projectId,crs,name,...(isOrtho?[]:[view.escala,view.ox,view.oy,cv.clientWidth,cv.clientHeight])].join('|');
+ /* O OLHO DA ÁRVORE MANDA TAMBÉM NO FUNDO (01/12/2026: "eu desligo a ortofoto … a ortofoto volta
+    a aparecer"). A ortofoto escolhida como fundo era pintada mesmo desligada na árvore; agora,
+    desligada, ela não é desenhada — e volta ao ligar o olho. */
+ const oculta=isOrtho&&!!ortho&&ortho.visible===false;
+ const key=[S.projectId,crs,name,oculta?'oculta':'',...(isOrtho?[]:[view.escala,view.ox,view.oy,cv.clientWidth,cv.clientHeight])].join('|');
  if(key===fundoCavaKey)return true;fundoCavaKey=key;
- let tiles=[];try{tiles=isOrtho?planoOrtoFundoCava(ortho,crs):planoFundoCava(view,cv.clientWidth,cv.clientHeight,crs,name);}catch(e){console.warn('Fundo da cava:',e.message);}
+ let tiles=[];try{tiles=oculta?[]:isOrtho?planoOrtoFundoCava(ortho,crs):planoFundoCava(view,cv.clientWidth,cv.clientHeight,crs,name);}catch(e){console.warn('Fundo da cava:',e.message);}
 
  renderer.setTiles(tiles,name);return true;
 }
@@ -678,6 +682,15 @@ function aplicaEstiloDesenho(redraw=true){
 }
 /* Publicar várias camadas dispara uma notificação de estilo por camada.
    A reconstrução continua exata, mas ocorre só uma vez no próximo frame. */
+/* Cada drawLayer feito com a aba Cava aberta pedia a reconstrução de todo o contexto (todas as
+   camadas e imagens) e um redesenho completo. A camada Bruta do desenho ativo não entra no
+   contexto — o motor desenha a versão editável —, então redesenhá-la a cada edição não precisa
+   reconstruir nada: era trabalho repetido a cada vértice movido, e a imagem de fundo "tremia". */
+function sincronizaEstilosDaCamada(L){
+  const d=desenhoAtual();
+  if(L&&d&&L._cava2DesignId===d.id&&d.variante!=='recortada'&&designRuntime(d))return false;
+  agendaContexto();return true;
+}
 function agendaContexto(){
   if(!api()||estado.contextFrame)return;
   estado.contextFrame=requestAnimationFrame(()=>{estado.contextFrame=0;atualizaContexto();});
@@ -3134,7 +3147,7 @@ window.CCMGISCava2={open:abre,close:fecha,importSelected:importaSelecionada,
   setBasemap:selecionaFundoCava,getBasemap:fundoCava,refreshBasemap:atualizaFundoCava,_basemapPlan:planoFundoCava,
   openMiningMode:abreModoCava,newDesign:criaNovoDesenho,selectDesign:trocaDesenho,
   selectVariant:variante=>trocaDesenho(estado.desenhoId,variante),cutProject:()=>projetoDaCava(desenhoAtual()),
-  syncTheme:aplicaTemaNoMotor,syncStyles:agendaContexto,
+  syncTheme:aplicaTemaNoMotor,syncStyles:sincronizaEstilosDaCamada,
   rulerActive:()=>!!estado.regua,rulerSync:sincronizaReguaDaCava,rulerClosed:reguaDaCavaFechada,rulerHint:instrucaoDaReguaNaCava,rulerLeave:reguaAoSairDaCava,
   editGeometry:editaGeometriaCava,vectorCommand:comandoVetorialCava,
   deleteCutResult:apagaRecortadaAtual,deleteEmptyDesign:()=>removeDesenhoVazio(desenhoAtual()),isEmptyDesign:()=>desenhoSemNada(desenhoAtual()),

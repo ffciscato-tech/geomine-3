@@ -1744,7 +1744,7 @@ function drawLayer(L,options){
      alteração de cor, espessura, transparência, tracejado ou visibilidade
      feita nas propriedades é refletida no canvas paramétrico. */
   if(S._view==='cava2'&&window.CCMGISCava2?.syncStyles)
-    setTimeout(()=>window.CCMGISCava2.syncStyles(),0);
+    setTimeout(()=>window.CCMGISCava2.syncStyles(L),0);
   if(S._view==='v3d'&&typeof v3Auto==='function')setTimeout(()=>v3Auto(),0);
   attachFactories(L);
   if(L.llayer&&!append){ map.removeLayer(L.llayer); }

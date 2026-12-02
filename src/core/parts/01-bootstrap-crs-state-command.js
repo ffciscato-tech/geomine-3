@@ -371,6 +371,9 @@ function nodeSetVis(n, vis){
   if(lyr){ if(vis) lyr.addTo(map); else map.removeLayer(lyr); }
   // O olho altera o projeto; o render congelado continua usando sua própria vista.
   window.GeoMineLayoutLive?.change();
+  /* A aba Cava desenha as mesmas camadas e imagens: qualquer forma de ligar/desligar (olho,
+     menu de contexto, faixa) reflete nela na hora, não só o clique na árvore. */
+  if(S._view==='cava2')try{window.CCMGISCava2?.syncStyles?.();}catch(_){}
   /* UMA fonte de verdade: o olho da árvore controla mapa, Layout e 3D.
      Mantém o antigo dicionário apenas como espelho compatível com projetos
      já salvos, nunca mais como uma seleção independente. */
