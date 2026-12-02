@@ -188,8 +188,10 @@ test('o limite do trecho seguinte perde o degrau da rampa quando ainda é a linh
 test('para voltar a ter rampa: Marcar início da rampa num trecho sem rampa religa a rampa dele',()=>{
   const i=fonte.indexOf('}else if(ferramenta==="rampa"){'),j=fonte.indexOf('}else if(ferramenta==="retorno"){',i),t=fonte.slice(i,j);
   assert(i>0&&j>i);
-  assert.match(t,/objs\[melhor\.k\]\.anc=\{x:p\.x,y:p\.y\};/);
-  assert.match(t,/const religa=!trechoTemRampa\(melhor\.k\);\s+if\(religa\)\{ preparaTrocaDaRampa\(\[melhor\.k\], false\); defineRampaDoTrecho\(melhor\.k, true\); \}\s+try\{ regen\(\); \} finally\{ if\(religa\) encerraTrocaDaRampa\(\); \}/);
+  /* só o religar trata o limite do trecho seguinte; a rampa que só muda de lugar não mexe nele (ver
+     cava-vertice-e-rampa-congelada.test.cjs para o que acontece por dentro das linhas congeladas) */
+  assert.match(t,/const kR=melhor\.k, religa=!trechoTemRampa\(kR\);\s+if\(religa\) preparaTrocaDaRampa\(\[kR\], false\);\s+objs\[kR\]\.anc=\{x:p\.x,y:p\.y\};\s+if\(religa\) defineRampaDoTrecho\(kR, true\);/);
+  assert.match(t,/try\{ regen\(\); prendeRampaNasCongeladas\(kR, regR\); \} finally\{ if\(religa\) encerraTrocaDaRampa\(\); \}/);
   assert.match(t,/Rampa de volta neste trecho/);
   /* um histórico só: o Desfazer devolve o desenho sem rampa */
   assert.equal((t.match(/marcaHistorico\(\);/g)||[]).length,1);
@@ -197,10 +199,10 @@ test('para voltar a ter rampa: Marcar início da rampa num trecho sem rampa reli
 });
 
 test('a caixinha "Rampa ativa" do painel passa pelo mesmo caminho (e não apaga os retornos)',()=>{
-  const i=fonte.indexOf('const trocaRampa=!!(tipoCampo && /_rampa_on$/.test(el.id)'),t=fonte.slice(i,i+520);
-  assert(i>0);
+  const i=fonte.indexOf('const trocaRampa=!!(tipoCampo && /_rampa_on$/.test(el.id)'),j=fonte.indexOf('sincNb("cava"); sincNb("pilha");',i),t=fonte.slice(i,j);
+  assert(i>0&&j>i&&j-i<2200);
   assert.match(t,/if\(trocaRampa\) preparaTrocaDaRampa\(\[blocoAtivo\], !el\.checked\);/,'o painel já gravou o valor novo; o desenho ainda é o de antes');
-  assert.match(t,/try\{ regen\(\); \} finally\{ if\(trocaRampa\) encerraTrocaDaRampa\(\); \}/);
+  assert.match(t,/try\{\s+regen\(\);[^]*\} finally\{ if\(trocaRampa\) encerraTrocaDaRampa\(\); \}/);
   assert.doesNotMatch(t,/retornos=\[\]/);
 });
 

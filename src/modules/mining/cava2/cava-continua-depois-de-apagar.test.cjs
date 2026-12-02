@@ -19,8 +19,9 @@ test('depois de apagar, o nº de bancadas do painel volta a valer: a altura só 
 });
 
 test('o campo editado decide de qual trecho é a mudança, e nunca "nada acontece"',()=>{
-  const i=fonte.indexOf('const tipoCampo=(/^(cava|pilha)_/.exec(el.id)||[])[1];'),t=fonte.slice(i,i+1900);
-  assert(i>0,'o campo da pilha vai para a pilha, o da cava para a cava');
+  /* o trecho vai até o fim do tratador dos campos (ele cresceu com a rampa relançada por dentro das congeladas) */
+  const i=fonte.indexOf('const tipoCampo=(/^(cava|pilha)_/.exec(el.id)||[])[1];'),j=fonte.indexOf('sincNb("cava"); sincNb("pilha");',i),t=fonte.slice(i,j);
+  assert(i>0&&j>i&&j-i<4500,'o campo da pilha vai para a pilha, o da cava para a cava');
   assert(/if\(tipoCampo && objs\[tipoCampo\] && objs\[tipoCampo\]\.base && !\(objs\[blocoAtivo\] && objs\[blocoAtivo\]\.base && tipoDe\(blocoAtivo\)===tipoCampo\)\) blocoAtivo=tipoCampo;/.test(t));
   assert(/painelParaBloco\(\);/.test(t)&&/regen\(\);/.test(t));
   /* altura presa de propósito (trecho de cima com bancadas): o campo volta ao valor real e um aviso diz onde mudar */

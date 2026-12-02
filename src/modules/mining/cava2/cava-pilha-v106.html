@@ -1761,7 +1761,7 @@ function editaPorSementes(k, idxAnel, lado, op){
       }
     }
     for(const t of travasFixas(k)) delete t.nova;
-    return {ok:true};                         // ponto novo sobre a própria linha: a forma não muda
+    return {ok:true, rot:novo};               // ponto novo sobre a própria linha: a forma não muda (rot = o rótulo dele no contorno)
   }
   // canto sem vértice próprio na semente: o deslocamento dele na linha vira um campo, aplicado à semente
   const canto=acha(listas[0],op.rot)<0;
@@ -4628,7 +4628,7 @@ function projetaArcoEntradaFisico({P,Sk,corr,sourceRamp,z,tanFace,tanReference,s
 
 // As linhas de uma bancada são paralelas entre as concordâncias da pista.
 // Um trecho de rampa só abre a face nas cotas e no local em que passa.
-function arcosParalelosDaBancada(externo, atual, largura, pistas, interior, livre=false, larguraEditada=null) {
+function arcosParalelosDaBancada(externo, atual, largura, pistas, interior, livre=false, larguraEditada=null, editado=null) {
   const ref = offsetU(externo, -largura);
   if (ref.length < 3 || !anelDeBancadaValido(ref) || !bancadaContida(ref, externo)) return atual;
   const ca = cumulativo(atual), cr = cumulativo(ref);
@@ -4733,7 +4733,8 @@ function arcosParalelosDaBancada(externo, atual, largura, pistas, interior, livr
       const folga=distAoAnel(externo,q);
       return folga<.7*largura && folga<.55*larguraEditada(q);
     });
-    const usar=dif.length>0 && dobra && !dif.some(naPista) && !atingePista(L,M) && !atingePista(M,L);
+    // `editado`: numa junta (❄), onde o contorno dela não é o nominal a linha é do contorno — o arco fica como está
+    const usar=dif.length>0 && dobra && !dif.some(naPista) && !atingePista(L,M) && !atingePista(M,L) && !(editado && dif.some(editado));
     return {a,b,original,paralelo,M,usar};
   });
   if(!arcos.some(t=>t.usar))return atual;
@@ -4778,7 +4779,7 @@ function arcosParalelosDaBancada(externo, atual, largura, pistas, interior, livr
   return j>0 ? resultado.slice(j).concat(resultado.slice(0,j)) : resultado;
 }
 
-function ajustaAfastamentosDasBancadas(aneis,corredores,p,bermas,travas,livre=false,podeMover=null,continuacoes=[],emConjunto=false) {
+function ajustaAfastamentosDasBancadas(aneis,corredores,p,bermas,travas,livre=false,podeMover=null,continuacoes=[],emConjunto=false,contornos=false) {
   if(!corredores?.length || aneis.length<2) return false;
   const tanFace=Math.tan(rad(p.face)), iniciais=aneis.map(a=>a.P);
   // Uma correção pode liberar o canto da bancada anterior. Conferir de novo
@@ -4805,8 +4806,25 @@ function ajustaAfastamentosDasBancadas(aneis,corredores,p,bermas,travas,livre=fa
           return distAoAnel(externo,pontoNoArco(interno,arcos,s));
         };
       }
+      /* ONDE O CONTORNO DE UMA JUNTA (❄) FOI EDITADO, A LINHA É DO CONTORNO (02/12/2026, gravação das
+         12h03: "veja o que acontece quando eu estou movendo os vértices" — o vértice arrastado
+         voltava para a linha ao soltar). Este acerto de afastamento exato veio na versão publicada
+         por fora em 01/12 e só poupava a junta com o desenho gravado (t.P). Durante um arrasto o
+         desenho da junta está solto, para ser refeito do contorno: o acerto tomava a linha por
+         comum e a devolvia à paralela exata da vizinha — longe da rampa o alargamento da berma
+         sumia, o solucionador via a linha "sem responder" e recusava o arrasto ("ali a linha não
+         comporta mais"). A junta guarda o esqueleto nominal dela (SkNominal, posto pelo gerador):
+         um arco só é levado à paralela exata se, nos pontos em que diverge dela, o contorno da
+         junta ainda é o nominal. Junta sem edição continua acertada como sempre. Vale só na
+         geração normal do desenho (`contornos`, pedido pelo geraDesign): a edição livre e o
+         acompanhamento em conjunto continuam exatamente como eram. */
+      let editado=null;
+      if(contornos && h<1e-7 && a.SkNominal && a.Sk && a.Sk.length>=4){
+        const S=a.Sk, cS=cumulativo(S), N=a.SkNominal;
+        editado=q=>distAoAnel(N, pontoNoArco(S, cS, arcoMaisProximo(S, cS, q).s))>0.05;
+      }
       const limiteInterno=emConjunto ? null : aneis[g+1]?.P;
-      const Q=arcosParalelosDaBancada(anterior.P,a.P,dist,locais,limiteInterno,livre,larguraEditada);
+      const Q=arcosParalelosDaBancada(anterior.P,a.P,dist,locais,limiteInterno,livre,larguraEditada,editado);
       if(Q!==a.P && continuacoes.every(c=>Math.abs(c.z-a.z)>.00001 || bancadaContida(c.P,Q))) a.P=Q;
     }
     // Ajustar o bloco livre inteiro antes de conferir seus vizinhos. Usar
@@ -5244,6 +5262,8 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
         ? tAqui.S.map(q=>({x:q.x, y:q.y, si:q.si}))
         : offsetBermaVar(SkP, p.berma, edB);
       if(tAqui && tAqui.S && tAqui.S.length>=4 && !tAqui.alvo) Eref=SkC2;   // só nas juntas (❄); a trava da tecla F (que tem .alvo) fica como era
+      // o esqueleto que esta linha teria sem a junta: é contra ele que se vê onde o contorno foi editado (ajustaAfastamentosDasBancadas)
+      const SkNominal=(tAqui && tAqui.S && tAqui.S.length>=4 && !tAqui.alvo) ? offsetBermaVar(SkP, p.berma, edB) : null;
       // ">" estrito: berma 0 dá área IGUAL (offset nulo) e é válida
       if(SkC2.length<4 || perimetro(SkC2)<minPer || areaAssinada(SkC2)<=0 ||
          Math.abs(areaAssinada(SkC2))>Math.abs(areaAssinada(SkP))*(1+1e-9)){ truncou=true; gargalo=gargalo||achaGargalo(SkP); break; }
@@ -5284,7 +5304,12 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
           avisos.push('Projeção da entrada: não foi possível encaixar a face da rampa nesta bancada sem alterar o restante; reposicione R.');
         if(rt.ent) ancBoca=rt.ent;
       }else{
-        C2=offsetU(Pb, -p.berma);
+        /* SEM RAMPA a linha de uma junta (❄) também é o contorno dela (02/12/2026). Era sempre a
+           paralela nominal da linha de fora: numa junta de contorno próprio — a berma alargada
+           pelo ❄ — o desenho só ficava certo enquanto estava gravado; solto para ser refeito
+           (durante um arrasto), voltava ao nominal, e a linha arrastada não respondia. Com a
+           rampa já era assim (montaAnel parte do contorno). */
+        C2=(tAqui && tAqui.S && tAqui.S.length>=4 && !tAqui.alvo) ? SkC2.map(q=>({x:q.x, y:q.y, si:q.si})) : offsetU(Pb, -p.berma);
       }
       if(C2.length<4){ truncou=true; gargalo=gargalo||achaGargalo(SkP); break; }
       C2=garanteDentro(Pb, C2, Math.min(0.3, p.berma*0.5));
@@ -5304,6 +5329,7 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
       C2=reporHandles(C2);
       if(!anelOK(C2) || cruzaMuito(C2, Pb) || vazaFora(C2) || foraDe(C2, Pb)){ truncou=true; gargalo=gargalo||achaGargalo(SkP); break; }
       aneis.push({P:C2, z:zB, tp:tpE, ov: (edB && edB.length) ? "edit" : false, Sk:SkC2,projecaoEntrada:projecaoCrista,
+        ...(SkNominal && SkNominal.length>=4 ? {SkNominal} : {}),
         // estado da RAMPA neste ponto: sem congelar isto, a rampa se re-assenta
         // quando a linha externa muda e ARRASTA a string congelada junto (ela
         // andava 27 m mesmo com o esqueleto fixo)
@@ -5480,7 +5506,7 @@ function geraDesign(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno
       if(entradaHerdada)avisos.push('Entrada ajustada à parede do trecho superior; os pontos manuais permanecem na receita, inclusive os limitados pela parede neste arco.');
     }else avisos.push('Projeção da entrada: não foi possível ajustar somente o arco da entrada ('+motivo+'); geometria anterior preservada.');
   }
-  ajustaAfastamentosDasBancadas(aneis,corredores,p,bermas,travas);
+  ajustaAfastamentosDasBancadas(aneis,corredores,p,bermas,travas,false,null,[],false,true);   // true: onde o contorno de uma junta foi editado, a linha é dele
   // o resto do app espera [0] = fundo/topo ... [fim] = linha desenhada
   aneis.reverse();
 
@@ -5892,6 +5918,37 @@ function congeladaComRampa(t){
     if(t.S && assinaturaDoContorno(t.S)===g.marca){ t.S=g.S; t.Sin=g.Sin; if(t.est) t.est=Object.assign({}, t.est, {voltas:g.voltas}); }
   }
   soltaPinos(t);
+}
+/* A RAMPA MUDA DE LUGAR TAMBÉM POR DENTRO DAS LINHAS CONGELADAS (02/12/2026, gravação das 12h05:
+   "depois que eu movimentei os vértices… quando eu fui mudar a rampa de local, ela não reconhecia
+   mais"). Mover vértices com o ❄ deixa uma linha congelada, e a linha congelada guarda o estado
+   da rampa ali (est) — é o que impede a rampa de se reacomodar por dentro quando alguém mexe
+   numa linha de fora. Só que isso valia também para quem mudava A PRÓPRIA RAMPA: marcado um
+   início novo, o primeiro trecho acompanhava e, da linha congelada para dentro, a rampa
+   continuava onde estava — uma rampa partida em duas. Quando a pessoa muda a rampa de propósito
+   (Marcar início da rampa, ou o sentido no painel), o estado guardado é solto, a rampa é
+   lançada de novo pelo trecho inteiro e o estado novo volta a ficar preso em cada linha
+   congelada. O CONTORNO da linha congelada não é tocado (é a linha sem a rampa): o que muda nela
+   é só o recorte da rampa, que passa para onde a rampa nova corre — exatamente o desenho que
+   sairia se a linha tivesse sido congelada já com a rampa no lugar novo. Voltando o início para
+   onde estava, o desenho volta ao que era. */
+function soltaRampaDasCongeladas(k){
+  const reg=[];
+  for(const t of travasFixas(k)){ reg.push({t, est:t.est||null}); t.est=null; soltaPinos(t); }
+  return reg;
+}
+// depois do regen: o estado da rampa (o novo) volta a ficar preso em cada linha congelada que já o guardava
+function prendeRampaNasCongeladas(k, reg){
+  const o=objs[k]; if(!o || !reg) return;
+  for(const r of reg){
+    if(!r.est) continue;
+    const a=(o.design && !o.erro) ? anelDaGeracao(o.design, r.t.g) : null;
+    // a linha não existe no desenho novo (ele fechou antes, ou não saiu): fica o estado de antes
+    r.t.est=(a && a.est) ? JSON.parse(JSON.stringify(a.est)) : r.est;
+  }
+}
+function notaDaRampaRelancada(titulo, nC){
+  return `<b>${titulo}</b> — a rampa foi lançada de novo pelo trecho inteiro, também por dentro ${nC===1 ? "da linha congelada (❄). O contorno dela não mudou" : "das "+nC+" linhas congeladas (❄). O contorno delas não mudou"}: só o recorte da rampa passou para o lugar novo. O <b>Desfazer</b> devolve.`;
 }
 // antes de trocar a rampa dos trechos `quais` (apagar ou religar) e do regen; encerraTrocaDaRampa depois dele
 function preparaTrocaDaRampa(quais, estavaLigada){
@@ -7818,7 +7875,17 @@ document.querySelectorAll("aside input:not(#ccmgisEmpolamento), aside select").f
        seguinte acompanha. Os retornos marcados ficam guardados: a caixinha liga e desliga, não apaga. */
     const trocaRampa=!!(tipoCampo && /_rampa_on$/.test(el.id) && objs[blocoAtivo] && objs[blocoAtivo].base && tipoDe(blocoAtivo)===tipoCampo);
     if(trocaRampa) preparaTrocaDaRampa([blocoAtivo], !el.checked);     // o painel já gravou o valor novo; o desenho ainda é o de antes
-    try{ regen(); } finally{ if(trocaRampa) encerraTrocaDaRampa(); }
+    // sentido da rampa trocado: como no início novo, ela é lançada de novo também por dentro das linhas congeladas
+    const viraRampa=!!(tipoCampo && /_rampa_dir$/.test(el.id) && objs[blocoAtivo] && objs[blocoAtivo].base && tipoDe(blocoAtivo)===tipoCampo && trechoTemRampa(blocoAtivo) && travasFixas(blocoAtivo).length);
+    const regV=viraRampa ? soltaRampaDasCongeladas(blocoAtivo) : null;
+    try{
+      regen();
+      if(regV){
+        prendeRampaNasCongeladas(blocoAtivo, regV);
+        const nC=regV.filter(r=>!r.t.solta && !r.t.nova).length;
+        if(nC && objs[blocoAtivo].design && !objs[blocoAtivo].erro){ ultimaEdicao=notaDaRampaRelancada("sentido da rampa trocado", nC); mostraNota(ultimaEdicao, false, 9000); }
+      }
+    } finally{ if(trocaRampa) encerraTrocaDaRampa(); }
   }));
 sincNb("cava"); sincNb("pilha");
 
@@ -7946,14 +8013,27 @@ cv.addEventListener("pointerdown", e=>{
       const gR=encaixeNaLinhaBase(melhor.base, e.offsetX, e.offsetY, foiToque(e));
       if(gR){ p={x:gR.x, y:gR.y}; marcaEncaixe(gR); }
       marcaHistorico();
-      objs[melhor.k].anc={x:p.x,y:p.y};
       /* trecho SEM rampa (apagada pelo botão ou pela caixinha do painel): marcar o início é pedir
-         a rampa de volta — ela é religada neste trecho, começando no ponto tocado */
-      const religa=!trechoTemRampa(melhor.k);
-      if(religa){ preparaTrocaDaRampa([melhor.k], false); defineRampaDoTrecho(melhor.k, true); }
-      try{ regen(); } finally{ if(religa) encerraTrocaDaRampa(); }
+         a rampa de volta — ela é religada neste trecho, começando no ponto tocado. Com rampa, é
+         a rampa mudando de lugar. Nos dois casos ela é lançada de novo pelo trecho inteiro, por
+         dentro das linhas congeladas também (soltaRampaDasCongeladas). O limite do trecho
+         seguinte fica como sempre ficou: só o religar o trata (preparaTrocaDaRampa). */
+      const kR=melhor.k, religa=!trechoTemRampa(kR);
+      if(religa) preparaTrocaDaRampa([kR], false);
+      objs[kR].anc={x:p.x,y:p.y};
+      if(religa) defineRampaDoTrecho(kR, true);
+      const regR=soltaRampaDasCongeladas(kR);
+      try{ regen(); prendeRampaNasCongeladas(kR, regR); } finally{ if(religa) encerraTrocaDaRampa(); }
+      if(!religa && regR.length && objs[kR].design && !objs[kR].erro){
+        const nC=regR.filter(r=>!r.t.solta && !r.t.nova).length;
+        if(nC){
+          ultimaEdicao=notaDaRampaRelancada("início da rampa mudado", nC);
+          mostraNota(ultimaEdicao, false, 9000);
+          $("st_dica").innerHTML=`<b>RAMPA</b> — <span style="color:#f0b429">${ultimaEdicao}</span>`;
+        }
+      }
       if(religa){
-        const feita=!!(objs[melhor.k].design && objs[melhor.k].design.corredores.length);
+        const feita=!!(objs[kR].design && objs[kR].design.corredores.length);
         ultimaEdicao=feita ? `<b>Rampa de volta neste trecho</b> — começa no ponto tocado (R). Toque em outro ponto do limite para mudar o início; o <b>Desfazer</b> devolve o desenho sem rampa.`
                            : `<b>A rampa foi religada neste trecho, mas não coube</b> a partir do ponto tocado — toque em outro ponto do limite, ou use o <b>Desfazer</b>.`;
         mostraNota(ultimaEdicao, !feita, 9000);
@@ -8068,17 +8148,24 @@ cv.addEventListener("pointerdown", e=>{
         const raio=plano ? 17 : 10;
         // o toque está num "+" (meio de segmento) da linha que anda? então é inserção, não pegada
         const alcasEd=new Set(alcasDoAnel(sel.alvo, iEd, !!plano)), alcasSel=iEd===sel.idx ? alcasEd : new Set(alcasDoAnel(sel.alvo, sel.idx));
-        const maisNoMeio=A2=>{ const H=A2.P.filter(q2=>alcasEd.has(q2));
+        // distância do toque ao "+" mais próximo (até 9 px), ou null
+        const distAoMais=A2=>{ const H=A2.P.filter(q2=>alcasEd.has(q2)); let m=null;
           for(let i=0;i<H.length;i++){ const a=H[i], b=H[(i+1)%H.length], [ax,ay]=W2S(a.x,a.y), [bx,by]=W2S(b.x,b.y);
             if(Math.hypot(bx-ax,by-ay)<26) continue;
-            if(Math.hypot(e.offsetX-(ax+bx)/2, e.offsetY-(ay+by)/2)<9) return true; }
-          return false; };
+            const d=Math.hypot(e.offsetX-(ax+bx)/2, e.offsetY-(ay+by)/2); if(d<9 && (m===null || d<m)) m=d; }
+          return m; };
+        const maisNoMeio=A2=>distAoMais(A2)!==null;
         const perto=(A2,r)=>{ let bi=-1, bd=1e30; const vale=A2===anelEd ? alcasEd : alcasSel;
           A2.P.forEach((p,i)=>{ if(!vale.has(p)) return;
             const [sx,sy]=W2S(p.x,p.y), d=Math.hypot(e.offsetX-sx, e.offsetY-sy);
             if(d<r && d<bd){ bd=d; bi=i; } });
           return {i:bi, d:bd}; };
         let {i:vi, d:vd}=perto(anelEd, raio);
+        /* O "+" DE UM SEGMENTO CURTO É DO "+" (02/12/2026): com um lado congelado o vértice é pego
+           a até 17 px, e o "+" aparece em todo segmento de 26 px ou mais — num segmento de 26 a
+           34 px os dois vértices ficam a menos de 17 px do "+", e o toque em cima dele pegava um
+           vértice (às vezes um ponto da rampa, que não anda). Ganha quem está mais perto do toque. */
+        if(vi>=0 && plano){ const dM=distAoMais(anelEd); if(dM!==null && dM<vd) vi=-1; }
         if(vi<0 && plano && !(melhor && melhor.d<10) && !maisNoMeio(anelEd)){
           const naLinha=Math.min(distAoAnel(anelEd.P,q), distAoAnel(anel.P,q))*escala<=13 || perto(anel, raio).i>=0;
           if(naLinha){ const c=perto(anelEd, 90); if(c.i>=0){ vi=c.i; vd=11; } }
@@ -8125,7 +8212,32 @@ cv.addEventListener("pointerdown", e=>{
         const r=editaPorSementes(sel.alvo, iM, ladoM, {tipo:"insere", em:melP.m});
         if(!r.ok) devolveEdicaoLivre(sel.alvo, guardado);
         ultimaEdicao=r.ok ? "vértice novo na linha que anda — arraste-o" : `<b>não inseri</b> — ${r.erro}`;
-        regen(); atualizaDicaSel(); return;
+        if(!r.ok) mostraNota(ultimaEdicao, true, 8000);
+        regen(); atualizaDicaSel();
+        /* O "+" JÁ COMEÇA O ARRASTO DO VÉRTICE NOVO (02/12/2026, gravação das 12h03). O toque no "+"
+           só criava o vértice; para movê-lo era preciso soltar e pegar de novo — quem apertava e
+           arrastava num gesto só via o vértice nascer e ficar parado. Agora o mesmo gesto segue
+           arrastando o vértice criado, como já era no limite de fora. Solto sem arrastar, fica só
+           o vértice novo — e "sem arrastar" tem folga (sx0, sy0): o tremor do dedo ou do mouse
+           num toque parado não desloca o vértice. A criação já marcou o desfazer: o arrasto não
+           marca outro. */
+        if(r.ok && sel && objs[sel.alvo] && objs[sel.alvo].design){
+          const an2=objs[sel.alvo].design.aneis, lado2=ladoDaSelecao(), plano2=lado2 ? planoDoLado(an2, sel.idx, lado2) : null,
+            iEd2=plano2 ? plano2.anda : sel.idx, anel2=an2[iEd2];
+          if(anel2){
+            // o vértice criado: pelo rótulo dele no contorno; sem rótulo (linha sem junta), a alça que nasceu no lugar do "+"
+            const vale=new Set(alcasDoAnel(sel.alvo, iEd2, !!plano2)); let vi=(r.rot!=null) ? anel2.P.findIndex(p2=>p2.si===r.rot && vale.has(p2)) : -1, bd=1.5;
+            if(vi<0) anel2.P.forEach((p2,i)=>{ if(!vale.has(p2)) return; const d=Math.hypot(p2.x-melP.m.x, p2.y-melP.m.y); if(d<bd){ bd=d; vi=i; } });
+            if(vi>=0){
+              editando={tipo:"anel", alvo:sel.alvo, idx:iEd2, vi, jaMarcado:true, inseriu:true, sx0:e.offsetX, sy0:e.offsetY,
+                        orig:anel2.P.map(p2=>({x:p2.x,y:p2.y,si:p2.si})), work:anel2.P.map(p2=>({x:p2.x,y:p2.y,si:p2.si})),
+                        p0:{x:anel2.P[vi].x, y:anel2.P[vi].y}};
+              if(plano2){ editando.lado=lado2; editando.c0={x:q.x, y:q.y}; }
+              try{ cv.setPointerCapture(e.pointerId); }catch(_){}
+            }
+          }
+        }
+        return;
       }
       if(melP){ marcaHistorico(); insereEmTodas(sel.alvo, melP.m); regen(); return; }
     }
@@ -8444,6 +8556,11 @@ cv.addEventListener("pointermove", e=>{
   }
   if(editando){
     if(editando.tipo==="anel"){
+      // vértice recém-criado pelo "+": só vira arrasto quando o ponteiro sai de perto do toque (8 px no dedo, 5 no mouse)
+      if(editando.inseriu && !editando.saiu){
+        if(Math.hypot(e.offsetX-editando.sx0, e.offsetY-editando.sy0)<(foiToque(e) ? 8 : 5)) return;
+        editando.saiu=true;
+      }
       // move SÓ o vértice pego — a string selecionada tem os vértices da linha
       // desenhada, então editar uma string é igual a editar a linha externa
       const c0=editando.c0||editando.p0;
@@ -8525,8 +8642,19 @@ cv.addEventListener("pointerup", e=>{
         objs[editando.alvo].design.aneis[editando.idx].P=editando.orig;
         const r=arrastaPorPassos(editando.alvo, editando.idx, lado, de.si, {x:de.x,y:de.y}, {x:para.x,y:para.y});
         viaSementes=true;
-        if(!r.ok){ histUndo.pop(); atualizaBotoesHist(); ultimaEdicao=`<b>arrasto recusado</b> — ${r.motivo||"a linha não comporta esse movimento"}. Puxe menos, ou em outra direção.`; }
-        else if(!r.completo) ultimaEdicao=`<b>foi até onde cabia</b>: ${fmt(r.andou,1)} m dos ${fmt(r.pedido,1)} m puxados`+(r.motivo?` — além disso ${r.motivo}`:` — ali a linha não comporta mais`)+` (Ctrl+Z desfaz)`;
+        /* O MOTIVO APARECE SOBRE O DESENHO (02/12/2026, gravação das 12h03): o arrasto recusado era
+           explicado só na barra de baixo, que no iPad fica atrás do painel de comandos — a pessoa
+           via o vértice voltar para a linha sem saber por quê. O vértice criado pelo "+" neste
+           mesmo gesto fica na linha (a criação tem o seu desfazer), para ser arrastado de novo. */
+        if(!r.ok){
+          if(!editando.inseriu){ histUndo.pop(); atualizaBotoesHist(); }
+          ultimaEdicao=`<b>arrasto recusado</b> — ${r.motivo||"a linha não comporta esse movimento"}. Puxe menos, ou em outra direção.`+(editando.inseriu ? ` O vértice novo ficou na linha.` : ``);
+          mostraNota(ultimaEdicao, true, 8000);
+        }
+        else if(!r.completo){
+          ultimaEdicao=`<b>foi até onde cabia</b>: ${fmt(r.andou,1)} m dos ${fmt(r.pedido,1)} m puxados`+(r.motivo?` — além disso ${r.motivo}`:` — ali a linha não comporta mais`)+` (o Desfazer volta)`;
+          mostraNota(ultimaEdicao, true, 8000);
+        }
         else ultimaEdicao=`vértice movido ${fmt(r.andou,1)} m` + (lado ? ` — o lado de ${lado==="fora"?"fora":"dentro"} ficou <b>congelado</b>, sem mexer em nada; o de ${lado==="fora"?"dentro":"fora"} acompanhou` : ` — só o bloco desta linha andou; a berma da junta absorveu`);
       }else if(mudou){
         if(!editando.jaMarcado) marcaHistorico();
@@ -9050,6 +9178,7 @@ cv.addEventListener("pointerup", e=>{
       if(!ok){                                                                  // não coube: as descongeladas ficam onde estavam
         objs[alvoEd].bermas._travas=JSON.parse(copiaT); devolveBlocos(); regen();
         ultimaEdicao="as linhas <b>descongeladas não acompanharam</b> este movimento: com elas junto o desenho perderia bancadas. Puxe menos, ou mova por partes.";
+        mostraNota(ultimaEdicao, true, 9000);
       }else if(nDepois>nAn){
         ultimaEdicao="as linhas descongeladas acompanharam o movimento — <b>a quantidade de bancadas mudou com este arrasto</b>; confira o topo/fundo do projeto (o desfazer devolve)";
       }
@@ -9062,6 +9191,7 @@ cv.addEventListener("pointerup", e=>{
     if(marcou && !viaSementes && travasFixas(alvoEd).length && invasaoDasFixadas(alvoEd)>invasao0+0.3){
       desfaz(); histRedo.pop(); atualizaBotoesHist();
       ultimaEdicao="<b>arrasto desfeito</b> — a linha passaria por cima de uma linha fixada ❄ (a azul). Puxe menos, ou descongele a fixada no ❄ riscado (ela fica onde está e passa a acompanhar).";
+      mostraNota(ultimaEdicao, true, 9000);
       if(sel) atualizaDicaSel(); else $("st_dica").innerHTML=`<b>EDITAR</b> — <span style="color:#f0b429">${ultimaEdicao}</span>`;
       redesenha();
     }
@@ -9090,7 +9220,7 @@ cv.addEventListener("dblclick", e=>{
         const guardado=soltaEdicaoLivre(k);
         const r=editaPorSementes(k, iEd, lado, {tipo:"apaga", rot:alvoV.si, de:{x:alvoV.x,y:alvoV.y}});
         if(!r.ok) devolveEdicaoLivre(k, guardado);
-        if(!r.ok){ histUndo.pop(); atualizaBotoesHist(); ultimaEdicao=`<b>não apaguei</b> — ${r.erro}.`; }
+        if(!r.ok){ histUndo.pop(); atualizaBotoesHist(); ultimaEdicao=`<b>não apaguei</b> — ${r.erro}.`; mostraNota(ultimaEdicao, true, 8000); }
         else ultimaEdicao=lado ? `vértice apagado só do lado que anda — o lado de ${lado==="fora"?"fora":"dentro"} continua <b>congelado</b>, igual` : "vértice apagado só no bloco desta linha";
         regen(); atualizaDicaSel(); e.preventDefault(); return;
       }

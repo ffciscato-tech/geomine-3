@@ -1560,6 +1560,80 @@ publicou de outro lugar e este repositório está desatualizado.
   gerador já fazia uma pista sem sentido (medido na versão anterior: 1.054 m de
   pista onde o normal é ~600 m); marcar o início um pouco ao lado resolve.
   Teste em `mining/cava2/cava-apagar-rampa.test.cjs`.
+- **Aba Cava: o vértice arrastado com um lado congelado não volta mais para a
+  linha, e a rampa muda de lugar também por dentro da linha congelada.** Duas
+  gravações de 02/12/2026: "veja o que acontece quando eu estou movendo os
+  vértices" (12h03) e "depois que eu movimentei os vértices, aconteceu isso:
+  quando eu fui mudar a rampa de local, ela não reconhecia mais" (12h05).
+  - **O vértice voltava.** Com um ❄ ligado, a linha arrastada é uma junta: o
+    desenho dela nasce do contorno gravado. O acerto de afastamento exato que
+    veio na versão publicada por fora em 01/12 (`ajustaAfastamentosDasBancadas`)
+    só poupava a junta com o desenho gravado; durante o arrasto o desenho está
+    solto, e o acerto devolvia a linha à paralela exata da vizinha. Longe da
+    rampa o alargamento sumia, o solucionador via a linha "sem responder" e
+    recusava o arrasto — com o motivo escrito só na barra de baixo, que no iPad
+    fica atrás do painel de comandos. Apareceu às 10h03 do mesmo dia, quando o
+    arrasto voltou ao modo de 29/11. Agora, **onde o contorno da junta foi
+    editado, a linha é do contorno**: o gerador guarda na junta o esqueleto que
+    ela teria sem edição (`SkNominal`) e o acerto só leva à paralela exata o
+    arco em que o contorno ainda é esse. Junta sem edição nenhuma continua
+    acertada como as outras linhas (congelar não muda o desenho — conferido em
+    200 combinações de forma, início e sentido da rampa: mesmas diferenças da
+    versão anterior), e a regra vale só na geração normal do desenho: a edição
+    livre e o acompanhamento em conjunto chamam o acerto como antes. Sem rampa
+    a linha da junta também passa a ser o contorno dela (era sempre a paralela
+    nominal da linha de fora). Medido no mesmo gesto da gravação: 18 m puxados,
+    18 m andados, igual à versão de 29/11 nas três linhas junto do vértice;
+  - **o "+" já arrasta.** O toque no "+" da linha que anda só criava o vértice:
+    quem apertava e arrastava num gesto só via o vértice nascer e ficar parado.
+    Agora o mesmo gesto segue arrastando o vértice criado (como já era no
+    limite de fora), com um Desfazer só. O toque parado continua só criando o
+    vértice: há uma folga (8 px no dedo, 5 no mouse) antes de o gesto virar
+    arrasto, para o tremor do toque não deslocar a linha. Num segmento curto
+    (26 a 34 px) o toque em cima do "+" pegava o vértice vizinho — às vezes um
+    ponto da rampa, que não anda; ganha quem está mais perto do toque;
+  - **o motivo aparece sobre o desenho.** Arrasto recusado, "foi até onde
+    cabia", vértice que não pôde ser apagado ou inserido, arrasto desfeito por
+    passar sobre linha fixada: todos vão para a nota sobre o desenho
+    (`mostraNota`), não só para a barra de baixo. O vértice criado pelo "+" no
+    gesto recusado fica na linha;
+  - **a rampa não reconhecia o lugar novo.** A linha congelada guarda o estado
+    da rampa ali (`est`), para a rampa não se reacomodar por dentro quando
+    alguém mexe numa linha de fora. Isso valia também para quem mudava a própria
+    rampa: marcado um início novo, o primeiro trecho acompanhava e, da linha
+    congelada para dentro, a rampa continuava onde estava — partida em duas
+    (medido: 158 a 464 m entre o fim de um trecho e o começo do seguinte, onde o
+    normal é a largura da berma). Em **Marcar início da rampa** e no **sentido
+    da rampa** do painel, o estado guardado é solto, a rampa é lançada de novo
+    pelo trecho inteiro e o estado novo volta a ficar preso
+    (`soltaRampaDasCongeladas`, `prendeRampaNasCongeladas`). O contorno da linha
+    congelada não é tocado: nela só o recorte da rampa passa para o lugar novo.
+    Voltando o início para onde estava, o desenho volta ao que era; o Desfazer
+    devolve ponto a ponto; uma nota diz o que foi feito.
+
+  Conferido no navegador (iPad e computador emulados, temas claro e escuro,
+  terreno da CSN): o gesto da gravação das 12h03 cinco vezes seguidas com rampa
+  e quatro sem rampa (18 m a partir do "+", um Desfazer cada — na versão
+  anterior o vértice nascia e não andava); toque parado no "+" com 3 px de
+  tremor (a linha não sai do lugar) e arrasto de 9 px (já anda); início da
+  rampa levado a cinco pontos do limite com uma linha congelada, na pilha e na
+  cava — rampa inteira (maior vão de 11 a 20 m), contorno da congelada igual,
+  71 a 78 % da linha desenhada idêntica e o resto é o recorte da rampa que saiu
+  de um lugar e entrou no outro, cinco Desfazer devolvem tudo, refazer o
+  desenho não muda nada e outro vértice continua andando depois; sentido
+  trocado no painel; rampa com volta completa numa pilha pequena (início novo
+  e de volta: desenho idêntico ao do começo); desenho de dois trechos (o de
+  cima não muda).
+
+  Não mexido: a inclinação, a largura e o raio da rampa digitados no painel com
+  linha congelada continuam valendo como antes (na inclinação fica um salto de
+  30 a 50 m na linha congelada); num desenho dividido (✂) o início novo no
+  trecho de baixo não muda o limite nem a rampa do trecho de cima, como sempre;
+  no topo quase fechado de uma pilha pequena, com a rampa já em volta completa,
+  a linha congelada editada pode sair com um bico — igual nas versões de 29/11
+  e anterior. Testes em `mining/cava2/cava-vertice-e-rampa-congelada.test.cjs`
+  (os que conferem o comportamento novo falham contra o motor anterior) e
+  `mining/cava2/cava-apagar-rampa.test.cjs`.
 - **Linha descongelada volta ao estilo dela, na aba Cava e no mapa 2D.** Pedido
   de 02/12/2026: "quando eu descongelar uma linha, ela deve voltar ao estilo que
   ela era antes… no caso de um pé, voltar a ser pontilhada; ela só muda quando
