@@ -686,6 +686,34 @@ function aplicaEstiloDesenho(redraw=true){
    camadas e imagens) e um redesenho completo. A camada Bruta do desenho ativo não entra no
    contexto — o motor desenha a versão editável —, então redesenhá-la a cada edição não precisa
    reconstruir nada: era trabalho repetido a cada vértice movido, e a imagem de fundo "tremia". */
+/* TRÊS CLIQUES NA CAMADA TAMBÉM NA ABA CAVA (pedido de 02/12/2026: "a função de dar 3 cliques e
+   aproximar o zoom … na camada … deve funcionar também no modo Cava"; desfeito com as demais
+   mudanças do dia e recolocado a pedido: "agora coloque o zoom nos 3 cliques"). O zoom do Mapa 2D
+   não se vê com a aba Cava aberta; aqui a vista do desenho da Cava é enquadrada na extensão da
+   camada (vetorial, MDT ou ortofoto). Devolve false fora da aba Cava, e o zoom normal do 2D segue. */
+function zoomNaCamadaCava(alvo){
+  if(typeof S==='undefined'||S._view!=='cava2'||!workspace()?.classList.contains('on')||!alvo)return false;
+  const A=api(),cv=doc2D()?.getElementById('cv');if(!A||!cv||typeof A.setView!=='function')return false;
+  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+  const junta=q=>{if(!q||!Number.isFinite(q.x)||!Number.isFinite(q.y))return;x0=Math.min(x0,q.x);x1=Math.max(x1,q.x);y0=Math.min(y0,q.y);y1=Math.max(y1,q.y);};
+  if(Array.isArray(alvo.features)){
+    for(const f of alvo.features){if(!f?.geom)continue;
+      for(const P of caminhosDaGeometria(f.geom)){const passo=Math.max(1,Math.floor(P.length/400));
+        for(let i=0;i<P.length;i+=passo)junta(pontoNoTrabalho(alvo,P[i]));junta(pontoNoTrabalho(alvo,P[P.length-1]));}}
+  }else{
+    let g=null;
+    if(alvo===S.img&&alvo._warpWM&&alvo._llbounds)g=georreferenciaMercatorDaImagem(alvo._llbounds,8);
+    else if(alvo===S.img&&Array.isArray(alvo.b)&&alvo.b.length===4)g={bounds:alvo.b.slice(),mesh:null};
+    else g=georreferenciaDoOverlay(alvo.overlay);
+    if(g?.mesh?.points)g.mesh.points.forEach(junta);
+    else if(Array.isArray(g?.bounds)){junta({x:g.bounds[0],y:g.bounds[1]});junta({x:g.bounds[2],y:g.bounds[3]});}
+  }
+  if(!(x1>=x0)||!(y1>=y0)){if(typeof toast==='function')toast('Sem extensão para aproximar nesta camada');return true;}
+  const w=cv.clientWidth,h=cv.clientHeight,dx=Math.max(x1-x0,1),dy=Math.max(y1-y0,1),esc=Math.min(w/dx,h/dy)*.88;
+  if(!(esc>0)||w<2||h<2)return false;
+  A.setView({escala:esc,ox:w/2-(x0+x1)/2*esc,oy:h/2+(y0+y1)/2*esc,vistaManual:true});
+  status(`Vista da Cava enquadrada em “${alvo.name||'camada'}”.`);return true;
+}
 function sincronizaEstilosDaCamada(L){
   const d=desenhoAtual();
   if(L&&d&&L._cava2DesignId===d.id&&d.variante!=='recortada'&&designRuntime(d))return false;
@@ -3147,7 +3175,7 @@ window.CCMGISCava2={open:abre,close:fecha,importSelected:importaSelecionada,
   setBasemap:selecionaFundoCava,getBasemap:fundoCava,refreshBasemap:atualizaFundoCava,_basemapPlan:planoFundoCava,
   openMiningMode:abreModoCava,newDesign:criaNovoDesenho,selectDesign:trocaDesenho,
   selectVariant:variante=>trocaDesenho(estado.desenhoId,variante),cutProject:()=>projetoDaCava(desenhoAtual()),
-  syncTheme:aplicaTemaNoMotor,syncStyles:sincronizaEstilosDaCamada,
+  syncTheme:aplicaTemaNoMotor,syncStyles:sincronizaEstilosDaCamada,zoomToLayer:zoomNaCamadaCava,
   rulerActive:()=>!!estado.regua,rulerSync:sincronizaReguaDaCava,rulerClosed:reguaDaCavaFechada,rulerHint:instrucaoDaReguaNaCava,rulerLeave:reguaAoSairDaCava,
   editGeometry:editaGeometriaCava,vectorCommand:comandoVetorialCava,
   deleteCutResult:apagaRecortadaAtual,deleteEmptyDesign:()=>removeDesenhoVazio(desenhoAtual()),isEmptyDesign:()=>desenhoSemNada(desenhoAtual()),
