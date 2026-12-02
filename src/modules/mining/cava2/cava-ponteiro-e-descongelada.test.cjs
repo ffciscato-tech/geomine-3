@@ -22,8 +22,21 @@ test('as coordenadas têm largura fixa: a dica não anda para os lados quando os
   assert.match(c,/for\(const d of "0123456789"\)\{ el\.innerHTML=txt\.replace\(\/\\d\/g,d\); maior=Math\.max\(maior, el\.getBoundingClientRect\(\)\.width\); \}/,'a largura do maior número com aquelas casas');
   assert.match(c,/el\.style\.minWidth=Math\.ceil\(maior\)\+"px";/);
   /* o movimento do ponteiro escreve por aqui, e só por aqui */
-  assert.match(fonte,/escreveCoordenadas\(fmt\(q\.x,1\), fmt\(q\.y,1\)\);/);
+  assert.match(fonte,/escreveCoordenadas\(q\.x, q\.y\);/);
   assert.equal((fonte.match(/\$\("st_coord"\)/g)||[]).length,1);
+});
+
+test('as coordenadas saem sempre com uma casa decimal: o texto não muda de comprimento de um movimento para o outro',()=>{
+  /* "Ainda está acontecendo isso" (02/12/2026): o formato comum descartava a casa ",0" e o bloco
+     era medido de novo, mais largo, na primeira vez em que a casa aparecia */
+  const i=fonte.indexOf('const fmtCoordenada='),linha=fonte.slice(i,fonte.indexOf('\n',i));
+  assert(i>0);
+  assert.match(linha,/toLocaleString\("pt-BR",\{minimumFractionDigits:1,maximumFractionDigits:1\}\)/);
+  const f=new Function(linha+' return fmtCoordenada;')();
+  assert.equal(f(782329),'782.329,0'); assert.equal(f(782329.24),'782.329,2'); assert.equal(f(7570960.96),'7.570.961,0');
+  assert.equal(f(782329).length,f(782329.24).length);
+  assert.equal(f(NaN),'0,0'); assert.equal(f(undefined),'0,0');
+  assert.match(corpo('escreveCoordenadas'),/const e=fmtCoordenada\(x\), n=fmtCoordenada\(y\);/);
 });
 
 test('limite de trecho de continuação descongelado não é redesenhado grosso e contínuo: fica o traço da linha',()=>{

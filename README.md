@@ -1508,9 +1508,58 @@ publicou de outro lugar e este repositório está desatualizado.
     computador). A barra tem sempre duas linhas; o excesso da dica é cortado;
   - o **bloco das coordenadas** mudava de largura com os algarismos (até 9 px)
     e empurrava o texto da dica para os lados. Ele passa a ter a largura do
-    maior número com aquela quantidade de algarismos (`escreveCoordenadas`).
+    maior número com aquela quantidade de algarismos (`escreveCoordenadas`);
+  - "ainda está acontecendo isso" (02/12, com a mesma gravação): na versão
+    publicada sobrava um ajuste — o formato descartava a casa decimal quando ela
+    era zero ("782.329" num movimento, "782.329,2" no seguinte), o texto mudava
+    de comprimento e o bloco era medido de novo, 10 px mais largo, uma vez. As
+    coordenadas saem **sempre com uma casa** ("782.329,0"); a largura é única
+    desde o primeiro movimento, e é medida de novo só se a fonte da página
+    terminar de carregar depois.
 
   Teste em `mining/cava2/cava-ponteiro-e-descongelada.test.cjs`.
+- **Aba Cava: apagar a rampa.** Pedido de 02/12/2026: "implementar a função de
+  apagar rampa. Pode ser um iconezinho, porque se eu não quiser mais fazer com
+  rampa, eu tenho a opção de apagar". A rampa só saía pela caixinha "Rampa
+  ativa", dentro do painel de parâmetros (recolhido), e deixava rastro. Agora há
+  um ícone na barra — a rampa riscada, ao lado de **Marcar início da rampa** e
+  de **Retorno** (`b_sem_rampa` → `apagaRampa`). Um toque, sem card nem
+  pergunta:
+  - o desenho é gerado de novo **sem rampa**; os retornos marcados saem junto;
+  - a **linha congelada (❄) fica onde está**, só sem o recorte da rampa
+    (`congeladaSemRampa`): o desenho gravado dela passa a ser o próprio
+    contorno. Não é deixado para o gerador refazer — sem rampa ele desenha a
+    linha a uma berma da anterior, e uma congelada de contorno próprio (editada
+    pelo lado livre, ou com o limite de fora já movido) voltaria ao afastamento
+    nominal. Depois de a rampa ter dado voltas completas, a linha estava recuada
+    uma largura de rampa por volta, na volta inteira: o contorno passa a ser
+    esse recuado, e o original fica guardado na junta para quando a rampa for
+    religada (`congeladaComRampa`). Conferido: congelada com o limite de fora
+    movido 6 m continua com a berma de 14 m, não volta aos 8 m; depois de uma
+    volta completa, a linha nova passa por cima da antiga fora da janela da
+    rampa; religando no mesmo ponto, o desenho volta a ser o de antes (5 cm);
+  - num desenho dividido (✂), o **limite do trecho seguinte perde o degrau** que
+    a rampa do trecho anterior deixava, congelado ou não — desde que ainda seja
+    a linha em que o trecho nasceu (`limiteAindaAutomatico`); limite que já foi
+    editado fica como está e a nota avisa. Conferido: dois e três trechos sem
+    rampa coincidem, até 5 cm, com o desenho de um trecho só sem rampa;
+  - **quais trechos**: todos os que têm rampa; com uma linha selecionada num
+    desenho de vários trechos, só o trecho dela, e a nota diz que ainda há
+    rampa nos outros (um segundo toque apaga também);
+  - um **Desfazer** devolve tudo, ponto a ponto;
+  - **para voltar a ter rampa**: Marcar início da rampa e um toque no limite —
+    a ferramenta religa a rampa daquele trecho a partir do ponto tocado (antes,
+    com a rampa desligada, o toque não fazia nada que se visse);
+  - a caixinha "Rampa ativa" passa pelo mesmo caminho (linha congelada e limite
+    seguinte limpos do mesmo jeito), mas não apaga os retornos: ela liga e
+    desliga;
+  - no 2D as feições "Rampa" saem da camada do desenho; o recorte pelo MDT
+    funciona igual; na subaba Recortada o ícone fica desligado, como os outros.
+
+  Não mexido: com o início da rampa exatamente num canto reentrante do limite o
+  gerador já fazia uma pista sem sentido (medido na versão anterior: 1.054 m de
+  pista onde o normal é ~600 m); marcar o início um pouco ao lado resolve.
+  Teste em `mining/cava2/cava-apagar-rampa.test.cjs`.
 - **Linha descongelada volta ao estilo dela, na aba Cava e no mapa 2D.** Pedido
   de 02/12/2026: "quando eu descongelar uma linha, ela deve voltar ao estilo que
   ela era antes… no caso de um pé, voltar a ser pontilhada; ela só muda quando

@@ -278,6 +278,9 @@
   #ccmgisV74Toolbar #b_escolher{--ccmgis-icon:#39d6d0;--ccmgis-icon-hover:#8cece8;}
   #ccmgisV74Toolbar #t_rampa{--ccmgis-icon:#ffd34e;--ccmgis-icon-hover:#ffe58f;}
   #ccmgisV74Toolbar #t_retorno{--ccmgis-icon:#ff8a3d;--ccmgis-icon-hover:#ffc08f;}
+  /* Apagar a rampa (02/12/2026): a rampa na cor do "Marcar início da rampa", riscada em vermelho */
+  #ccmgisV74Toolbar #b_sem_rampa{--ccmgis-icon:#ffd34e;--ccmgis-icon-hover:#ffe58f;}
+  #ccmgisV74Toolbar #b_sem_rampa svg .risca{stroke:#ff6b6b;stroke-width:2.3;}
   /* Retirados da barra a pedido (02/12/2026, print com os três circulados: "as funções circuladas
      podem ser excluídas"): Traçar seção, Encerrar nesta bancada e Restaurar berma selecionada. Os
      botões continuam no documento, escondidos, porque o código os consulta; a seção A–A′ segue
@@ -316,6 +319,8 @@
   body.ccmgis-claro #ccmgisV74Toolbar #b_escolher{--ccmgis-icon:#007f7b;--ccmgis-icon-hover:#006460;}
   body.ccmgis-claro #ccmgisV74Toolbar #t_rampa{--ccmgis-icon:#9a6a00;--ccmgis-icon-hover:#765100;}
   body.ccmgis-claro #ccmgisV74Toolbar #t_retorno{--ccmgis-icon:#a94700;--ccmgis-icon-hover:#7d3400;}
+  body.ccmgis-claro #ccmgisV74Toolbar #b_sem_rampa{--ccmgis-icon:#9a6a00;--ccmgis-icon-hover:#765100;}
+  body.ccmgis-claro #ccmgisV74Toolbar #b_sem_rampa svg .risca{stroke:#c92d35;}
   body.ccmgis-claro #ccmgisV74Toolbar #t_secao{--ccmgis-icon:#087c51;--ccmgis-icon-hover:#075f40;}
   body.ccmgis-claro #ccmgisV74Toolbar #b_parar{--ccmgis-icon:#247c2e;--ccmgis-icon-hover:#185f20;}
   body.ccmgis-claro #ccmgisV74Toolbar #b_reverter{--ccmgis-icon:#9d3eaa;--ccmgis-icon-hover:#772d82;}
@@ -423,6 +428,8 @@
     mudar nº de bancos, a linha-base ou a rampa descarta as edições.
     A cota de trabalho e o MDT são definidos pelo projeto CCMGIS.
     Volumes por prismóide entre strings. Retornos de rampa (switchbacks) podem ser inseridos pelo comando Retorno.
+    Para fazer sem rampa, o botão Apagar a rampa (a rampa riscada, na barra) tira a rampa do desenho;
+    Marcar início da rampa e um toque no limite fazem a rampa de novo.
   </div>
 </aside>
 
@@ -454,6 +461,7 @@
 
     <button type="button" id="t_rampa" class="ccmgis-tool" title="Marcar início da rampa" aria-label="Marcar início da rampa" data-tooltip="Marcar início da rampa"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="soft" d="M3 20 20 7v5L3 23Z"/><path d="m3 20 17-13v5L3 23M3 4v14m0-14h8l-2 3 2 3H3"/><path class="accent" d="m8 18 8-6m-4 0 4 0v4"/></svg></button>
     <button type="button" id="t_retorno" class="ccmgis-tool" title="Inserir retorno na rampa" aria-label="Inserir retorno na rampa" data-tooltip="Inserir retorno na rampa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V8a8 8 0 0 1 16 0v11M8 21V8a4 4 0 0 1 8 0v11"/><path class="accent" d="m14 16 4 5 4-5"/></svg></button>
+    <button type="button" id="b_sem_rampa" class="ccmgis-tool" title="Apagar a rampa" aria-label="Apagar a rampa" data-tooltip="Apagar a rampa"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="soft" d="M3 20 20 7v5L3 23Z"/><path d="m3 20 17-13v5L3 23Z"/><path class="risca" d="m3 3 7 7m0-7-7 7"/></svg></button>
     <button type="button" id="t_secao" class="ccmgis-tool" title="Traçar seção da cava" aria-label="Traçar seção da cava" data-tooltip="Traçar seção da cava"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6h4v5h4v5h4v-5h4V6h4"/><path class="accent" d="M2 3h20M12 2v19" stroke-dasharray="2 2"/><path d="m2 3 2-2m-2 2 2 2m18-2-2-2m2 2-2 2M2 21h20"/></svg></button>
     <button type="button" id="b_parar" class="ccmgis-tool" title="Encerrar nesta bancada" aria-label="Encerrar nesta bancada" data-tooltip="Encerrar nesta bancada"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h4v5h4v5h4M2 21h20"/><rect class="accent" x="13" y="9" width="8" height="8" rx="1"/><path class="soft" d="M13 9h8v8h-8Z"/></svg></button>
     <button type="button" id="ccmgis_cortar_cava" class="ccmgis-tool ccmgis-cut-tool" title="Recortar cava no MDT" aria-label="Recortar cava no MDT" data-tooltip="Recortar cava no MDT"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="muted" d="M2 18 7 4l6 9 4-6 5 6"/><path d="M2 5h3v5h4v6h6v-6h4V5h3"/><path class="accent" d="m5 10 4 6h6l4-6" stroke-width="2.7"/><circle class="handle" cx="5" cy="10" r="1.5"/><circle class="handle" cx="19" cy="10" r="1.5"/></svg></button>
@@ -2583,11 +2591,17 @@ function acompanhaBlocoAnterior(k){
   const ap=linhaDeApoio(k);
   const antes=(ap && o._apoio && o._apoio.pai===o.paiDe) ? o._apoio : null;
   o._apoio=ap ? {pai:o.paiDe, L:ap.L, N:ap.N, tp:ap.tp} : null;
-  if(!ap || !antes || !o.solto) return null;
+  /* A RAMPA DO TRECHO ANTERIOR FOI APAGADA OU REFEITA (apagaRampa): o limite deste trecho, mesmo
+     congelado, perde (ou ganha) o degrau dela — mas só quando ainda é a linha em que o trecho
+     nasceu, que ninguém editou (conferido antes da troca, em limiteAindaAutomatico). É a única
+     situação em que um trecho congelado acompanha. */
+  const umaVez=!!(segueUmaVez && segueUmaVez.has(k));
+  if(!ap || !antes || !(o.solto || umaVez)) return null;
   const mudouL=anelMudou(antes.L, ap.L, 0.02), mudouN=!!(antes.N && ap.N && anelMudou(antes.N, ap.N, 0.02));
   if(!mudouL && !mudouN) return null;
   const tpBloco=o.comoPe ? "pe" : (o.comoCrista ? "crista" : null);
-  const intacto=!!(antes.N && ap.N && antes.tp===ap.tp && (tpBloco===null || tpBloco===ap.tp) && !anelMudou(o.base, antes.N, 0.03));
+  const intacto=!!(antes.N && ap.N && antes.tp===ap.tp && (tpBloco===null || tpBloco===ap.tp) && (umaVez || !anelMudou(o.base, antes.N, 0.03)));
+  if(umaVez && !intacto) return null;
   if(!intacto && !mudouL) return null;
   const copia=JSON.stringify({b:o.base, a:o.anc||null, r:o.retornos||[], t:(o.bermas && o.bermas._travas)||null});
   const D0=o.design||null;
@@ -5789,6 +5803,158 @@ function blocoParaPainel(){
   if($(t+"_rampa_on")) $(t+"_rampa_on").checked = !!P.rampaOn;
 }
 
+/* APAGAR A RAMPA (pedido de 02/12/2026: "implementar a função de apagar rampa. Pode ser um
+   iconezinho, porque se eu não quiser mais fazer com rampa, eu tenho a opção de apagar"). A rampa
+   só saía pela caixinha "Rampa ativa", dentro do painel de parâmetros (que fica recolhido), e
+   mesmo assim sobrava o rastro dela: a linha congelada (❄) guarda o desenho ponto a ponto, com o
+   entalhe da rampa, e o limite de um trecho de continuação nasce da última linha do trecho
+   anterior, com o degrau da rampa dele. O botão da barra, ao lado de "Marcar início da rampa" e
+   de "Retorno", apaga a rampa de verdade:
+   · o trecho deixa de ter rampa e as linhas dele são geradas de novo sem ela; os retornos
+     marcados saem junto;
+   · a linha congelada fica ONDE ESTÁ, só sem o recorte da rampa (congeladaSemRampa, logo abaixo);
+   · o limite de um trecho de continuação que ninguém editou passa a ser a linha de partida
+     tirada da linha nova do trecho anterior, sem o degrau, congelado ou não (segueUmaVez). "Que
+     ninguém editou" é conferido antes de mexer (limiteAindaAutomatico): o limite ainda é a
+     linha em que o trecho nasceu — a linha de partida tirada da última linha do anterior, ou,
+     quando a divisão foi feita numa linha do próprio tipo de partida (pé na pilha, crista na
+     cava), a linha que o anterior geraria logo depois dela. O limite que foi editado fica como
+     está, como sempre, e a nota avisa;
+   · QUAIS TRECHOS: todos os do desenho que têm rampa; com uma linha selecionada num desenho de
+     vários trechos, só o trecho dela (e, se esse já está sem rampa, os outros);
+   · um Desfazer devolve tudo. Para voltar a ter rampa: "Marcar início da rampa" e um toque no
+     limite, onde ela começa — a ferramenta religa a rampa daquele trecho (com a rampa desligada
+     o toque não fazia nada que se visse). A caixinha "Rampa ativa" do painel passa pelo mesmo
+     caminho: linhas congeladas e limite do trecho seguinte ficam limpos do mesmo jeito. */
+let segueUmaVez=null;        // trechos de continuação de limite ainda automático, que acompanham nesta geração (acompanhaBlocoAnterior)
+let rastroDaRampa=null;      // o que o regen fez com eles: {limpos:[k], ficaram:[{k,motivo}]}
+const trechosComLimite=()=>alvos().filter(k=>objs[k] && objs[k].base && objs[k].base.length>=3);
+function trechoTemRampa(k){ const p=parametrosDe(k); return !!(p && p.rampaOn && p.rampaG>0); }
+function defineRampaDoTrecho(k, ligada){
+  const o=objs[k]; if(!o) return;
+  if(o.prm) o.prm=Object.assign({}, o.prm, {rampaOn:!!ligada});
+  // o painel mostra o trecho ativo; trecho ainda sem parâmetros próprios lê direto do painel
+  const cb=$(tipoDe(k)+"_rampa_on");
+  if(cb && (!o.prm || k===blocoAtivo)) cb.checked=!!ligada;
+}
+/* O limite do trecho k ainda é a linha em que ele nasceu? Conferido com o desenho do trecho
+   anterior como está AGORA (antes da troca da rampa): `quais` são os trechos cuja rampa está
+   sendo trocada e `estavaLigada` como ela estava neles. */
+function limiteAindaAutomatico(k, quais, estavaLigada){
+  if(!ehContinuacao(k)) return false;
+  const o=objs[k], pk=o.paiDe, pai=objs[pk], T=tipoDe(k);
+  const ap=linhaDeApoio(k);
+  if(ap && ap.N && !anelMudou(o.base, ap.N, 0.03)) return true;       // a linha de partida exata (com a berma aberta, se for o caso)
+  try{                                                                   // ou a linha que o anterior geraria logo depois da última dele
+    let P0=parametrosDe(pk);
+    if(quais && quais.includes(pk)) P0=Object.assign({}, P0, {rampaOn:!!estavaLigada});
+    const d=geraDesign(pai.base, Object.assign({}, P0, {H:(+P0.H||0)+(+P0.banco||0)}), tipoDe(pk), pai.anc, pai.bermas||{}, travaDe(pk), pai.retornos,
+                       !objs[pai.paiDe]?.base?.length, entradaHerdadaDoBloco(pk,P0));
+    const zRel=(+o.z0||0)-(+pai.z0||0);
+    for(const a of (d && d.aneis)||[]){
+      if(Math.abs(a.z-zRel)>1e-6) continue;
+      const part=linhaDePartida(a, T, +P0.berma||0);
+      if(part && part.pontos && part.pontos.length>=3 && !anelMudou(o.base, part.pontos, 0.03)) return true;
+    }
+  }catch(e){}
+  return false;
+}
+/* LINHA CONGELADA SEM A RAMPA. O desenho gravado de uma linha congelada (P) é o contorno dela (S)
+   com o recorte da rampa: recuado uma largura de rampa por volta completa que a rampa já deu até
+   ali (est.voltas), na volta inteira, e mais uma largura na janela em que a rampa corre junto
+   dela. Apagada a rampa, a linha fica ONDE ESTÁ: o contorno passa a ser o recuado das voltas
+   completas (o que se via fora da janela) e o desenho passa a ser o próprio contorno — só o
+   degrau da janela some. O desenho é gravado aqui, e não deixado para o gerador refazer: sem
+   rampa ele desenha a linha a uma berma da anterior, e uma congelada de contorno próprio (editada
+   pelo lado livre, ou com o limite de fora já movido) voltaria ao afastamento nominal. O contorno
+   original fica guardado na junta (semRampa) e volta quando a rampa do trecho é religada, se
+   ninguém mexeu na linha nesse meio-tempo; religada, o desenho é refeito do contorno, com o
+   recorte (soltaPinos). */
+const assinaturaDoContorno=L=>JSON.stringify(L.map(q=>[+q.x.toFixed(3), +q.y.toFixed(3)]));
+function congeladaSemRampa(t, W){
+  if(!t || !t.S || t.S.length<4) return;
+  const v=(t.est && +t.est.voltas>0) ? +t.est.voltas : 0;
+  if(v>0 && W>0){
+    const rec=L=>{ const R=offsetU(L.map(q=>({x:q.x, y:q.y, si:q.si})), -v*W); return (R && R.length>=4 && Math.abs(areaAssinada(R))>1e-6) ? R.map(q=>({x:q.x, y:q.y, si:q.si})) : null; };
+    const S2=rec(t.S), Sin2=rec((t.Sin && t.Sin.length>=4) ? t.Sin : t.S);
+    if(S2 && Sin2){
+      t.semRampa={S:t.S, Sin:t.Sin, voltas:v, marca:assinaturaDoContorno(S2)};
+      t.S=S2; t.Sin=Sin2; t.est=Object.assign({}, t.est, {voltas:0});
+    }
+  }
+  t.P=t.S.map(q=>({x:q.x, y:q.y, si:q.si})); t.projecaoEntrada=null;
+}
+function congeladaComRampa(t){
+  if(!t) return;
+  const g=t.semRampa;
+  if(g){
+    delete t.semRampa;
+    if(t.S && assinaturaDoContorno(t.S)===g.marca){ t.S=g.S; t.Sin=g.Sin; if(t.est) t.est=Object.assign({}, t.est, {voltas:g.voltas}); }
+  }
+  soltaPinos(t);
+}
+// antes de trocar a rampa dos trechos `quais` (apagar ou religar) e do regen; encerraTrocaDaRampa depois dele
+function preparaTrocaDaRampa(quais, estavaLigada){
+  const cont=alvos().filter(ehContinuacao);
+  segueUmaVez=new Set(cont.filter(k=>limiteAindaAutomatico(k, quais, estavaLigada)));
+  rastroDaRampa={limpos:[], ficaram:[]};
+  // limite já editado de um trecho apoiado num dos que mudam: fica como está (com o que guardava da rampa antiga)
+  for(const k of cont) if(!segueUmaVez.has(k) && quais.includes(objs[k].paiDe)) rastroDaRampa.ficaram.push({k, motivo:"já tinha sido mexido"});
+  for(const k of quais){
+    const W=+parametrosDe(k).rampaL||0;
+    for(const t of travasFixas(k)){ if(estavaLigada) congeladaSemRampa(t, W); else congeladaComRampa(t); }
+  }
+}
+function encerraTrocaDaRampa(){
+  const r=rastroDaRampa||{limpos:[], ficaram:[]};
+  segueUmaVez=null; rastroDaRampa=null;
+  return r;
+}
+function apagaRampa(){
+  const diz=(h, aviso, ms)=>{
+    mostraNota(h, !!aviso, ms||9000); ultimaEdicao=h;
+    if(ferramenta==="editar" && sel) atualizaDicaSel();
+    else $("st_dica").innerHTML=(ferramenta==="editar" ? "<b>EDITAR</b> — " : "")+`<span style="color:#f0b429">${h}</span>`;
+  };
+  const todos=trechosComLimite();
+  if(!todos.length){ diz("<b>Não há rampa para apagar:</b> este desenho ainda não tem limite.", true, 6000); return false; }
+  const com=todos.filter(trechoTemRampa);
+  if(!com.length){
+    diz("<b>Este desenho já está sem rampa.</b> Para fazer com rampa de novo, toque em <b>Marcar início da rampa</b> e depois no limite, no ponto onde ela começa.", false, 9000);
+    return false;
+  }
+  let quais=com, soDaLinha=false;
+  if(sel && com.length>1 && com.includes(sel.alvo)){ quais=[sel.alvo]; soDaLinha=true; }
+  const nRet=quais.reduce((n,k)=>n+((objs[k].retornos||[]).length), 0),
+        nCong=quais.reduce((n,k)=>n+travasFixas(k).filter(t=>!t.solta && !t.nova).length, 0);
+  marcaHistorico();
+  ladoCongelado=null; limpaJuntasNovas();
+  preparaTrocaDaRampa(quais, true);                 // olha o desenho como está, antes de desligar
+  for(const k of quais){ defineRampaDoTrecho(k, false); objs[k].retornos=[]; }
+  blocoParaPainel();
+  if(ferramenta==="retorno") defineTool("mover");
+  let r;
+  try{ regen(); } finally{ r=encerraTrocaDaRampa(); }
+  // apagar a rampa só simplifica o desenho; se mesmo assim um trecho deixou de ser gerado, nada muda
+  const falhou=quais.find(k=>!objs[k] || objs[k].erro || !objs[k].design);
+  if(falhou){
+    desfaz(); histRedo.pop(); atualizaBotoesHist();
+    diz("<b>A rampa não foi apagada</b> — sem ela este desenho não pôde ser gerado. Nada foi alterado.", true, 9000);
+    redesenha(); return false;
+  }
+  const restam=trechosComLimite().filter(trechoTemRampa).length;
+  const h=(soDaLinha ? `<b>Rampa apagada no trecho da linha selecionada</b>` : (quais.length>1 ? `<b>Rampa apagada nos ${quais.length} trechos</b>` : `<b>Rampa apagada</b>`))+
+    ` — as linhas foram redesenhadas sem ela`+
+    (nRet ? `, e ${nRet===1 ? "o retorno marcado saiu" : "os "+nRet+" retornos marcados saíram"} junto` : ``)+
+    (nCong ? `; ${nCong===1 ? "a linha congelada (❄) ficou onde estava" : "as "+nCong+" linhas congeladas (❄) ficaram onde estavam"}, só sem o recorte da rampa` : ``)+
+    (r.limpos.length ? `; o limite do ${r.limpos.map(nomeDoBloco).join(" e do ")} perdeu o degrau que ela deixava` : ``)+
+    (r.ficaram.length ? `; <b>o limite do ${r.ficaram.map(q=>nomeDoBloco(q.k)).join(" e do ")} ficou como estava</b> (${r.ficaram[0].motivo}) — se sobrou nele o degrau da rampa, apague os vértices do degrau` : ``)+`. `+
+    (restam ? `<b>Ainda há rampa em ${restam===1 ? "outro trecho" : "outros "+restam+" trechos"}:</b> toque de novo para apagar também. ` : ``)+
+    `O <b>Desfazer</b> devolve; para fazer outra, <b>Marcar início da rampa</b> e um toque no limite, onde ela começa.`;
+  diz(h, false, 11000);
+  redesenha(); return true;
+}
+
 // Um bloco filho substitui a continuação do pai a partir da sua cota.
 // Também corrige receitas antigas salvas com os dois trechos sobrepostos,
 // sem alterar a linha editada do filho nem as bermas já ajustadas do pai.
@@ -5936,7 +6102,9 @@ function regen(){
       const gera=()=>geraDesign(o.base, pk, tipoDe(k), o.anc, o.bermas, travaDe(k), o.retornos,!objs[o.paiDe]?.base?.length,entradaHerdadaDoBloco(k,pk));
       try{
         const gs=geraSeguindo(k, gera, lensAntes[k]);
-        if(gs.motivo) naoSeguiram.push({k, motivo:gs.motivo}); else if(gs.levou) seguiram.push(k);
+        if(rastroDaRampa && segueUmaVez && segueUmaVez.has(k)){      // acompanhou (ou não) a troca da rampa do trecho anterior: quem avisa é o apagaRampa
+          if(gs.motivo) rastroDaRampa.ficaram.push({k, motivo:gs.motivo}); else if(gs.levou) rastroDaRampa.limpos.push(k);
+        }else if(gs.motivo) naoSeguiram.push({k, motivo:gs.motivo}); else if(gs.levou) seguiram.push(k);
         o.design=gs.design;
         // bloco encadeado nasce na cota 0: desloca tudo para a cota onde o
         // bloco anterior parou, senão as cotas e a seção saem erradas
@@ -6653,9 +6821,16 @@ function tracaContornoObjeto(k,peso=LW_LIMITE){
    movido"). O E e o N mudam a cada movimento do ponteiro e os algarismos não têm todos a mesma
    largura: o bloco das coordenadas crescia e encolhia alguns pixels e empurrava o texto da dica,
    que ficava andando para os lados. O bloco passa a ter a largura do maior número com aquela
-   quantidade de algarismos (medida uma vez, e de novo só se o número ganhar casas). */
+   quantidade de algarismos (medida uma vez, e de novo só se o número ganhar casas).
+   SEMPRE COM UMA CASA DECIMAL (02/12/2026, "ainda está acontecendo isso"): o formato comum descarta
+   a casa quando ela é zero — "782.329" num movimento, "782.329,2" no seguinte —, o texto mudava de
+   comprimento e a largura do bloco era medida de novo, 10 px maior, na primeira vez em que isso
+   acontecia. Com a casa sempre escrita ("782.329,0") o comprimento é o mesmo desde o primeiro
+   movimento e o bloco é medido uma vez só. */
 let casasDasCoordenadas=0;
-function escreveCoordenadas(e, n){
+const fmtCoordenada=v=>(Number.isFinite(+v) ? +v : 0).toLocaleString("pt-BR",{minimumFractionDigits:1,maximumFractionDigits:1});
+function escreveCoordenadas(x, y){
+  const e=fmtCoordenada(x), n=fmtCoordenada(y);
   const el=$("st_coord"), txt=`E: <b>${e}</b> &nbsp; N: <b>${n}</b>`, casas=e.length+n.length;
   if(casas>casasDasCoordenadas){
     let maior=0; el.style.minWidth="0";
@@ -6664,6 +6839,8 @@ function escreveCoordenadas(e, n){
   }
   el.innerHTML=txt;
 }
+/* a fonte da página pode terminar de carregar depois do primeiro movimento: a largura é medida de novo */
+try{ if(document.fonts && document.fonts.addEventListener) document.fonts.addEventListener("loadingdone", ()=>{ casasDasCoordenadas=0; }); }catch(_){}
 function rotuloHalo(txt, sx, sy, cor, tam=10){
   ctx.font=`600 ${tam}px Signika, sans-serif`;
   ctx.textAlign="center"; ctx.textBaseline="middle";
@@ -6879,7 +7056,7 @@ function agendaInteracao(pintar=false){
     cursorPendente=null;pinturaPendente=false;
     if(cursor){
       const q=S2W(cursor.x,cursor.y);
-      escreveCoordenadas(fmt(q.x,1), fmt(q.y,1));
+      escreveCoordenadas(q.x, q.y);
       window.dispatchEvent(new CustomEvent("cava2:cursor",{detail:{x:q.x,y:q.y,z:cotaTotal(q)}}));
     }
     if(pintarAgora)redesenha();
@@ -7241,7 +7418,7 @@ const DICAS={
   cava:"clique para digitalizar o LIMITE EXTERIOR da cava (crista do topo) · clique no 1º ponto ou Enter para fechar · Backspace desfaz · Esc cancela",
   pilha:"clique para digitalizar o LIMITE EXTERIOR da pilha (pé no terreno) · clique no 1º ponto ou Enter para fechar · Backspace desfaz · Esc cancela",
   editar:"Ctrl+Z desfaz · + insere vértice em TODAS as linhas · duplo clique num vértice apaga em todas · clique numa crista/pé para selecioná-la e arraste seus vértices (as strings seguintes regeneram a partir dela) · quadrados magenta = linha-base · clique no + entre vértices para inserir um novo · R ou Delete reverte a edição da string selecionada",
-  rampa:"clique perto da linha-base da cava ou da pilha para reposicionar o início da rampa (R)",
+  rampa:"clique perto da linha-base da cava ou da pilha para reposicionar o início da rampa (R) · num trecho sem rampa, o toque faz a rampa de novo a partir dali",
   retorno:"clique no ponto onde a rampa deve virar em gancho (switchback) · a curva é PLANA e usa o raio mínimo do painel · clique de novo em cima para remover",
   secao:"clique no ponto A e depois no ponto A' para cortar a seção",
   medir:"toque nos pontos para medir a distância · ↺ no painel Régua desfaz o último · Esc limpa · ✕ fecha a régua",
@@ -7526,6 +7703,7 @@ $("t_pilha").onclick =()=>{desenho={alvo:"pilha",pts:[]}; defineTool("pilha");};
 $("t_editar").onclick=()=>defineTool("editar");
 $("t_rampa").onclick =()=>defineTool("rampa");
 $("t_retorno").onclick=()=>defineTool("retorno");
+$("b_sem_rampa").onclick=()=>apagaRampa();
 $("t_secao").onclick =()=>{secA=null;secB=null;secTemp=null; desenhaSecPainel(); salvaEstado(); defineTool("secao");};
 
 $("b_exemplo").onclick=exemplo;
@@ -7635,7 +7813,12 @@ document.querySelectorAll("aside input:not(#ccmgisEmpolamento), aside select").f
         }
       }
     }
-    regen();
+    /* "Rampa ativa" ligada ou desligada no painel: mesmo caminho do botão Apagar a rampa — a linha
+       congelada perde (ou ganha) o recorte da rampa sem sair do lugar e o limite intacto do trecho
+       seguinte acompanha. Os retornos marcados ficam guardados: a caixinha liga e desliga, não apaga. */
+    const trocaRampa=!!(tipoCampo && /_rampa_on$/.test(el.id) && objs[blocoAtivo] && objs[blocoAtivo].base && tipoDe(blocoAtivo)===tipoCampo);
+    if(trocaRampa) preparaTrocaDaRampa([blocoAtivo], !el.checked);     // o painel já gravou o valor novo; o desenho ainda é o de antes
+    try{ regen(); } finally{ if(trocaRampa) encerraTrocaDaRampa(); }
   }));
 sincNb("cava"); sincNb("pilha");
 
@@ -7764,7 +7947,18 @@ cv.addEventListener("pointerdown", e=>{
       if(gR){ p={x:gR.x, y:gR.y}; marcaEncaixe(gR); }
       marcaHistorico();
       objs[melhor.k].anc={x:p.x,y:p.y};
-      regen();
+      /* trecho SEM rampa (apagada pelo botão ou pela caixinha do painel): marcar o início é pedir
+         a rampa de volta — ela é religada neste trecho, começando no ponto tocado */
+      const religa=!trechoTemRampa(melhor.k);
+      if(religa){ preparaTrocaDaRampa([melhor.k], false); defineRampaDoTrecho(melhor.k, true); }
+      try{ regen(); } finally{ if(religa) encerraTrocaDaRampa(); }
+      if(religa){
+        const feita=!!(objs[melhor.k].design && objs[melhor.k].design.corredores.length);
+        ultimaEdicao=feita ? `<b>Rampa de volta neste trecho</b> — começa no ponto tocado (R). Toque em outro ponto do limite para mudar o início; o <b>Desfazer</b> devolve o desenho sem rampa.`
+                           : `<b>A rampa foi religada neste trecho, mas não coube</b> a partir do ponto tocado — toque em outro ponto do limite, ou use o <b>Desfazer</b>.`;
+        mostraNota(ultimaEdicao, !feita, 9000);
+        $("st_dica").innerHTML=`<b>RAMPA</b> — <span style="color:#f0b429">${ultimaEdicao}</span>`;
+      }
     }
   }else if(ferramenta==="retorno"){
     // ponto de RETORNO (switchback): marca onde a rampa deve virar em gancho.
