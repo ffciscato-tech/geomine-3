@@ -1054,13 +1054,6 @@ function atualizaCursorSnap(latlng){
   const fechar=()=>menu.classList.remove('on');
   btn.onclick=(e)=>{ e.stopPropagation(); menu.classList.contains('on')?fechar():abrir(); };
   document.addEventListener('click',e=>{ if(!menu.contains(e.target) && e.target!==btn) fechar(); });
-  /* FECHAR AO TOCAR FORA (pedido de 02/12/2026: "quando eu acender a janela do Snap e clicar fora
-     dela, ela deve ser automaticamente recolhida"). O 'click' não chega aqui quando o toque cai no
-     mapa (o Leaflet o consome ao arrastar) nem no desenho da aba Cava (outro documento). O
-     pointerdown em fase de captura vê todo toque desta página; o 'blur' cobre o toque que vai
-     para dentro da aba Cava. */
-  document.addEventListener('pointerdown',e=>{ if(menu.classList.contains('on') && !menu.contains(e.target) && !btn.contains(e.target)) fechar(); },true);
-  window.addEventListener('blur',()=>{ if(menu.classList.contains('on')) fechar(); });
   /* Esc fecha o menu do snap como qualquer outro comando */
   document.addEventListener('keydown',e=>{
     if(e.key==='Escape'&&menu.classList.contains('on')){
