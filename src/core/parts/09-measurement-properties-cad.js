@@ -1025,7 +1025,7 @@ function clsEditor(idx, item, label, count, layer){
         <div><label class="field">Espessura</label><input type="number" class="ce-weight" value="${item.weight??s.weight}" min="0" step="0.1"></div>
         ${isPoly?`<div><label class="field">Opacidade do preenchimento</label><input type="number" class="ce-fill" value="${item.fill??s.fill}" min="0" max="1" step="0.01"></div>`:''}
       </div>`}
-      <div class="row2">
+      <div class="row2 ce-cores">
         <div><label class="field">Preenchimento</label><button type="button" class="ce-color ce-color-pick active" data-target="fill" value="${item.color}" style="background:${item.color}" aria-pressed="true" title="Selecionar preenchimento"></button></div>
         <div><label class="field">Contorno</label><button type="button" class="ce-stroke ce-color-pick" data-target="stroke" value="${item.stroke||item.color}" style="background:${item.stroke||item.color}" aria-pressed="false" title="Selecionar contorno"></button></div>
       </div>

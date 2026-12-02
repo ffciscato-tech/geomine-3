@@ -674,6 +674,12 @@
   input[type=color]{width:100%;height:32px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:2px;cursor:pointer}
   .ce-color-pick{width:100%;height:34px;border:2px solid var(--line);border-radius:6px;padding:0;cursor:pointer;
     box-shadow:inset 0 0 0 2px var(--bg);transition:border-color .12s,transform .06s}
+  /* Preenchimento e Contorno sempre lado a lado, em botões menores (pedido de 01/12/2026) —
+     vale também no painel estreito do tablet, onde a row2 comum empilha os campos. */
+  .row2.ce-cores,.hbody .row2.ce-cores,.modal-b .row2.ce-cores{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;gap:8px!important;align-items:end}
+  .row2.ce-cores>div{min-width:0;width:auto!important}
+  .row2.ce-cores .ce-color-pick{height:26px;min-height:26px!important}
+  .row2.ce-cores .field{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .ce-color-pick:hover{border-color:var(--amber-dim)}
   .ce-color-pick.active{border-color:var(--amber);box-shadow:0 0 0 2px #f5a52433,inset 0 0 0 2px var(--bg)}
   .ce-color-pick:active{transform:scale(.98)}
