@@ -251,7 +251,8 @@ function install(L,body,fields,features,featureOnly){
    // As referências originais continuam identificando as feições editadas.
    // Uma exclusão/reordenação externa exige reconstruir a tabela primeiro.
    if([...features].some(([idx,f])=>L.features[idx]!==f)){
-    const selected=S.selFeat?.layer===L?S.selFeat.idx:undefined;openAttr(selected,{layer:L});return;
+    const selected=S.selFeat?.layer===L?S.selFeat.idx:undefined;
+    openAttr(selected,{layer:attrView?.layer||L,selection:attrView?.selection||undefined});return;
    }
    apply(true);
   };
@@ -529,6 +530,9 @@ async function fromDrive(){
    if(!current())return false;
    const source=await drive.metadata(sources[i],controller.signal);
    if(!current())return false;
+   if(geoMineAndroidRasterBrowser()&&/\.tiff?$/i.test(source.name)){
+    files.push(drive.rasterRanges(source));continue;
+   }
    showLoad('Baixando '+source.name+' ('+(i+1)+' de '+sources.length+')…');
    const result=await drive.read(source,controller.signal);
    if(!current())return false;

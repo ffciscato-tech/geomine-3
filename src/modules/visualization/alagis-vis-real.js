@@ -133,8 +133,8 @@ function desenhaVisRealCamada(L){
       L2.DomEvent.stop(e);
     }
   });
-  L.llayer=fg.addTo(map);
-  if(!L.visible) map.removeLayer(fg);
+  L.llayer=fg;
+  if(L.visible!==false&&!treeGroupHidden(L))fg.addTo(map);
   zApply();
   return true;
 }

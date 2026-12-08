@@ -8,6 +8,7 @@
 S.msel={buf:[], items:[], hl:null, sk:null, rect:null, justDrag:false};
 function mselSk(){ if(!S.msel.sk) S.msel.sk=L2.layerGroup().addTo(map); return S.msel.sk; }
 function mselCount(){
+  attrDestacaSelecao();
   const s=document.getElementById('selCount');
   if(s) s.textContent=S.msel.items.length? S.msel.items.length+' sel.' : '0';
 }
@@ -169,7 +170,7 @@ function mselHL(){
   for(const it of S.msel.items){
     if(++n>1500){ break; }                       // teto de desenho: seleção gigante fica sem realce individual
     const L=S.layers.find(l=>l.id===it.layerId); if(!L) continue;
-    const f=L.features[it.idx]; if(!f) continue;
+    const f=L.features[it.idx]; if(!treeFeatureShown(L,f))continue;
     let lls; try{ lls=featToLatLngs(L,f); }catch(e){ continue; }
     if(L.gtype==='point'){
       /* featToLatLngs já devolve a LISTA de pontos da feição ([[lat,lng],…]).
@@ -190,7 +191,7 @@ function mselHL(){
       }
     }
   }
-  S.msel.hl=g.addTo(map);
+  if(g.getLayers().length)S.msel.hl=g.addTo(map);
   if(S.msel.items.length>1500) toast(`Realce limitado a 1500 de ${S.msel.items.length} — a seleção vale para todas`);
 }
 function mselDelete(){
@@ -478,7 +479,7 @@ function onMapClick(e){
        clique tinha de acertar o traço no pixel, e linha fina ficava quase
        impossível de escolher. */
     {
-      const hit=feicaoSobPonto(e.latlng,S.touch?Math.round(SNAP_PX*1.6):SNAP_PX);
+      const hit=profDonoDaMarca(e)||feicaoSobPonto(e.latlng,S.touch?Math.round(SNAP_PX*1.6):SNAP_PX);
       if(hit) pickFeature(hit.L,hit.idx,e.latlng,{partIdx:hit.ringIndex,originalEvent:e.originalEvent});
     }
     return;
@@ -593,12 +594,13 @@ function selectFinishedDrawing(L,f){
   refreshUI();
   if(typeof highlightSel==='function')highlightSel();
 }
-function prepareDrawingCommand(){
+function prepareDrawingCommand(){return completeDrawing({quick:true});}
+function completeDrawing(options={}){
   if(!['line','poly'].includes(S.tool)||!S.drawBuf.length)return true;
   const minimum=S.tool==='poly'?3:2;
   const points=S.drawBuf.filter((p,i,a)=>!i||Math.abs(p[0]-a[i-1][0])>1e-9||Math.abs(p[1]-a[i-1][1])>1e-9);
   if(points.length<minimum){toast('Marque ao menos '+minimum+' vértices para concluir o desenho.');return false;}
-  if(!finishDraw({quick:true}))return false;
+  if(!finishDraw(options))return false;
   setTool('select');
   return true;
 }
@@ -869,5 +871,8 @@ function openFeatForm(L, feat){
     if(cb){cb.hidden=!pode;cb.onclick=()=>{commit();if(!bg.classList.contains('on'))continuarDesenho({L,f:feat,tool:L.gtype==='polygon'?'poly':'line'});};}
   }
   document.getElementById('ffClose').onclick=()=>{ bg.classList.remove('on'); toast('Feição adicionada (atributos vazios)'); };
-  box.querySelectorAll('input').forEach(inp=>inp.addEventListener('keydown',e=>{ if(e.key==='Enter') commit(); }));
+  box.querySelectorAll('input').forEach(inp=>inp.addEventListener('keydown',e=>{
+    if(e.key!=='Enter'||e.isComposing)return;
+    e.preventDefault();e.stopPropagation();if(!e.repeat)commit();
+  }));
 }

@@ -1142,7 +1142,10 @@
   }
   function partesDe(F){
     const c=pendente&&pendente.cache; if(c&&c.has(F.id)) return c.get(F.id);
-    const P=[]; for(const f of F.L.features||[]) P.push(...partesDaFeicao(F.L,f,true));
+    const P=[]; for(const f of F.L.features||[]){
+      if(F.L._cava2DesignId&&F.L.gtype==='line'&&f.props?.ELEMENTO==='Interseção')continue;
+      P.push(...partesDaFeicao(F.L,f,true));
+    }
     if(c) c.set(F.id,P);
     return P;
   }
@@ -1345,20 +1348,23 @@
       let alvo=null, mexeu=false;
       const antiga=(S.layers||[]).find(L=>L&&L.name===NOME_CAMADA&&L.gtype==='line'&&temGEOMEC(L)&&!L._geomecSecao);
       const migradas=new Set((antiga?.features||[]).map(f=>f.props?.GEOMEC));
-      if(antiga){ removeCamada(antiga); mexeu=true; }     /* a camada única de antes dá lugar a uma por seção */
+      const antigaLigada=antiga&&treeNodeWanted({t:'L',id:antiga.id,o:antiga});
+      if(antiga){treeRememberVisibility({t:'L',id:antiga.id,o:antiga},false);removeCamada(antiga);mexeu=true;}     /* a camada única de antes dá lugar a uma por seção */
       for(const s of lista){
         let L=camadaDaSecao(s);
         // Preservar também as feições que vieram da camada compartilhada antiga.
         const pedida=op.criar===s.id||op.zoom===s.id||(op.zoom===true&&s===sec());
         if(!L&&s.camadaNoMapa&&!pedida&&!migradas.has(s.id)) continue;
         const feats=feicoesDaSecao(s);
+        const anterior=L||(migradas.has(s.id)?antiga:null);
+        const porClasse=new Map((anterior?.sym?.cats||[]).map(c=>[c.value,c]));
         if(!L){
-          L=addLayer({name:nomeCamadaSecao(s), gtype:'line', crs:s.crs||S.workCRS, features:feats, fields:CAMPOS, color:'#7c3aed', labelField:'ROTULO'});
-          L.groupId=grupoSecoes().id;
+          L=addLayer({name:nomeCamadaSecao(s), gtype:'line', crs:s.crs||S.workCRS, features:feats, fields:CAMPOS, color:'#7c3aed', labelField:'ROTULO', groupId:anterior?.groupId??grupoSecoes().id, visible:anterior?antigaLigada:true});
           S.activeId=ativa;                               /* a camada de apoio não rouba a camada ativa do desenho */
         } else { L.features=feats; L.fields=CAMPOS; L.name=nomeCamadaSecao(s); }
         L._geomecSecao=s.id; s.camadaNoMapa=true; mexeu=true;
-        const cat=(value,color,weight)=>({value, color, stroke:color, weight, count:feats.filter(f=>f.props.CLASSE===value).length});
+        const cat=(value,color,weight)=>({value,color,stroke:color,weight,...porClasse.get(value),
+          count:feats.filter(f=>f.props.CLASSE===value).length});
         L.sym=Object.assign({},L.sym,{mode:'cat', field:'CLASSE', weight:2, cats:[cat('seção','#7c3aed',2),cat('ruptura',GM.corClasse.ruptura,6),cat('baixo',GM.corClasse.baixo,6),cat('atencao',GM.corClasse.atencao,6),cat('ok',GM.corClasse.ok,6)]});
         drawLayer(L);
         if(op.zoom===s.id||(op.zoom===true&&s===sec())) alvo=L;

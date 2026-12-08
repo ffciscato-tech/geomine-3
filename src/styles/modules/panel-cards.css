@@ -1,3 +1,64 @@
+
+/* Um rótulo acima da linha de controles e a ajuda abaixo dela. */
+.gm-card-field-action {
+  margin-block-start: var(--gm-project-groupGap, 6px);
+  min-width: 0;
+}
+.gm-card-field-action > label.field {
+  margin: 0 0 var(--gm-project-gap, 3px);
+}
+.gm-card-field-action > .hint {
+  margin: var(--gm-project-gap, 3px) 0 0;
+  overflow-wrap: anywhere;
+}
+.gm-card-field-action > .hint:empty { display: none; }
+
+/* Rótulos de alturas diferentes compartilham a base dos campos. */
+body.alagis3 :is(#ribbonPop, .gm-work-card, .modal-b)
+:is(.row2, .row3, .grid2, .gpub-g2):where(:has(> div > label.field)) {
+  align-items: end;
+}
+body.alagis3 :is(#ribbonPop, .gm-work-card, .modal-b)
+.row2:where(:has(> :is(select, input:not([type=file], [type=checkbox], [type=radio]))):has(> button)) {
+  align-items: stretch;
+}
+body.alagis3 .gm-card-field-action > .gm-card-controls:not([hidden]) {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5em), 1fr)) !important;
+  gap: var(--gm-project-groupGap, 6px) !important;
+  align-items: stretch !important;
+}
+body.alagis3 .gm-card-field-action > .gm-card-controls > :is(button, input, select) {
+  width: 100%; min-width: 0; box-sizing: border-box;
+  min-height: max(2em, var(--gm-project-row, 30px));
+  align-self: stretch !important;
+  margin: 0 !important;
+}
+.gm-card-controls > button {
+  justify-content: center; white-space: normal; overflow-wrap: anywhere;
+}
+
+button.gm-card-primary {
+  justify-content: center !important;
+  background: var(--amber, #f3a51f) !important;
+  color: #1a1206 !important;
+  font-weight: 600;
+}
+.gm-work-card > button.gm-card-primary {
+  width: 100%; margin-top: var(--gm-project-groupGap, 6px);
+}
+@media (hover: hover) and (pointer: fine) {
+  button.gm-card-primary:enabled:hover {
+    background: color-mix(in srgb, var(--amber, #f3a51f) 88%, white) !important;
+  }
+}
+button.gm-card-primary:focus-visible {
+  outline: 2px solid var(--cyan, #1684b5); outline-offset: 2px;
+}
+button.gm-card-primary:disabled {
+  background: var(--panel2) !important; color: var(--ink-dim) !important;
+  border-color: var(--line); opacity: .65; cursor: not-allowed;
+}
 /* A mesma linguagem dos cards de Hidrologia, apenas nas interfaces de edição. */
 .gm-card-stack,#propDockContent,.lp-pane{counter-reset:gm-panel-card}
 .gm-panel-card,.gm-prop-card{counter-increment:gm-panel-card;box-sizing:border-box;overflow-wrap:anywhere}
@@ -57,9 +118,12 @@ details.gm-panel-card[open]>summary.gm-card-heading::after{content:'⌄'}
 #propDockContent .gm-prop-card .gm-card-heading{line-height:1.35}
 #propDockContent>.gm-prop-card:last-child{margin-bottom:0}
 /* Os comandos da feição continuam botões: nenhum campo editável nesta janela. */
-.feat-menu .gm-feature-card{margin:8px;border:1px solid var(--line,#b8c7d4);border-radius:9px;background:var(--panel,#f8fbff);overflow:hidden}
-.feat-menu .gm-feature-card>.gm-card-heading{padding:8px 9px;margin:0;font-size:12px;line-height:1.3}
-.feat-menu .gm-feature-card>.fm-it{border-top:1px solid var(--line,#b8c7d4)!important;padding:8px 9px!important}
+.feat-menu .gm-feature-card{margin:4px 6px;border:1px solid var(--line,#b8c7d4);border-radius:9px;background:var(--panel,#f8fbff);overflow:hidden}
+.feat-menu .gm-feature-card>.gm-card-heading{padding:4px 8px;margin:0;font-size:12px;line-height:1.3}
+.feat-menu .fm-it{display:flex;align-items:center;gap:7px;width:100%;min-height:29px;box-sizing:border-box;margin:0;padding:3px 8px;border:0;border-top:1px solid var(--line,#b8c7d4);border-radius:0;appearance:none;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer}
+.feat-menu .fm-icon{display:grid;place-items:center;flex:0 0 23px;line-height:1}
+.feat-menu .fm-icon svg{width:1em;height:1em}
+body.gm-touch-ui .feat-menu .fm-it{min-height:34px}
 .feat-menu .gm-feature-card>.fm-it:hover,.feat-menu .gm-feature-card>.fm-it:focus-visible{background:var(--panel2,#eaf1f8)!important}
 .feat-menu .gm-feature-card>.fm-it:focus-visible{outline:2px solid var(--amber,#f5a524);outline-offset:-2px}
 @media(pointer:coarse){

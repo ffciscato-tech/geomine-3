@@ -53,13 +53,13 @@ function buildLayerTree(nodes,stack,groups=S.groups||[]){
   for(const n of nodes){
     const parent=n.o.groupId==null?null:byGroup.get(String(n.o.groupId));
     if(n.o.groupId!=null)n.o.groupId=parent?parent.id:null;
-    const kind=n.t==='L'?'layer':n.t==='R'?'raster':'img';
+    const kind=n.t==='L'?'layer':n.t==='R'?'raster':n.t==='S'?'solid':'img';
     entries.set(nodeKey(n.t,n.id),{kind,n,L:n.t==='L'?n.o:undefined,r:n.t==='R'?n.o:undefined,
       img:n.t==='I'?n.o:undefined,parentId:parent?parent.id:null});
   }
   const order=[],seen=new Set();
   for(const k of Array.isArray(stack)?stack:[]){if(entries.has(k)&&!seen.has(k)){order.push(k);seen.add(k);}}
-  for(const n of nodes){const k=nodeKey(n.t,n.id);if(!seen.has(k)){seen.add(k);if(n.t==='L')order.unshift(k);else order.push(k);}}
+  for(const n of nodes){const k=nodeKey(n.t,n.id);if(!seen.has(k)){seen.add(k);if(n.t==='L'||n.t==='S')order.unshift(k);else order.push(k);}}
   const positions=new Map(order.map((k,i)=>[k,i]));
   for(const it of entries.values())children.get(it.parentId).push(it);
   const ranks=new Map(),groupIndex=new Map(groups.map((g,i)=>[g.id,i]));
@@ -83,7 +83,7 @@ function buildLayerTree(nodes,stack,groups=S.groups||[]){
   };
   emit(null,[]);return out;
 }
-function displayList(){const nodes=stackSync();return buildLayerTree(nodes,S.stack);}
+function displayList(incluirSolidos=true){const nodes=stackSync(incluirSolidos);return buildLayerTree(nodes,S.stack);}
 /* A lista usa apenas nomes. A numeração continua disponível somente como
    opção explícita de plotagem, sem alterar nomes ou IDs do projeto. */
 function groupNumbering(items=displayList()){
@@ -108,15 +108,70 @@ function groupTreeHue(g){
   return ((seed*137.50776405003785+210)%360+360)%360;
 }
 function groupMembers(id){return displayList().filter(it=>it.n&&it.ancestors.includes(id)).map(it=>it.n);}
+function treeHiddenGroups(o){
+  return o?.groupId==null||!S.groups?.some(g=>g.visibilityOff)?[]:
+    groupPath(o.groupId).filter(g=>g.visibilityOff);
+}
+function treeGroupHidden(o){return treeHiddenGroups(o).length>0;}
+function treeCanShowAutomatically(o){return !o.treeEyeOff&&!treeGroupHidden(o);}
+function treeSyncHiddenGroups(nodes){
+  if(!S.groups?.some(g=>g.visibilityOff))return;
+  for(const n of nodes)if(n.o.visible!==false&&treeGroupHidden(n.o)){
+    treeRememberVisibility(n,!n.o.treeEyeOff);
+    nodeSetVis(n,false);
+  }
+}
+function treeFeatureShown(L,f){
+  return !!f&&L.visible!==false&&!treeGroupHidden(L)&&featureVisible(L,f);
+}
+function treeSyncSelection(L){
+  if(S._vtxCtx?.L===L&&!treeFeatureShown(L,S._vtxCtx.f))clearVertices();
+  if(S.selFeat?.layer===L)highlightSel();
+  if(S.msel?.items.some(it=>it.layerId===L.id))mselHL();
+}
+function treeNodeWanted(n){
+  const key=nodeKey(n.t,n.id);
+  return n.o.visible!==false||treeHiddenGroups(n.o).some(g=>g.visibilityResume?.includes(key));
+}
+function treeRememberVisibility(n,visible){
+  const key=nodeKey(n.t,n.id);
+  for(const g of treeHiddenGroups(n.o)){
+    const resume=new Set(g.visibilityResume||[]);
+    if(visible)resume.add(key);else resume.delete(key);
+    g.visibilityResume=[...resume];
+  }
+}
+function treeEyeTitle(n){
+  return treeNodeShown(n)?'Ocultar camada':'Mostrar camada';
+}
+function treeSetNodeVisibility(n,visible){
+  if(n.t==='L'||n.t==='R')n.o.treeEyeOff=!visible;
+  treeRememberVisibility(n,visible);
+  nodeSetVis(n,visible);
+}
+function treeNodeShown(n){return n.o.visible!==false&&!treeGroupHidden(n.o);}
+function treeOpenAncestors(o){
+  for(const g of treeHiddenGroups(o)){g.visibilityOff=false;g.visibilityResume=[];}
+}
+function treeSetDisplayVisibility(n,visible){
+  if(visible)treeOpenAncestors(n.o);
+  treeSetNodeVisibility(n,visible);
+}
 function toggleGroupVisibility(g){
-  const members=groupMembers(g.id),shown=members.filter(n=>n.o.visible!==false);
-  if(shown.length){
-    g.visibilityResume=shown.map(n=>nodeKey(n.t,n.id));shown.forEach(n=>nodeSetVis(n,false));
+  const members=groupMembers(g.id);
+  if(members.some(treeNodeShown)){
+    g.visibilityResume=members.filter(treeNodeWanted).map(n=>nodeKey(n.t,n.id));
+    g.visibilityOff=true;
+    for(const n of members)nodeSetVis(n,false);
   }else{
-    const resume=new Set(Array.isArray(g.visibilityResume)?g.visibilityResume:[]);
-    members.forEach(n=>{if(resume.has(nodeKey(n.t,n.id)))nodeSetVis(n,true);});
-    if(!members.some(n=>n.o.visible!==false))toast('Ligue uma camada do grupo para definir o que exibir.');
-    g.visibilityResume=[];
+    const groupNode={groupId:g.id},wanted=members.filter(treeNodeWanted);
+    treeOpenAncestors(groupNode);
+    // Restore the recorded selection first. With no selection, a group eye
+    // turns on its eligible children in the same click as opening the group.
+    const eligible=members.filter(n=>!treeGroupHidden(n.o));
+    let targets=wanted.filter(n=>!treeGroupHidden(n.o));
+    if(!targets.length)targets=eligible.length?eligible:(wanted.length?wanted:members);
+    for(const n of targets)treeSetDisplayVisibility(n,true);
   }
   zApply();refreshUI();
 }
@@ -149,7 +204,10 @@ function reorderModel(kind,id,target){
       if(dest.kind==='group')while(at<remaining.length&&remaining[at].ancestors.includes(dest.g.id))at++;
     }
   }
+  const moved=source.parentId===parentId?[]:block.filter(it=>it.n).map(it=>[it.n,treeNodeWanted(it.n)]);
+  for(const [n] of moved)treeRememberVisibility(n,false);
   if(kind==='group')source.g.parentId=parentId;else source.n.o.groupId=parentId;
+  for(const [n,wanted] of moved){treeRememberVisibility(n,wanted);nodeSetVis(n,wanted);}
   remaining.splice(at,0,...block);S.stack=remaining.map(treeItemKey);
   const nodes=stackSync();S.layers=nodes.filter(n=>n.t==='L').map(n=>n.o);
   zApply();refreshUI();if(typeof layoutSeVisivel==='function')layoutSeVisivel();return true;
@@ -161,21 +219,24 @@ function addGroup(){
 }
 function deleteGroup(g){
   const items=displayList(),parentId=g.parentId??null;
-  allNodes().forEach(n=>{if(n.o.groupId===g.id)n.o.groupId=parentId;});
+  const moved=groupMembers(g.id).map(n=>[n,treeNodeWanted(n)]);
+  allNodes(true).forEach(n=>{if(n.o.groupId===g.id)n.o.groupId=parentId;});
   S.groups.forEach(child=>{if(child.parentId===g.id)child.parentId=parentId;});
   S.groups=S.groups.filter(x=>x!==g);S.stack=items.filter(it=>it.g!==g).map(treeItemKey);
+  for(const [n,wanted] of moved){treeRememberVisibility(n,wanted);nodeSetVis(n,wanted);}
   zApply();refreshUI();layoutSeVisivel();
 }
 function treeRowData(el,it,di){
   el.dataset.di=di;el.dataset.treeKey=treeItemKey(it);el.dataset.depth=it.depth;
+  if(it.n&&treeGroupHidden(it.n.o)&&treeNodeWanted(it.n))el.dataset.eyeInherited='true';
   if(it.kind==='group')el.dataset.groupId=it.g.id;
-  el.style.marginLeft=(it.depth*16)+'px';
+  el.style.setProperty('--tree-inset',(it.depth*16)+'px');el.style.marginLeft='var(--tree-inset)';
 }
 function treeVisibleItems(items,query){
   if(!query)return new Set(items.filter(it=>!it.ancestors.some(id=>S.groups.find(g=>g.id===id)?.collapsed)).map(treeItemKey));
   const q=query.toLocaleLowerCase('pt-BR'),matches=new Set(),byId=new Map(S.groups.map(g=>[g.id,g]));
   for(const it of items){
-    const names=[it.kind==='group'?it.g.name:it.n.o.name,...it.ancestors.map(id=>byId.get(id)?.name)];
+    const names=[it.kind==='group'?it.g.name:it.kind==='solid'?it.n.o.nome:it.n.o.name,...it.ancestors.map(id=>byId.get(id)?.name)];
     if(names.some(name=>String(name||'').toLocaleLowerCase('pt-BR').includes(q))){
       matches.add(treeItemKey(it));it.ancestors.forEach(id=>matches.add('G:'+id));
     }
@@ -214,12 +275,26 @@ function bindDrag(el,kind,id){
     e.preventDefault();e.stopPropagation();
     const list=document.getElementById('layerList');let moved=false;
     el.classList.add('dragging');list.classList.add('tree-drag-active');dropIdx=null;
+    let frame=0,x=e.clientX,y=e.clientY;
+    const rola=()=>{
+      frame=0;
+      const b=list.getBoundingClientRect(),margem=Math.min(42,b.height/5);
+      if(x<b.left||x>b.right||y<b.top||y>b.bottom)return;
+      const borda=y<b.top+margem?y-b.top-margem:Math.max(0,y-b.bottom+margem);
+      if(!borda)return;
+      const antes=list.scrollTop;
+      list.scrollTop+=Math.sign(borda)*Math.ceil(12*Math.abs(borda)/margem);
+      if(list.scrollTop===antes)return;
+      dropIdx=dragOverY(y,x,kind,id);frame=requestAnimationFrame(rola);
+    };
     const mv=ev=>{
       if(ev.pointerId!==e.pointerId)return;
       if(Math.hypot(ev.clientX-e.clientX,ev.clientY-e.clientY)<5&&!moved)return;
-      moved=true;ev.preventDefault();dropIdx=dragOverY(ev.clientY,ev.clientX,kind,id);
+      moved=true;ev.preventDefault();x=ev.clientX;y=ev.clientY;dropIdx=dragOverY(y,x,kind,id);
+      if(!frame)frame=requestAnimationFrame(rola);
     };
     const finish=cancel=>{
+      cancelAnimationFrame(frame);
       document.removeEventListener('pointermove',mv);document.removeEventListener('pointerup',up);
       document.removeEventListener('pointercancel',cancelPointer);document.removeEventListener('keydown',key);
       clearDropInd();el.classList.remove('dragging');list.classList.remove('tree-drag-active');
@@ -343,15 +418,18 @@ function treeConfirmDeleteRaster(o,isRas){
 function treeMenuLayer(L,anchor,e){
   if(!L||!S.layers.includes(L))return;
   S.activeId=L.id;S.selRaster=null;try{propRefresh();}catch(_){}
-  const T=window.GeoMineStyleTransfer,vis=L.visible!==false;
+  const T=window.GeoMineStyleTransfer,vis=treeNodeShown({t:'L',id:L.id,o:L});
+  const idBruta=L._cava2DesignId||L._cava2CutSnapshotOf;
+  const bruta=idBruta&&window.CCMGISCava2?.presentationDesigns().find(d=>d.id===idBruta&&!d.somenteRecortada);
   ribMiniMenu(treeMenuAnchor(anchor,e),L.name,[
+    ...(bruta?[{ic:'ctx_zoom',nome:'Abrir Bruta na Cava',run:()=>window.CCMGISCava2.openRaw(bruta.id)}]:[]),
     {ic:vis?'ctx_olho_off':'ctx_olho',nome:vis?'Ocultar camada':'Mostrar camada',run:()=>{
       if(typeof canEditLayer==='function'&&!canEditLayer(L,false,true)){canEditLayer(L,true,true);return;}
-      nodeSetVis({t:'L',id:L.id,o:L},!vis);zApply();refreshUI();}},
+      treeSetDisplayVisibility({t:'L',id:L.id,o:L},!vis);zApply();refreshUI();}},
     {ic:'ctx_zoom',nome:'Zoom na camada',run:()=>{if(S.layers.includes(L))fitLayer(L);}},
     {ic:L.locked?'ctx_cadeado_aberto':'ctx_cadeado',nome:L.locked?'Descongelar camada':'Congelar camada',
       desc:L.locked?'Libera a edição desta camada.':'Bloqueia a edição desta camada.',run:()=>setLayerFrozen(L,!L.locked)},
-    {ic:'ctx_tabela',nome:'Tabela de atributos',run:()=>{if(!S.layers.includes(L))return;S.activeId=L.id;S.selRaster=null;refreshUI();openAttr();}},
+    {ic:'ctx_tabela',nome:'Tabela de atributos',run:()=>{if(!S.layers.includes(L))return;S.activeId=L.id;S.selRaster=null;refreshUI();attrOpenLayer(L);}},
     {sep:true},
     ...(T?[{ic:'ctx_copiar',nome:'Copiar estilo',desc:'Copia simbologia, rótulos e regras de classificação por código.',run:()=>T.copy(L)},
       {ic:'ctx_colar',nome:'Colar estilo',desc:'Aplica a aparência e cria os campos de classificação ausentes por correspondência.',run:()=>T.paste(L)}]:[]),
@@ -364,9 +442,9 @@ function treeMenuRaster(n,isRas,anchor,e){
   const o=n&&n.o,existe=()=>isRas?(S.rasters||[]).includes(o):S.img===o;
   if(!o||!existe())return;
   if(isRas&&(S.selRaster!==o||S.activeId!=null)){S.selRaster=o;S.activeId=null;try{propRefresh();}catch(_){}}
-  const vis=o.visible!==false;
+  const vis=treeNodeShown(n);
   ribMiniMenu(treeMenuAnchor(anchor,e),o.name||(isRas?'MDE':'ortofoto'),[
-    {ic:vis?'ctx_olho_off':'ctx_olho',nome:vis?'Ocultar':'Mostrar',run:()=>{if(!existe())return;nodeSetVis(n,!vis);zApply();refreshUI();}},
+    {ic:vis?'ctx_olho_off':'ctx_olho',nome:vis?'Ocultar':'Mostrar',run:()=>{if(!existe())return;treeSetDisplayVisibility(n,!vis);zApply();refreshUI();}},
     {ic:'ctx_zoom',nome:'Zoom na camada',run:()=>{if(existe()&&o.overlay&&o.overlay.getBounds)safeFit(o.overlay.getBounds());else toast('Sem extensão no mapa para aproximar');}},
     {ic:'ctx_engrenagem',nome:isRas?'Propriedades da superfície':'Propriedades da ortofoto',run:()=>{if(existe())isRas?openRasProps(o):openImgProps();}},
     {sep:true},
@@ -376,7 +454,10 @@ function treeMenuRaster(n,isRas,anchor,e){
 function treeMenuGroup(g,anchor,e){
   if(!g||!S.groups.includes(g))return;
   const membros=groupMembers(g.id),vis=membros.some(n=>n.o.visible!==false);
+  const bruta=window.CCMGISCava2?.rawForGroup(g);
   ribMiniMenu(treeMenuAnchor(anchor,e),g.name,[
+    ...(bruta?[{ic:'ctx_zoom',nome:'Abrir Bruta na Cava',run:()=>window.CCMGISCava2.openRaw(bruta.id)}]:[]),
+    ...(window.CCMGISCava2?.cutForGroup(g)?[{ic:'ctx_lixeira',nome:'Excluir Recortada',cor:TREE_MENU_PERIGO,run:()=>window.CCMGISCava2.deleteCut(window.CCMGISCava2.cutForGroup(g)?.id)}]:[]),
     {ic:vis?'ctx_olho_off':'ctx_olho',nome:vis?'Ocultar grupo':'Mostrar grupo',run:()=>{if(S.groups.includes(g))toggleGroupVisibility(g);}},
     {ic:'ctx_recolher',nome:g.collapsed?'Expandir grupo':'Recolher grupo',run:()=>{if(!S.groups.includes(g))return;g.collapsed=!g.collapsed;refreshUI();}},
     {ic:'ctx_renomear',nome:'Renomear grupo',run:()=>{if(!S.groups.includes(g))return;const novo=prompt('Renomear grupo:',g.name);if(novo){g.name=novo;refreshUI();layoutSeVisivel();}}},
@@ -397,7 +478,7 @@ S._layerMultiOn=false; S._layerMulti=new Set();
 /* Camadas são marcadas pela chave do nó (L:, R:, I:) e GRUPOS inteiros por
    'G:'+id. Marcar um grupo vale para tudo o que está dentro dele, inclusive
    subgrupos. */
-function layerMultiKeysValidas(){return new Set([...allNodes().map(n=>nodeKey(n.t,n.id)),...(S.groups||[]).map(g=>'G:'+g.id)]);}
+function layerMultiKeysValidas(){return new Set([...allNodes(true).map(n=>nodeKey(n.t,n.id)),...(S.groups||[]).map(g=>'G:'+g.id)]);}
 function layerMultiGrupos(){
   const ids=new Set((S.groups||[]).filter(g=>S._layerMulti.has('G:'+g.id)).map(g=>g.id));
   for(let mudou=true;mudou;){mudou=false;
@@ -406,7 +487,7 @@ function layerMultiGrupos(){
 }
 function layerMultiAlvos(){
   const grupos=layerMultiGrupos();
-  return {grupos,nos:allNodes().filter(n=>S._layerMulti.has(nodeKey(n.t,n.id))||n.o.groupId!=null&&grupos.has(n.o.groupId))};
+  return {grupos,nos:allNodes(true).filter(n=>S._layerMulti.has(nodeKey(n.t,n.id))||n.o.groupId!=null&&grupos.has(n.o.groupId))};
 }
 function layerMultiSync(){
   const validas=layerMultiKeysValidas();
@@ -440,6 +521,7 @@ function layerMultiDelete(){
   escolhidas.forEach(n=>{
     if(n.t==='L'){if(deleteVectorLayer(n.o)===false)mantidas++;}   // desenho da Cava: o usuário respondeu "não" à pergunta
     else if(n.t==='R')deleteRaster(n.o);
+    else if(n.t==='S')solApaga(n.o,true);
     else if(n.t==='I'){
       undoPush({t:'image',img:n.o,stackIdx:(S.stack||[]).indexOf('I:0')});
       if(n.o.overlay)try{map.removeLayer(n.o.overlay);}catch(e){}
@@ -522,6 +604,7 @@ function containerCountLegendSync(){
     (niveis?'<div style="margin-top:2px;color:#587087">'+esc(niveis)+'</div>':'');
 }
 function refreshUI(){
+  profSincronizaTituloAberto();
   window.GeoMineLayoutLive?.change();
   window.GeoMineGeomec?.layersChanged?.();
   try{if(typeof profSyncSources==='function')profSyncSources();}catch(e){console.warn('fontes do perfil:',e);}
@@ -552,16 +635,86 @@ function refreshUI(){
       if(typeof refreshExtracaoSolidosPanel==='function') refreshExtracaoSolidosPanel();
     }
   }catch(e){ console.warn('refresh geo:', e); }
-  const list=document.getElementById('layerList'); list.innerHTML='';
+  refreshLayerRows();
+  // crs selects
+  fillCRSSelect(document.getElementById('workCRS'), S.workCRS);
+  const A=activeLayer();
+  fillCRSSelect(document.getElementById('layerCRS'), A?A.crs:S.workCRS);
+  syncSymPanel();
+  if(typeof syncImgPanel==='function') syncImgPanel();   // nome/origem da ortofoto
+  // se um traçado de drenagem está em andamento, o redesenho pode ter apagado o
+  // temporário: reconstrói para não sumir da tela ao mexer em camadas/rasters
+  if(S.tool==='dren' && S._drenBuf && S._drenBuf.length){ try{ drenRedrawTmp(); }catch(e){} }
+  /* Cobre criação, remoção e troca de ordem/visibilidade que apenas renovam
+     a árvore de camadas. mina3DAuto faz debounce e decide se precisa refazer
+     só os vetores ou também a superfície. */
+  if(S._view==='v3d'&&typeof v3Auto==='function')setTimeout(()=>v3Auto(),0);
+  try{containerCountLegendSync();}catch(e){console.warn('legenda de contêineres',e);}
+}
+let layerTreePress=null;
+(function bindLayerTreePress(){
+  const list=document.getElementById('layerList');
+  function release(){
+    if(!layerTreePress)return;
+    const press=layerTreePress;
+    layerTreePress=null;
+    clearTimeout(press.timer);
+    if(press.refresh)setTimeout(refreshLayerRows,0);
+  }
+  list.addEventListener('pointerdown',e=>{
+    if(!e.isPrimary||e.button!==0||!e.target.closest('.layer,.clsrow,.grp')||e.target.closest('.drag'))return;
+    release();
+    layerTreePress={id:e.pointerId,project:S.projectId,layers:S.layers,refresh:false,timer:0};
+  },true);
+  // O clique nativo precisa chegar à mesma linha que recebeu o pointerdown.
+  list.addEventListener('click',release,true);
+  window.addEventListener('pointerup',e=>{
+    if(layerTreePress?.id!==e.pointerId)return;
+    if(!list.contains(e.target)){release();return;}
+    layerTreePress.timer=setTimeout(release,450);
+  },true);
+  window.addEventListener('pointercancel',e=>{if(layerTreePress?.id===e.pointerId)release();},true);
+  window.addEventListener('blur',release);
+})();
+function treeNodeActive(n){
+  if(S.activeId!=null)return n.t==='L'&&S.activeId===n.id;
+  if(S.selRaster)return (n.t==='R'||n.t==='I')&&S.selRaster===n.o;
+  return n.t==='S'&&S._solSel===n.id;
+}
+function treeSelectNode(n,row){
+  if(!allNodes(true).some(current=>current.t===n.t&&current.o===n.o))return false;
+  const layer=n.t==='L'?n.o:null;
+  S.activeId=layer?.id??null;
+  S.selRaster=n.t==='R'||n.t==='I'?n.o:null;
+  S._solSel=n.t==='S'?n.id:null;
+  if(S.selFeat&&(!layer||(S.selFeat.layerId??S.selFeat.layer?.id)!==layer.id)){
+    S.selFeat=null;highlightSel();
+  }
+  if(window.ED&&ED.sel&&ED.sel.L!==layer){ED.sel=null;try{edRedraw();edPainelSync();}catch(_){}}
+  for(const marked of document.querySelectorAll('#layerList .layer.active'))if(marked!==row)marked.classList.remove('active');
+  row.classList.add('active');
+  try{propRefresh();}catch(_){}
+  return true;
+}
+function refreshLayerRows(){
+  const list=document.getElementById('layerList');
+  if(layerTreePress&&layerTreePress.project===S.projectId&&layerTreePress.layers===S.layers){
+    layerTreePress.refresh=true;
+    return;
+  }
+  const rows=document.createDocumentFragment();
   document.getElementById('noLayers').style.display=(S.layers.length||S.groups.length||(S.rasters&&S.rasters.length)||(S.solidos&&S.solidos.length)||(S.img&&S.img.url))?'none':'block';
   const items=displayList();
+  if(S.groups?.some(g=>g.visibilityOff))treeSyncHiddenGroups(items.filter(it=>it.n).map(it=>it.n));
   const q=(S._layerQuery||'').trim();
   const visibleItems=treeVisibleItems(items,q);
   items.forEach((it,di)=>{
+    if(it.kind==='solid')solSincroniza2D(it.n.o);
     if(!visibleItems.has(treeItemKey(it)))return;
+    if(it.kind==='solid'){solLinhaNaArvore(rows,it,di);return;}
     if(it.kind==='group'){
       const g=it.g; const members=groupMembers(g.id);
-      const allVis=members.some(n=>n.o.visible!==false);
+      const allVis=!g.visibilityOff&&members.some(n=>n.o.visible!==false);
       const keyG='G:'+g.id,herdadoG=layerMultiHerdado(it);
       const el=document.createElement('div'); el.className='grp'+(S._layerMulti.has(keyG)||herdadoG?' multi-selected':''); treeRowData(el,it,di);
       if(it.depth>0){
@@ -569,7 +722,7 @@ function refreshUI(){
       }
       el.innerHTML=`<span class="drag" title="Arrastar">⠿</span>${layerMultiHTML(keyG,herdadoG)}
         <span class="gchev" role="button" aria-label="${g.collapsed?'Expandir grupo':'Recolher grupo'}" aria-expanded="${!g.collapsed}">${g.collapsed?'▸':'▾'}</span>
-        <span class="eye ${allVis?'on':''}">${allVis?'◉':'○'}</span>
+        <button type="button" class="eye ${allVis?'on':''}">${allVis?'◉':'○'}</button>
         <span class="nm">${esc(g.name)}</span><span class="cnt">${members.length}</span>
         <span class="gdel" title="Desfazer grupo">✕</span>`;
       el.querySelector('.gchev').onclick=e=>{e.stopPropagation();g.collapsed=!g.collapsed;refreshUI();};
@@ -577,12 +730,24 @@ function refreshUI(){
       if(S._layerMultiOn)el.onclick=e=>{if(e.target.closest('.gchev,.eye,.gdel,.drag'))return;if(herdadoG){toast('Este subgrupo já está incluído pelo grupo marcado acima');return;}layerMultiHandle(keyG,e);};
       el.querySelector('.eye').onclick=e=>{e.stopPropagation();
         toggleGroupVisibility(g);};
+      const grupoRec=window.CCMGISCava2?.cutForGroup(g);
+      if(grupoRec)el.querySelector('.gdel').title='Excluir Recortada';
       el.querySelector('.gdel').onclick=e=>{e.stopPropagation();
+        const dono=window.CCMGISCava2?.cutForGroup(g);
+        if(dono){window.CCMGISCava2.deleteCut(dono.id);return;}
         if(confirm(`Desfazer grupo "${g.name}"? As camadas e subgrupos vão para ${g.parentId==null?'a raiz':'o grupo acima'}.`)) deleteGroup(g);};
-      el.querySelector('.nm').ondblclick=()=>{const n=prompt('Renomear grupo:',g.name); if(n){g.name=n;refreshUI();layoutSeVisivel();}};
+      const nomeDoGrupo=el.querySelector('.nm');
+      const renomeiaGrupo=()=>{const n=prompt('Renomear grupo:',g.name);if(n){g.name=n;refreshUI();layoutSeVisivel();}};
+      const acoesGrupo={props:renomeiaGrupo,zoom:()=>{
+        const b=L2.latLngBounds([]);
+        for(const n of groupMembers(g.id)){const ext=extensaoNoArvoreCava(n);if(ext?.isValid())b.extend(ext);}
+        zoomArvoreNaCava(b);
+      }};
+      nomeDoGrupo.onclick=e=>{if(S._view==='cava2'&&!S._layerMultiOn)treeClicks(keyG,e,acoesGrupo);};
+      nomeDoGrupo.ondblclick=()=>{if(S._view==='cava2'&&!S._layerMultiOn)treeDblClick(keyG,acoesGrupo);else renomeiaGrupo();};
       el.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();treeMenuGroup(g,el,e);};
       bindDrag(el,'group',g.id);
-      list.appendChild(el);
+      rows.appendChild(el);
       return;
     }
 
@@ -610,9 +775,9 @@ function refreshUI(){
         cnt = isTIN ? (nTri?`▲ ${nTri.toLocaleString('pt-BR')}`:'TIN'):(nativeSize||previewSize);
       const el=document.createElement('div');
       const herdado=layerMultiHerdado(it);
-      el.className='layer tree-column-row'+(gg?' ingrp':'')+(S._layerMulti.has(key)||herdado?' multi-selected':''); treeRowData(el,it,di);
+      el.className='layer tree-column-row'+(treeNodeActive(n)?' active':'')+(gg?' ingrp':'')+(S._layerMulti.has(key)||herdado?' multi-selected':''); treeRowData(el,it,di);
       el.innerHTML=`<span class="tree-label"><span class="drag" title="Arrastar">⠿</span>${layerMultiHTML(key,herdado)}
-        <span class="eye ${vis?'on':''}" title="Visibilidade">${vis?'◉':'○'}</span>
+        <button type="button" class="eye ${vis?'on':''}" title="${treeEyeTitle(it.n)}">${vis?'◉':'○'}</button>
         ${isTIN
           ?`<span class="swatch" title="Superfície TIN — cálculos pelos triângulos" style="background:#123024;display:flex;align-items:center;justify-content:center;color:#7fe0a8;font-size:10px;font-weight:700">▲</span>`
           :`<span class="swatch" style="background:${sw}"></span>`}
@@ -622,7 +787,7 @@ function refreshUI(){
         <span class="gdel ndel" title="Remover">✕</span></span>`;
       el.querySelector('.gset').onclick=e=>{e.stopPropagation(); isRas? openRasProps(o) : openImgProps();};
       el.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();treeMenuRaster(n,isRas,el,e);};
-      el.querySelector('.eye').onclick=e=>{e.stopPropagation(); nodeSetVis(n,!vis); zApply(); refreshUI();};
+      el.querySelector('.eye').onclick=e=>{e.stopPropagation(); treeSetDisplayVisibility(n,!treeNodeShown(n)); zApply(); refreshUI();};
       el.querySelector('.ndel').onclick=e=>{e.stopPropagation();treeConfirmDeleteRaster(o,isRas);};
       const ms=el.querySelector('.lmsel');if(ms)ms.onclick=e=>layerMultiHandle(key,e);
       /* Um clique seleciona, dois abrem as propriedades, três dão zoom: a
@@ -630,17 +795,15 @@ function refreshUI(){
       const existe=()=>isRas?(S.rasters||[]).includes(o):S.img===o;
       const acoes={
         props:()=>{ if(existe()) isRas?openRasProps(o):openImgProps(); },
-        zoom:()=>{ try{ if(existe()&&window.CCMGISCava2?.zoomToLayer?.(o))return; }catch(_){}
+        zoom:()=>{ if(existe()&&S._view==='cava2'){
+            zoomArvoreNaCava(extensaoNoArvoreCava(n));return;
+          }
           if(existe()&&o.overlay&&o.overlay.getBounds) safeFit(o.overlay.getBounds());
           else toast('Sem extensão no mapa para aproximar'); }
       };
       el.title='Um clique: selecionar · Dois cliques: propriedades · Três cliques: zoom';
       el.onclick=e=>{ if(layerMultiHandle(key,e))return;
-        // clique simples: ativa a superfície na paleta (rápido, cacheado)
-        if(S.selRaster!==o||S.activeId!=null){
-          S.selRaster=o; S.activeId=null;
-          try{ if(typeof propRefresh==='function') propRefresh(); }catch(e){}
-        }
+        if(!treeSelectNode(n,el))return;
         treeClicks(key,e,acoes);
       };
       el.ondblclick=e=>{
@@ -650,7 +813,7 @@ function refreshUI(){
         treeDblClick(key,acoes);
       };
       bindDrag(el,'node',key);
-      list.appendChild(el);
+      rows.appendChild(el);
       return;
     }
 
@@ -659,18 +822,18 @@ function refreshUI(){
     const g=L.groupId!=null?S.groups.find(x=>x.id===L.groupId):null;
     const s=L.sym;
     const classed=(s.mode==='grad'&&s.classes.length)||(s.mode==='cat'&&s.cats.length);
-    const keyL=nodeKey('L',L.id);
-    const el=document.createElement('div'); el.className='layer tree-column-row'+(L.id===S.activeId?' active':'')+(g?' ingrp':'')+(S._layerMulti.has(keyL)||layerMultiHerdado(it)?' multi-selected':'');
+    const keyL=nodeKey('L',L.id),featureStyles=commonLegendStyles(L,L.features);
+    const el=document.createElement('div'); el.className='layer tree-column-row'+(treeNodeActive(it.n)?' active':'')+(g?' ingrp':'')+(S._layerMulti.has(keyL)||layerMultiHerdado(it)?' multi-selected':'');
     treeRowData(el,it,di);
     let extra='';
     if(!meshInfo && L.gtype!=='point' && L.features.length<=2000){ const t=layerTotals(L);
       extra = L.gtype==='polygon' ? `<span class="area">${fmtArea(t.area)}</span>` : `<span class="area">${fmtLen(t.comp)}</span>`; }
     el.innerHTML=`<span class="tree-label"><span class="drag" title="Arrastar">⠿</span>${layerMultiHTML(keyL,layerMultiHerdado(it))}`+
       (classed?`<span class="gchev cchev">${L.clsOpen?'▾':'▸'}</span>`:'')+
-      `<span class="eye ${L.visible?'on':''}" title="Visibilidade">${L.visible?'◉':'○'}</span>
+      `<button type="button" class="eye ${L.visible?'on':''}" title="${treeEyeTitle(it.n)}">${L.visible?'◉':'○'}</button>
       ${L._cavaLimiteDin
         ?`<span class="swatch" title="Limite paramétrico — cópia editável que comanda a cava/pilha" style="background:#fff;border:2px dashed #7b3fd4;box-sizing:border-box;display:flex;align-items:center;justify-content:center;color:#7b3fd4;font-size:13px;font-weight:800;line-height:1">◈</span>`
-        :swatchHTML(L)}
+        :swatchHTML(L,null,featureStyles)}
       <span class="nm">${esc(L.name)}</span></span>${extra}<span class="cnt"${meshInfo?' title="'+esc(meshInfo.label)+'"':''}>${meshInfo?meshInfo.count.toLocaleString('pt-BR'):L.features.length}</span>
       <button class="lfreeze mini" type="button" aria-pressed="${!!L.locked}" title="${L.locked?'Descongelar camada — liberar edição':'Congelar camada — bloquear edição'}" aria-label="${L.locked?'Descongelar camada':'Congelar camada'}" style="padding:0;width:24px;min-width:24px;max-width:24px;height:22px;flex:none">${L.locked?'🔒':'🔓'}</button>
       <span class="tree-row-actions"><button class="lstyle mini" type="button" title="Opções da camada — copiar e colar estilo" aria-label="Opções da camada" style="padding:0;width:22px;min-width:22px;height:22px;flex:none">⋮</button>
@@ -678,7 +841,7 @@ function refreshUI(){
       <span class="gdel ldel" title="Remover camada">✕</span></span>`;
     el.querySelector('.eye').onclick=e=>{e.stopPropagation();
       if(typeof canEditLayer==='function'&&!canEditLayer(L,false,true)){canEditLayer(L,true,true);return;}
-      nodeSetVis({t:'L',id:L.id,o:L},!L.visible);zApply();refreshUI();};
+      treeSetDisplayVisibility(it.n,!treeNodeShown(it.n));zApply();refreshUI();};
     el.querySelector('.lfreeze').onclick=e=>{e.stopPropagation();setLayerFrozen(L,!L.locked);};
     el.querySelector('.ldel').onclick=e=>{e.stopPropagation();treeConfirmDeleteLayer(L);};
     // acesso direto às propriedades: o toque duplo continua funcionando, mas
@@ -693,22 +856,14 @@ function refreshUI(){
       props:()=>{ if(S.activeId===L.id&&S.layers.includes(L))openLayerProps(L); },
       /* camada de seção geotécnica: com o GEOMEC na tela, três cliques abrem a seção lá */
       zoom:()=>{ if(!S.layers.includes(L))return;
+        if(S._view==='cava2'){zoomArvoreNaCava(layerBounds(L));return;}
         try{ if(L._geomecSecao&&window.GeoMineGeomec?.abreDaCamada?.(L))return; }catch(_){}
-        try{ if(window.CCMGISCava2?.zoomToLayer?.(L))return; }catch(_){}   // aba Cava: enquadra o desenho da Cava
         fitLayer(L); }
     };
     el.title='Um clique: selecionar · Dois cliques: propriedades · Três cliques: zoom';
     el.onclick=e=>{ if(layerMultiHandle(keyL,e))return;
-      S.selRaster=null;                                  // sai do modo raster na paleta
-        if(S.selFeat&&S.selFeat.layer!==L)S.selFeat=null;
-        if(window.ED&&ED.sel&&ED.sel.L!==L){ED.sel=null;try{edRedraw();edPainelSync();}catch(_){}}
-        S.activeId=L.id;
-        /* Não chama refreshUI aqui: reconstruir a linha entre os dois cliques
-           impedia o navegador de produzir o evento dblclick. */
-        list.querySelectorAll('.layer.active').forEach(x=>x.classList.remove('active'));
-        el.classList.add('active');
-        try{ if(typeof propRefresh==='function') propRefresh(); }catch(e){}
-        treeClicks(keyL,e,acoesL);
+      if(!treeSelectNode(it.n,el))return;
+      treeClicks(keyL,e,acoesL);
     };
     el.ondblclick=e=>{
       if(e.target.closest('button,.eye,.lcfg,.ldel,.cchev,.lmsel'))return;
@@ -721,17 +876,18 @@ function refreshUI(){
     el.querySelector('.lstyle').onclick=e=>{e.stopPropagation();treeMenuLayer(L,e.currentTarget);};
     el.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();treeMenuLayer(L,el,e);};
     bindDrag(el,'node',nodeKey('L',L.id));
-    list.appendChild(el);
+    rows.appendChild(el);
     // classes expandidas sob a camada (olho por classe)
     if(classed && L.clsOpen){
       const arr=s.mode==='grad'?s.classes:s.cats;
       arr.forEach((c,ci)=>{
-        const on=c.vis!==false;
+        const on=c.vis!==false,shown=on&&L.visible!==false&&!treeGroupHidden(L);
         const label=GeoMineNumberFormat.category(L,c);
         const row=document.createElement('div');
-        row.className='clsrow'+(g?' ingrp2':'');row.style.paddingLeft=(34+it.depth*16)+'px';
-        row.innerHTML=`<span class="eye ${on?'on':''}">${on?'◉':'○'}</span>
-          ${swatchHTML(L,c)}
+        row.className='clsrow'+(g?' ingrp2':'');row.style.paddingLeft=((S._layerMultiOn?86:65)+it.depth*16)+'px';
+        if(on&&!shown)row.dataset.eyeInherited='true';
+        row.innerHTML=`<button type="button" class="eye ${shown?'on':''}" title="${shown?'Ocultar classe':'Mostrar classe'}">${shown?'◉':'○'}</button>
+          ${swatchHTML(L,c,featureStyles)}
           <span class="nm" title="Um clique: selecionar · Dois cliques: propriedades · Três cliques: zoom nas feições da classe" style="cursor:pointer">${esc(label)}</span><span class="cnt">${c.count??''}</span>`;
         const keyC=keyL+':classe:'+ci;
         const acoesC={
@@ -739,21 +895,19 @@ function refreshUI(){
           zoom:()=>{
             const features=L.features.filter(f=>classOf(L,f)===c);
             const bounds=layerBounds({...L,features});
-            if(bounds.isValid())safeFit(bounds.pad(0.1));
+            if(S._view==='cava2')zoomArvoreNaCava(bounds);
+            else if(bounds.isValid())safeFit(bounds.pad(0.1));
             else toast('Nenhuma feição visível nesta classe para aproximar');
           }
         };
         row.querySelector('.eye').onclick=e=>{e.stopPropagation();
           clearTimeout(TREE_CLICKS.timer);
-          c.vis=!on; drawLayer(L); refreshUI();};
+          c.vis=!shown;
+          if(c.vis&&!treeNodeShown(it.n))treeSetDisplayVisibility(it.n,true);
+          drawLayer(L);treeSyncSelection(L);zApply();refreshUI();};
         // Aguarda o terceiro clique antes de abrir o modal que cobriria a árvore.
         row.onclick=e=>{
-          e.stopPropagation();S.activeId=L.id;S.selRaster=null;
-          if(S.selFeat&&S.selFeat.layer!==L)S.selFeat=null;
-          if(window.ED&&ED.sel&&ED.sel.L!==L){ED.sel=null;try{edRedraw();edPainelSync();}catch(_){}}
-          list.querySelectorAll('.layer.active').forEach(x=>x.classList.remove('active'));
-          el.classList.add('active');
-          try{if(typeof propRefresh==='function')propRefresh();}catch(_){}
+          e.stopPropagation();if(!treeSelectNode(it.n,el))return;
           treeClicks(keyC,e,acoesC);
         };
         row.ondblclick=e=>{
@@ -761,28 +915,16 @@ function refreshUI(){
           e.preventDefault(); e.stopPropagation(); S.activeId=L.id;
           treeDblClick(keyC,acoesC);
         };
-        list.appendChild(row);
+        rows.appendChild(row);
       });
     }
   });
-  /* sólidos gerados pela cubagem entram na árvore como itens próprios */
-  try{ if(typeof solRenderArvore==='function') solRenderArvore(list); }catch(e){ console.warn('sol arvore',e); }
   const rootDrop=document.createElement('div');rootDrop.className='tree-root-drop';
-  rootDrop.textContent='Solte aqui para mover à raiz';list.appendChild(rootDrop);
-  // crs selects
-  fillCRSSelect(document.getElementById('workCRS'), S.workCRS);
-  const A=activeLayer();
-  fillCRSSelect(document.getElementById('layerCRS'), A?A.crs:S.workCRS);
-  syncSymPanel();
-  if(typeof syncImgPanel==='function') syncImgPanel();   // nome/origem da ortofoto
-  // se um traçado de drenagem está em andamento, o redesenho pode ter apagado o
-  // temporário: reconstrói para não sumir da tela ao mexer em camadas/rasters
-  if(S.tool==='dren' && S._drenBuf && S._drenBuf.length){ try{ drenRedrawTmp(); }catch(e){} }
-  /* Cobre criação, remoção e troca de ordem/visibilidade que apenas renovam
-     a árvore de camadas. mina3DAuto faz debounce e decide se precisa refazer
-     só os vetores ou também a superfície. */
-  if(S._view==='v3d'&&typeof v3Auto==='function')setTimeout(()=>v3Auto(),0);
-  try{containerCountLegendSync();}catch(e){console.warn('legenda de contêineres',e);}
+  rootDrop.textContent='Solte aqui para mover à raiz';rows.appendChild(rootDrop);
+  const top=list.scrollTop,left=list.scrollLeft;
+  list.replaceChildren(rows);
+  if(list.scrollTop!==top)list.scrollTop=top;
+  if(list.scrollLeft!==left)list.scrollLeft=left;
 }
 function syncSymPanel(){
   const L=activeLayer(); const box=document.getElementById('symBox');
@@ -910,8 +1052,13 @@ function applySym(event){
   s.ramp=document.getElementById('symRamp').value;
   L.color=s.color; L.weight=s.weight; L.fill=s.fill;
   const novoRot=document.getElementById('stLabel').value;
-  if(novoRot!=='__formula__'){labelCfg(L).expr='';L._labelExprCache=null;
-    L.labelField=novoRot;L.labelFields=novoRot?[novoRot]:null;}
+  if(event?.currentTarget?.id==='stLabel' && novoRot!=='__formula__'){
+    const config=labelCfg(L);
+    if(config.expr)config.savedExpr=config.expr;
+    config.expr='';L._labelExprCache=null;
+    L.labelField=novoRot;L.labelFields=novoRot?[novoRot]:[];
+    if(lpLayer===L && document.getElementById('lpModal').classList.contains('on'))lpFillLabels(L);
+  }
   if(event?.currentTarget?.id==='btnApplySym'||layerStyleAppearanceStamp(L)!==before)window.GeoMineFeatureStyleBrush?.resetLayer(L);
   drawLayer(L); refreshUI();
 }
@@ -967,6 +1114,7 @@ function layerBounds(L){
   if(meshBounds)return meshBounds;
   const b=L2.latLngBounds([]);
   L.features.forEach(f=>{ if(!f.geom||!featureVisible(L,f))return; const lls=featToLatLngs(L,f);
+    if(!lls?.length)return;
     const flat=L.gtype==='point'?lls:(Array.isArray(lls[0][0])?lls.flat():lls);
     flat.forEach(c=>b.extend(c));
     // O enquadramento precisa incluir também o fim de furos inclinados,
@@ -983,6 +1131,23 @@ function layerBounds(L){
    chegar como clique simples, nem do elemento da linha, que refreshUI recria a
    qualquer momento: o estado fica aqui, guardado pela chave da linha. */
 const TREE_CLICKS={key:null,n:0,at:0,timer:0,janela:450};
+function extensaoNoArvoreCava(n){
+  if(n?.t==='S')return solPlano2D(n.o)?.bounds;
+  const o=n.o;
+  if(n.t==='L')return layerBounds(o);
+  if(n.t==='R' && o.d){
+    const [w,s,e,norte]=rasterVisibleBounds(o);
+    return L2.latLngBounds([[w,s],[w,norte],[e,s],[e,norte]].map(([x,y])=>{
+      const [lng,lat]=toWGS(S.workCRS,x,y);return [lat,lng];
+    }));
+  }
+  if(n.t==='I' && o.b)return L2.latLngBounds(imgLLBounds(o.b));
+  return o.overlay?.getBounds?.();
+}
+function zoomArvoreNaCava(bounds){
+  if(!bounds?.isValid() || !window.CCMGISCava2?.fitBounds(bounds))
+    toast('Sem extensão para enquadrar a camada na vista Cava');
+}
 function treeClicks(key,e,acoes,minimo){
   const agora=Date.now(), mesma=TREE_CLICKS.key===key, seguido=mesma&&agora-TREE_CLICKS.at<TREE_CLICKS.janela;
   let n=seguido?TREE_CLICKS.n+1:1;
@@ -992,6 +1157,9 @@ function treeClicks(key,e,acoes,minimo){
   clearTimeout(TREE_CLICKS.timer);
   TREE_CLICKS.key=key;TREE_CLICKS.n=n;TREE_CLICKS.at=agora;
   if(n===3)acoes.zoom();
+  else if(n===1 && acoes.single)TREE_CLICKS.timer=setTimeout(()=>{
+    if(TREE_CLICKS.key===key && TREE_CLICKS.n===1)acoes.single();
+  },TREE_CLICKS.janela);
   // Espera o possível terceiro clique antes de abrir a janela de propriedades.
   else if(n===2)TREE_CLICKS.timer=setTimeout(()=>{
     if(TREE_CLICKS.key===key&&TREE_CLICKS.n===2)acoes.props();

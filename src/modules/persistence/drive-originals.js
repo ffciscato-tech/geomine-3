@@ -4,7 +4,7 @@
    aparelho novo. Com a leitura do Drive autorizada, este módulo:
      · ao abrir o projeto, procura no Drive cada original que falta, pelo nome
        e pelo tamanho em bytes que o projeto gravou;
-     · baixa o arquivo para o armazenamento deste aparelho;
+     · no Android, lê a ortofoto por intervalos do original no Drive; nos demais fluxos usa a cópia do aparelho;
      · entrega o arquivo ao mesmo caminho de conferência e vínculo usado quando
        a pessoa escolhe o arquivo à mão (nada aqui decide que um arquivo "serve").
    Nada é gravado, movido ou apagado no Drive. */
@@ -19,7 +19,8 @@ const AUTO_LIMIT=1536*MiB;
 const provider=()=>root.GeoMineCloudProvider,generation=()=>root.GeoMineSessionAutosave?.state?.generation;
 const log=(message,type)=>{try{cmdLog(message,type);}catch(_){}} ,say=message=>{try{toast(message);}catch(_){}};
 const megabytes=bytes=>(bytes/MiB).toLocaleString('pt-BR',{maximumFractionDigits:bytes<100*MiB?1:0})+' MB';
-let running=null,cleaned=false;
+let running=null,runningContext=null,cleaned=false;
+const choosingOrtho=new WeakMap();
 
 function available(){return !!provider()?.driveAccess&&typeof fetch==='function';}
 async function token(interactive){return provider().driveAccess(!!interactive);}
@@ -41,7 +42,7 @@ function names(item){
 const expectedSize=item=>Number(item.originalSource?.size)||Number(item.src?.size)||0;
 async function search(name,signal){
   const query=new URLSearchParams({q:"name = '"+name.replace(/\\/g,'\\\\').replace(/'/g,"\\'")+"' and trashed = false",pageSize:'50',
-    fields:'files(id,name,size,parents,modifiedTime,resourceKey,driveId)',supportsAllDrives:'true',includeItemsFromAllDrives:'true',corpora:'allDrives'});
+    fields:'files(id,name,size,parents,modifiedTime,resourceKey,driveId,version)',supportsAllDrives:'true',includeItemsFromAllDrives:'true',corpora:'allDrives'});
   return (await (await call(API+'?'+query,{signal})).json()).files||[];
 }
 async function find(item,signal,largest){
@@ -117,8 +118,11 @@ async function download(file,{signal,onProgress}={}){
   }catch(e){if(e.code==='storage')throw e;}
   const headers={};if(source.resourceKey&&/^[\w-]+$/.test(source.resourceKey))headers['X-Goog-Drive-Resource-Keys']=source.id+'/'+source.resourceKey;
   const response=await call(API+'/'+encodeURIComponent(file.id)+'?alt=media&supportsAllDrives=true',{signal,headers});
-  const directory=await tempDirectory().catch(()=>null),reader=response.body?.getReader?.();
-  if(!directory||!reader){const blob=await response.blob();return new File([blob],file.name,{lastModified:Date.parse(file.modifiedTime)||Date.now()});}
+  const directory=await tempDirectory().catch(()=>null),reader=directory?response.body?.getReader?.():null;
+  if(!reader){
+    const blob=await response.blob();if(size&&blob.size!==size)throw Error('O Google Drive enviou um original incompleto.');
+    return new File([blob],file.name,{lastModified:Date.parse(file.modifiedTime)||Date.now()});
+  }
   const safe=String(file.name).replace(/[\\/:*?"<>|\u0000-\u001f]/g,'_'),handle=await directory.getFileHandle(safe,{create:true}),writer=await openWriter(handle);
   let offset=0,buffer=new Uint8Array(BLOCK),filled=0,last=0;
   const flush=async()=>{if(!filled)return;const part=buffer.slice(0,filled);await writer.write(part,offset);offset+=filled;filled=0;
@@ -149,12 +153,40 @@ function missing(){
   try{return (root.GeoMineOriginalSources?.missing?.()||[]).filter(row=>row?.item&&(row.kind==='raster'||row.kind==='ortho'));}catch(_){return [];}
 }
 async function one(item,kind,options={}){
-  const label=item.name||'original',project=S.projectId,gen=generation(),current=()=>S.projectId===project&&generation()===gen;
+  const label=item.name||'original',project=S.projectId,gen=generation(),owner=provider()?.user?.uid,
+    choice=item._nativeSourceChoice,request=item._nativeRelinkRequest||0,
+    current=()=>S.projectId===project&&generation()===gen&&provider()?.user?.uid===owner&&
+      (kind==='ortho'?S.img===item&&item._nativeSourceChoice===choice:(S.rasters||[]).includes(item));
+  const stream=kind==='ortho'&&geoMineAndroidRasterBrowser(),drive=root.GeoMineDriveProject;
+  if(stream&&!options.file&&choosingOrtho.has(item))return {status:'pending',label};
+  const descriptor=item.originalSource||item.projectNativeSource;
   if(!names(item).length)return {status:'no-name',label};
-  const located=options.file?{status:'found',file:options.file}:await find(item,options.signal,!!options.interactive&&kind==='raster');
+  let located=options.file?{status:'found',file:options.file}:null;
+  if(!located&&stream&&drive.isSource(descriptor?.drive)){
+    try{located={status:'found',file:await drive.metadata(descriptor.drive,options.signal)};}
+    catch(error){if(error.name==='AbortError'||error.code)throw error;}
+  }
+  if(!located)located=await find(item,options.signal,!!options.interactive&&kind==='raster');
   if(!current())return {status:'stale',label};
   if(located.status!=='found')return {...located,label};
   const file=located.file;
+  if(stream){
+    const ref={kind:'drive',id:file.id,resourceKey:file.resourceKey||''};
+    const meta=file.version?{...file,...ref}:await drive.metadata(ref,options.signal);
+    const source=drive.rasterRanges(meta);
+    const bound=projectNativePreview(item,'ortho');
+    const expected=descriptor?.v===1&&!descriptor.invalidated&&descriptor.preview===bound&&descriptor.fingerprint?descriptor:null;
+    const matches=expected&&source.size===expected.size&&await projectNativeFingerprint(source,options.signal)===expected.fingerprint;
+    if(!current()||(item._nativeRelinkRequest||0)!==request||(!options.item&&item._img0))return {status:'stale',label};
+    if(!options.file&&descriptor&&!matches)return {status:'refused',label,name:file.name};
+    const keepPreview=!!matches||(!options.file&&!descriptor);
+    const ok=await ortoReligarTIFF(source,{restoreNative:keepPreview,isCurrent:current,signal:options.signal,
+      verifyImage:keepPreview&&!matches?image=>!!legacyOrthoPreviewForImport(item,source,image):null});
+    if(!ok||!current()||item._sourceRaw!==source)return {status:ok?'stale':'refused',label,name:file.name};
+    if(keepPreview)await root.GeoMineOriginalSources.rememberFile(item,'ortho',source);
+    if(!current()||item._sourceRaw!==source)return {status:'stale',label};
+    rememberFolder((file.parents||[])[0]);return {status:'linked',label,name:file.name};
+  }
   if(!options.interactive&&!options.file&&Number(file.size)>AUTO_LIMIT)return {status:'large',label,name:file.name,size:Number(file.size)};
   log('Baixando do Google Drive: '+file.name+' ('+megabytes(Number(file.size)||0)+')…','etapa');
   let shown=-1;
@@ -171,9 +203,12 @@ async function one(item,kind,options={}){
 /* Procura, baixa e vincula todos os originais que faltam. interactive:true só
    quando a pessoa tocou num botão: aí pode abrir a autorização do Google. */
 function restore(options={}){
-  if(running)return running;
+  const context=[S.projectId,generation(),provider()?.user?.uid],current=()=>S.projectId===context[0]&&generation()===context[1]&&provider()?.user?.uid===context[2];
+  const ownJob=options.item&&options.kind==='ortho'&&geoMineAndroidRasterBrowser();
+  if(!ownJob&&running&&context.every((v,i)=>v===runningContext[i]))return running;
   const job=(async()=>{
     const rows=options.item?[{item:options.item,kind:options.kind}]:missing();
+    if(geoMineAndroidRasterBrowser())rows.sort((a,b)=>Number(b.kind==='ortho')-Number(a.kind==='ortho'));
     if(!rows.length||!available())return {linked:0,rows:[]};
     try{await token(!!options.interactive);}
     catch(e){
@@ -182,6 +217,7 @@ function restore(options={}){
     }
     const results=[];
     for(const {item,kind} of rows){
+      if(!current())break;
       try{results.push(await one(item,kind,options));}
       catch(e){
         try{root.GeoMineLoadProgress?.end();}catch(_){}
@@ -195,23 +231,34 @@ function restore(options={}){
       if(r.status==='not-found')log('Original de “'+r.label+'” não encontrado no Google Drive pelo nome'+(options.interactive?'.':' gravado no projeto.'),'avisa');
       else if(r.status==='ambiguous')log('Há '+r.count+' arquivos com o nome do original de “'+r.label+'” no Drive e o projeto não gravou o tamanho: escolha o arquivo.','avisa');
       else if(r.status==='large')log('O original “'+r.name+'” tem '+megabytes(r.size)+': não foi baixado sozinho. Toque em Buscar no Google Drive para baixá-lo.','avisa');
-      else if(r.status==='refused')log('“'+r.name+'” foi baixado do Drive, mas não passou na conferência com “'+r.label+'”.','avisa');
+      else if(r.status==='refused')log('“'+r.name+'” no Drive não passou na conferência com “'+r.label+'”.','avisa');
       else if(r.message)log('Original de “'+r.label+'”: '+r.message,'avisa');
     }
     if(linked.length)say(linked.length===1?'Original vinculado a partir do Google Drive: '+linked[0].name:linked.length+' originais vinculados a partir do Google Drive');
     return {linked:linked.length,rows:results};
   })();
+  if(ownJob)return job;
+  runningContext=context;
   running=job.finally(()=>{if(running===wrapped)running=null;});
   const wrapped=running;return wrapped;
 }
 /* Escolha manual, já na pasta onde o último original foi encontrado. */
 async function choose(item,kind){
   if(!root.GeoMineDriveProject?.pick)throw Error('Seletor do Google Drive indisponível.');
-  // No iPad a janela do GeoMine lista só as pastas e os TIFF e guarda a última pasta visitada para os originais.
-  const picked=await root.GeoMineDriveProject.pick({title:'Escolher o arquivo original',parent:lastFolder(),files:'tiff',memoryKey:'geomine.drive.navegacao.originais.v1'});
-  await token(false);
-  const meta=await (await call(API+'/'+encodeURIComponent(picked.id)+'?fields=id,name,size,parents,modifiedTime,resourceKey&supportsAllDrives=true')).json();
-  return restore({item,kind,interactive:false,file:{...meta,resourceKey:meta.resourceKey||picked.resourceKey||''}});
+  const project=S.projectId,gen=generation(),owner=provider()?.user?.uid;
+  const ticket=kind==='ortho'?(item._nativeSourceChoice=(item._nativeSourceChoice||0)+1):null;
+  const current=()=>S.projectId===project&&generation()===gen&&provider()?.user?.uid===owner&&
+    (kind==='ortho'?S.img===item&&item._nativeSourceChoice===ticket:(S.rasters||[]).includes(item));
+  if(ticket!==null)choosingOrtho.set(item,ticket);
+  try{
+    // No iPad a janela do GeoMine lista só as pastas e os TIFF e guarda a última pasta visitada para os originais.
+    const picked=await root.GeoMineDriveProject.pick({title:'Escolher o arquivo original',parent:lastFolder(),files:'tiff',memoryKey:'geomine.drive.navegacao.originais.v1'});
+    if(!current())return {linked:0,rows:[]};
+    const checked=await root.GeoMineDriveProject.metadata(picked);
+    if(!current())return {linked:0,rows:[]};
+    const meta={...checked,modifiedTime:checked.lastModified?new Date(checked.lastModified).toISOString():''};
+    return await restore({item,kind,interactive:false,file:{...meta,resourceKey:meta.resourceKey||picked.resourceKey||''}});
+  }finally{if(ticket!==null&&choosingOrtho.get(item)===ticket)choosingOrtho.delete(item);}
 }
 /* Ao abrir ou retomar um projeto, depois da procura no próprio aparelho. */
 function install(){

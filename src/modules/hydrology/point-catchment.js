@@ -68,7 +68,7 @@ panel.innerHTML=`<h2>Área contribuinte no ponto</h2>
 <select id="pointCatchmentCell" aria-label="Célula da grade reamostrada"></select>
 <div class="hint" style="margin:5px 0 0">Direção e acumulação de fluxo D8 da grade inteira, calculadas uma vez: os pontos seguintes saem na hora. O resultado sai identificado como reamostrado.</div>
 </div>
-<button class="tbtn" id="pointCatchmentMark" style="width:100%;justify-content:center;background:var(--amber);color:#1a1206;font-weight:700">◎ Marcar ponto</button>
+<button class="tbtn gm-card-primary" id="pointCatchmentMark" style="width:100%;justify-content:center;background:var(--amber);color:#1a1206;font-weight:700">◎ Marcar ponto</button>
 <div class="hout" id="pointCatchmentResult" role="status" aria-live="polite" style="white-space:pre-line;margin-top:8px">A área será informada em m² e hectares.</div>
 <div class="hint" style="margin-top:8px">Com o ímã (snap) ligado, o toque gruda na linha de fluxo mais próxima, e o painel avisa na hora. O marcador fica no ponto marcado. Como a linha quase nunca cai exatamente sobre a célula por onde a água passa na grade, a bacia é calculada a partir da célula de maior escoamento ao lado do ponto, sem descer o rio. A área é toda a que drena até ela.</div>
 <button class="mini" id="pointCatchmentRain" style="margin-top:12px">Chuva e inundação…</button>`;

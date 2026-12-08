@@ -135,9 +135,139 @@ function layoutBasemap(){
   if(!name)name=S._base||'Satélite (Google)';
   return name==='Sem fundo'||TILE_URLS[name]?name:'Satélite (Google)';
 }
+const LAYOUT_BAR_MODELS={alternating:'Barra alternada',double:'Barra dupla',solid:'Barra contínua',ruler:'Régua graduada',none:'Ocultar'};
+const LAYOUT_NORTH_MODELS={arrow:'Seta norte',four:'Rosa de 4 pontas',eight:'Rosa de 8 pontas',none:'Ocultar'};
+const LAYOUT_CORNER_NAMES={tl:'Superior esquerdo',tc:'Superior central',tr:'Superior direito',bl:'Inferior esquerdo',bc:'Inferior central',br:'Inferior direito'};
+
+function layoutSymbolConfig(raw){
+  const choice=(options,value,fallback)=>Object.prototype.hasOwnProperty.call(options,value)?value:fallback;
+  const height=Number(raw?.thickness);
+  return {
+    bar:choice(LAYOUT_BAR_MODELS,raw?.bar,'alternating'),
+    barPos:choice(LAYOUT_CORNER_NAMES,raw?.barPos,'bl'),
+    thickness:Number.isFinite(height)&&height>0?Math.round(Math.min(8,Math.max(.5,height))*100)/100:3,
+    north:choice(LAYOUT_NORTH_MODELS,raw?.north,'arrow'),
+    northPos:choice(LAYOUT_CORNER_NAMES,raw?.northPos,'tr')
+  };
+}
+function layoutSymbolsPlate(){
+  return S.loMode==='a4'?(S.plates||[]).find(pl=>pl.id===S.plateId):null;
+}
+function layoutCurrentSymbols(){
+  const plate=layoutSymbolsPlate();
+  return layoutSymbolConfig(plate?plate.mapSymbols:S.layoutMapSymbols);
+}
+function layoutSymbolControls(panel){
+  const value=layoutCurrentSymbols(),options=(entries,chosen)=>Object.entries(entries).map(([key,label])=>
+    '<option value="'+key+'"'+(key===chosen?' selected':'')+'>'+label+'</option>').join('');
+  const select=(key,entries,label,accessible)=>'<label>'+label+'<select data-map-symbol="'+key+'" aria-label="'+accessible+'">'+options(entries,value[key])+'</select></label>';
+  const host=document.createElement('div');
+  host.className='lo-symbol-controls';
+  host.innerHTML='<fieldset><legend>Escala gráfica</legend><div class="lo-symbol-fields">'+
+    select('bar',LAYOUT_BAR_MODELS,'Modelo','Modelo da escala gráfica')+
+    select('barPos',LAYOUT_CORNER_NAMES,'Posição','Posição da escala gráfica')+'</div>'+
+    '<div class="lo-symbol-thickness"><label>Espessura (mm)<input type="range" data-map-symbol="thickness" min="0.5" max="8" step="0.01" value="'+value.thickness+'"></label>'+
+    '<input type="number" inputmode="decimal" min="0.5" max="8" step="0.01" aria-label="Espessura da escala gráfica em milímetros" value="'+value.thickness+'"></div></fieldset>'+
+    '<fieldset><legend>Rosa dos ventos</legend><div class="lo-symbol-fields">'+
+    select('north',LAYOUT_NORTH_MODELS,'Modelo','Modelo da rosa dos ventos')+
+    select('northPos',LAYOUT_CORNER_NAMES,'Posição','Posição da rosa dos ventos')+'</div></fieldset>';
+  panel.append(host);
+  const get=key=>host.querySelector('[data-map-symbol="'+key+'"]');
+  const slider=get('thickness'),number=host.querySelector('input[type=number]');
+  let owner;
+  function sync(committed=false){
+    const settings=layoutCurrentSymbols();
+    const currentOwner=layoutSymbolsPlate()||S.projectId;
+    for(const input of host.querySelectorAll('[data-map-symbol]'))input.value=settings[input.dataset.mapSymbol];
+    if(committed||owner!==currentOwner||document.activeElement!==number)number.value=settings.thickness;
+    owner=currentOwner;
+    slider.disabled=number.disabled=get('barPos').disabled=settings.bar==='none';
+    get('northPos').disabled=settings.north==='none';
+  }
+  function change(key,v){
+    const settings=layoutSymbolConfig({...layoutCurrentSymbols(),[key]:v});
+    const plate=layoutSymbolsPlate();
+    if(plate)plate.mapSymbols=settings;else S.layoutMapSymbols=settings;
+    sync(true);
+    loBlobInvalida();
+    if(S.loFrozen)void layoutPresentationChange();else window.GeoMineLayoutLive?.change();
+    window.GeoMineSessionAutosave?.markDirty?.('layout');
+  }
+  for(const input of host.querySelectorAll('select'))input.onchange=()=>change(input.dataset.mapSymbol,input.value);
+  slider.oninput=()=>change('thickness',slider.valueAsNumber);
+  number.onchange=()=>{if(Number.isFinite(number.valueAsNumber)&&number.valueAsNumber>0)change('thickness',number.valueAsNumber);else sync(true);};
+  number.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();number.blur();}};
+  host.syncMapSymbols=sync;
+  sync();
+}
+
+/* Posições em milímetros do papel, dentro da moldura, com espaço para a legenda e o outro símbolo. */
+function layoutPlaceMapSymbol(frame,w,h,position,occupied){
+  const gap=2,margin=3;
+  const left=frame.x+margin,top=frame.y+margin;
+  const right=Math.max(left,frame.x+frame.w-margin-w),bottom=Math.max(top,frame.y+frame.h-margin-h);
+  const side=position[1],x0=side==='l'?left:side==='r'?right:(left+right)/2;
+  const y0=position[0]==='t'?top:bottom;
+  const xs=[x0],ys=[y0];
+  for(const r of occupied){xs.push(r.x-w-gap,r.x+r.w+gap);ys.push(r.y-h-gap,r.y+r.h+gap);}
+  let best=null,score=Infinity,overlap=Infinity;
+  for(const sx of xs)for(const sy of ys){
+    const x=Math.max(left,Math.min(right,sx)),y=Math.max(top,Math.min(bottom,sy));
+    let area=0;
+    for(const r of occupied)area+=Math.max(0,Math.min(x+w,r.x+r.w+gap)-Math.max(x,r.x-gap))*
+      Math.max(0,Math.min(y+h,r.y+r.h+gap)-Math.max(y,r.y-gap));
+    const distance=(x-x0)**2+(y-y0)**2;
+    if(area<overlap-1e-8||Math.abs(area-overlap)<1e-8&&distance<score){best={x,y,w,h};overlap=area;score=distance;}
+  }
+  occupied.push(best);
+  return best;
+}
+function layoutScaleMarks(model,x,y,segment,n,h){
+  const f=v=>v.toFixed(3);
+  const rect=(a,b,width,height,color,edge)=>'<rect x="'+f(a)+'" y="'+f(b)+'" width="'+f(width)+'" height="'+f(height)+'" fill="'+color+'"'+(edge?' stroke="#111" stroke-width="0.25"':'')+'/>';
+  const line=(a,b,c,d,color,width)=>'<line x1="'+f(a)+'" y1="'+f(b)+'" x2="'+f(c)+'" y2="'+f(d)+'" stroke="'+color+'" stroke-width="'+f(width)+'"/>';
+  const length=n*segment;
+  let svg='';
+  if(model==='ruler'){
+    const stroke=Math.max(.15,h*.2);
+    svg+=line(x,y+h-stroke/2,x+length,y+h-stroke/2,'#111',stroke);
+    for(let i=0;i<=n;i++){
+      const a=x+i*segment;
+      svg+=line(a,y,a,y+h,'#111',stroke);
+      if(i<n)svg+=line(a+segment/2,y+h*.55,a+segment/2,y+h,'#111',stroke*.75);
+    }
+  }else if(model==='solid'){
+    svg+=rect(x,y,length,h,'#111',true);
+    for(let i=1;i<n;i++)svg+=line(x+i*segment,y,x+i*segment,y+h,'#fff',.32);
+  }else{
+    const double=model==='double';
+    for(let i=0;i<n;i++){
+      const a=x+i*segment,dark=i%2===0;
+      svg+=rect(a,y,segment,double?h/2:h,dark?'#111':'#fff',true);
+      if(double)svg+=rect(a,y+h/2,segment,h/2,dark?'#fff':'#111',true);
+    }
+  }
+  return svg;
+}
+function layoutNorthDrawing(model,english){
+  if(model==='arrow')return {w:10,h:17,svg:'<path d="M5 1 7.4 12 5 9.6 2.6 12Z" fill="#111" stroke="#fff" stroke-width=".45"/><text x="5" y="16" text-anchor="middle">N</text>'};
+  const count=model==='eight'?8:4,center=11,outer=6.7,base=1.65;
+  const point=(a,r)=>(center+r*Math.sin(a)).toFixed(3)+' '+(center-r*Math.cos(a)).toFixed(3);
+  let svg='<circle cx="11" cy="11" r="4.8" fill="#fff" fill-opacity=".88" stroke="#222" stroke-width=".25"/>';
+  for(let i=0;i<count;i++){
+    const a=2*Math.PI*i/count,r=count===8&&i%2?4.8:outer;
+    const tip=point(a,r),before=point(a-Math.PI/count,base),after=point(a+Math.PI/count,base);
+    svg+='<path d="M11 11 L'+before+' L'+tip+' Z" fill="#111" stroke="#111" stroke-width=".18"/>'+
+      '<path d="M11 11 L'+tip+' L'+after+' Z" fill="#fff" stroke="#111" stroke-width=".18"/>';
+  }
+  svg+='<g text-anchor="middle"><text x="11" y="3.4">N</text><text x="20" y="12">'+(english?'E':'L')+
+    '</text><text x="11" y="21.3">S</text><text x="2" y="12">'+(english?'W':'O')+'</text></g>';
+  return {w:22,h:22,svg};
+}
+
 function layoutPresentationSignature(){
   return JSON.stringify([layoutBasemap(),document.getElementById('loSat')?.checked!==false,
-    layoutCoordFontFactor(document.getElementById('loCoordFS')?.value),S._loAppearanceEpoch||0]);
+    layoutCoordFontFactor(document.getElementById('loCoordFS')?.value),S._loAppearanceEpoch||0,JSON.stringify(layoutCurrentSymbols())]);
 }
 function layoutPresentationDefaults(saved){
   const base=document.getElementById('loBasemap'),sat=document.getElementById('loSat');
@@ -221,7 +351,7 @@ function layoutUpdateGridFont(){
   const old=JSON.parse(signature[3]),now=JSON.parse(layoutPresentationSignature());
   if(S._lastLayoutSource!==S.img||S._lastLayoutSourceImage!==(S.img&&S.img._img0)||
      S._lastLayoutURL!==(S.img&&S.img.url)||signature[0]!==!!S.orthoDispFull||
-     signature[1]!==S.workCRS||signature[2]!==(S._loRenderEpoch||0)||old[0]!==now[0]||old[1]!==now[1])return false;
+     signature[1]!==S.workCRS||signature[2]!==(S._loRenderEpoch||0)||old[0]!==now[0]||old[1]!==now[1]||old[4]!==now[4])return false;
   const element=host.querySelector('[data-layout-role="grid"]');
   if(!element)return false;
   const factor=layoutCoordFontFactor(document.getElementById('loCoordFS')?.value);
@@ -240,6 +370,7 @@ function layoutUpdateGridFont(){
   return true;
 }
 function layoutViewControlsSync(){
+  document.querySelector('#layoutQuickPanel .lo-symbol-controls')?.syncMapSymbols?.();
   const base=document.getElementById('loSat')?.checked===false?'Sem fundo':layoutBasemap();
   document.querySelectorAll('[data-lo-basemap]').forEach(b=>{
     const on=b.dataset.loBasemap===base;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));
@@ -332,7 +463,7 @@ function layoutFeaturePlotted(L,f,b){
   return layoutPathsIntersect(paths,L.gtype,[b[0]-margin,b[1]-margin,b[2]+margin,b[3]+margin],filled)||!!hatchVisible;
 }
 function layoutPlotCandidates(bounds,model=window.GeoMineLayoutLive?.model()){
-  const catalog={keys:new Set(),classKeys:new Set(),features:new Map(),bounds:bounds.slice()};
+  const catalog={keys:new Set(),classKeys:new Set(),features:new Map(),featureStyles:new Map(),bounds:bounds.slice()};
   for(const n of (model?.nodes||stackSync())){
     if(n.o.visible===false)continue;const o=n.o,key=nodeKey(n.t,n.id);
     if(n.t==='L'){
@@ -351,6 +482,8 @@ function layoutPlotCandidates(bounds,model=window.GeoMineLayoutLive?.model()){
           const item=classOf(o,f),i=classes.indexOf(item);if(i>=0)catalog.classKeys.add(legendClassKey(n,mode,item,i));
         }
       }
+      const samples=commonLegendStyles(o,features);
+      if(samples)catalog.featureStyles.set(o.id,samples);
     }else{
       const b=n.t==='I'?layoutOrthoBoundsWork(o,S.workCRS):rasterBounds(o);
       if(!layoutRectIntersects(b,bounds))continue;
@@ -480,7 +613,7 @@ function legendLayerLabel(n){
 /* Fonte única do checklist do Layout. Contém inclusive os itens desmarcados
    na legenda, mas nunca camadas/classes apagadas no mapa. */
 function legendControlRows(catalog=layoutLegendCatalog(),model=window.GeoMineLayoutLive?.model()){
-  const rows=[],state=legendVisibilityState(),tree=model?.tree||displayList();
+  const rows=[],state=legendVisibilityState(),tree=model?.tree||displayList(false);
   tree.forEach(it=>{
     if(it.kind==='group'){
       const members=tree.filter(x=>x.n&&x.ancestors.includes(it.g.id)).map(x=>x.n).filter(n=>legendNodeMapVisible(n,catalog));
@@ -503,7 +636,7 @@ function legendPolyHollow(it){
   return (!it.hatch||it.hatch==='solid')&&it.fill!=null&&it.fill!==''&&!(+it.fill>0);
 }
 function legendItems(catalog=layoutLegendCatalog(),model=window.GeoMineLayoutLive?.model()){
-  const items=[],legendState=legendVisibilityState(),tree=model?.tree||displayList(),numbers=groupNumbering(tree);
+  const items=[],legendState=legendVisibilityState(),tree=model?.tree||displayList(false),numbers=groupNumbering(tree);
   const numbered=document.getElementById('loGroupNumbers')?.checked===true;
   let containerResumoAdicionado=false;
   tree.forEach(it=>{
@@ -552,6 +685,7 @@ function legendItems(catalog=layoutLegendCatalog(),model=window.GeoMineLayoutLiv
     }
     if(it.kind==='img'){    items.push({label:o.name||'ortofoto', kind:'img', indent:ind}); return; }
     const L=o, sy=L.sym, kind=L.gtype==='polygon'?'poly':L.gtype==='line'?'line':'pt';
+    const samples=catalog?.featureStyles?.get(L.id);
     const pcfg=(kind==='pt')? ptCfg(L) : null;
     const papelCont=containerCountLayerRole(L);
     if(papelCont){
@@ -585,15 +719,15 @@ function legendItems(catalog=layoutLegendCatalog(),model=window.GeoMineLayoutLiv
       items.push({label:L.name+' · '+sy.field, header:true, indent:ind});
       visParts.forEach(p=>{const c=p.c;
         items.push({label:p.label,
-          color:c.color, stroke:(c.stroke||sy.stroke||c.color),
+          color:c.color, stroke:(c.stroke||(kind==='pt'?sy.stroke:c.color)||c.color),
           kind, hatch:c.hatch??sy.hatch, hatchScale:c.hatchScale??sy.hatchScale??1, hatchWeight:c.hatchWeight??sy.hatchWeight??1, hatchAngle:c.hatchAngle??sy.hatchAngle??0, fill:c.fill??sy.fill, dash:c.dash??sy.dash, indent:ind+1,
           shape:(c.shape||(pcfg&&pcfg.shape)), symbolParams:c.symbolParams||(pcfg&&pcfg.symbolParams)||null,
-          weight:c.weight??sy.weight,arrowEnd:c.arrowEnd??sy.arrowEnd,arrowSize:c.arrowSize??sy.arrowSize});
+          weight:c.weight??sy.weight,arrowEnd:c.arrowEnd??sy.arrowEnd,arrowSize:c.arrowSize??sy.arrowSize,...samples?.get(c)});
       });
     } else {
       items.push({label:L.name, color:sy.color, stroke:(sy.stroke||sy.color),
         kind, hatch:sy.hatch, hatchScale:sy.hatchScale??1, hatchWeight:sy.hatchWeight??1, hatchAngle:sy.hatchAngle??0, fill:sy.fill, dash:sy.dash, indent:ind,
-        shape:(pcfg&&pcfg.shape), symbolParams:(pcfg&&pcfg.symbolParams)||null, weight:sy.weight,arrowEnd:sy.arrowEnd,arrowSize:sy.arrowSize});
+        shape:(pcfg&&pcfg.shape), symbolParams:(pcfg&&pcfg.symbolParams)||null, weight:sy.weight,arrowEnd:sy.arrowEnd,arrowSize:sy.arrowSize,...samples?.get(null)});
     }
   });
   /* WMS não faz parte da pilha vetorial/raster local, mas é uma camada
@@ -696,20 +830,27 @@ function layoutSourceCurrent(){
     S._lastLayoutSignature===JSON.stringify([!!S.orthoDispFull,S.workCRS,S._loRenderEpoch||0,layoutPresentationSignature()]);
 }
 async function buildLayout(options){
-  window.GeoMineLayoutLive?.cancel();
   options=options||{};
-  const baseInput=document.getElementById('loBasemap');if(baseInput&&!baseInput.value)baseInput.value=layoutBasemap();
-  const renderId=S._loRenderId=(S._loRenderId||0)+1,epoch=S._loRenderEpoch||0,
+  const output=options.output;
+  if(!output)window.GeoMineLayoutLive?.cancel();
+  const baseInput=document.getElementById('loBasemap');if(!output&&baseInput&&!baseInput.value)baseInput.value=layoutBasemap();
+  const renderId=output?(S._loRenderId||0):(S._loRenderId=(S._loRenderId||0)+1),epoch=S._loRenderEpoch||0,
+    inputs=output?layoutGridInputsSignature():null,
     presentation=layoutPresentationSignature(),projectId=S.projectId,source=S.img,sourceImage=source&&source._img0,sourceURL=source&&source.url,
     exporting=options.exporting===true||!!S._exporting;
-  const current=()=>S._loRenderId===renderId&&(S._loRenderEpoch||0)===epoch&&S.projectId===projectId&&layoutPresentationSignature()===presentation&&
-    S.img===source&&(!source||(source._img0===sourceImage&&source.url===sourceURL));
+  const current=()=>S.projectId===projectId&&S.img===source&&(!source||(source._img0===sourceImage&&source.url===sourceURL))&&
+    (output?output.origin.active():S._loRenderId===renderId&&(S._loRenderEpoch||0)===epoch&&layoutPresentationSignature()===presentation);
   let orthoDpi=0,orthoRequestDpi=0,orthoNative=false,orthoPx=null;
-  if(typeof loBlobInvalida==='function') loBlobInvalida();
+  if(!output&&typeof loBlobInvalida==='function')loBlobInvalida();
   /* modo PROPOSTA: não é uma planta — desenha as páginas A4 da proposta
      comercial e sai. O mapa dela é capturado à parte, pelo modo Figura. */
-  if((S.loMode||'fig')==='prop'){ if(typeof propBuild==='function') propBuild(); return; }
+  if((S.loMode||'fig')==='prop'){
+    if(output)return {svg:propPaginasSVG()[0],paper:{PW:PROP_A4.W,PH:PROP_A4.H,mode:'prop',format:'a4p'},cacheKey:loBlobKey(),pdfKey:loPDFKey()};
+    if(typeof propBuild==='function')propBuild();
+    return;
+  }
   const model=window.GeoMineLayoutLive?.model();
+  const symbols=layoutCurrentSymbols();
   const mode=S.loMode||'fig';
   const gvn=(id,d)=>{const e=document.getElementById(id); const v=e?+e.value:NaN; return isFinite(v)?v:d;};
   const gcb=(id,d)=>{const e=document.getElementById(id); return e?e.checked:d;};
@@ -723,7 +864,7 @@ async function buildLayout(options){
     if(S.loPranchaFormato==='a3') paper='a3l';
     else if(S.loPranchaFormato==='a4') paper='a4p';
     else paper=(e && PAPER[e.value])? e.value : 'a4p';
-    if(e && e.value!==paper) e.value=paper;
+    if(!output&&e&&e.value!==paper) e.value=paper;
   }
   let scale=Math.max(100,Math.min(100000000,+document.getElementById('loScale').value||5000));
   const gridRaw=document.getElementById('loGrid'); const gridV=gridRaw? +gridRaw.value : 500;
@@ -732,7 +873,7 @@ async function buildLayout(options){
   const gridAuto=gcb('loGridAuto',true);
   const title=document.getElementById('loTitle').value;
   const sub=document.getElementById('loSub').value;
-  layoutViewControlsSync();
+  if(!output)layoutViewControlsSync();
   const crs=S.workCRS; const isGeo=/4326|4674|4618/.test(crs);
   const wrap=document.getElementById('sheetWrap');
 
@@ -792,7 +933,9 @@ async function buildLayout(options){
   const plotImg=model?model.img:S.img;
   const imgVis=(plotImg&&plotImg.url&&plotImg.b&&plotImg.visible!==false);
   if(imgVis){ const b=layoutOrthoBoundsWork(plotImg,crs); grow(b[0],b[1]); grow(b[2],b[3]); }
-  if(!isFinite(minE)){ S._lastSVG=null;S._loPlotCatalog=null;S._lastSVGRevision=(S._lastSVGRevision||0)+1;window.GeoMineLayoutLive?.rendered();wrap.innerHTML='<div style="padding:40px;color:#888">Nada visível para plotar — ligue ao menos uma camada, raster ou a ortofoto.</div>'; return; }
+  if(!isFinite(minE)){
+    if(output)throw new Error('Ligue ao menos uma camada, superfície ou ortofoto no Layout.');
+    S._lastSVG=null;S._loPlotCatalog=null;S._lastSVGRevision=(S._lastSVGRevision||0)+1;window.GeoMineLayoutLive?.rendered();wrap.innerHTML='<div style="padding:40px;color:#888">Nada visível para plotar — ligue ao menos uma camada, raster ou a ortofoto.</div>'; return; }
   const padPct=clamp(gvn('loPad',4),0,30)/100;
   const spanEData=((maxE-minE)||50)*(1+padPct), spanNData=((maxN-minN)||50)*(1+padPct);
 
@@ -900,7 +1043,7 @@ async function buildLayout(options){
       scale=Math.min(10000000,niceScale(spanE*1000/usable));
       mmPerM=1000/scale;
       const sIn=document.getElementById('loScale');
-      if(sIn && +sIn.value!==scale) sIn.value=scale;
+      if(!output&&sIn&&+sIn.value!==scale) sIn.value=scale;
     }
     // com fitW desligado, mmPerM já veio da escala digitada → zoom livre:
     //   1:2.000 numa figura de 160 mm  ->  ~288 m de terreno (muito detalhe)
@@ -932,14 +1075,14 @@ async function buildLayout(options){
     if(scaleAuto){
       scale=Math.min(10000000,niceScale(Math.max(spanEData*1000/Math.max(1,mapW),spanNData*1000/Math.max(1,mapH))));
       mmPerM=1000/scale;
-      const sIn=document.getElementById('loScale');if(sIn)sIn.value=scale;
+      const sIn=document.getElementById('loScale');if(!output&&sIn)sIn.value=scale;
     }
   }
   const spanE_max=mapW/mmPerM, spanN_max=mapH/mmPerM;
   if(gridAuto&&gridM>0){
     gridM=gradeDegrau(spanE_max/6,true);
-    if(gridRaw)gridRaw.value=gridM;
-  }else if(gridRaw&&gridM>0&&+gridRaw.value!==gridM){
+    if(!output&&gridRaw)gridRaw.value=gridM;
+  }else if(!output&&gridRaw&&gridM>0&&+gridRaw.value!==gridM){
     gridRaw.value=gridM;
   }
   // centro dos dados
@@ -948,9 +1091,9 @@ async function buildLayout(options){
   // ajustar escala se dados não couberem? Mantemos escala fixa e centralizamos.
   const x0=cE-spanE_max/2, x1=cE+spanE_max/2, y0=cN-spanN_max/2, y1=cN+spanN_max/2;
   const sx=e=>mL+(e-x0)*mmPerM, sy=n=>mT+(y1-n)*mmPerM; // y invertido
-  S._loT={x0,y1,mmPerM,mL,mT,mapW,mapH,PW,PH}; // p/ o modo 🎯 centro
+  if(!output)S._loT={x0,y1,mmPerM,mL,mT,mapW,mapH,PW,PH}; // p/ o modo 🎯 centro
   const candidates=layoutPlotCandidates([x0,y0,x1,y1],model);
-  let plotCatalog={keys:new Set(),classKeys:candidates.classKeys,bounds:candidates.bounds};
+  let plotCatalog={keys:new Set(),classKeys:candidates.classKeys,featureStyles:candidates.featureStyles,bounds:candidates.bounds};
   const dimEl=document.getElementById('loDims');
   const paperLabel={a4p:'A4 retrato',a4l:'A4 paisagem',a3p:'A3 retrato',a3l:'A3 paisagem'}[paper]||paper.toUpperCase();
   let dim = mode==='a4'
@@ -960,10 +1103,11 @@ async function buildLayout(options){
     const gsd=(mapW/mmPerM)/S._orthoPx;                    // metros por pixel na figura
     dim += ` · ortofoto ${S._orthoPx} px (${(gsd*100).toFixed(0)} cm/px)`;
   }
-  if(dimEl) dimEl.textContent = dim;
+  if(!output&&dimEl)dimEl.textContent = dim;
   // Fonte única para exportação: dimensões e formato EXATOS do layout aberto.
   // O PDF não volta a consultar o seletor nem dados antigos da prancha.
-  S._loPaper={PW,PH,mode,format:paper};
+  const sheetPaper={PW,PH,mode,format:paper};
+  if(!output)S._loPaper=sheetPaper;
 
   const NS='http://www.w3.org/2000/svg';
   const fontCSS=exporting?await signikaCSS():(S._signikaCSS||'');
@@ -988,6 +1132,12 @@ async function buildLayout(options){
     const b=capture.b;
     return `<image data-layout-basemap="${esc(baseName)}" href="${capture.dataURL}" x="${sx(b[0]).toFixed(2)}" y="${sy(b[3]).toFixed(2)}" width="${((b[2]-b[0])*mmPerM).toFixed(2)}" height="${((b[3]-b[1])*mmPerM).toFixed(2)}" preserveAspectRatio="none"/>`;
   };
+  const readBase=(target,cached)=>{
+    const read=()=>captureBasemap(x0,y0,x1,y1,crs,target,baseName,{
+      tolerante:true,soGuardada:cached,isCurrent:output?.origin.active
+    });
+    return output?output.asset(cached?'base-preview':'base-print',[baseName,crs,x0,y0,x1,y1,target],read):read();
+  };
   if(wantSat){
     /* O fundo que não veio (inteiro ou em parte) não derruba a folha: ela é
        desenhada sem ele, ou com o que veio, e o aviso aparece. Vale para a
@@ -995,7 +1145,7 @@ async function buildLayout(options){
        tela mostra. Exigir o fundo completo só na saída fazia o Copiar falhar
        justamente quando a folha já estava visível e aceita. */
     try{
-      baseCapture=await captureBasemap(x0,y0,x1,y1,crs,baseTarget,baseName,{tolerante:true,soGuardada:!exporting});
+      baseCapture=await readBase(baseTarget,!exporting);
       if(!exporting&&!baseCapture){
         baseRefresh={x0,y0,x1,y1,crs,target:baseTarget,base:baseName};
         const previous=S._loLastBasemap;
@@ -1011,11 +1161,11 @@ async function buildLayout(options){
       /* A alta resolução do fundo não veio inteira: se a captura da tela está
          completa e guardada, a saída usa essa (fundo sem buracos, em resolução de tela). */
       let tela=null;
-      try{tela=await captureBasemap(x0,y0,x1,y1,crs,Math.round(mapW/25.4*layoutDpiTarget(false)),layoutBasemap(),{tolerante:true,soGuardada:true});}catch(_){}
+      try{tela=await readBase(Math.round(mapW/25.4*layoutDpiTarget(false)),true);}catch(_){}
       if(!current())return false;
       if(tela&&tela.dataURL&&!tela.aviso)baseCapture={dataURL:tela.dataURL,b:tela.b,avisoSaida:'Fundo em resolução de tela nesta saída: os tiles de alta resolução não carregaram.'};
     }
-    if(baseCapture?.dataURL)S._loLastBasemap={base:baseName,crs,capture:baseCapture};
+    if(!output&&baseCapture?.dataURL)S._loLastBasemap={base:baseName,crs,capture:baseCapture};
   }
   svg+='<g data-layout-role="basemap">'+baseImage(baseCapture)+'</g>';
   // Mantém no Layout/exportação a mesma máscara poligonal escolhida no mapa.
@@ -1063,6 +1213,15 @@ async function buildLayout(options){
     }
     return id;
   }
+  function legendPolygonSample(it,x,y,sw,sh,nominalWidth){
+    const hid=layoutHatch(it.hatch,it.color,it.hatchScale,it.hatchWeight,it.hatchAngle);
+    const fill=it.hatch==='none'||legendPolyHollow(it)?'none':hid?`url(#${hid})`:it.color;
+    const opacity=fill==='none'?0:it.hatch&&it.hatch!=='solid'?1:0.7;
+    const width=Number(it.weight??1)>0?Number(nominalWidth.toFixed(2)):0;
+    const dash=width&&it.dash?escalaDash(it.dash,width):'';
+    return `<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${sw.toFixed(2)}" height="${sh.toFixed(2)}" fill="${fill}" fill-opacity="${opacity}" `+
+      `stroke="${width?(it.stroke||it.color):'none'}" stroke-width="${width}"${dash?` stroke-dasharray="${dash}"`:''}/>`;
+  }
   // SVG de uma camada vetorial (extraído para poder intercalar com os rasters)
   /* Normaliza Point/MultiPoint para a plotagem. A maior parte dos importadores
      grava [[x,y]], mas ferramentas antigas e alguns projetos salvos também
@@ -1079,6 +1238,31 @@ async function buildLayout(options){
     geom.forEach(g=>layoutPointCoords(g,out));
     return out;
   }
+  function verticesDoPerfilNaPrancha(L,f,desenha,trecho){
+    if(L.gtype!=='line'||!profEixoSalvo(f))return;
+    const geoms=Array.isArray(f.geom?.[0]?.[0])?f.geom:[f.geom];
+    const partes=geoms.map(g=>layoutPointCoords(g));
+    const decor=trecho&&f.profileDecor?profDadosDecoracao(L,f):null;
+    const base=decor?null:profNomesDosVertices(f,partes.reduce((s,p)=>s+p.length,0));
+    const nomes=decor?.vertices||(trecho?base.map((nome,i)=>profNomeDaEstaca(nome,i,base.length)):base);
+    let k=0;
+    for(const [ip,parte] of partes.entries()){
+      const pontos=parte.map(([x,y])=>{
+        const p=reproj(L.crs,crs,x,y);
+        return p&&Number.isFinite(p[0])&&Number.isFinite(p[1])?[sx(p[0]),sy(p[1])]:null;
+      });
+      const normais=profNormaisDosVertices(pontos);
+      pontos.forEach((p,i)=>{
+        const nome=nomes[k++],a=i?pontos[i-1]:null,texto=decor?.trechos[ip]?.[i-1];
+        if(a&&p&&texto){
+          const dx=p[0]-a[0],dy=p[1]-a[1],x=(p[0]+a[0])/2,y=(p[1]+a[1])/2;
+          if((dx||dy)&&x>=mL&&x<=mL+mapW&&y>=mT&&y<=mT+mapH)trecho(x,y,texto,profAnguloLegivel(dx,dy));
+        }
+        if(p&&p[0]>=mL&&p[0]<=mL+mapW&&p[1]>=mT&&p[1]<=mT+mapH)desenha(p[0],p[1],nome,normais[i]);
+      });
+    }
+  }
+
   function svgDaCamada(L,soPontos){
     /* A geometria de cada camada é composta na posição exata da pilha. O
        argumento apenas seleciona o ramo pontual; ele não muda mais o z-order. */
@@ -1130,6 +1314,11 @@ async function buildLayout(options){
               s+=GeoMineLineArrows.svg([sx(a[0]),sy(a[1])],[sx(b[0]),sy(b[1])],st,scol,w,mapSym,[mL,mT,mL+mapW,mT+mapH]);}
           }
         }); }
+      verticesDoPerfilNaPrancha(L,f,(x,y,nome,n)=>{
+        const dx=n[0]*2.3*mapSym,dy=n[1]*2.3*mapSym;
+        s+=`<line class="gm-profile-tick" x1="${(x-dx).toFixed(2)}" y1="${(y-dy).toFixed(2)}" x2="${(x+dx).toFixed(2)}" y2="${(y+dy).toFixed(2)}" stroke="${esc(scol)}" stroke-width="${.45*mapSym}"/>`;
+        s+=`<circle class="gm-profile-vertex" cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="${mapSym}" fill="${esc(scol)}" stroke="#fff" stroke-width="${0.45*mapSym}"/>`;
+      });
       s+=layoutCadHatchSVG(L,f,st,(x,y)=>{
         const p=reproj(L.crs,crs,x,y);return p?[sx(p[0]),sy(p[1])]:null;
       },mapSym);
@@ -1152,8 +1341,8 @@ async function buildLayout(options){
     const aoLongo = modoCurva||repeteLinha;
     const gira = String(c.rot??'1')!=='0';
     let out='';
-    const emite=(X,Y,txt,ang,anchorOverride)=>{
-      const tr = (ang!=null && gira) ? ` transform="rotate(${ang.toFixed(1)} ${X} ${Y})"` : '';
+    const emite=(X,Y,txt,ang,anchorOverride,seguir=false)=>{
+      const tr = (ang!=null && (gira||seguir)) ? ` transform="rotate(${ang.toFixed(1)} ${X} ${Y})"` : '';
       const anchor=anchorOverride||(aoLongo?'middle':c.anchor);
       /* Rótulo de vários campos: uma <tspan> por linha, com o bloco CENTRADO
          na vertical sobre o ponto. */
@@ -1170,13 +1359,26 @@ async function buildLayout(options){
     };
     L.features.forEach(f=>{
       if(!candidates.features.get(L.id)?.has(f))return;
-      if(labelUnicas&&!labelUnicas.has(f))return;
       const txt=labelText(L,f,undefined,0);
+      if(txt!=null)verticesDoPerfilNaPrancha(L,f,(x,y,nome,n)=>{
+        if(!nome)return;
+        const distancia=profAfastamentoDaEstaca(nome,n,fs,2.8*mapSym);
+        emite((x+ddx+n[0]*distancia).toFixed(2),(y+ddy+n[1]*distancia+fs*.35).toFixed(2),nome,null,'middle');
+      },(x,y,texto,ang)=>{
+        const rad=ang*Math.PI/180,dy=(.50+.575*texto.split('\n').length)*fs;
+        emite(x+ddx-Math.sin(rad)*dy,y+ddy+Math.cos(rad)*dy,texto,ang,'middle',true);
+      });
+      if(labelUnicas&&!labelUnicas.has(f))return;
       if(aoLongo){
         if(txt==null)return;
         // mesma régua do mapa; acima/abaixo/deslocado preservam seu afastamento
         const ox=modoCurva?0:ddx, oy=modoCurva?0:ddy;
         labelPontosCurva(L,f,+c.rep||0).forEach(q=>{
+          if(modoCurva && gira && q.ring){
+            const project=pt=>{const p=reproj(L.crs,crs,pt[0],pt[1]);return [sx(p[0]),sy(p[1])];};
+            const path=curveLabelPath(q,project,curveLabelWidth(txt,c,fs));
+            if(path){out+=curveLabelSVG(path,txt,c,fs,hw*.25);return;}
+          }
           const p=reproj(L.crs,crs,q.pt[0],q.pt[1]);
           emite((sx(p[0])+ox).toFixed(2), (sy(p[1])+oy+fs*0.35).toFixed(2), txt, q.ang);
         });
@@ -1244,7 +1446,13 @@ async function buildLayout(options){
       /* Janela nativa usa o CRS da imagem; quando diferente, o fallback já
          reprojetado conserva alinhamento em vez de esticar bounds errados. */
       const sourceCRS=typeof orthoCRS==='function'?orthoCRS(ob):crs;
-      try{ if(exporting&&sourceCRS===crs)hi=await orthoWindow(win,alvoPx,{source:ob,isCurrent:current}); }
+      try{
+        if(exporting&&sourceCRS===crs){
+          const read=()=>orthoWindow(win,alvoPx,{source,isCurrent:current});
+          hi=output?await output.asset('ortho',[source,sourceImage,sourceURL,source.b.join(','),source._ndVal,
+            epoch,crs,alvoPx,...win,!!S.orthoDispFull,gcb('imgND',true),gvn('imgNDw',250),gvn('imgNDb',4)],read):await read();
+        }
+      }
       catch(e){if(e?.name!=='AbortError')console.warn('ortofoto:',e.message);}
       if(!current())return false;
       if(hi){
@@ -1266,7 +1474,12 @@ async function buildLayout(options){
       }
     }
     else if(nd.t==='R'){
-      try{ url=await rasterURLPlot(ob,{preview:!exporting}); }
+      try{
+        const read=()=>rasterURLPlot(ob,{preview:!exporting,withBounds:true});
+        const data=output?await output.asset('raster:'+ob.id,[ob.d,ob.d?.z,ob.d?._img0,ob.d?._full,
+          ob._rev,crs,epoch,S.fullRes,JSON.stringify(ob.style),rasterBounds(ob).join(',')],read):await read();
+        url=data?.url;bb=data?.bounds;
+      }
       catch(e){
         /* ob._url é o bitmap reprojetado para a tela/Web Mercator. Usá-lo
            como fallback dentro dos bounds UTM repete justamente o desencaixe
@@ -1278,7 +1491,7 @@ async function buildLayout(options){
       /* rasterURLPlot pode reler o GeoTIFF nativo. A imagem resultante deve
          usar a extensão DESSA grade, nunca a extensão da grade reduzida de
          tela; misturar as duas deslocava o MDT em relação ao limite da cava. */
-      bb=ob._urlPlotBounds||rasterBounds(ob); op=(ob.style.opacity??0.8);
+      op=(ob.style.opacity??0.8);
     } else continue;
     if(!url||!bb||op<=0)continue;
     plotCatalog.keys.add(nodeKey(nd.t,nd.id));
@@ -1306,9 +1519,7 @@ async function buildLayout(options){
   // moldura
   svg+=`<rect x="${mL}" y="${mT}" width="${mapW}" height="${mapH}" fill="none" stroke="#111" stroke-width="0.4"/>`;
 
-  // seta norte
-  const nx=mL+mapW-8, ny=mT+10;
-  svg+=`<g transform="translate(${nx},${ny})"><path d="M0 -6 L2.4 5 L0 2.6 L-2.4 5 Z" fill="#111"/><text x="0" y="9" text-anchor="middle" font-family="sans-serif" font-size="3" font-weight="700" fill="#111">N</text></g>`;
+  const symbolFrame={x:mL,y:mT,w:mapW,h:mapH},occupiedSymbols=[];
 
   // ---- barra de escala gráfica (caixa branca, 4 segmentos, valor "bonito") ----
   // O usuário controla o comprimento pretendido. O valor padrão (0,7×)
@@ -1329,7 +1540,7 @@ async function buildLayout(options){
     while(NSEG>1 && NSEG*segM*mmPerM > barMaxFrac*mapW) NSEG--;
     try{
       const hint=document.getElementById('loBarHint');
-      if(hint) hint.innerHTML=(NSEG<2)
+      if(!output&&hint)hint.innerHTML=(NSEG<2)
         ? '<b style="color:var(--sel)">Passo de '+segM.toLocaleString('pt-BR')+
           ' m é grande para 1:'+scale+'</b> — a barra ficou com uma única divisão. Reduza o passo ou aumente a escala.'
         : 'Barra com '+NSEG+' divisões de '+segM.toLocaleString('pt-BR')+
@@ -1354,18 +1565,15 @@ async function buildLayout(options){
   const scaleLabel='1:'+Math.round(scale).toLocaleString('pt-BR');
   const barBaseFS=1.25;
   const barFS=barBaseFS*barTextFS;                           // somente a tipografia da escala
-  const BH=2.35*barBaseFS;                                  // a barra mantém sua espessura
+  const BH=symbols.thickness;                                  // milímetros no papel
   /* A moldura acompanha a extensão real estimada dos textos e da régua.
      Antes havia uma reserva fixa de 11× a fonte à direita; ao encurtar a
      barra essa reserva virava um grande retângulo branco vazio. */
   const barGeo=layoutScaleBarGeometry(barMM,barFS,BH,barLabels,unit,scaleLabel);
-  const boxW=barGeo.boxW,boxH=barGeo.boxH;
-  const boxX=mL+3, boxY=mT+mapH-boxH-3;                      // canto inferior esquerdo da moldura
-  const bx=boxX+barGeo.bxOffset, by=boxY+barGeo.byOffset;
-  svg+=`<g font-family="Signika, sans-serif" fill="#111">`;
-  svg+=`<rect x="${boxX.toFixed(2)}" y="${boxY.toFixed(2)}" width="${boxW.toFixed(2)}" height="${boxH.toFixed(2)}" fill="#fff" fill-opacity="0.9" stroke="#111" stroke-width="0.25" rx="0.8"/>`;
-  for(let i=0;i<NSEG;i++)
-    svg+=`<rect x="${(bx+i*segMM).toFixed(2)}" y="${by.toFixed(2)}" width="${segMM.toFixed(2)}" height="${BH}" fill="${i%2?'#fff':'#111'}" stroke="#111" stroke-width="0.25"/>`;
+  const bx=barGeo.bxOffset,by=barGeo.byOffset;
+  let barSVG='';
+  barSVG+=`<rect x="0" y="0" width="${barGeo.boxW.toFixed(2)}" height="${barGeo.boxH.toFixed(2)}" fill="#fff" fill-opacity="0.9" stroke="#111" stroke-width="0.25" rx="0.8"/>`;
+  barSVG+=layoutScaleMarks(symbols.bar,bx,by,segMM,NSEG,BH);
   /* Mantém os marcos de todas as divisões, mas omite rótulos intermediários
      quando a largura física do segmento é insuficiente. O primeiro e o
      último valor sempre aparecem; portanto a leitura continua completa sem
@@ -1375,13 +1583,12 @@ async function buildLayout(options){
   const minLabelGap=Math.max(5.2, widestLabel*3.25*barFS*0.56+1.2);
   const labelStride=Math.max(1,Math.ceil(minLabelGap/Math.max(segMM,0.01)));
   for(let i=0;i<=NSEG;i++){
-    svg+=`<line x1="${(bx+i*segMM).toFixed(2)}" y1="${(by+BH).toFixed(2)}" x2="${(bx+i*segMM).toFixed(2)}" y2="${(by+BH+1).toFixed(2)}" stroke="#111" stroke-width="0.25"/>`;
+    barSVG+=`<line x1="${(bx+i*segMM).toFixed(2)}" y1="${(by+BH).toFixed(2)}" x2="${(bx+i*segMM).toFixed(2)}" y2="${(by+BH+1).toFixed(2)}" stroke="#111" stroke-width="0.25"/>`;
     const showLabel=(i===0 || i===NSEG || (i%labelStride===0 && NSEG-i>=labelStride));
-    if(showLabel) svg+=`<text x="${(bx+i*segMM).toFixed(2)}" y="${(by+BH+4.7*barFS).toFixed(2)}" text-anchor="middle" font-size="${(3.25*barFS).toFixed(2)}">${barLabels[i]}</text>`;
+    if(showLabel) barSVG+=`<text x="${(bx+i*segMM).toFixed(2)}" y="${(by+BH+4.7*barFS).toFixed(2)}" text-anchor="middle" font-size="${(3.25*barFS).toFixed(2)}">${barLabels[i]}</text>`;
   }
-  svg+=`<text x="${(bx+barMM+4.0*barFS).toFixed(2)}" y="${(by+BH+4.7*barFS).toFixed(2)}" font-size="${(3.25*barFS).toFixed(2)}" font-weight="700">${unit}</text>`;
-  svg+=`<text x="${bx.toFixed(2)}" y="${(by-1.35).toFixed(2)}" font-size="${(3.15*barFS).toFixed(2)}" font-weight="700">${scaleLabel}</text>`;
-  svg+=`</g>`;
+  barSVG+=`<text x="${(bx+barMM+4.0*barFS).toFixed(2)}" y="${(by+BH+4.7*barFS).toFixed(2)}" font-size="${(3.25*barFS).toFixed(2)}" font-weight="700">${unit}</text>`;
+  barSVG+=`<text x="${bx.toFixed(2)}" y="${(by-1.35).toFixed(2)}" font-size="${(3.15*barFS).toFixed(2)}" font-weight="700">${scaleLabel}</text>`;
 
   // A caixa final recebe apenas camadas/classes que chegaram ao desenho.
   legIt.splice(0,legIt.length,...(wantLeg?legendItems(plotCatalog,model):[]));
@@ -1449,6 +1656,7 @@ async function buildLayout(options){
       const atLeft=legPos.endsWith('l'), atTop=legPos.startsWith('t');
       const lx=legOut? (mL+mapW+gapLeg) : (atLeft?mL+3:mL+mapW-lgW-3);
       const ly=legOut? mT               : (atTop?mT+4:mT+mapH-lgH-4);
+      if(!legOut)occupiedSymbols.push({x:lx,y:ly,w:lgW,h:lgH});
       svg+=`<g font-family="Signika, sans-serif">`;
       svg+=`<rect x="${lx.toFixed(2)}" y="${ly.toFixed(2)}" width="${lgW.toFixed(2)}" height="${lgH.toFixed(2)}" fill="#ffffff" fill-opacity="${legOut?1:0.93}" stroke="#111" stroke-width="0.25" rx="0.8"/>`;
       svg+=`<text x="${(lx+pad).toFixed(2)}" y="${(ly+pad+fTit*0.9).toFixed(2)}" font-size="${fTit.toFixed(2)}" font-weight="700" fill="#111" letter-spacing="0.3">${legTitle}</text>`;
@@ -1481,12 +1689,9 @@ async function buildLayout(options){
               : `<linearGradient id="${gid2}"><stop offset="0" stop-color="#4c7a34"/><stop offset="0.6" stop-color="#9ab87a"/><stop offset="1" stop-color="#cfcfc4"/></linearGradient>`;
             svg+=`<rect x="${ix.toFixed(2)}" y="${(cy-sh/2).toFixed(2)}" width="${sw.toFixed(2)}" height="${sh.toFixed(2)}" fill="url(#${gid2})" stroke="#111" stroke-width="${(0.25*symFS).toFixed(2)}"/>`;
           } else if(it.kind==='poly'){
-            let fill=it.color;
-            if(it.hatch && it.hatch!=='solid' && it.hatch!=='none'){ const hid=layoutHatch(it.hatch,it.color,it.hatchScale,it.hatchWeight,it.hatchAngle); if(hid){fill=`url(#${hid})`;} }
-            if(it.hatch==='none'||legendPolyHollow(it)) fill='none';
-            svg+=`<rect x="${ix.toFixed(2)}" y="${(cy-sh/2).toFixed(2)}" width="${sw.toFixed(2)}" height="${sh.toFixed(2)}" fill="${fill}" fill-opacity="${fill==='none'?0:(it.hatch&&it.hatch!=='solid'?1:0.7)}" stroke="${it.stroke||it.color}" stroke-width="${(0.35*symFS).toFixed(2)}"/>`;
+            svg+=legendPolygonSample(it,ix,cy-sh/2,sw,sh,0.35*symFS);
           } else if(it.kind==='line'){
-            svg+=`<line x1="${ix.toFixed(2)}" y1="${cy.toFixed(2)}" x2="${(ix+sw).toFixed(2)}" y2="${cy.toFixed(2)}" stroke="${it.color}" stroke-width="${(0.8*symFS).toFixed(2)}" ${it.dash?`stroke-dasharray="${escalaDash(it.dash,0.8*symFS)}"`:''}/>`;
+            svg+=`<line x1="${ix.toFixed(2)}" y1="${cy.toFixed(2)}" x2="${(ix+sw).toFixed(2)}" y2="${cy.toFixed(2)}" stroke="${esc(it.stroke||it.color)}" stroke-width="${(0.8*symFS).toFixed(2)}" ${it.dash?`stroke-dasharray="${escalaDash(it.dash,0.8*symFS)}"`:''}/>`;
             if(window.GeoMineLineArrows)svg+=GeoMineLineArrows.svg([ix,cy],[ix+sw,cy],{...it,arrowSize:Math.min(3,(+it.arrowSize||3))},it.stroke||it.color,.4*symFS,symFS);
           } else {
             const shp=it.shape&&PT_SYMS[it.shape]? it.shape:'circle';
@@ -1503,6 +1708,16 @@ async function buildLayout(options){
     }
   }
 
+  if(symbols.bar!=='none'){
+    const bar=layoutPlaceMapSymbol(symbolFrame,barGeo.boxW,barGeo.boxH,symbols.barPos,occupiedSymbols);
+    svg+=`<g data-layout-role="scale-bar" data-model="${symbols.bar}" aria-label="Escala gráfica" transform="translate(${bar.x.toFixed(3)} ${bar.y.toFixed(3)})" font-family="Signika, sans-serif" fill="#111">${barSVG}</g>`;
+  }
+  if(symbols.north!=='none'){
+    const north=layoutNorthDrawing(symbols.north,S.loIdioma==='en');
+    const k=Math.max(0,Math.min(1,(mapW-6)/north.w,(mapH-6)/north.h));
+    const pos=layoutPlaceMapSymbol(symbolFrame,k*north.w,k*north.h,symbols.northPos,occupiedSymbols);
+    svg+=`<g data-layout-role="compass" data-model="${symbols.north}" aria-label="Rosa dos ventos" transform="translate(${pos.x.toFixed(3)} ${pos.y.toFixed(3)}) scale(${k})" font-family="Signika, sans-serif" font-weight="700" font-size="3" fill="#111" stroke="#fff" stroke-width=".55" paint-order="stroke fill">${north.svg}</g>`;
+  }
   // cartela de título (rodapé)
   const CY=mT+mapH+(coordBottom?lblY:0); // coordenadas inferiores ficam entre mapa e cartela/selo
   const CW=mapW+gapLeg+legCol;      // cartela cobre mapa + faixa de legenda (se houver)
@@ -1694,12 +1909,10 @@ async function buildLayout(options){
               ? `<linearGradient id="${gid2}"><stop offset="0" stop-color="#d9f0ff"/><stop offset="0.48" stop-color="#4699cf"/><stop offset="1" stop-color="#174f78"/></linearGradient>`
               : `<linearGradient id="${gid2}"><stop offset="0" stop-color="#4c7a34"/><stop offset="0.6" stop-color="#9ab87a"/><stop offset="1" stop-color="#cfcfc4"/></linearGradient>`;
             svg+=`<rect x="${ix.toFixed(2)}" y="${(yy-sh2*0.82).toFixed(2)}" width="${sw2.toFixed(2)}" height="${sh2.toFixed(2)}" fill="url(#${gid2})" stroke="#111" stroke-width="0.25"/>`;
-          } else if(it.kind==='poly'){ let fill=it.color;
-            if(it.hatch&&it.hatch!=='solid'&&it.hatch!=='none'){const hid=layoutHatch(it.hatch,it.color,it.hatchScale,it.hatchWeight,it.hatchAngle);if(hid)fill=`url(#${hid})`;}
-            if(it.hatch==='none'||legendPolyHollow(it))fill='none';
-            svg+=`<rect x="${ix.toFixed(2)}" y="${(yy-sh2*0.82).toFixed(2)}" width="${sw2.toFixed(2)}" height="${sh2.toFixed(2)}" fill="${fill}" fill-opacity="${fill==='none'?0:(it.hatch&&it.hatch!=='solid'?1:0.7)}" stroke="${it.stroke||it.color}" stroke-width="${(0.3*symFS).toFixed(2)}"/>`;
+          } else if(it.kind==='poly'){
+            svg+=legendPolygonSample(it,ix,yy-sh2*0.82,sw2,sh2,0.3*symFS);
           } else if(it.kind==='line'){
-            svg+=`<line x1="${ix.toFixed(2)}" y1="${(yy-0.8).toFixed(2)}" x2="${(ix+sw2).toFixed(2)}" y2="${(yy-0.8).toFixed(2)}" stroke="${it.color}" stroke-width="${(0.55*symFS).toFixed(2)}" ${it.dash?`stroke-dasharray="${escalaDash(it.dash,0.55*symFS)}"`:''}/>`;
+            svg+=`<line x1="${ix.toFixed(2)}" y1="${(yy-0.8).toFixed(2)}" x2="${(ix+sw2).toFixed(2)}" y2="${(yy-0.8).toFixed(2)}" stroke="${esc(it.stroke||it.color)}" stroke-width="${(0.55*symFS).toFixed(2)}" ${it.dash?`stroke-dasharray="${escalaDash(it.dash,0.55*symFS)}"`:''}/>`;
             if(window.GeoMineLineArrows)svg+=GeoMineLineArrows.svg([ix,yy-.8],[ix+sw2,yy-.8],{...it,arrowSize:Math.min(2.2,(+it.arrowSize||3))},it.stroke||it.color,.3*symFS,symFS);
           } else {
             const shp=it.shape&&PT_SYMS[it.shape]? it.shape:'circle';
@@ -1763,6 +1976,15 @@ async function buildLayout(options){
   svg+=`<defs>${Object.values(hatchDefs).join('')}</defs>`;
   svg+='</svg>';
   if(!current())return false;
+  if(output){
+    // Os recursos demorados já estão na memória do pedido. Se a folha foi editada
+    // durante a leitura, a composição seguinte usa as propriedades atuais.
+    if((S._loRenderId||0)!==renderId||(S._loRenderEpoch||0)!==epoch||
+       presentation!==layoutPresentationSignature()||inputs!==layoutGridInputsSignature())return false;
+    return {svg,paper:sheetPaper,cacheKey:loBlobKey(),pdfKey:loPDFKey(),
+      plateName:mode==='a4'?S.plates?.find(p=>p.id===S.plateId)?.name:null,orthoPreview:imgVis&&!orthoNative,
+      basemapWarning:baseCapture?.avisoSaida||(baseCapture?.aviso?'Saída com o fundo incompleto — '+baseCapture.aviso:'')};
+  }
   const Z=S.loZoom||1;
   wrap.innerHTML=`<div class="sheet" style="width:${(PW*3*Z).toFixed(1)}px;height:${(PH*3*Z).toFixed(1)}px">${svg}</div>`;
   const s=wrap.querySelector('svg'); s.setAttribute('width','100%'); s.setAttribute('height','100%');
@@ -1926,14 +2148,56 @@ function fitLoZoom(){
 })();
 function esc(s){return String(s).replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));}
 
+function layoutExportOrigin(){
+  const session=()=>window.GeoMineSessionAutosave?.state;
+  const project=S.projectId,generation=session()?.generation,owner=session()?.ownerUid;
+  const mode=S.loMode||'fig',plate=S.plateId,format=S.loPranchaFormato;
+  const sameProject=()=>S.projectId===project&&session()?.generation===generation&&session()?.ownerUid===owner;
+  const active=()=>sameProject()&&(S.loMode||'fig')===mode&&
+    (mode!=='a4'||(S.plateId===plate&&S.loPranchaFormato===format));
+  const check=()=>{
+    if(!active())throw new DOMException('A saída foi cancelada ao trocar de projeto ou de prancha.','AbortError');
+  };
+  return {sameProject,active,check};
+}
+let layoutPendingFrame=null;
+async function layoutExportFrame(dpi=300,origin=layoutExportOrigin()){
+  origin.check();
+  if(layoutPendingFrame?.dpi===dpi&&layoutPendingFrame.origin.active())return layoutPendingFrame.promise;
+  // A prévia pode repintar enquanto os arquivos são lidos. Cada pedido conserva
+  // seus próprios recursos até obter um SVG e um tamanho de papel da mesma composição.
+  const resources=new Map();
+  const asset=(id,key,read)=>{
+    const previous=resources.get(id);
+    if(previous&&key.length===previous.key.length&&key.every((v,i)=>Object.is(v,previous.key[i])))return previous.value;
+    const value=read();
+    resources.set(id,{key,value});
+    return value;
+  };
+  const output={origin,asset};
+  const pending={origin,dpi};
+  layoutPendingFrame=pending;
+  try{
+    pending.promise=(async()=>{
+      if(document.fonts?.ready)await document.fonts.ready;
+      for(;;){
+        origin.check();
+        const frame=await buildLayout({exporting:true,dpi,output});
+        origin.check();
+        if(frame===false)continue;
+        if(!frame?.svg)throw new Error('A prancha está vazia.');
+        if(frame.basemapWarning)toast(frame.basemapWarning);
+        if(frame.orthoPreview)toast('A ortofoto desta saída usa a prévia disponível; religue o original para obter mais detalhe.');
+        return {...frame,origin};
+      }
+    })();
+    return await pending.promise;
+  }finally{
+    if(layoutPendingFrame===pending)layoutPendingFrame=null;
+  }
+}
 async function ensureLayoutForExport(dpi=300){
-  clearTimeout(S._loOrthoTimer);S._loOrthoTimer=null;
-  if(document.fonts&&document.fonts.ready)await document.fonts.ready;
-  const ok=await buildLayout({exporting:true,dpi});
-  if(ok===false||!S._lastSVG||!layoutSourceCurrent())throw new Error('O projeto mudou durante a geração. Tente exportar novamente.');
-  if(S.img&&S.img.visible!==false&&!S._lastLayoutNative)
-    toast('A ortofoto desta saída usa a prévia disponível; religue o original para obter mais detalhe.');
-  return S._lastSVG;
+  return (await layoutExportFrame(dpi)).svg;
 }
 /* No iPad as exportações do Layout vão direto para a pasta do projeto no
    Google Drive (download → saveExport). Gerar a prancha a 300 dpi demora mais
@@ -1944,28 +2208,35 @@ async function layoutExportDriveReady(){
   try{await window.GeoMineDriveSave?.prepareExport?.(S.projectId||null);}catch(_){}
 }
 async function exportLayoutSVG(){
+  const origin=layoutExportOrigin();
   await layoutExportDriveReady();
-  try{const svg=await ensureLayoutForExport(300);return await download(new Blob([svg],{type:'image/svg+xml'}),'layout.svg');}
+  try{
+    const frame=await layoutExportFrame(300,origin);
+    origin.check();
+    return await download(new Blob([frame.svg],{type:'image/svg+xml'}),'layout.svg');
+  }
   catch(e){toast('Falha ao exportar: '+(e.message||e));return false;}
 }
-async function rasterizeLayout(dpi=300){ // Promise<canvas>
+async function rasterizeLayout(dpi=300,frame){ // Promise<canvas>
   // Copiar e PNG usam a mesma resolução do desenho preparado, nunca a prévia de 200 dpi.
   dpi=Number.isFinite(+dpi)&&+dpi>0?Math.max(300,+dpi):300;
-  const svg=await ensureLayoutForExport(dpi),revision=S._lastSVGRevision,epoch=S._loRenderEpoch||0;
+  frame=frame||await layoutExportFrame(dpi);
+  frame.origin.check();
+  const {svg,paper:P}=frame;
   return new Promise((res,rej)=>{
-    // papel EFETIVO do último render (no modo A4·selo o seletor pode dizer outra coisa)
-    const P=S._loPaper||(()=>{const [a,b]=PAPER[document.getElementById('loPaper').value]||PAPER.a4l;return {PW:a,PH:b};})();
     const scaleFactor=dpi/25.4;  // px por mm
     const img=new Image(); const svgBlob=new Blob([svg],{type:'image/svg+xml;charset=utf-8'});
     const url=URL.createObjectURL(svgBlob);
     img.onload=()=>{
-      if(revision!==S._lastSVGRevision||epoch!==(S._loRenderEpoch||0)||!layoutSourceCurrent()){
-        URL.revokeObjectURL(url);rej(new Error('O projeto mudou durante a rasterização. Tente novamente.'));return;
-      }
-      const cv=document.createElement('canvas');
-      cv.width=Math.round(P.PW*scaleFactor); cv.height=Math.round(P.PH*scaleFactor);
-      const ctx=cv.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,cv.width,cv.height);
-      ctx.drawImage(img,0,0,cv.width,cv.height); URL.revokeObjectURL(url); res(cv); };
+      try{
+        frame.origin.check();
+        const cv=document.createElement('canvas');
+        cv.width=Math.round(P.PW*scaleFactor); cv.height=Math.round(P.PH*scaleFactor);
+        const ctx=cv.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,cv.width,cv.height);
+        ctx.drawImage(img,0,0,cv.width,cv.height);res(cv);
+      }catch(error){rej(error);}
+      finally{URL.revokeObjectURL(url);}
+    };
     img.onerror=()=>{URL.revokeObjectURL(url); rej(new Error('Falha ao rasterizar'));};
     img.src=url;
   });
@@ -2022,17 +2293,21 @@ function buildPDFmulti(pages){
 /* Exporta TODAS as pranchas num único PDF, uma página por prancha */
 async function exportAllPlatesPDF(){
   if(S.loMode!=='a4'){ toast('Disponível no modo Prancha · selo'); return; }
+  const origin=layoutExportOrigin();
   await layoutExportDriveReady();
+  if(!origin.active())return;
   platesInit(); plateCapture();
   const volta=S.plateId;
+  let pageOrigin=origin;
   const pages=[];
   try{
     for(const pl of S.plates){
       showLoad(`Gerando “${pl.name}” (${pages.length+1}/${S.plates.length})…`);
       S.plateId=pl.id; plateApply(pl);
-      await buildLayout();
-      const P=S._loPaper;
-      const cv=await rasterizeLayout(300);
+      pageOrigin=layoutExportOrigin();
+      const frame=await layoutExportFrame(300,pageOrigin);
+      const P=frame.paper,cv=await rasterizeLayout(300,frame);
+      frame.origin.check();
       pages.push({jpeg:b64ToBytes(cv.toDataURL('image/jpeg',0.92).split(',')[1]),
                   PW:P.PW, PH:P.PH, pxW:cv.width, pxH:cv.height});
     }
@@ -2042,7 +2317,7 @@ async function exportAllPlatesPDF(){
     toast(`PDF com ${pages.length} prancha(s) · 300 dpi`);
   }catch(e){ hideLoad(); toast('Falha ao gerar o PDF: '+e.message); }
   finally{
-    const pl=S.plates.find(p=>p.id===volta);
+    const pl=pageOrigin.active()&&S.plates.find(p=>p.id===volta);
     if(pl){ S.plateId=volta; plateApply(pl); renderPlateTabs(); buildLayout(); }
   }
 }
@@ -2082,29 +2357,26 @@ function buildPDF(jpegBytes, PWmm, PHmm, pxW, pxH){
 /* Gera o PDF da prancha aberta (300 dpi). Usado por Exportar → PDF e por
    Compartilhar; o arquivo pronto fica guardado para o Compartilhar (ver
    shareLayoutPDF) enquanto a prancha não mudar. */
-async function layoutPDFFile(){
-  /* O PDF deve reproduzir exatamente a prévia aberta. `buildLayout()` já
-     resolve a fotografia congelada da prancha e, quando existe, o rascunho
-     atual vindo do mapa 2D. Reaplicar `pl.conv` aqui apagava esse rascunho
-     e fazia ícones voltarem ao tamanho antigo somente na exportação. */
-  await buildLayout();                       // garante SVG e papel atuais
-  const P=S._loPaper;
-  const cv=await rasterizeLayout(300);        // 300 dpi
+async function layoutPDFFile(origin=layoutExportOrigin()){
+  const frame=await layoutExportFrame(300,origin);
+  const P=frame.paper,cv=await rasterizeLayout(300,frame);
+  origin.check();
   const jpeg=b64ToBytes(cv.toDataURL('image/jpeg',0.92).split(',')[1]);
   const blob=buildPDF(jpeg,P.PW,P.PH,cv.width,cv.height);
-  const pl=S.plates.find(p=>p.id===S.plateId);
   const fmt=P.format||'auto';
-  const nome=(P.mode==='a4' && pl)? pl.name.replace(/[^\w\-]+/g,'_')+'_'+fmt.toUpperCase() : (P.mode==='a4'?'prancha_'+fmt.toUpperCase():'figura');
+  const nome=(P.mode==='a4' && frame.plateName)? frame.plateName.replace(/[^\w\-]+/g,'_')+'_'+fmt.toUpperCase() : (P.mode==='a4'?'prancha_'+fmt.toUpperCase():'figura');
   const rot=P.format==='a3l'?'A3 paisagem':P.format==='a4p'?'A4 retrato':'Figura';
   const pronto={blob,nome:nome+'.pdf',descricao:`PDF ${rot} · ${P.PW}×${P.PH} mm · 300 dpi`+(P.mode==='a4'?' · margens 7/7/7/25 mm':'')};
-  _loPDF={key:loPDFKey(),...pronto};
+  if(frame.pdfKey===loPDFKey())_loPDF={key:frame.pdfKey,...pronto};
   return pronto;
 }
 async function exportLayoutPDF(){
+  const origin=layoutExportOrigin();
   await layoutExportDriveReady();
   try{
     showLoad('Gerando PDF…');
-    const f=await layoutPDFFile();
+    const f=await layoutPDFFile(origin);
+    origin.check();
     hideLoad();
     download(f.blob,f.nome);
     toast(f.descricao);
@@ -2198,8 +2470,14 @@ async function layoutPNG300(cv){
   return new Blob(parts,{type:'image/png'});
 }
 async function exportLayoutPNG(){
+  const origin=layoutExportOrigin();
   await layoutExportDriveReady();
-  try{ const cv=await rasterizeLayout(300); await download(await layoutPNG300(cv),'layout.png'); }
+  try{
+    const frame=await layoutExportFrame(300,origin);
+    const blob=await layoutPNG300(await rasterizeLayout(300,frame));
+    origin.check();
+    await download(blob,'layout.png');
+  }
   catch(e){ toast(e.message+' — use SVG'); }
 }
 /* Entrega de imagem em cascata:
@@ -2259,37 +2537,41 @@ async function writeLayoutClipboard(blob,html){
 let _loBlob=null, _loBlobKey=null, _loHTML=null, _loPixels='', _loPDF=null;
 function loBlobKey(){
   const P=S._loPaper||{};
-  return ['png-300dpi-physical-v3',S.projectId,S._lastSVGRevision||0,S._loRenderEpoch||0,P.PW||0,P.PH||0,S._lastOrthoDpi||0,!!S.orthoDispFull].join('|');
+  return ['png-300dpi-physical-v4',S.projectId,window.GeoMineSessionAutosave?.state?.generation,
+    layoutGridInputsSignature(),layoutPresentationSignature(),S._loRenderId||0,S._lastSVGRevision||0,S._loRenderEpoch||0,P.PW||0,P.PH||0,S._lastOrthoDpi||0,!!S.orthoDispFull].join('|');
 }
 function loBlobInvalida(){ _loBlob=null; _loBlobKey=null; _loHTML=null; _loPixels=''; _loPDF=null; }
 
 async function copyLayoutIMG(){
-  const chave=loBlobKey();
+  const origin=layoutExportOrigin(),chave=loBlobKey();
   /* iPad/iPhone (WebKit): só o PNG vai para a área de transferência. A dupla
      PNG+HTML pode ser recusada e a segunda tentativa já cai fora do toque. */
   const webkitMovel=/iP(hone|ad|od)/.test(navigator.userAgent||'')||(/Mac/.test(navigator.platform||'')&&navigator.maxTouchPoints>1);
   // 1) cache válido: escreve o blob pronto, dentro da ativação do clique
   if(_loBlob && _loBlobKey===chave && layoutSourceCurrent()){
+    const cached=_loBlob,dimensions=_loPixels;
     try{
       if(webkitMovel&&navigator.clipboard&&window.ClipboardItem)await navigator.clipboard.write([new ClipboardItem({'image/png':_loBlob})]);
       else await writeLayoutClipboard(_loBlob,_loHTML);
-      toast(`Layout copiado · 300 dpi · ${_loPixels} — cole no documento (Ctrl+V)`); return;
-    }catch(e){ await entregarImagem(_loBlob,'layout'); return; }
+      if(origin.active())toast(`Layout copiado · 300 dpi · ${dimensions} — cole no documento (Ctrl+V)`);
+      return;
+    }catch(e){if(origin.active())await entregarImagem(cached,'layout');return;}
   }
   // 2) primeira vez: rasteriza, guarda e tenta copiar
-  let blob=null,html=null,pixels='',renderKey=null;
+  let blob=null,html=null,pixels='',frame;
   const prepara=async()=>{
     try{
       showLoad('Gerando imagem…');
-      const cv=await rasterizeLayout(300);
-      renderKey=loBlobKey();
+      frame=await layoutExportFrame(300,origin);
+      const cv=await rasterizeLayout(300,frame);
       blob=await layoutPNG300(cv);
-      html=await layoutClipboardHTML(blob,cv.width,cv.height);
+      if(!webkitMovel)html=await layoutClipboardHTML(blob,cv.width,cv.height);
       pixels=`${cv.width}×${cv.height} px`;
-      if(renderKey!==loBlobKey()||!layoutSourceCurrent())throw new Error('A fonte mudou; gere a imagem novamente.');
-    }finally{ hideLoad(); }
-    if(!blob)throw new Error('Não foi possível gerar a imagem');
-    _loBlob=blob; _loBlobKey=renderKey; _loHTML=html; _loPixels=pixels;
+      origin.check();
+    }finally{if(origin.sameProject())hideLoad();}
+    if(frame.cacheKey===loBlobKey()){
+      _loBlob=blob;_loBlobKey=frame.cacheKey;_loHTML=html;_loPixels=pixels;
+    }
     return blob;
   };
   /* iPad/iPhone (WebKit): a área de transferência só aceita a gravação
@@ -2303,18 +2585,19 @@ async function copyLayoutIMG(){
     pronto.catch(()=>{});   // o erro é tratado abaixo; evita rejeição solta
     let gravou=false;
     try{ await navigator.clipboard.write([new ClipboardItem({'image/png':pronto})]); gravou=true; }catch(_){}
-    try{ await pronto; }catch(e){ toast('Falha: '+(e&&e.message||e)); return; }
-    toast(gravou?`Layout copiado · 300 dpi · ${_loPixels} — cole no documento`:'Imagem pronta — toque em Copiar novamente para colar');
+    try{ await pronto; }catch(e){ toast(e?.name==='AbortError'?e.message:'Falha: '+(e?.message||e)); return; }
+    if(origin.active())toast(gravou?`Layout copiado · 300 dpi · ${pixels} — cole no documento`:'Imagem pronta — toque em Copiar novamente para colar');
     return;
   }
   try{ await prepara(); }
-  catch(e){ toast('Falha: '+(e&&e.message||e)); return; }
+  catch(e){ toast(e?.name==='AbortError'?e.message:'Falha: '+(e?.message||e)); return; }
   try{
+    origin.check();
     await writeLayoutClipboard(blob,html);
-    toast(`Layout copiado · 300 dpi · ${_loPixels} — cole no documento (Ctrl+V)`);
+    if(origin.active())toast(`Layout copiado · 300 dpi · ${pixels} — cole no documento (Ctrl+V)`);
   }catch(e){
-    // a rasterização consumiu a ativação; o próximo toque copia do cache
-    toast('Imagem pronta — toque em Copiar novamente para colar');
+    // Um novo toque permite gravar a imagem com a ativação do navegador.
+    if(origin.active())toast('Imagem pronta — toque em Copiar novamente para colar');
   }
 }
 
@@ -2868,7 +3151,7 @@ function openImgProps(){
    Blob (arquivo religado). Os dois servem para gravar e exportar. */
 function orthoTemOriginal(I){
   const raw=I&&I._sourceRaw;
-  return !!raw && ((typeof Blob!=='undefined'&&raw instanceof Blob) || raw instanceof ArrayBuffer || ArrayBuffer.isView(raw));
+  return !!raw && (!!raw.driveRef&&typeof raw.originalFile==='function'||(typeof Blob!=='undefined'&&raw instanceof Blob)||raw instanceof ArrayBuffer||ArrayBuffer.isView(raw));
 }
 function imgModalSyncExtras(){
   const g=id=>document.getElementById(id), I=S.img; if(!I) return;
@@ -2904,7 +3187,7 @@ function imgModalSyncExtras(){
       st.innerHTML=`<span style="color:var(--ok)">✓ Salva</span> em <b>${esc(I.projectFile)}</b><br><span class="hint">Última gravação: ${esc(dt)}</span>`;
       if(sb) sb.textContent='↻ Salvar novamente na pasta de trabalho';
     }else{
-      st.innerHTML= temRaw
+      st.innerHTML= I._sourceRaw?.driveRef?'Original vinculado ao Google Drive.':temRaw
         ? '<span style="color:var(--amber)"><b>Somente na memória desta sessão.</b></span> Ainda não existe cópia do GeoTIFF desta ortofoto na pasta de trabalho.'
         : '<span style="color:var(--amber)"><b>Somente a prévia.</b></span> <button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Original da ortofoto" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>Religue o GeoTIFF original para poder gravá-lo na pasta de trabalho.</span></button>';
       if(sb) sb.textContent='💾 Salvar GeoTIFF da ortofoto na pasta de trabalho';
@@ -2924,7 +3207,7 @@ function imgSecStatusSync(){
   const temArq=!!(I._img0&&I._tiff), crs=I._crsFixo||S.workCRS;
   gmpStatus('imSecResSt', temArq?(S.orthoHD?'Original ativo':'Original disponível'):'Só a prévia',
     temArq?(S.orthoHD?'ok':''):'warn');
-  gmpStatus('imSecPastaSt', I.projectFile?'salva':(orthoTemOriginal(I)?'só na memória':'só a prévia'),
+  gmpStatus('imSecPastaSt', I.projectFile?'salva':(I._sourceRaw?.driveRef?'no Google Drive':orthoTemOriginal(I)?'só na memória':'só a prévia'),
     I.projectFile?'ok':'warn');
   gmpStatus('imSecCantosSt', CRS_LABELS[crs]||crs);
 }
@@ -3368,15 +3651,7 @@ function map_dblclick_hook(){ setTimeout(()=>{ if(map) map.on('dblclick',e=>{
       return;
     }
     if(e.key==='Escape' && S.meas.buf.length) clearMeas();
-    /* Enter encerra o traçado — no tablet o duplo clique costuma deslocar o
-       último vértice, e num desenho longo isso obriga a refazer o final.     */
-    if(S._view!=='licenses' && S._view!=='geomec' && e.key==='Enter' && ['line','poly'].includes(S.tool) && S.drawBuf.length){
-      const tag=(e.target&&e.target.tagName)||'';
-      if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT') return;
-      e.preventDefault();
-      if(S.drawBuf.length>=2) finishDraw();
-      else { toast('Marque ao menos dois vértices'); }
-    }
+
   });
 })();
 
@@ -3598,6 +3873,7 @@ function switchView(v){
      aparece — sem botão de renderizar. */
   if(v==='mina'||v==='cub')v='v3d';
   const vistaAnterior=S._view||'map';
+  if(v!==vistaAnterior&&(vistaAnterior==='perfis'||S.prof?.preview||S.tool==='profile'))profEncerraPrevia();
   if(vistaAnterior==='layout'&&v!=='layout')window.GeoMineLayoutLive?.cancel();
   S._preLayoutMapState=null;
   S._view=v;

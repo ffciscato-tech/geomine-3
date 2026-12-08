@@ -221,7 +221,7 @@ const CATS=[
   {id:'gis', nome:'GIS', view:'geo', grupos:[
     {label:'Camadas', it:[
       {ic:'adicionar-camada',nome:'Camadas',act:()=>{ const r=document.getElementById('right'); if(r) r.classList.add('open'); }},
-      {ic:'tabela',nome:'Atributos',act:()=>{ const L=activeLayer(); if(L){ S.activeId=L.id; openAttr(); } else toast('Sem camada ativa'); }},
+      {ic:'tabela',nome:'Atributos',act:openSelectedAttr},
       {ic:'wms',nome:'Serviços WMS',act:b=>{
         const sec=document.getElementById('secWMS');
         if(sec) ribbonOpen(sec,b,'Serviços WMS / OGC');
@@ -478,7 +478,7 @@ const CATS=[
     ]},
     {label:'Camadas',it:[
       {ic:'adicionar-camada',nome:'Camadas',act:()=>{const r=document.getElementById('right');if(r)r.classList.add('open')}},
-      {ic:'tabela-atributos',nome:'Tabela',act:()=>{const L=activeLayer();if(L){S.activeId=L.id;openAttr()}else toast('Sem camada ativa')}},
+      {ic:'tabela-atributos',nome:'Tabela',act:openSelectedAttr},
       {ic:'identificar',nome:'Atributos',act:()=>actTool('info')},
     ]},
     {label:'Seleção',it:[
@@ -528,7 +528,7 @@ const CATS=[
   const inicio={id:'inicio',nome:'INÍCIO',view:'map',grupos:[
     {label:'Camadas',it:[
       {ic:'adicionar-camada',nome:'Camadas',act:()=>{const r=document.getElementById('right');if(r)r.classList.add('open')}},
-      {ic:'tabela',nome:'Tabela',act:()=>{const L=activeLayer();if(L){S.activeId=L.id;openAttr()}else toast('Sem camada ativa')}},
+      {ic:'tabela',nome:'Tabela',act:openSelectedAttr},
       {ic:'atributos',nome:'Atributos',act:()=>actTool('info')},
     ]},
     {label:'Seleção',it:[
@@ -897,7 +897,7 @@ const CATS=[
   };
   const gisVisibility=()=>{
     const n=gisNeedNode(); if(!n) return;
-    nodeSetVis(n,n.o.visible===false); zApply(); refreshUI();
+    treeSetDisplayVisibility(n,!treeNodeShown(n)); zApply(); refreshUI();
     toast(n.o.visible===false?'Camada ocultada':'Camada visível');
   };
   const gisRename=()=>{
@@ -1051,7 +1051,7 @@ const CATS=[
     const q=document.getElementById('layerSearch');
     if(q){ q.focus(); q.select(); toast('Digite o nome da camada para filtrar'); }
   });
-  comando('gis','tabela-atributos',()=>openAttr());
+  comando('gis','tabela-atributos',()=>openSelectedAttr());
   comando('gis','consulta-espacial',()=>setTool('selpoly'));
   comando('gis','consulta',()=>setTool('info'));
   comando('gis','identificar',()=>setTool('info'));
@@ -1162,6 +1162,7 @@ const CATS=[
   const abrePerfis=(btn,modo='longitudinal')=>{
     RIB_CAT_ATUAL='topografia';
     S.prof=S.prof||{}; S.prof.modo=modo;
+    profSyncEixoMapa();
     try{ refreshProfPanel(); }catch(e){}
     // Abrir o painel não troca a fonte escolhida pelo MDT de trabalho.
     // A sugestão inicial fica a cargo de refreshProfPanel.
@@ -1185,6 +1186,9 @@ const CATS=[
     toast('Perfil: escolha Vetor 3D ou MDT/TIFF, defina o eixo e clique em Gerar perfil');
   };
   const abreSolidos=(btn,tipo='solido')=>{
+    const abaCava=solOrigemDoComando(false);
+    S._cubAbaDoComando={projeto:S.projectId,aba:abaCava};
+    if(tipo==='solido'||tipo==='bloco')cubUsaRecorteDaAba(abaCava);
     RIB_CAT_ATUAL='mineracao';
     /* Mineração é concebida e editada sempre sobre a planta. O painel de
        sólidos continua completo em popover; a aba 3D serve somente para
@@ -1202,8 +1206,10 @@ const CATS=[
         tipo==='relatorio'?'Balanço de Massa':
         (btn&&btn.textContent.includes('Restrições')?'Restrições':'Gerar Sólido');
       const ancora=[...document.querySelectorAll('#ribbon .rbtn')].find(b=>b.textContent.includes(nome))||btn;
-      if(sec&&ancora) ribbonOpen(sec,ancora,titulo);
-      else p.scrollTop=0;
+      if(sec&&ancora){
+        ribbonOpen(sec,ancora,titulo);
+        RIB.abaCava=abaCava;RIB.projetoDaAba=S.projectId;
+      }else p.scrollTop=0;
     },0);
     toast('Volume: marque as superfícies, defina as restrições e renderize o sólido');
   };
@@ -1410,14 +1416,41 @@ const CATS=[
       if(tipo==='depressao') toast('Curvas de depressão: gere as curvas e edite/inverta a simbologia das fechadas conforme o sentido do relevo');
     },0);
   };
-  const topoEditarCurvas=(btn)=>{
-    const linhas=S.layers.filter(L=>L.gtype==='line' && /curva|contorno/i.test(L.name||''));
-    if(!linhas.length){ toast('Gere ou importe primeiro uma camada de curvas de nível'); return; }
-    ribMiniMenu(btn,'Editar curvas de nível',linhas.map(L=>({
-      nome:L.name,desc:`${L.features.length} feição(ões)`,
-      run:()=>{ S.activeId=L.id; S.selFeat=null; refreshUI(); setTool('select');
-        toast('Camada ativa: '+L.name+' — selecione uma curva para editar seus vértices'); }
-    })));
+  const topoEditarCurvas=btn=>{
+    const linhas=S.layers.filter(L=>{
+      if(L.gtype!=='line')return false;
+      if(/curva|contorno|contour|\bmestras?\b/i.test(L.name||''))return true;
+      const fields=new Set((L.fields||[]).map(f=>String(f?.name??f).toUpperCase()));
+      return (fields.has('COTA') && fields.has('MESTRA')) || (fields.has('COTA_TXT') && fields.has('CLASSE'));
+    });
+    if(!linhas.length){toast('Gere ou importe primeiro uma camada de curvas de nível');return;}
+    function decimais(L){
+      if(!S.layers.includes(L))return;
+      S.activeId=L.id;S.selFeat=null;S.selRaster=null;refreshUI();
+      openLayerProps(L);lpTab('lbl');
+      const input=document.getElementById('lbDec');
+      requestAnimationFrame(()=>{
+        if(lpLayer!==L || !document.getElementById('lpModal').classList.contains('on'))return;
+        input.scrollIntoView({block:'center',inline:'nearest'});
+        input.focus({preventScroll:true});
+      });
+    }
+    const escolherRotulos=()=>{
+      if(linhas.length===1){decimais(linhas[0]);return;}
+      const ordenadas=linhas.map(L=>({layer:L,labeled:labelAtivo(L)}))
+        .sort((a,b)=>Number(b.labeled)-Number(a.labeled));
+      ribMiniMenu(btn,'Casas decimais · Escolha a camada',ordenadas.map(({layer})=>({
+        nome:layer.name,run:()=>decimais(layer)
+      })));
+    };
+    ribMiniMenu(btn,'Editar curvas de nível',[
+      {nome:'Casas decimais dos rótulos',run:escolherRotulos},{sep:true},
+      ...linhas.map(L=>({nome:L.name,desc:L.features.length+' feição(ões)',
+        run:()=>{if(!S.layers.includes(L))return;
+          S.activeId=L.id;S.selFeat=null;refreshUI();setTool('select');
+          toast('Camada ativa: '+L.name+' — selecione uma curva para editar seus vértices');}
+      }))
+    ]);
   };
   comando('topografia','mdt',btn=>abreTin(btn,'raster'));
   comando('topografia','mds',btn=>topoEscolheRaster(btn,'MDS'));
@@ -2909,7 +2942,9 @@ function ribbonBuild(){
       // sair de uma aba contextual do editor a descarta (ela é temporária)
       if(ED && ED._ctx && c.id!=='ed_ctx'){ try{ edFechaCtx(); }catch(e){} }
       RIB_CAT_ATUAL=c.id;
-      if(S._view==='cava2'&&c.id==='editor'){ribbonBuild();return;}
+      S._origemFaixaMineracao=c.id==='mineracao' && S._view==='cava2'
+        ?{projeto:S.projectId,aba:solAbaCavaAtual(),camada:S.activeId,raster:S.selRaster?.id}:null;
+      if(S._view==='cava2' && (c.id==='editor'||c.id==='inicio')){ribbonBuild();return;}
       /* Na aba GEOMEC, a faixa de Geotecnia (ou Barragens) fica sobre a própria seção. */
       if(S._view==='geomec'&&(c.id==='geotecnia'||c.id==='barragens')){ribbonBuild();return;}
       if(c.view) switchView(c.view); else ribbonBuild(); };
@@ -3071,6 +3106,7 @@ function ribbonOpen(sec,btn,tit,persistent=true){
   const x=document.getElementById('ribX'); if(x) x.onclick=ribbonClose;
 }
 function ribbonClose(){
+  if(['sidePerfis','secPrLinha','secPrSuperficies','secPrResultado'].includes(RIB.sec?.id))profEncerraPrevia();
   const pop=document.getElementById('ribbonPop'); if(!pop) return;
   if(RIB.sec && RIB.ph && RIB.ph.parentNode){
     RIB.ph.parentNode.insertBefore(RIB.sec, RIB.ph); RIB.ph.remove();
@@ -3390,8 +3426,12 @@ function propRefresh(){
     c=labelCfg(L),expr=String(c.expr||'').trim(),rot=expr?'ƒx fórmula':(labelCampos(L).join(', ')||'desligado'),
     cls=s.mode==='grad'?'graduada por '+(s.field||'atributo'):s.mode==='cat'?'categorizada por '+(s.field||'atributo'):'símbolo único',
     vis=L.visible!==false?'visível':'oculta',fill=Math.round((L.fill||s.fill||0)*100),cor=L.color||s.color||'#000000';
-  d.innerHTML=
-    '<label class="field">'+(ppSelectedIndices(L).length?'Propriedades — seleção':'Propriedades — camada ativa')+'</label>'+
+  const perfis=L.gtype==='line'?L.features.filter(profEixoSalvo):[];
+  const ficha=d.querySelector(':scope > [data-prof-ficha]');
+  const mesmoCartao=perfis.length&&ficha?.dataset.profFicha===String(L.id)&&
+    !!ficha.querySelector('[data-prof-escolha]')===(perfis.length>1);
+  const titulo=ppSelectedIndices(L).length?'Propriedades — seleção':'Propriedades — camada ativa';
+  const detalhes=
     ppCardStart('Camada')+
     '<div style="margin:3px 0 8px;font-size:14px"><b>'+esc(L.name)+'</b></div>'+
     '<div style="font-size:11.5px;line-height:1.5">'+
@@ -3409,6 +3449,21 @@ function propRefresh(){
       ppMetricLine('Rótulo',esc(rot))+
       ppMetricLine('Filtro',temFlt?esc(q.field+' · '+nFlt+' de '+L.features.length):'sem filtro')+
     '</div></section>'+featureContinueHTML(L)+ppLayerGeomHTML(L)+ppAttrHTML(L);
+  if(mesmoCartao){
+    d.firstElementChild.textContent=titulo;
+    while(ficha.nextSibling)ficha.nextSibling.remove();
+    ficha.insertAdjacentHTML('afterend',detalhes);
+  }else{
+    const cartao=perfis.length?ppCardHTML('Gráfico do perfil',
+      (perfis.length>1?'<select data-prof-escolha aria-label="Perfil da camada"></select>':'')+'<div data-prof-corpo></div>'+
+      '<details data-prof-decor><summary>Decorações do eixo</summary><div data-prof-campos></div></details>',
+      'data-prof-ficha="'+esc(String(L.id))+'"'):'';
+    d.innerHTML='<label class="field">'+titulo+'</label>'+cartao+detalhes;
+  }
+  if(perfis.length&&!document.body.classList.contains('prop-dock-collapsed')){
+    profFichaDaCamada(d,L,perfis);
+    if(!mesmoCartao)document.getElementById('propDock').scrollTop=0;
+  }
   bindFeatureContinue(d,L);
 }
 
@@ -3418,7 +3473,9 @@ function propRefresh(){
   const b=document.getElementById('propDockToggle');if(!b)return;
   const KEY='ccmgisPropDockCollapsedV1';
   const aplica=(fechado,persistir=true)=>{
+    const estavaFechado=document.body.classList.contains('prop-dock-collapsed');
     fechado=!!fechado;document.body.classList.toggle('prop-dock-collapsed',fechado);
+    if(estavaFechado&&!fechado&&document.querySelector('#propDock [data-prof-ficha]'))propRefresh();
     b.textContent=fechado?'‹':'›';b.title=fechado?'Mostrar propriedades':'Recolher propriedades';
     b.setAttribute('aria-label',b.title);b.setAttribute('aria-expanded',String(!fechado));
     if(persistir)try{localStorage.setItem(KEY,fechado?'1':'0');}catch(e){}

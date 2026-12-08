@@ -114,15 +114,12 @@ function install(){
   const converter=take('cad','Converter',{commandId:'gis:converter-geometria',nome:'Converter geometria'});
   const refer=['Georreferenciar','Converter CRS','Transformar','Unidades','Metadados'].map(n=>
     alias(take('janela',n,{commandId:'gis:'+slug(n),nome:n==='Transformar'?'Transformação de coordenadas':n}),'analises',n));
+  const apresentar={ic:'exportar',nome:'Publicar apresentação',commandId:'gis:publicar-apresentacao',_catalogCanonical:true,sourceIds:[],
+    aliases:['Apresentação de resultados','Apresentação HTML','Apresentar cubagem','Cards de superfícies e sólidos'],
+    act:()=>window.GeoMinePresentation.open()};
   const publicar={ic:'exportar',nome:'Publicar HTML',commandId:'gis:publicar-html',_catalogCanonical:true,sourceIds:[],
     aliases:['Publicador','Publisher','Publicar para o cliente','Visualizador HTML','Enviar ao cliente'],
     act:()=>window.GeoMinePublisher?window.GeoMinePublisher.open():toast('O publicador não foi carregado.')};
-  /* PUBLICAR APRESENTAÇÃO (02/12/2026): segundo comando do grupo, "para não estragar o que já foi
-     feito" — a mesma publicação no padrão da apresentação de referência (capa, modelo 3D com os
-     cards de volume de cada obra, quadro de quantidades). O Publicar HTML continua como estava. */
-  const apresentar={ic:'exportar',nome:'Publicar apresentação',commandId:'gis:publicar-apresentacao',_catalogCanonical:true,sourceIds:[],
-    aliases:['Apresentação','Apresentação para o cliente','Publicar slides','Publicar cards','Cards de volume','Publisher apresentação'],
-    act:()=>window.GeoMinePublicaApresentacao?window.GeoMinePublicaApresentacao.open():toast('O publicador de apresentação não foi carregado.')};
   /* BAIXAR SATÉLITE (28/11/2026): o satélite do mapa de fundo vira a camada de imagem do projeto,
      na resolução máxima que o aparelho monta, inteiro ou só dentro de um polígono. */
   const satelite={ic:'importar',nome:'Baixar satélite',commandId:'gis:baixar-satelite',_catalogCanonical:true,sourceIds:[],
@@ -271,8 +268,8 @@ function install(){
     'analises:vizinho-mais-proximo':icon('nearest','<path d="m3 3 13 1 2 13-15 3zm13 1 13-1v14H18M3 20l15-3 11 12H3zm15-3h11v12" fill="#d9ead9"/><circle cx="9" cy="10" r="2" fill="#e39d31"/><circle cx="24" cy="9" r="2"/><circle cx="12" cy="24" r="2"/>'),
     'analises:krigagem-ordinaria':icon('kriging','<path d="M4 4h24v24H4zM4 12h24M4 20h24M12 4v24M20 4v24" stroke="#62a274"/><path d="M5 23c8-1 6-16 14-15s4 12 9 10" stroke="#267cb0" stroke-width="2.8"/>'),
     'gis:baixar-satelite':icon('satelite','<path d="M4 9h16v13H4z" fill="#cfe3d0"/><path d="m4 18 5-5 4 4 3-3 4 4" stroke="#3f8a4f" stroke-width="2"/><path d="m21 5 6 6m-4.5-7.5 6 6-3 3-6-6z" fill="#dbe9f4"/><path d="M24 14v13m-4.5-4.5L24 27l4.5-4.5" stroke="#c48a25" stroke-width="2.2"/>'),
+    'gis:publicar-apresentacao':icon('apresentacao','<path d="M4 5h24v16H4z" fill="#e3eee6"/><path d="M3 4h26M16 21v5m-6 3 6-4 6 4"/><path d="M8 17v-4m5 4V9m5 8v-6" stroke="#2d6a4f" stroke-width="2.6"/><path d="m22 10 4 3-4 3z" fill="#e87722" stroke="#ba6829"/>'),
     'gis:publicar-html':icon('publicar','<path d="M5 6h22v15H5z" fill="#dbe9f4"/><path d="M5 10h22" /><path d="m9 18 5-5 4 4 3-3 3 3" stroke="#3f8a4f" stroke-width="2"/><path d="M16 22v7m-4-3 4 4 4-4" stroke="#c48a25" stroke-width="2.2"/><circle cx="8" cy="8" r=".8" fill="#244c60"/>'),
-    'gis:publicar-apresentacao':icon('apresentacao','<path d="M4 5h24v17H4z" fill="#e3eee6"/><path d="M4 5h24v4.5H4z" fill="#1b4332" stroke="#1b4332"/><path d="m7 19 4-5 3 3 3-4 2 3" stroke="#2d6a4f" stroke-width="2"/><path d="M22.5 13h3v2.5h-3zM22.5 17.5h3V20h-3z" fill="#e87722" stroke="#e87722" stroke-width="1.2"/><path d="M16 22v4m-5 3 5-3 5 3"/>'),
     'analises:variograma':icon('variogram','<path d="M4 4v24h24M6 24c7-1 6-15 18-15h4"/><path d="m8 21 1-1m4-5 1-1m5-3 1 1m4-4 1 1" stroke="#d99022" stroke-width="3.5"/>')
   };
   for(const groups of layouts.values())for(const g of groups)for(const cmd of g.it){

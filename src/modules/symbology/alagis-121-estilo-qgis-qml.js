@@ -733,12 +733,13 @@ async function qsExporta(){
 (function(){
   const base=window.handleFiles;
   if(typeof base!=='function') return;
-  window.handleFiles=async function(fileList){
+  window.handleFiles=async function(fileList,options){
+    if(options?.elevationOnly)return base.call(this,fileList,options);
     const files=[...(fileList||[])];
     const qml=files.filter(f=>/\.qml$/i.test(f.name||''));
     const resto=files.filter(f=>!/\.qml$/i.test(f.name||''));
     let r;
-    if(resto.length||!qml.length) r=await base.call(this,resto);
+    if(resto.length||!qml.length) r=await base.call(this,resto,options);
     if(qml.length){
       /* Vários .qml de uma vez: o primeiro abre a janela; os demais entram na
          fila e são casados pelo nome, um a um. */

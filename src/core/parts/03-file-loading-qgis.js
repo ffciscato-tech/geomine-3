@@ -16,6 +16,11 @@ function geoMineTabletBrowser(){
   const coarse=typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches;
   return linux&&touch>1&&(coarse||typeof window.showOpenFilePicker!=='function');
 }
+function geoMineAndroidRasterBrowser(){
+  const nav=navigator,platform=nav.userAgentData?.platform||nav.platform||'';
+  return /Android/i.test(platform+' '+nav.userAgent)||
+    (/Linux/i.test(platform+' '+nav.userAgent)&&!/CrOS/i.test(nav.userAgent)&&geoMineTabletBrowser());
+}
 function fsApiOK(){return !geoMineTabletBrowser();}
 // A dropped File is only a snapshot. Retain its exact filesystem capability
 // while the drop event is active; never reconstruct a destination by filename.
@@ -396,6 +401,10 @@ function cancelLoad(){
   // cancellable read and must never be reported as a discarded opening.
   if(window.GeoMineProjectOpenProgress?.state?.().committed)return;
   if(!window.GeoMineProjectOpenProgress?.state?.().active&&window.GeoMineBufferTask?.cancel())return;
+  if(!window.GeoMineProjectOpenProgress?.state?.().active && contourJob?.current()){
+    contourJob.cancelled=true;
+    hideLoad('cancel');toast('Geração de curvas cancelada');return;
+  }
   window.GeoMineProjectOpenProgress?.cancel('cancelamento manual');
   S._loadCancel=true;
   if(S._rasterImportController)S._rasterImportController.abort();
@@ -601,7 +610,7 @@ function legacyOrthoPreviewForImport(previous,file,image,target){
     return preview?{preview,identity:JSON.stringify([preview,sourceName,b,sourceCRS])}:null;
   }catch(_){return null;}
 }
-async function handleFiles(fileList){
+async function handleFiles(fileList,options={}){
   const files=[...fileList];
   if(!files.length){ toast('Nenhum arquivo selecionado'); return; }
   window.GeoMineProjectOpenProgress?.cancel('nova importação');
@@ -623,7 +632,7 @@ async function handleFiles(fileList){
     /* Surpac: o .dtm só tem a topologia e depende do .str de mesmo nome, então
        os arquivos da leva são reunidos e casados depois do laço. */
     const surpac=[];let semEnquadrar=false;
-    for(const f of files){
+    for(let f of files){
       if(control.signal.aborted)break;
       const name=f.name||'arquivo';
       // origem: o navegador não expõe o caminho absoluto (sandbox) — guarda nome, pasta relativa e tamanho
@@ -633,11 +642,14 @@ async function handleFiles(fileList){
       if(!ext || !['shp','dbf','shx','prj','cpg','zip','geojson','json','kml','kmz','gpx','dxf','dwg','csv','txt','tif','tiff','asc','qgs','qgz','ccmgis','png','jpg','jpeg','webp','str','stx','dtm'].includes(ext)){
         ext = await sniffExt(f) || ext;
       }
+      if(options.elevationOnly&&!['tif','tiff'].includes(ext)){
+        falhas.push(name+' · escolha um GeoTIFF de elevação');continue;
+      }
       const base=name.replace(/\.[^.]+$/,'');
       try{
         // Project readers already validate access with bounded provider reads.
         // A preliminary range would duplicate Drive I/O and has no byte progress.
-        if(!['geojson','json','ccmgis'].includes(ext))await checaArquivoLegivel(f,control);
+        if(!f.driveRef&&!['geojson','json','ccmgis'].includes(ext))await checaArquivoLegivel(f,control);
         if(ext==='tif'||ext==='tiff'){
           const ownerProject=S.projectId,ownerGeneration=window.GeoMineSessionAutosave?.state?.generation,
             ownerCurrent=()=>S._rasterImportController===controller&&!control.signal.aborted&&S.projectId===ownerProject&&
@@ -648,20 +660,27 @@ async function handleFiles(fileList){
           await ensureGeoTIFF();
           // Inspect just the TIFF header before considering an Android copy.
           // RGB imports can draw progressively from ranges of the original.
-          const localSource=await window.GeoMineOriginalSources?.stageFile?.(f,control)||f;
-          const header=await rasterImportOpen(localSource,control);
-          const headerImage=await rasterImportWait(header.getImage(0),control);
+          let localSource=await window.GeoMineOriginalSources?.stageFile?.(f,control)||f;
+          let header=await rasterImportOpen(localSource,control);
+          let headerImage=await rasterImportWait(header.getImage(0),control);
+          if(f.driveRef&&headerImage.getSamplesPerPixel()<3){
+            // Elevation imports also provide offline analysis with a complete File.
+            await header.close();f=await f.originalFile(control.signal);
+            localSource=f;header=await rasterImportOpen(f,control);
+            headerImage=await rasterImportWait(header.getImage(0),control);
+          }
           const rgb=headerImage.getSamplesPerPixel()>=3,previousImage=S.img,
             previousPreview=rgb?legacyOrthoPreviewForImport(previousImage,f,headerImage):null;
           let _t=header,target,relinked=false;
           try{
+          if(options.elevationOnly&&rgb)throw Error('Escolha um GeoTIFF de elevação para o perfil.');
           if(previousPreview){
             // The saved preview is already on screen. Reattach the matching
             // original by headers, without decoding every TIFF strip again.
             const current=()=>ownerCurrent()&&S.img===previousImage&&
               legacyOrthoPreviewForImport(previousImage,f,headerImage)?.identity===previousPreview.identity;
             if(!current()){controller.abort();break;}
-            relinked=await ortoReligarTIFF(localSource,{restoreNative:true,isCurrent:current})===true;
+            relinked=await ortoReligarTIFF(localSource,{restoreNative:true,isCurrent:current,signal:control.signal,tiff:header})===true;
             if(!ownerCurrent()){controller.abort();break;}
             if(!relinked||!current())throw Error('Não foi possível religar o TIFF original à ortofoto aberta. A importação não foi concluída.');
             target=previousImage;
@@ -669,12 +688,12 @@ async function handleFiles(fileList){
             const src=await bufferFonte(localSource,{...control,preferDirect:rgb&&f.size>=64*1024*1024});
             _t=src===localSource?header:await rasterImportOpen(src,control);
             control.tiff=_t;
-            const imported=rgb?await addRGBFromTIFF(src,f.name,f.size,control):await addRasterFromTIFF(src,f.name,f.size,{...control,deferNative:true});
+            const imported=rgb?await addRGBFromTIFF(src,f.name,f.size,control):await addRasterFromTIFF(src,f.name,f.size,{...control,deferNative:true,keepView:options.elevationOnly});
             target=rgb?(imported||S.img):imported;
           }
           if(target&&ownerCurrent()&&(rgb?S.img===target&&(target!==previousImage||relinked):(S.rasters||[]).includes(target))){
             importedRasters.push(target);
-            window.GeoMineImportHandoff?.presentRaster?.(target,rgb?'I':'R');
+            if(!options.elevationOnly)window.GeoMineImportHandoff?.presentRaster?.(target,rgb?'I':'R');
             showLoad('Vinculando o original de '+target.name+'…');
             if(previousPreview&&legacyOrthoPreviewForImport(previousImage,f,headerImage,target)?.identity===previousPreview.identity)
               window.GeoMineOriginalSources?.validated?.(target,'ortho',previousPreview.preview);
@@ -861,7 +880,8 @@ async function handleFiles(fileList){
       hideLoad(control.signal.aborted?'cancel':falhas.length||ignorados.length===files.length?'error':undefined);
     }
   }
-  return {ok:!control.signal.aborted&&!falhas.length&&(!ignorados.length||ignorados.length<files.length),canceled:control.signal.aborted,failures:falhas,ignored:ignorados,rastersAdded:importedRasters.length};
+  return {ok:!control.signal.aborted&&!falhas.length&&(!ignorados.length||ignorados.length<files.length),canceled:control.signal.aborted,failures:falhas,ignored:ignorados,rastersAdded:importedRasters.length,
+    ...(options.elevationOnly?{rasterIds:importedRasters.filter(r=>S.rasters.includes(r)).map(r=>r.id)}:{})};
 }
 /* detecta tipo pelos primeiros bytes/caracteres */
 /* O seletor do Android devolve uma URI do provedor (Drive, OneDrive…), não um

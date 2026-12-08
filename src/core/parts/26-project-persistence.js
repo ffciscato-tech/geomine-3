@@ -49,6 +49,7 @@ function projectData(options){
     workCRS:S.workCRS,
     screen:window.GeoMineProjectScreen?.capture()||null,
     projectMeta:S.projectMeta||null,
+    gisPresentation:window.GeoMinePresentation?.snapshot()||null,
     appearance:window.GeoMineProjectProperties?.snapshot()||null,
     environmentalLicenses:window.GeoMineLicenses?.snapshot()??{version:1,licenses:[]},
     researchRequest:S.researchRequest||null,
@@ -67,6 +68,7 @@ function projectData(options){
     geology:(window.GeoMineGeology&&typeof window.GeoMineGeology.snapshot==='function')
       ?window.GeoMineGeology.snapshot():(S.geology||null),
     groups:S.groups.map(g=>({id:g.id,name:g.name,parentId:groupParentValue(g),collapsed:!!g.collapsed,
+      visibilityOff:!!g.visibilityOff,
       visibilityResume:Array.isArray(g.visibilityResume)?g.visibilityResume.filter(k=>typeof k==='string'):[],
       _collabId:g._collabId||null})),
     layers:S.layers.filter(L=>!options?.layerIds||options.layerIds.includes(L.id)).map(L=>{const c=convSalva('L',L.id);return ({
@@ -75,7 +77,7 @@ function projectData(options){
       id:L.id,
       _collabId:L._collabId||null,
       name:L.name, gtype:L.gtype, crs:L.crs,
-      visible:visSalva('L',L.id,L.visible!==false),locked:!!L.locked,
+      visible:visSalva('L',L.id,L.visible!==false),treeEyeOff:!!L.treeEyeOff,locked:!!L.locked,
       labelField:c&&Object.prototype.hasOwnProperty.call(c,'labelField')?(c.labelField||''):(L.labelField||''),
       labelFields:c&&Object.prototype.hasOwnProperty.call(c,'labelFields')
         ?(Array.isArray(c.labelFields)?c.labelFields.slice():null)
@@ -87,7 +89,7 @@ function projectData(options){
       weight:c&&Object.prototype.hasOwnProperty.call(c,'weight')?c.weight:L.weight,
       fill:c&&Object.prototype.hasOwnProperty.call(c,'fill')?c.fill:L.fill, src:L.src||null,
       sym:c&&Object.prototype.hasOwnProperty.call(c,'sym')?layoutClone(c.sym):L.sym,
-      fields:L.fields, features:L.features,
+      fields:L.fields, features:profFeicoesParaGravar(L,options?.imagensPerfil),
       attrFilter:c&&Object.prototype.hasOwnProperty.call(c,'attrFilter')?layoutClone(c.attrFilter):(L.attrFilter||null),
       attrFilterRules:c&&Object.prototype.hasOwnProperty.call(c,'attrFilterRules')?layoutClone(c.attrFilterRules):(L.attrFilterRules||null),
       attrFilterLogic:c&&c.attrFilterLogic?c.attrFilterLogic:(L.attrFilterLogic||'AND'),
@@ -111,10 +113,10 @@ function projectData(options){
       _cava2Target:L._cava2Target||null,
       _cava2DesignId:L._cava2DesignId||null,_cava2Kind:L._cava2Kind||null,
       _cava2Engine:L._cava2Engine||null,_cava2CutOf:L._cava2CutOf||null,
-      _cava2MdtId:L._cava2MdtId??null,
+      _cava2MdtId:L._cava2MdtId??null,...(L._cava2BaseContato?{_cava2BaseContato:L._cava2BaseContato}:{}),
       _cava2Role:L._cava2Role||null,_cava2CutFillOf:L._cava2CutFillOf||null,
       _cava2CutFinalized:!!L._cava2CutFinalized,_cava2IntersectionPreview:!!L._cava2IntersectionPreview,
-      _cava2Managed:!!L._cava2Managed,
+      _cava2Managed:!!L._cava2Managed,...(L._cava2StyleVersion?{_cava2StyleVersion:L._cava2StyleVersion}:{}),
       _geomecSecao:L._geomecSecao||null,
       /* Cortes `_c` são fotografias vetoriais independentes. Estes metadados
          registram origem e nível sem recolocá-los no ciclo de atualização da
@@ -149,14 +151,14 @@ function projectData(options){
       coords:gc('loCoords'), coordTop:gc('loCoordTop'), coordBottom:gc('loCoordBottom'),
       coordLeft:gc('loCoordLeft'), coordRight:gc('loCoordRight'), cart:gc('loCart'),
       legOut:gc('loLegOut'), legPos:gv('loLegPos')||'auto',
-      barPasso:gv('loBarPasso'), barAuto:gc('loBarAuto')},
+      barPasso:gv('loBarPasso'), barAuto:gc('loBarAuto'), mapSymbols:layoutSymbolConfig(S.layoutMapSymbols)},
     stack:(mapa2D&&Array.isArray(mapa2D.stack)?mapa2D.stack:(S.stack||[])).slice(),
     wms:(S.wms||[]).map(w=>({id:w.id,name:w.name,provider:w.provider||'',url:w.url,
       layers:w.layers,version:w.version||'1.3.0',opacity:w.opacity??0.85,protocol:w.protocol||'WMS',wmts:w.wmts||null,
       visible:w.visible!==false,attribution:w.attribution||'',clipLayerId:w.clipLayerId||null})),
     plates:(S.plates||[]).map(pl=>({id:pl.id, _collabId:pl._collabId||null,
       _blastingBatchId:pl._blastingBatchId??null,
-      name:pl.name, f:{...pl.f}, c:pl.c?{...pl.c}:null,
+      name:pl.name, f:{...pl.f}, c:pl.c?{...pl.c}:null, mapSymbols:layoutSymbolConfig(pl.mapSymbols),
       center:pl.center?pl.center.slice():null, vis:pl.vis?{...pl.vis}:null,
       conv:pl.conv?layoutConventionForSave(pl.conv):null,stack:Array.isArray(pl.stack)?pl.stack.slice():null,
       legendVis:pl.legendVis?{...pl.legendVis}:{},
@@ -168,12 +170,12 @@ function projectData(options){
         source=typeof projectNativeRasterGradeToSave==='function'?projectNativeRasterGradeToSave(r):r.d,
         // Calculated geostatistical grids have no external TIFF to recover
         // later. Persist every authored cell at its selected resolution.
-        g=['geostatistics','cava2-clipped'].includes(r.src?.kind)?source:gradeParaSalvar(source);
+        g=['geostatistics','cava2-clipped','cava2-clipped-terrain','cava2-terrain-reference'].includes(r.src?.kind)?source:gradeParaSalvar(source);
       /* Se a grade Original foi editada sem alterar a prévia de tela, estas
          células precisam sobreviver mesmo quando a cópia TIFF não pode ser
          gravada. Um simples cache Original não muda a grade portátil. */
       return ({
-      name:r.name, visible:visSalva('R',r.id,r.visible!==false),
+      name:r.name, visible:visSalva('R',r.id,r.visible!==false),treeEyeOff:!!r.treeEyeOff,
       dispFull:!!r.dispFull, demHD:!!r.demHD,
       src:r.src||null, groupId:r.groupId??null, rid:r.id,
       flowDirectionNative:window.GeoMineOriginalD8?.descriptor(r)||r.flowDirectionNative||null,
@@ -432,7 +434,9 @@ async function saveProject(salvarComo=false){
   let txt;
   try{
     if(!mesmoProjeto())throw new Error('o projeto mudou durante a preparação; salvamento cancelado');
-    const snapshot=projectData();snapshot.projectFileName=fname;
+    const imagensPerfil=await profImagensParaGravar();
+    if(!mesmoProjeto())throw new Error('O projeto mudou durante a preparação das imagens.');
+    const snapshot=projectData({imagensPerfil});snapshot.projectFileName=fname;
     txt=JSON.stringify(snapshot); S._saveTargetCell=null;
   }
   catch(e){ hideLoad();if(mesmoProjeto())S._saveTargetCell=null;
@@ -556,7 +560,84 @@ function reparaGeom(d){
   return {nL,nF};
 }
 
+// The original survey is the reference. Only the designed grid is a cut surface.
+function preparaRecortesDoProjeto(p){
+  const salvos=p.rasters||[];
+  if(!salvos.some(r=>['cava2-clipped','cava2-clipped-terrain'].includes(r?.src?.kind)))return p;
+  const rasters=salvos.map(r=>({...r})),porId=new Map(rasters.map(r=>[String(r.rid),r]));
+  const designs=(p.cava2?.designs||[]).map(d=>({...d,...(d.resultadoCorte?{resultadoCorte:{...d.resultadoCorte}}:{})}));
+  const donos=new Map(designs.map(d=>[d.id,d]));
+  const grupos=(p.groups||[]).map(g=>({...g,visibilityResume:[...(g.visibilityResume||[])]}));
+  const gruposPorId=new Map(grupos.map(g=>[String(g.id),g]));
+  function ancestrais(r){
+    const lista=[];let g=gruposPorId.get(String(r.groupId));
+    while(g&&!lista.includes(g)){lista.push(g);g=gruposPorId.get(String(g.parentId));}
+    return lista;
+  }
+  const removidos=new Map(),substitutos=new Map(),surfOn={...p.v3?.surfOn};
+  for(const r of rasters){
+    const d=donos.get(r.src?.designId);
+    if(r.src?.kind==='cava2-clipped'&&d&&r.name===d.nome+' — MDT recortado · 0,20 m')
+      r.name=d.nome+' — Superfície de projeto recortada · 0,20 m';
+  }
+  const antigos=rasters.filter(r=>r.src?.kind==='cava2-clipped-terrain');
+  if(!antigos.length)return {...p,rasters};
+  for(const antigo of antigos){
+    const dono=antigo.src.designId,d=donos.get(dono),c=d?.resultadoCorte,id=String(antigo.rid),chave='R:'+id;
+    const indicado=c?.surfaceId!=null?porId.get(String(c.surfaceId)):null;
+    const modelo=(indicado?.d?.z&&indicado!==antigo&&(!indicado.src?.kind||
+      indicado.src.kind==='cava2-clipped'&&indicado.src.designId===dono)?indicado:null)||
+      rasters.find(r=>r.src?.kind==='cava2-clipped'&&r.src.designId===dono&&r.d?.z);
+    const original=[modelo?.src?.sourceRasterId,antigo.src.sourceRasterId,c?.mdtId,d?.mdtId]
+      .filter(v=>v!=null).map(v=>porId.get(String(v))).find(r=>r?.d?.z&&r!==modelo&&r!==antigo&&r.src?.kind!=='cava2-clipped-terrain');
+    const ehId=v=>v!=null&&String(v)===id;
+    // Saved independent analyses and separate exports keep their original reference.
+    const emUso=designs.some(o=>o.id!==dono&&[o.mdtId,o.resultadoCorte?.mdtId].some(ehId))||
+      rasters.some(r=>r!==modelo&&ehId(r.src?.sourceRasterId))||
+      (p.layers||[]).some(l=>ehId(l._drapeMDT?.rasterId)||ehId(l._cavaMdtRasterId))||
+      (p.geomec?.secoes||[]).some(s=>Object.values(s.fontes||{}).some(f=>f?.id==='r:'+id))||
+      (p.solidos||[]).some(s=>s.id!==c?.solidId&&s.regras?.some(r=>
+        [r.a,r.b].some(ehId)&&!(r.tipo==='entre'&&[r.a,r.b].some(v=>v!=null&&String(v)===String(modelo?.rid)))))||
+      Object.entries(p.hidro||{}).some(([k,v])=>/RasterId$/.test(k)&&ehId(v));
+    const eraVisivel=!antigo.treeEyeOff&&(antigo.visible!==false||ancestrais(antigo).some(g=>g.visibilityOff&&g.visibilityResume.includes(chave)));
+    for(const g of grupos)g.visibilityResume=g.visibilityResume.filter(k=>k!==chave);
+    if(modelo){
+      substitutos.set(id,modelo.rid);
+      if(eraVisivel){
+        const ocultos=ancestrais(modelo).filter(g=>g.visibilityOff),nova='R:'+modelo.rid;
+        modelo.treeEyeOff=false;modelo.visible=!ocultos.length;
+        for(const g of ocultos)if(!g.visibilityResume.includes(nova))g.visibilityResume.push(nova);
+      }
+      surfOn[modelo.rid]=modelo.visible!==false;
+    }
+    if(original&&!emUso){
+      removidos.set(id,original.rid);delete surfOn[id];
+    }else{
+      antigo.src={...antigo.src,kind:'cava2-terrain-reference'};
+      antigo.visible=false;antigo.treeEyeOff=true;surfOn[id]=false;
+      if(d&&antigo.name===d.nome+' — MDT recortado · 0,20 m')antigo.name=d.nome+' — MDT de referência arquivado';
+    }
+    const referencia=original||antigo;
+    if(modelo&&modelo.src?.sourceRasterId!==referencia.rid)
+      modelo.src={...modelo.src,kind:'cava2-clipped',designId:dono,sourceRasterId:referencia.rid,sourceName:referencia.name};
+    if(d&&(d.mdtId==null||ehId(d.mdtId)||d.somenteRecortada&&String(d.mdtId)===String(modelo?.rid)))d.mdtId=referencia.rid;
+    if(c){delete c.terrainSurfaceId;c.mdtId=referencia.rid;}
+  }
+  const troca=id=>id!=null&&removidos.has(String(id))?(typeof id==='string'?String(removidos.get(id)):removidos.get(String(id))):id;
+  const solidos=(p.solidos||[]).map(s=>s.regras?.some(r=>[r.a,r.b].some(v=>v!=null&&removidos.has(String(v))))?
+    {...s,regras:s.regras.map(r=>({...r,...(r.a!=null?{a:troca(r.a)}:{}),...(r.b!=null?{b:troca(r.b)}:{})}))}:s);
+  const ar=p.screen?.activeRaster,mudaSelecao=ar?.type==='raster'&&antigos.some(r=>String(r.rid)===String(ar.id));
+  const selecionado=mudaSelecao?substitutos.get(String(ar.id)):null;
+  return {...p,rasters:rasters.filter(r=>!removidos.has(String(r.rid))),solidos,groups:grupos,
+    stack:(p.stack||[]).filter(k=>!(k.startsWith('R:')&&removidos.has(k.slice(2)))),
+    ...(p.cava2?{cava2:{...p.cava2,mdtTrabalhoId:troca(p.cava2.mdtTrabalhoId),designs}}:{}),
+    ...(p.v3?{v3:{...p.v3,surfOn}}:{}),
+    ...(mudaSelecao?{screen:{...p.screen,activeRaster:selecionado!=null?{type:'raster',id:selecionado}:null}}:{})};
+}
+
 function loadProject(d){
+  d=preparaRecortesDoProjeto(d);
+  S._cubAbaDoComando=null;S._origemFaixaMineracao=null;
   window.GeoMineCZonal?.cancel();
   window.GeoMineCadHatch?.cancel();
   window.GeoMineFeatureStyleEditor?.close();
@@ -628,14 +709,25 @@ function loadProject(d){
     .map(o=>({...o,b:o.b.slice(),_llbounds:o._llbounds||null}));
 
   S.projectId=d.projectId||('gm_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10));
+  window.GeoMinePresentation?.restore(d.gisPresentation);
   window.GeoMineLicenses?.restore(d.environmentalLicenses);
   S.geology={schemaVersion:1,sections:[],settings:{}};
   S._v3SurfOn={...((d.v3&&d.v3.surfOn)||{})};
   S._v3TexTipo=(d.v3&&d.v3.texTipo)||'hipso';
   S._v3TexCor=(d.v3&&d.v3.texCor)||'#8d5524';
   S.groups=(d.groups||[]).map(g=>({id:g.id,name:g.name,parentId:groupParentValue(g),collapsed:!!g.collapsed,
+      visibilityOff:!!g.visibilityOff,
       visibilityResume:Array.isArray(g.visibilityResume)?g.visibilityResume.filter(k=>typeof k==='string'):[],
     _collabId:g._collabId||null}));
+  // Projetos anteriores gravavam as escolhas para religar, mas não o olho do grupo.
+  const gruposLegados=S.groups.filter((g,i)=>d.groups[i].visibilityOff==null&&g.visibilityResume.length);
+  if(gruposLegados.length){
+    const gruposComItensVisiveis=new Set();
+    for(const list of [d.layers,d.rasters,d.solidos,[d.img]])for(const o of list||[]){
+      if(o?.groupId!=null&&o.visible!==false)for(const g of groupPath(o.groupId))gruposComItensVisiveis.add(g.id);
+    }
+    for(const g of gruposLegados)g.visibilityOff=!gruposComItensVisiveis.has(g.id);
+  }
   gid=S.groups.reduce((m,g)=>Math.max(m,g.id+1),gid);
   if(d.workCRS && CRS_DEFS[d.workCRS]) S.workCRS=d.workCRS;
   S.projectMeta=d.projectMeta||null;
@@ -650,7 +742,7 @@ function loadProject(d){
     const L={id:(o.id??uid++), _collabId:o._collabId||null,
       name:o.name||'camada', gtype:o.gtype||'polygon',
       crs:(o.crs && CRS_DEFS[o.crs])?o.crs:S.workCRS,
-      visible:o.visible!==false,
+      visible:o.visible!==false,treeEyeOff:!!o.treeEyeOff,
       // O cadeado salvo é uma escolha do usuário. O padrão por tipo só se
       // aplica a projetos antigos que ainda não gravavam esse estado.
       locked:typeof o.locked==='boolean'?o.locked:!!(o._geology&&
@@ -692,11 +784,11 @@ function loadProject(d){
       _cava2Target:o._cava2Target||null,
       _cava2DesignId:o._cava2DesignId||null,_cava2Kind:o._cava2Kind||null,
       _cava2Engine:o._cava2Engine||null,_cava2CutOf:o._cava2CutOf||null,
-      _cava2MdtId:o._cava2MdtId??null,
+      _cava2MdtId:o._cava2MdtId??null,...(o._cava2BaseContato?{_cava2BaseContato:o._cava2BaseContato}:{}),
       _cava2CutSnapshotOf:o._cava2CutSnapshotOf||null,
       _cava2Role:o._cava2Role||null,_cava2CutFillOf:o._cava2CutFillOf||null,
       _cava2CutFinalized:!!o._cava2CutFinalized,_cava2IntersectionPreview:!!o._cava2IntersectionPreview,
-      _cava2Managed:!!o._cava2Managed,
+      _cava2Managed:!!o._cava2Managed,...(o._cava2StyleVersion?{_cava2StyleVersion:o._cava2StyleVersion}:{}),
       _geomecSecao:o._geomecSecao||null,
       _cava2CutSnapshotId:o._cava2CutSnapshotId||null,
       _cava2CutZ:o._cava2CutZ!=null&&Number.isFinite(+o._cava2CutZ)?+o._cava2CutZ:null,
@@ -734,7 +826,7 @@ function loadProject(d){
     if(o.d.native) g.native=true;
     if(o.sig) g._sig=o.sig;                               // assinatura de conteúdo p/ religar o TIFF pleno
     const r={id:(o.rid??rid++), _collabId:o._collabId||null,
-      name:o.name||'MDE', d:g, visible:o.visible!==false, src:o.src||null,
+      name:o.name||'MDE', d:g, visible:o.visible!==false, treeEyeOff:!!o.treeEyeOff, src:o.src||null,
       dispFull:true,
       /* Projetos antigos nao tinham esta chave. No computador, ao reencontrar
          o GeoTIFF da pasta do projeto, a visualizacao detalhada passa a ser o
@@ -881,6 +973,8 @@ function loadProject(d){
      abrir um projeto. Não altera nem serializa o projeto. */
   try{document.documentElement.dataset.alagisTopologyRepair=JSON.stringify(repTopo);}catch(e){}
   if(repTopo.linhas)console.info('CCMGIS — reparo topológico aplicado',repTopo);
+  /* sólidos gravados (e os do projeto anterior saem, mesmo sem a chave) */
+  try{ if(typeof solDoArquivo==='function')solDoArquivo(d.solidos,d.cava2?.designs||[]); }catch(e){ console.warn('sólidos do projeto',e); }
   /* A ordem de desenho vive em S.stack, com chaves 'L:id'/'R:id'. Projetos
      antigos não gravavam o id das camadas, então essas chaves ficavam órfãs:
      o stackSync as descartava e reinseria tudo com unshift, invertendo a
@@ -893,7 +987,7 @@ function loadProject(d){
     // produzindo uma ordem errada com aparência de válida.
     const temIds=(d.layers||[]).length===0 || (d.layers||[]).every(o=>o && o.id!=null);
     const validas=new Set([...S.layers.map(l=>'L:'+l.id), ...S.rasters.map(r=>'R:'+r.id),
-                           ...S.groups.map(g=>'G:'+g.id), 'I:0']);
+                           ...S.groups.map(g=>'G:'+g.id), ...(S.solidos||[]).map(s=>nodeKey('S',s.id)), 'I:0']);
     const casam=st.filter(k=>validas.has(k)).length;
     const alvo=S.layers.length + S.rasters.length + (S.img?1:0);
     if(temIds && (!alvo || casam >= Math.max(1, Math.floor(alvo*0.6)))){
@@ -910,6 +1004,7 @@ function loadProject(d){
       if(alvo) console.info('CCMGIS: ordem das camadas remontada por grupo (projeto salvo por versão antiga).');
     }
   }
+  S.layoutMapSymbols=layoutSymbolConfig(d.layout?.mapSymbols);
   S.plates=Array.isArray(d.plates)? d.plates.map(pl=>({...pl,
     legendVis:pl&&pl.legendVis&&typeof pl.legendVis==='object'?{...pl.legendVis}:{}})) : [];
   S.plateId=d.plateId ?? (S.plates[0]?S.plates[0].id:null);
@@ -922,8 +1017,6 @@ function loadProject(d){
     // o projeto sempre voltava as camadas ao estado congelado da prancha.
     S.plateId=pl.id; plateApply(pl, true, true); renderPlateTabs();
   }
-  /* sólidos gravados (e os do projeto anterior saem, mesmo sem a chave) */
-  try{ if(typeof solDoArquivo==='function')solDoArquivo(d.solidos); }catch(e){ console.warn('sólidos do projeto',e); }
   zApply();
   { const e=document.getElementById('loGroupNumbers');if(e)e.checked=d.layout?.groupNumbers===true; }
   layoutPresentationDefaults(d.layout);

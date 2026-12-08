@@ -119,12 +119,12 @@ window.LOESC=1;
 /* ---------------------------------------------------------------- 2 ---- */
 const CSS=`
 .lo-esc-row{display:grid;grid-template-columns:25px 1fr;gap:6px;align-items:center;margin-top:6px}
-.lo-esc-row select{width:100%;padding:4px 6px;font-family:var(--mono);font-size:11.5px;
+.lo-esc-row select{width:100%;padding:.24em .4em;font:inherit;
   background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px}
 .lo-esc-row select:focus{outline:none;border-color:var(--amber)}
-#loQuickValue{font-family:var(--mono);text-align:right;cursor:text}
+#loQuickValue{font:inherit;font-variant-numeric:tabular-nums;text-align:right;cursor:text}
 #loQuickValue:focus{outline:none;border-color:var(--amber);background:var(--bg)}
-.lo-esc-dica{font-size:9.5px;color:var(--ink-dim);line-height:1.3;margin-top:5px;padding-left:31px}
+.lo-esc-dica{color:var(--ink-dim);line-height:1.3;margin-top:5px;padding-left:31px}
 `;
 (function(){ const s=document.createElement('style'); s.id='lo-esc-style';
   s.textContent=CSS; document.head.appendChild(s); })();
@@ -191,8 +191,9 @@ function abrirEscala(){
         '<optgroup label="Escalas maiores">'+LISTA_GRANDES.map(opcao).join('')+'</optgroup>'+
       '</select>'+
     '</div>'+
-    '<div class="lo-esc-dica">Barra: passos redondos · caixa: digite qualquer valor e tecle Enter · lista: escolha e a barra acompanha</div>'+
+    '<div class="lo-esc-dica hint">Barra: passos redondos · caixa: digite qualquer valor e tecle Enter · lista: escolha e a barra acompanha</div>'+
   '</div>';
+  layoutSymbolControls(panel);
   panel.classList.add('open');
 
   const rg=panel.querySelector('#loQuickRange'),
@@ -258,7 +259,7 @@ function instalar(){
   if(b && b._loEscOn!==1){
     b._loEscOn=1;
     b.onclick=e=>{ e.stopPropagation(); abrirEscala(); };
-    b.title='Escala: barra em passos redondos, digitação livre e lista das escalas usuais';
+    b.title='Escala gráfica e rosa dos ventos';b.setAttribute('aria-label',b.title);
   }
 }
 if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',instalar,{once:true});

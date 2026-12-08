@@ -3,17 +3,31 @@
 Código-fonte do GeoMine, o GIS web da CCM publicado em https://geomine-3.web.app/
 (projeto Firebase `geomine-3`).
 
-A raiz deste repositório corresponde à versão publicada em 02/12/2026 às 15h19
+A raiz deste repositório corresponde à versão publicada em 08/12/2026 às 08h25
 (horário de Brasília), e a montagem feita a partir daqui reproduz o site byte a
 byte:
 
 | Arquivo gerado | SHA-256 |
 |---|---|
-| `dist/GeoMine.html` | `704831fae39602c0b43aeec170947600a248ddba952a96b1908fd724d6a4b64a` |
-| `public/index.html` | `369d63448467e49c3b6526dbc0fafdec1e8b9bc22d4c1e9b4619d8005172a0ce` |
+| `dist/GeoMine.html` | `149be0aa4a151e98b8e25ed462c45fe5349764fcad92ec1ca4f5cce47fb848d6` |
+| `public/index.html` | `91c4abf85d8581ecf15628b43d66c5954f955a761268e0d6de48fba348133aef` |
 
 Os mesmos valores estão em `CURRENT_RELEASE.json` (`distSha256` e
 `publishedSha256`), junto com o histórico de publicações e validações.
+
+**De onde vem esta versão.** Em 02/12/2026 às 15h57 o site foi devolvido, a
+pedido do usuário, à publicação de 01/12/2026 às 23h01 (commit `5fab1c1`), e de
+lá em diante foi publicado por fora deste repositório. Em 08/12/2026 o código
+da página no ar foi trazido de volta para cá com `tools/sincronizar_do_site.py`
+(877 trechos em 48 arquivos sobre a base de 01/12 às 23h01). O que este
+repositório publicou em 02/12/2026 depois das 23h01 de 01/12 (commits
+`5fab1c1..417bbe9`: ajustes da aba Cava daquele dia, o módulo "Publicar
+apresentação" feito aqui e os testes correspondentes) **não está nesta
+árvore** — continua só no histórico do git. A versão de fora tem os seus
+próprios ajustes da aba Cava e o seu próprio "Publicar apresentação". A página publicada por fora embute o motor da aba Cava no
+modo `script` (só `</script` é escapado); `src/module-order.json` acompanha.
+Os textos abaixo descrevem a base de 01/12: onde a versão de fora mudou o
+comportamento, vale o código.
 
 Esta versão parte da publicada às 15h12 (commit `3d24d76`, vinda da pasta
 `GeoMine/atual` do Google Drive) e acrescenta as novas janelas de propriedades
@@ -1454,208 +1468,6 @@ publicou de outro lugar e este repositório está desatualizado.
   banco. A pergunta é feita pela página, porque o quadro da aba Cava não tem
   permissão de abrir janelas (`confirm` dentro dele devolve "não" calado).
   Teste em `mining/cava2/cava-apaga-linha.test.cjs`.
-- **Aba Cava: continuar desenhando depois de apagar linhas.** Pedidos de
-  02/12/2026: "quando eu apaguei as linhas, o programa tem que reconhecer
-  quantas bancadas foram geradas e a partir de qual linha… cliquei para
-  redesenhar, porém ele não fez nada" e, com o print IMG_0405, "e também
-  continuar desenhando a cava depois de apagar feições". (A primeira correção,
-  das 07h04/07h12, saiu junto quando ele mandou desfazer tudo do dia; esta a
-  repõe e fecha o que faltava.) Regras:
-  - **Depois de apagar, o painel mostra as bancadas que ficaram e o nº de
-    bancadas redesenha as que faltam**, para mais ou para menos, a partir da
-    última linha. A altura do trecho só fica presa enquanto há um trecho de
-    continuação apoiado em cima (✂) — aí o campo volta ao valor real e um aviso
-    diz para mudar no trecho de cima. Um trecho de cima que ficou só com a linha
-    de partida não prende nada (`painelParaBloco`).
-  - **O campo editado decide de qual desenho é a mudança**: campo da pilha vai
-    para a pilha, campo da cava para a cava, mesmo que o painel estivesse ligado
-    a outro trecho. Antes a edição ia para lugar nenhum: o número mudava e nada
-    era redesenhado.
-  - **As linhas que ficaram não saem do lugar.** Com a mesma altura de bancada,
-    a linha de ordem g continua sendo a mesma linha: pôr ou tirar bancadas no
-    fim não muda as anteriores. Antes, qualquer mudança no nº de bancadas
-    descartava TODAS as linhas congeladas (❄) e bermas ajustadas e o desenho
-    inteiro voltava ao nominal. Agora (`regen`) só sai o que era de bancada que
-    deixou de existir; o desenho guardado do arrasto livre vale para uma altura
-    só e sai sempre. Mudar a **altura da bancada** continua descartando tudo
-    (a ordem das linhas muda).
-  - **Depois de uma linha congelada, quantas bancadas vêm é a altura de agora.**
-    A junta congelada guardava também a altura que faltava gerar no dia em que
-    foi congelada, e o gerador a usava: num desenho com ❄, apagar da linha em
-    diante, finalizar ou dividir (✂) mais adiante mudava a altura do trecho e o
-    desenho continuava indo até a altura antiga — o painel mostrava menos
-    bancadas e as linhas "apagadas" continuavam todas lá; no ✂, o trecho de cima
-    passava por dentro do de baixo. Agora a altura que falta é `p.H − Hef`
-    (`geraDesign`). Um projeto gravado nesse estado abre já com as linhas
-    apagadas fora do desenho.
-
-  Conferido no navegador (iPad emulado, terreno da CSN): apagar deixando 3
-  bancadas e pedir 4, 6 e de volta 3; com o limite editado antes; com linha
-  congelada; com ❄ de um lado e a linha puxada (berma alargada) — nos quatro as
-  linhas que ficaram não se movem (desvio 0) e as novas saem iguais às que o
-  desenho tinha; pela lixeira da tela; dividir e finalizar com linha congelada
-  antes. Os roteiros do lado congelado e do arrasto de crista dão saída idêntica
-  à da versão anterior. Teste em
-  `mining/cava2/cava-continua-depois-de-apagar.test.cjs`.
-- **Aba Cava: nada sai do lugar quando o ponteiro se move.** Gravação de
-  02/12/2026 ("veja como a tela fica tremendo quando estou desenhando") e, no
-  mesmo dia, "corrija os pixels deslocados quando o mouse é movido" (a primeira
-  correção saiu quando ele mandou desfazer tudo do dia). Dois deslocamentos,
-  medidos movendo o ponteiro e comparando a posição de todos os elementos:
-  - a **barra de coordenadas e dica** (`#status`) crescia quando a dica passava
-    de uma para duas ou três linhas — com uma linha selecionada, a cada
-    movimento —, a área de desenho encolhia e o desenho pulava (14 px no
-    computador). A barra tem sempre duas linhas; o excesso da dica é cortado;
-  - o **bloco das coordenadas** mudava de largura com os algarismos (até 9 px)
-    e empurrava o texto da dica para os lados. Ele passa a ter a largura do
-    maior número com aquela quantidade de algarismos (`escreveCoordenadas`);
-  - "ainda está acontecendo isso" (02/12, com a mesma gravação): na versão
-    publicada sobrava um ajuste — o formato descartava a casa decimal quando ela
-    era zero ("782.329" num movimento, "782.329,2" no seguinte), o texto mudava
-    de comprimento e o bloco era medido de novo, 10 px mais largo, uma vez. As
-    coordenadas saem **sempre com uma casa** ("782.329,0"); a largura é única
-    desde o primeiro movimento, e é medida de novo só se a fonte da página
-    terminar de carregar depois.
-
-  Teste em `mining/cava2/cava-ponteiro-e-descongelada.test.cjs`.
-- **Aba Cava: apagar a rampa.** Pedido de 02/12/2026: "implementar a função de
-  apagar rampa. Pode ser um iconezinho, porque se eu não quiser mais fazer com
-  rampa, eu tenho a opção de apagar". A rampa só saía pela caixinha "Rampa
-  ativa", dentro do painel de parâmetros (recolhido), e deixava rastro. Agora há
-  um ícone na barra — a rampa riscada, ao lado de **Marcar início da rampa** e
-  de **Retorno** (`b_sem_rampa` → `apagaRampa`). Um toque, sem card nem
-  pergunta:
-  - o desenho é gerado de novo **sem rampa**; os retornos marcados saem junto;
-  - a **linha congelada (❄) fica onde está**, só sem o recorte da rampa
-    (`congeladaSemRampa`): o desenho gravado dela passa a ser o próprio
-    contorno. Não é deixado para o gerador refazer — sem rampa ele desenha a
-    linha a uma berma da anterior, e uma congelada de contorno próprio (editada
-    pelo lado livre, ou com o limite de fora já movido) voltaria ao afastamento
-    nominal. Depois de a rampa ter dado voltas completas, a linha estava recuada
-    uma largura de rampa por volta, na volta inteira: o contorno passa a ser
-    esse recuado, e o original fica guardado na junta para quando a rampa for
-    religada (`congeladaComRampa`). Conferido: congelada com o limite de fora
-    movido 6 m continua com a berma de 14 m, não volta aos 8 m; depois de uma
-    volta completa, a linha nova passa por cima da antiga fora da janela da
-    rampa; religando no mesmo ponto, o desenho volta a ser o de antes (5 cm);
-  - num desenho dividido (✂), o **limite do trecho seguinte perde o degrau** que
-    a rampa do trecho anterior deixava, congelado ou não — desde que ainda seja
-    a linha em que o trecho nasceu (`limiteAindaAutomatico`); limite que já foi
-    editado fica como está e a nota avisa. Conferido: dois e três trechos sem
-    rampa coincidem, até 5 cm, com o desenho de um trecho só sem rampa;
-  - **quais trechos**: todos os que têm rampa; com uma linha selecionada num
-    desenho de vários trechos, só o trecho dela, e a nota diz que ainda há
-    rampa nos outros (um segundo toque apaga também);
-  - um **Desfazer** devolve tudo, ponto a ponto;
-  - **para voltar a ter rampa**: Marcar início da rampa e um toque no limite —
-    a ferramenta religa a rampa daquele trecho a partir do ponto tocado (antes,
-    com a rampa desligada, o toque não fazia nada que se visse);
-  - a caixinha "Rampa ativa" passa pelo mesmo caminho (linha congelada e limite
-    seguinte limpos do mesmo jeito), mas não apaga os retornos: ela liga e
-    desliga;
-  - no 2D as feições "Rampa" saem da camada do desenho; o recorte pelo MDT
-    funciona igual; na subaba Recortada o ícone fica desligado, como os outros.
-
-  Não mexido: com o início da rampa exatamente num canto reentrante do limite o
-  gerador já fazia uma pista sem sentido (medido na versão anterior: 1.054 m de
-  pista onde o normal é ~600 m); marcar o início um pouco ao lado resolve.
-  Teste em `mining/cava2/cava-apagar-rampa.test.cjs`.
-- **Aba Cava: o vértice arrastado com um lado congelado não volta mais para a
-  linha, e a rampa muda de lugar também por dentro da linha congelada.** Duas
-  gravações de 02/12/2026: "veja o que acontece quando eu estou movendo os
-  vértices" (12h03) e "depois que eu movimentei os vértices, aconteceu isso:
-  quando eu fui mudar a rampa de local, ela não reconhecia mais" (12h05).
-  - **O vértice voltava.** Com um ❄ ligado, a linha arrastada é uma junta: o
-    desenho dela nasce do contorno gravado. O acerto de afastamento exato que
-    veio na versão publicada por fora em 01/12 (`ajustaAfastamentosDasBancadas`)
-    só poupava a junta com o desenho gravado; durante o arrasto o desenho está
-    solto, e o acerto devolvia a linha à paralela exata da vizinha. Longe da
-    rampa o alargamento sumia, o solucionador via a linha "sem responder" e
-    recusava o arrasto — com o motivo escrito só na barra de baixo, que no iPad
-    fica atrás do painel de comandos. Apareceu às 10h03 do mesmo dia, quando o
-    arrasto voltou ao modo de 29/11. Agora, **onde o contorno da junta foi
-    editado, a linha é do contorno**: o gerador guarda na junta o esqueleto que
-    ela teria sem edição (`SkNominal`) e o acerto só leva à paralela exata o
-    arco em que o contorno ainda é esse. Junta sem edição nenhuma continua
-    acertada como as outras linhas (congelar não muda o desenho — conferido em
-    200 combinações de forma, início e sentido da rampa: mesmas diferenças da
-    versão anterior), e a regra vale só na geração normal do desenho: a edição
-    livre e o acompanhamento em conjunto chamam o acerto como antes. Sem rampa
-    a linha da junta também passa a ser o contorno dela (era sempre a paralela
-    nominal da linha de fora). Medido no mesmo gesto da gravação: 18 m puxados,
-    18 m andados, igual à versão de 29/11 nas três linhas junto do vértice;
-  - **o "+" já arrasta.** O toque no "+" da linha que anda só criava o vértice:
-    quem apertava e arrastava num gesto só via o vértice nascer e ficar parado.
-    Agora o mesmo gesto segue arrastando o vértice criado (como já era no
-    limite de fora), com um Desfazer só. O toque parado continua só criando o
-    vértice: há uma folga (8 px no dedo, 5 no mouse) antes de o gesto virar
-    arrasto, para o tremor do toque não deslocar a linha. Num segmento curto
-    (26 a 34 px) o toque em cima do "+" pegava o vértice vizinho — às vezes um
-    ponto da rampa, que não anda; ganha quem está mais perto do toque;
-  - **o motivo aparece sobre o desenho.** Arrasto recusado, "foi até onde
-    cabia", vértice que não pôde ser apagado ou inserido, arrasto desfeito por
-    passar sobre linha fixada: todos vão para a nota sobre o desenho
-    (`mostraNota`), não só para a barra de baixo. O vértice criado pelo "+" no
-    gesto recusado fica na linha;
-  - **a rampa não reconhecia o lugar novo.** A linha congelada guarda o estado
-    da rampa ali (`est`), para a rampa não se reacomodar por dentro quando
-    alguém mexe numa linha de fora. Isso valia também para quem mudava a própria
-    rampa: marcado um início novo, o primeiro trecho acompanhava e, da linha
-    congelada para dentro, a rampa continuava onde estava — partida em duas
-    (medido: 158 a 464 m entre o fim de um trecho e o começo do seguinte, onde o
-    normal é a largura da berma). Em **Marcar início da rampa** e no **sentido
-    da rampa** do painel, o estado guardado é solto, a rampa é lançada de novo
-    pelo trecho inteiro e o estado novo volta a ficar preso
-    (`soltaRampaDasCongeladas`, `prendeRampaNasCongeladas`). O contorno da linha
-    congelada não é tocado: nela só o recorte da rampa passa para o lugar novo.
-    Voltando o início para onde estava, o desenho volta ao que era; o Desfazer
-    devolve ponto a ponto; uma nota diz o que foi feito.
-
-  Conferido no navegador (iPad e computador emulados, temas claro e escuro,
-  terreno da CSN): o gesto da gravação das 12h03 cinco vezes seguidas com rampa
-  e quatro sem rampa (18 m a partir do "+", um Desfazer cada — na versão
-  anterior o vértice nascia e não andava); toque parado no "+" com 3 px de
-  tremor (a linha não sai do lugar) e arrasto de 9 px (já anda); início da
-  rampa levado a cinco pontos do limite com uma linha congelada, na pilha e na
-  cava — rampa inteira (maior vão de 11 a 20 m), contorno da congelada igual,
-  71 a 78 % da linha desenhada idêntica e o resto é o recorte da rampa que saiu
-  de um lugar e entrou no outro, cinco Desfazer devolvem tudo, refazer o
-  desenho não muda nada e outro vértice continua andando depois; sentido
-  trocado no painel; rampa com volta completa numa pilha pequena (início novo
-  e de volta: desenho idêntico ao do começo); desenho de dois trechos (o de
-  cima não muda). Regressões: os roteiros do apagar/religar a rampa (46, 21 e
-  19 conferências, pilha e cava, iPad e computador) passam inteiros; 23
-  roteiros dos pedidos anteriores dão saída idêntica à da versão anterior; os
-  seis que diferem são os do lado congelado, onde a versão anterior tinha
-  regredido e a nova volta ao resultado de 29/11 (vértice puxado 5 m: 1,2 m
-  antes, 5 m agora; puxão de 30 m: recusado antes, 26,3 m agora, 26,2 m em
-  29/11).
-
-  Não mexido: a inclinação, a largura e o raio da rampa digitados no painel com
-  linha congelada continuam valendo como antes (na inclinação fica um salto de
-  30 a 50 m na linha congelada); num desenho dividido (✂) o início novo no
-  trecho de baixo não muda o limite nem a rampa do trecho de cima, como sempre;
-  no topo quase fechado de uma pilha pequena, com a rampa já em volta completa,
-  a linha congelada editada pode sair com um bico — igual nas versões de 29/11
-  e anterior. Testes em `mining/cava2/cava-vertice-e-rampa-congelada.test.cjs`
-  (os que conferem o comportamento novo falham contra o motor anterior) e
-  `mining/cava2/cava-apagar-rampa.test.cjs`.
-- **Linha descongelada volta ao estilo dela, na aba Cava e no mapa 2D.** Pedido
-  de 02/12/2026: "quando eu descongelar uma linha, ela deve voltar ao estilo que
-  ela era antes… no caso de um pé, voltar a ser pontilhada; ela só muda quando
-  eu congelo", repetido como "quando descongelar uma feição ela deve voltar ao
-  estilo anterior". O limite de um trecho de continuação (o que o ✂ cria) era
-  sempre redesenhado por cima em traço grosso e contínuo, congelado ou não, e no
-  2D saía sempre como "Limite exterior". Agora, descongelado: na aba Cava não é
-  mais redesenhado (`tracaContornoObjeto`) e no 2D deixa de sair como limite
-  (`designRuntime` marca `solto`; a entrada fica na lista para as chaves
-  `L|limite|i` das outras não mudarem) — fica só a crista ou o pé que passa
-  ali. Congelado, continua em destaque nas duas telas; o limite de fora (a
-  linha desenhada) é sempre limite. As juntas do ❄ descongeladas já voltavam ao
-  traço comum. O recorte pelo MDT não muda (a Recortada nunca levou "Limite
-  exterior"; conferido: mesmo volume e mesmas linhas nos dois estados). Testes em
-  `mining/cava2/cava-ponteiro-e-descongelada.test.cjs` e
-  `mining/cava2-limite-descongelado.test.cjs`.
 - **GEOMEC: camada de seção apagada continua apagada.** Pedido de 28/11/2026
   (print IMG_0310): "eu apago essas camadas com as seções geotécnicas, mas
   quando atualizo a página elas aparecem novamente". Desde 23/11 toda seção
@@ -2696,109 +2508,6 @@ arquivo no computador, pasta do projeto no Google Drive no iPad.
 
 Testes: `publish/viewer-core.test.cjs` (contas) e
 `publish/publisher-pack.test.cjs` (empacotamento e página).
-
-## Publicar apresentação (GIS › Publicar)
-
-Pedido de 02/12/2026, com a apresentação "LOMP Ibiúna" como referência: "quero
-que você faça um publisher nesse estilo aqui… dentro dessa apresentação tem um
-momento que existe uma cava 3D com os cards de volume e outros dados
-relevantes. Eu quero que o nosso siga o mesmo padrão, de cor e de estilo. O
-nosso novo vai ser um novo ícone ali de publisher na aba GIS, para não estragar
-o que já foi feito."
-
-**O que faz.** GIS › Publicar › **Publicar apresentação** é um segundo comando,
-ao lado do Publicar HTML, que **continua como estava** (a página que ele gera é
-a mesma, byte a byte). A janela tem seis cards (Capa, Superfícies, Quantidades,
-Ortofoto, Linhas e pontos, Qualidade e tamanho) e gera um arquivo `.html` único,
-sem internet e sem login, com três telas no padrão da referência:
-
-1. **Capa** — fundo verde, título em Barlow Condensed com a linha de destaque em
-   laranja, texto livre e os cards com os números principais.
-2. **Modelo 3D** — o 3D à esquerda e, à direita, o painel da etapa: título,
-   frase-resumo, cards (volume, área, cotas, altura ou profundidade, massa),
-   rampa de cotas, camadas e medidas de inclinação. Os botões de **etapa** são o
-   terreno e **uma etapa por obra** (cada MDT recortado de cava ou DCE da aba
-   Cava, ou superfície marcada como projeto).
-3. **Quadro de quantidades** — uma linha por obra.
-
-Rodapé com a assinatura, setas, nomes das telas, tema claro/escuro e página;
-as setas do teclado também trocam de tela.
-
-| Arquivo (`src/modules/publish/`) | Papel |
-|---|---|
-| `apresentacao.js` | janela, quantidades na grade do projeto e geração (`GeoMinePublicaApresentacao`) |
-| `apresentacao-pack.js` | contas e textos dos cards, etapas, quadro, cobertura do recorte — sem tela (`GeoMinePublisherAp`); roda no GeoMine e vai dentro da página |
-| `apresentacao.html` | esqueleto e estilo da página entregue |
-| `apresentacao-app.js` | programa da página: capa, quadro, navegação e a vista 3D |
-| `apresentacao-fontes.css` | Barlow, Barlow Condensed e IBM Plex Mono embutidas (subconjunto latino) |
-| `FONTES-LICENCA.txt` | avisos de direitos e a SIL Open Font License 1.1 das fontes |
-
-As peças entram no mesmo módulo do Publicar HTML (`module-order.json`, `parts` e
-`embed_files`). A leitura das camadas do projeto, as bibliotecas do 3D (three.js,
-OrbitControls, linhas) e a entrega — guia nova por `publicacao.html`, Gravar o
-HTML, arquivo para celular abaixo de 10 MB — são as do Publicar HTML,
-emprestadas por `GeoMinePublisher.__interno`; nada é incorporado duas vezes.
-`viewer-core.js` (contas do visualizador) é usado como está.
-
-**Regras que não podem regredir**
-
-- **Os volumes dos cards são os do GeoMine.** O MDT recortado é medido na grade
-  que o projeto guarda (0,20 m), célula a célula contra o MDT de origem, com a
-  mesma conta do recorte (`cava2-terrain-contact.js`): pilha e DCE só somam o
-  que fica acima do terreno, cava o que fica abaixo, e a área é a de todas as
-  células da obra. É o número de "Recorte × MDT · 0,20 m" da aba Cava — no
-  teste, 4.376.019,7 m³ nos dois. A malha reduzida que vai para a página serve
-  só à figura e às medidas de inclinação; no arquivo para celular a malha muda
-  de passo em passo e os cards não mudam (medidos uma vez, `memo`). Se o
-  volume medido agora diferir do registrado no recorte (o MDT de origem mudou
-  depois), a apresentação sai com o de agora e a geração avisa, com os dois
-  números, para recortar de novo.
-- **Sem o MDT de origem no projeto** saem o volume e a área guardados no
-  recorte, sem a altura; a janela diz isso antes de gerar. **Superfície de
-  projeto avulsa** (não é recorte da aba Cava) é medida contra o primeiro
-  terreno marcado, dos dois lados, na malha lida.
-- **Card sem valor não aparece**, e coluna do quadro que seria zero em todas as
-  obras também não (só DCE: sem "Corte" nem "Prof. máx.").
-- **O nome da obra é limpo**: "DCE 1 — MDT recortado · 0,20 m" (nome da camada)
-  vira "DCE 1" nos botões, títulos, capa e quadro.
-- **Cada etapa mostra só a sua obra e o terreno.** O terreno tem uma máscara de
-  pontos escondidos **por recorte** (`ocultas`), não a máscara única do Publicar
-  HTML, que abriria buraco onde fica a obra de outra etapa. As linhas de um
-  desenho da aba Cava pertencem à etapa do recorte desse desenho (`v.etapa`) e
-  não ficam no ar nas outras.
-- **A cava fica à vista.** O terreno original é recortado **por pixel** no
-  contorno do recorte da etapa (`A.cobertura`, textura + `discard` nos dois
-  materiais do terreno). Só com a máscara por ponto, a faixa da borda do terreno
-  sobrava por cima da escavação e tampava o talude — com MDT de célula grande,
-  a cava inteira. O toque, as medidas e as linhas sem cota usam a mesma tabela
-  (`acerta`, `topoDaEtapa`): leem o que a tela desenha.
-- **Linha sem cota própria pousa na superfície da etapa** (terreno, topo da
-  pilha, fundo da cava) e é remontada por etapa; linha com cota é montada uma
-  vez.
-- **A etapa de uma obra enquadra a obra** (num terreno de quilômetros a pilha
-  não pode aparecer do tamanho de um botão), olhando do mesmo lado em que o
-  usuário já estava. A etapa do terreno não mexe na câmera: é o "antes", visto
-  do mesmo lugar. Perspectiva e Planta voltam ao quadro da etapa.
-- **A obra sai sempre na rampa de cotas da referência** (`A.RAMPA`, do
-  verde-escuro ao terra); a ortofoto vai só sobre o terreno e pode ser
-  desligada na página. Terreno sem foto fica num tom neutro, com a luz fazendo
-  o relevo.
-- **Cores e fontes são as da referência** (`--verde:#1B4332`, `--laranja:#E87722`,
-  `--menta:#E3EEE6`…; Barlow Condensed nos títulos, Barlow no texto, IBM Plex
-  Mono nos rótulos), com tema escuro. As fontes vão embutidas: **a página não
-  busca nada fora dela**.
-- **Tela estreita** (telefone, tablet em pé): o painel fica abaixo do modelo;
-  escolher uma medida traz o modelo de volta à vista e o resultado é dito sobre
-  o modelo. No quadro, a coluna da obra não pode ser espremida (largura mínima).
-- **A capa e a densidade ficam lembradas por projeto** neste aparelho
-  (`geomine.apresentacao.v1`); a assinatura, a malha e a opção de celular, para
-  todos.
-- O arquivo sai como `<título>_apresentacao.html`, para não se confundir com o
-  do Publicar HTML na mesma pasta.
-
-Testes: `publish/apresentacao-pack.test.cjs` (volumes exatos, conta de um lado
-só igual à do recorte, etapas, quadro, capa, cobertura do recorte, página sem
-nada de fora, ligação na montagem e no catálogo).
 
 ## Baixar satélite (GIS › Serviços e bases)
 

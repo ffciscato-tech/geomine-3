@@ -247,11 +247,12 @@ async function rememberOwned(item,kind,handle,file,location={}){
  const staged=stagedFiles.get(file),stageValid=staged?.projectId===S.projectId&&staged.ownerUid===owner()&&staged.descriptor.size===file.size&&staged.descriptor.lastModified===(+file.lastModified||0);
  // The provider capability may expire during a long decode. The immutable
  // selected File was already fingerprinted against its completed local copy.
- const fingerprint=stageValid?staged.descriptor.fingerprint:await wait(projectNativeFingerprint(file));if(!current()||bound!==preview(item,kind))return false;
+ const fingerprint=stageValid?staged.descriptor.fingerprint:await (file.driveRef?projectNativeFingerprint(file):wait(projectNativeFingerprint(file)));if(!current()||bound!==preview(item,kind))return false;
  const prior=descriptor(item,kind),id=prior?.fingerprint===fingerprint?prior.id:
   (root.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
  const d={v:1,id,kind,name:file.name||handle?.name||item.src?.file||item.name,size:file.size,
   lastModified:+file.lastModified||0,fingerprint,preview:bound,
+  ...(file.driveRef?{drive:file.driveRef}:prior?.fingerprint===fingerprint&&prior.drive?{drive:prior.drive}:{}),
   ...(location.relativePath?{relativePath:String(location.relativePath)}:prior?.relativePath?{relativePath:prior.relativePath}:{}),
   ...(location.folderName?{folderName:String(location.folderName)}:prior?.folderName?{folderName:prior.folderName}:{})};
  const previous=await get(layerKey);if(!current()||bound!==preview(item,kind))return false;
@@ -272,7 +273,7 @@ async function rememberOwned(item,kind,handle,file,location={}){
  const sourceKey=prefix+'source:'+encodeURIComponent(id),viewQuick=quickContext(item,kind),quick=()=>viewQuick()&&owned();
  // The File remains usable within this page even if quota is exhausted. Only
  // small descriptors go through IndexedDB; never put this File in the record.
- if(!isFile(record.handle)){
+ if(!file.driveRef&&!isFile(record.handle)){
   sessionFiles.set(sourceKey,file);memory.set(sourceKey,record);memory.set(layerKey,record);volatileRecords.add(sourceKey);
   storageState(item,kind,'queued',{loaded:0,total:file.size});
   const copying=cacheQueue.then(()=>cacheOriginal(item,kind,file,record,quick,current));
@@ -300,14 +301,14 @@ async function rememberOwned(item,kind,handle,file,location={}){
   storageNotice(item,'Original disponível nesta sessão; o navegador não conseguiu guardar o acesso: '+d.name);
  }
  let handedOff=false;
- if(kind==='ortho'&&!location.deferLocalHandoff&&current()&&(record.cache||isFile(record.handle)))try{handedOff=await root.GeoMineRasterSourceUI?.preferLocal(item,handoffCurrent)===true;}catch(e){storageNotice(item,'Original guardado. Toque no nome do TIFF para tentar a leitura nativa novamente.');}
+ if(kind==='ortho'&&!file.driveRef&&!location.deferLocalHandoff&&current()&&(record.cache||isFile(record.handle)))try{handedOff=await root.GeoMineRasterSourceUI?.preferLocal(item,handoffCurrent)===true;}catch(e){storageNotice(item,'Original guardado. Toque no nome do TIFF para tentar a leitura nativa novamente.');}
  // Only this verified handoff may replace the captured raw source. The same
  // request/choice and adopted descriptor must still own the resulting image.
  const settled=current()||handedOff&&handoffCurrent()&&item._deviceSourceId===d.id&&item.originalSource?.id===d.id;
  if(settled)root.GeoMineWorkspaceResume?.request();return settled;
 }
 async function rememberFile(item,kind,file,options={}){
- const release=holdNativeSource(item,kind);
+ const release=file?.driveRef?()=>{}:holdNativeSource(item,kind);
  try{return await rememberFileOwned(item,kind,file,options);}finally{release();}
 }
 async function rememberFileOwned(item,kind,file,options={}){

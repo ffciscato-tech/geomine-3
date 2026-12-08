@@ -71,7 +71,7 @@ function ensure(){
   <div id="thalRegion" class="hint"></div><div id="thalDestinationHost"></div>
   <div id="thalNameWrap"><label class="field" for="thalName">Nome da camada</label><input id="thalName" value="Talvegue MDT" maxlength="120"></div>
   <progress id="thalProgress" max="1" value="0" hidden></progress><div id="thalStatus" role="status"></div>
-  <div class="thal-row"><button class="tbtn" id="thalCancel" hidden>Cancelar cálculo</button><button class="tbtn" id="thalRun" style="background:var(--amber);color:#201707;font-weight:700">Extrair talvegue</button></div>
+  <div class="thal-row"><button class="tbtn" id="thalCancel" hidden>Cancelar cálculo</button><button class="tbtn gm-card-primary" id="thalRun" style="background:var(--amber);color:#201707;font-weight:700">Extrair talvegue</button></div>
   </div></div>`;
   document.body.append(bg);
   el('Close').onclick=()=>{cancel();describing++;bg.classList.remove('on');removeOutline();};

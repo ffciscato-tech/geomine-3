@@ -491,7 +491,7 @@ const SolCamada2D=L2.Layer.extend({
   onAdd(){
     this._canvas=L2.DomUtil.create('canvas','gm-solid-plan leaflet-zoom-animated');
     this._canvas.style.pointerEvents='none';
-    map.getPane('geomine_solidos_2d').appendChild(this._canvas);this._reset();
+    map.getPane(panelDaCamada('S'+this.sol.id)).appendChild(this._canvas);this._reset();
   },
   onRemove(){L2.DomUtil.remove(this._canvas);this._canvas=null;},
   getEvents(){return {viewreset:this._reset,zoom:this._reset,moveend:this._reset,
@@ -525,12 +525,14 @@ const SolCamada2D=L2.Layer.extend({
 });
 function solSincroniza2D(sol){
   if(!sol)return;
-  if(sol.visible===false){if(sol._camada2D)map.removeLayer(sol._camada2D);return;}
+  if(sol.visible===false||treeGroupHidden(sol)){if(sol._camada2D)map.removeLayer(sol._camada2D);return;}
   const plano=solPlano2D(sol);
   if(!plano?.n){if(sol._camada2D)map.removeLayer(sol._camada2D);return;}
-  if(!map.getPane('geomine_solidos_2d')){
-    const pane=map.createPane('geomine_solidos_2d');pane.style.pointerEvents='none';
-    pane.style.zIndex=410+((stackSync().length||0)+1)*2;
+  const pane=map.getPane(panelDaCamada('S'+sol.id));
+  pane.style.pointerEvents='none';
+  if(!sol._camada2D){
+    const pilha=(S.stack||[]).filter(k=>!k.startsWith('G:'));
+    pane.style.zIndex=410+(pilha.length-Math.max(0,pilha.indexOf(nodeKey('S',sol.id))))*2;
   }
   if(sol._camada2D?.plano!==plano){
     if(sol._camada2D)map.removeLayer(sol._camada2D);
@@ -561,20 +563,112 @@ function solGrupoEhDoItem(grupo, sol){
   ));
 }
 
+// As restrições identificam o desenho que forneceu o MDT, mesmo se a aba ativa mudar.
+function solIdentificaAba(d,recortada){
+  if(!d)return null;
+  return {idDesenho:d.id,recortada,chave:JSON.stringify([d.id]),nome:d.nome+' — '+(recortada?'Recortada':'Bruta')};
+}
+function solAbaCavaAtual(){
+  const estado=window.CCMGISCava2?.state;
+  const d=S._view==='cava2'&&estado?.desenhos.find(d=>d.id===estado.desenhoId);
+  return solIdentificaAba(d,d?.variante==='recortada');
+}
+function solAbaDaCamada(L,desenhos=window.CCMGISCava2?.state?.desenhos||[]){
+  const id=L?._cava2CutSnapshotOf||L?._cava2DesignId;
+  return solIdentificaAba(id && desenhos.find(d=>d.id===id),!!L?._cava2CutSnapshotOf);
+}
+function solOrigemDoComando(painelAberto=true){
+  const faixa=S._origemFaixaMineracao;
+  const origem=faixa && S._view==='map' && faixa.projeto===S.projectId && faixa.camada===S.activeId && faixa.raster===S.selRaster?.id ? faixa.aba:null;
+  return solAbaCavaAtual() || (painelAberto && RIB.projetoDaAba===S.projectId && RIB.abaCava) || origem ||
+    solAbaDaCamada(S.layers?.find(L=>L.id===S.activeId)) || null;
+}
+function cubAbaDaGeracao(){
+  return solOrigemDoComando() || (S._cubAbaDoComando?.projeto===S.projectId && S._cubAbaDoComando?.aba) || null;
+}
+function cubUsaRecorteDaAba(aba){
+  if(!aba?.recortada)return;
+  const d=window.CCMGISCava2?.presentationDesigns().find(x=>x.id===aba.idDesenho);
+  if(!d?.resultadoCorte)return;
+  const raster=id=>id!=null && S.rasters.find(r=>String(r.id)===String(id));
+  const recortado=r=>r?.src?.kind==='cava2-clipped' && r.src.designId===d.id;
+  const atual=raster(d.resultadoCorte.surfaceId);
+  const corte=recortado(atual)?atual:S.rasters.find(recortado);
+  const terreno=raster(corte?.src?.sourceRasterId)||raster(d.resultadoCorte.mdtId);
+  if(!corte || !terreno || corte===terreno)return;
+  const regras=S._cubRest||[], entre=regras.filter(r=>r.tipo==='entre');
+  // A comparação terreno × recorte acompanha a aba. Pares personalizados
+  // e as demais restrições continuam sob o controle de quem faz a cubagem.
+  let regra=entre.length===1?entre[0]:null;
+  if(entre.length && !regra)return;
+  if(regra && (regra.a||regra.b)){
+    const a=raster(regra.a),b=raster(regra.b);
+    const parOriginal=(r,t)=>r?.src?.kind==='cava2-clipped' && t && (String(r.src.sourceRasterId)===String(t.id)||t.src?.kind==='cava2-clipped-terrain'&&t.src.designId===r.src.designId);
+    if(!parOriginal(a,b)&&!parOriginal(b,a))return;
+  }
+  const a=d.tipo==='pilha'?corte:terreno,b=d.tipo==='pilha'?terreno:corte;
+  if(regra && String(regra.a)===String(a.id) && String(regra.b)===String(b.id))return;
+  if(!regra){regra={tipo:'entre',lim:'',zmin:null,zmax:null};regras.push(regra);}
+  regra.a=String(a.id);regra.b=String(b.id);S._cubRest=regras;
+  S._cubSurfOn=S._cubSurfOn||{};S._cubSurfOn[a.id]=true;S._cubSurfOn[b.id]=true;
+  cubMarcaModeloDesatualizado();
+}
+function solRecorteDasRegras(regras,desenhos=window.CCMGISCava2?.presentationDesigns()||[]){
+  const encontrados=new Map();
+  for(const regra of regras||[]){
+    const ids=regra.tipo==='entre'?[regra.a,regra.b]:
+      ['acima','abaixo'].includes(regra.tipo)?[regra.a]:[];
+    for(const id of ids){
+      const r=(S.rasters||[]).find(x=>id!=null&&String(x.id)===String(id));
+      if(!r)continue;
+      const idOrigem=r.src?.kind==='cava2-clipped'?r.src.designId:null;
+      const desenho=desenhos.find(d=>idOrigem?d.id===idOrigem:
+        d.resultadoCorte?.surfaceId!=null&&String(d.resultadoCorte.surfaceId)===String(r.id));
+      if(!desenho&&!idOrigem)continue;
+      const nome=desenho?.nome||String(r.name).split(' — MDT recortado')[0];
+      encontrados.set(desenho?.id||idOrigem,nome);
+    }
+  }
+  if(!encontrados.size)return null;
+  const ids=[...encontrados.keys()].sort();
+  const nome=ids.map(id=>encontrados.get(id)).join(' + ');
+  return {chave:JSON.stringify(ids),nome:nome+' — Recortada',desenho:nome};
+}
+// Um grupo registrado continua pertencendo ao seu item na árvore. Uma nova
+// renderização só libera automaticamente as prévias sem um sólido associado.
+function solNomeDisponivel(base,nomes){
+  let nome=base,numero=1;
+  while(nomes.has(nome))nome=base+' · Cubagem '+(++numero);
+  return nome;
+}
+function solLimpaPrevia(){
+  const g=V3.cubGroup;if(!g)return;
+  if(!(S.solidos||[]).some(s=>solGrupoEhDoItem(g,s))){
+    if(g.parent)g.parent.remove(g);
+    g.traverse(o=>{o.geometry?.dispose();for(const m of [].concat(o.material||[]))m.dispose();});
+  }
+  V3.cubGroup=null;
+}
+
 /* Registra (ou atualiza) o sólido recém-renderizado. `grupo` é o THREE.Group
    que já foi posto na cena — guardá-lo aqui é o que permite ligar/desligar
    sem refazer a geometria. */
 function solRegistra(grupo, info){
   info=info||{};
   S.solidos=S.solidos||[];
-  const C=(typeof S!=='undefined'&&S._cub)||{};
-  const nome=info.nome||('Sólido '+((S.solidos.length||0)+1));
-  /* mesmo modo + mesma origem: substitui em vez de empilhar cópias */
-  let sol=S.solidos.find(s=>s.modo===info.modo&&s.origem===info.origem);
-  if(!sol){ sol={id:solNovoId(),criado:new Date().toISOString()}; S.solidos.push(sol); }
-  else { try{ solRemoveDaCena(sol); }catch(e){} }
+  const C=info.modelo||(typeof S!=='undefined'&&S._cub)||{};
+  const regras=info.regras||S._cubRest||[];
+  const cubagem=info.origem==='cubagem';
+  const recorte=(cubagem || info.modo==='projecoes-taludes') ? solRecorteDasRegras(regras)||info.abaCava : null;
+  // Somente a recomposição da mesma cena aponta para um resultado existente.
+  let sol=info.reexibirId && S.solidos.find(s=>s.id===info.reexibirId && s.modo===info.modo && s.origem===info.origem);
+  if(!sol){
+    const id=solNovoId(), base=recorte?.nome||info.nome||('Sólido '+id.slice(3));
+    const nome=solNomeDisponivel(base,new Set(S.solidos.map(s=>s.nome)));
+    sol={id,nome,criado:new Date().toISOString()}; S.solidos.push(sol);
+  }else{try{solRemoveDaCena(sol);}catch(e){}}
   Object.assign(sol,{
-    nome: sol.nome||nome,
+    recorteCava2:recorte?.chave,nomeDoRecorte:recorte?.nome,
     tipo:'solido',
     modo: info.modo||'—',
     origem: info.origem||'cubagem',
@@ -589,7 +683,7 @@ function solRegistra(grupo, info){
     fontes: info.fontes||S._cubFontes||sol.fontes||null,   /* TIN / raster / mista */
     cor: sol.cor||info.cor||null,
     opa: sol.opa!=null?sol.opa:1,
-    regras: info.regras?info.regras.map(r=>({...r})):(S._cubRest||[]).map(r=>({...r})),
+    regras: regras.map(r=>({...r})),
     regrasSig: info.regrasSig||((typeof cubRestSig==='function')?cubRestSig():null),
     _grp: grupo||null,
     /* geometria nova: descarta a lida do arquivo e as fontes do volume por
@@ -831,7 +925,7 @@ function solVolumePorCota(sol,c){
    volume por cota), em base64 como as grades dos rasters. Ao abrir, volta à
    árvore e à cena 3D na posição real.
    =========================================================================== */
-const SOL_CAMPOS=['id','nome','tipo','modo','origem','visible','nBlocos','volume','densidade','zmin','zmax','dom','res','fontes',
+const SOL_CAMPOS=['id','nome','groupId','tipo','modo','origem','recorteCava2','nomeDoRecorte','visible','nBlocos','volume','densidade','zmin','zmax','dom','res','fontes',
   'cor','opa','regras','regrasSig','modeloBlocos','criado','atualizado','cotaCorte','fechado','concluido','iteracoes','altura','areaXY'];
 const solGeoCache=new WeakMap();   // a geometria só é recodificada quando muda
 function solU8(b64){ const bin=atob(b64),u=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i); return u; }
@@ -942,20 +1036,27 @@ function solGeoDoArquivo(s,g){
   if(s.mesh) solGeoCache.set(s.mesh,g);
 }
 /* Abrir projeto: sai o sólido do projeto anterior, entram os gravados. */
-function solDoArquivo(lista){
+function solDoArquivo(lista,desenhos){
   (S.solidos||[]).slice().forEach(s=>{ try{ solRemoveDaCena(s); }catch(e){} });
   S.solidos=[];
   if(!Array.isArray(lista)){ try{ refreshUI(); }catch(e){} return; }
   let seq=0;
+  const nomes=new Set(lista.map(s=>s?.nome));
   for(const o of lista){
     if(!o||!o.id)continue;
     const s={};for(const k of SOL_CAMPOS)if(o[k]!==undefined)s[k]=o[k];
+    if(s.origem==='cubagem'&&(!s.nome||/^Sólido\s+\d+$/i.test(s.nome))){
+      const recorte=solRecorteDasRegras(s.regras,desenhos),base=recorte?.nome||s.nomeDoRecorte;
+      if(base){s.nome=solNomeDisponivel(base,nomes);nomes.add(s.nome);s.nomeDoRecorte=base;
+        if(recorte)s.recorteCava2=recorte.chave;}
+    }
     s.tipo=s.tipo||'solido'; s._grp=null;
     const m=/^sol(\d+)$/.exec(String(s.id)); if(m)seq=Math.max(seq,+m[1]);
     try{ solGeoDoArquivo(s,o.geo); }catch(e){ console.warn('sólido sem geometria legível:',s.nome,e); }
     S.solidos.push(s);
   }
   S._solSeq=Math.max(S._solSeq||0,seq);
+  refreshUI();
   try{ if(typeof V3!=='undefined'&&V3.scene) solPosicionaTodos(); }catch(e){}
   try{ if(typeof bmRefreshSolidSelect==='function')bmRefreshSolidSelect(); }catch(e){}
 }
@@ -2087,7 +2188,8 @@ function solRemoveDaCena(sol){
 }
 function solSetVis(sol, vis){
   if(!sol)return;
-  sol.visible=!!vis;
+  vis=!!vis&&!treeGroupHidden(sol);
+  sol.visible=vis;
   solSincroniza2D(sol);
   const grupos=[];
   const inclui=g=>{ if(g&&!grupos.includes(g))grupos.push(g); };
@@ -2121,9 +2223,20 @@ function solSetVis(sol, vis){
   });
   try{ if(V3.ren&&V3.scene&&V3.cam) V3.ren.render(V3.scene,V3.cam); }catch(e){}
 }
-function solApaga(sol){
+function solApaga(sol,peloUsuario=false){
+  const idx=(S.solidos||[]).findIndex(s=>s.id===sol?.id);if(idx<0)return;
+  sol=S.solidos[idx];
+  if(peloUsuario){
+    const geo=solGeoParaSalvar(sol);
+    undoPush({t:'solido',sol,geo,idx,stackIdx:(S.stack||[]).indexOf(nodeKey('S',sol.id))});
+  }
   solRemoveDaCena(sol);
-  S.solidos=(S.solidos||[]).filter(s=>s!==sol);
+  S.solidos.splice(idx,1);
+  S.stack=(S.stack||[]).filter(k=>k!==nodeKey('S',sol.id));
+  if(S._solSel===sol.id)S._solSel=null;
+  S._layerMulti?.delete(nodeKey('S',sol.id));
+  if(peloUsuario)window.GeoMineWorkspaceResume?.request();
+  if(typeof bmRefreshSolidSelect==='function')bmRefreshSolidSelect();
   try{ refreshUI(); }catch(e){}
   try{ if(V3.ren&&V3.scene&&V3.cam) V3.ren.render(V3.scene,V3.cam); }catch(e){}
 }
@@ -2268,34 +2381,35 @@ function solProps(sol){
   if(br)br.onclick=()=>{ const n=prompt('Renomear sólido:',sol.nome);
     if(n){ sol.nome=n; refreshUI(); if(nm)nm.textContent=n; } };
   const bx=document.getElementById('solRemover');
-  if(bx)bx.onclick=()=>{ if(confirm(`Remover o sólido "${sol.nome}"?`)){ solApaga(sol); fecha(); } };
+  if(bx)bx.onclick=()=>{ solApaga(sol,true); fecha(); };
 }
-/* Desenha as linhas de sólido na árvore de camadas. */
-function solRenderArvore(list){
-  const sols=S.solidos||[];
-  if(!sols.length||!list)return;
-  sols.forEach(sol=>{
-    solSincroniza2D(sol);
-    const q=(S._layerQuery||'').trim().toLowerCase();
-    if(q && !(sol.nome||'').toLowerCase().includes(q))return;
-    const vis=sol.visible!==false;
-    const el=document.createElement('div');
-    el.className='layer'+(S._solSel===sol.id?' active':'');
-    el.innerHTML=`<span class="drag" title="Sólido">⠿</span>
-      <span class="eye ${vis?'on':''}" title="Visibilidade">${vis?'◉':'○'}</span>
-      <span class="swatch" style="background:#1d2b38;display:flex;align-items:center;justify-content:center;font-size:11px">🧊</span>
-      <span class="nm">${esc(sol.nome)}</span>
-      <span class="cnt" title="${sol.volume!=null?esc(solFmt(sol.volume)+' m³'):''}">${sol.volume!=null?solVolCurto(sol.volume):'sólido'}</span>
-      <span class="gdel ldel" title="Remover sólido">✕</span>`;
-    el.querySelector('.eye').onclick=e=>{ e.stopPropagation();
-      solSetVis(sol,!(sol.visible!==false)); refreshUI(); };
-    el.querySelector('.ldel').onclick=e=>{ e.stopPropagation();
-      if(confirm(`Remover o sólido "${sol.nome}"?\nEsta ação não pode ser desfeita.`)) solApaga(sol); };
-    el.querySelector('.nm').ondblclick=e=>{ e.stopPropagation();
-      const n=prompt('Renomear sólido:',sol.nome); if(n){ sol.nome=n; refreshUI(); } };
-    el.onclick=()=>{ S._solSel=sol.id; refreshUI(); solProps(sol); };
-    list.appendChild(el);
-  });
+function solLinhaNaArvore(list,it,di){
+  const sol=it.n.o;
+  const vis=sol.visible!==false;
+  const el=document.createElement('div');
+  const key=nodeKey('S',sol.id);
+  el.dataset.solidId=sol.id;
+  const herdado=layerMultiHerdado(it);treeRowData(el,it,di);
+  el.className='layer'+(it.depth?' ingrp':'')+(treeNodeActive(it.n)?' active':'')+(S._layerMulti.has(key)||herdado?' multi-selected':'');
+  el.innerHTML=`<span class="tree-label"><span class="drag">⠿</span>${layerMultiHTML(key,herdado)}
+    <button type="button" class="eye ${vis?'on':''}" title="${treeEyeTitle(it.n)}">${vis?'◉':'○'}</button>
+    <span class="swatch" style="background:#1d2b38;display:flex;align-items:center;justify-content:center;font-size:11px">🧊</span>
+    <span class="nm">${esc(sol.nome)}</span></span>
+    <span class="cnt" title="${sol.volume!=null?esc(solFmt(sol.volume)+' m³'):''}">${sol.volume!=null?solVolCurto(sol.volume):'sólido'}</span>
+    <button class="gdel ldel mini" type="button" title="Remover sólido" aria-label="Remover sólido ${esc(sol.nome)}" style="flex:none;width:28px;max-width:28px;min-width:28px;height:24px;padding:0;text-align:center">✕</button>`;
+  el.querySelector('.eye').onclick=e=>{ e.stopPropagation();
+    treeSetDisplayVisibility(it.n,!treeNodeShown(it.n));refreshUI(); };
+  el.querySelector('.ldel').onclick=e=>{ e.stopPropagation();
+    solApaga(sol,true); };
+  const renomeia=()=>{if(S._layerMultiOn)return;const n=prompt('Renomear sólido:',sol.nome);if(n){sol.nome=n;refreshUI();}};
+  const chave='solido:'+sol.id, acoes={single:()=>{if(treeNodeActive(it.n)&&S.solidos.includes(sol))solProps(sol);},props:renomeia,zoom:()=>zoomArvoreNaCava(solPlano2D(sol)?.bounds)};
+  el.querySelector('.nm').ondblclick=e=>{
+    e.stopPropagation();
+    if(S._view==='cava2')treeDblClick(chave,acoes);else renomeia();
+  };
+  el.onclick=e=>{if(e.target.closest('.drag'))return;if(layerMultiHandle(key,e)||!treeSelectNode(it.n,el))return;if(S._view==='cava2')treeClicks(chave,e,acoes);else solProps(sol);};
+  bindDrag(el,'node',key);
+  list.appendChild(el);
 }
 
 /* ===========================================================================
@@ -2955,7 +3069,7 @@ function layoutConventionApply(conv){
 }
 function layoutStackApply(stack){
   if(!Array.isArray(stack))return;
-  const nodes=allNodes(),by=new Map(nodes.map(n=>[nodeKey(n.t,n.id),n]));
+  const nodes=allNodes(true),by=new Map(nodes.map(n=>[nodeKey(n.t,n.id),n]));
   const groups=new Map((S.groups||[]).map(g=>['G:'+g.id,g])),covered=new Set();
   for(const key of stack){
     const n=by.get(key),g=groups.get(key),id=g?g.id:n?.o.groupId;
@@ -3034,6 +3148,7 @@ function plateNew(name, copyFrom){
   const pl = {
     id: plid++,
     name: name || ('Prancha '+(S.plates.length+1)),
+    mapSymbols: base?layoutSymbolConfig(base.mapSymbols):layoutCurrentSymbols(),
     f: base ? {...base.f} : {},
     c: base && base.c ? {...base.c} : {},
     center: base && base.center ? base.center.slice() : null,
@@ -3261,6 +3376,7 @@ function layoutSideMenuSync(){
       buildLayout();
       layoutSideMenuSync();
     };
+    if(isScale)layoutSymbolControls(host);
     layoutSideMenuSync();
   };
   const openAdjustments=target=>{

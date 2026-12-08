@@ -49,6 +49,7 @@
       ang:Math.max(1,Math.min(89,prNum('prAngulo',37)))
     };
   }
+  let prAbaDoComando=null;
   let prState=null,prSyncBusy=false,prSyncPending=false,prSyncTimer=null,prBuildSeq=0;
   function prOpts(select,html,keep){
     const el=document.getElementById(select);if(!el)return;
@@ -153,9 +154,8 @@
     return {face,berma,run};
   }
   function prRemovePrevious(){
-    const lineId=prState?.lineId,origem=lineId!=null?'projecoes-taludes:'+String(lineId):null;
+    const lineId=prState?.lineId;
     prRemoveOutputLines(lineId);prRemoveOutputSurfaces(lineId);
-    if(origem){const sol=(S.solidos||[]).find(s=>s.modo==='projecoes-taludes'&&s.origem===origem);if(sol)solApaga(sol);}
   }
   function prOutputDaLinha(x,lineId){return x&&x._projecaoOutput&&String(x._projecaoLineId??x._projecao?.linhaId??'')===String(lineId??'');}
   function prRemoveOutputLines(lineId=prState?.lineId){
@@ -277,7 +277,7 @@
     return [info.L.id,info.base?.id||'',info.cut?.id||'',info.relacao||'above',info.modo,Number(info.zRef).toFixed(4)].join('|');
   }
   function prNewState(info){
-    return {key:prStateKey(info),lineId:info.L.id,groupId:info.L.groupId||null,modo:info.modo,zRef:info.zRef,cutId:info.cut?.id||null,basePts:info.basePts,geomSig:info.geomSig,fullLines:[info.basePts],rows:[],records:[]};
+    return {key:prStateKey(info),lineId:info.L.id,abaCava:solAbaDaCamada(info.L)||(prAbaDoComando?.projeto===S.projectId&&prAbaDoComando?.aba)||solOrigemDoComando(),groupId:info.L.groupId||null,modo:info.modo,zRef:info.zRef,cutId:info.cut?.id||null,basePts:info.basePts,geomSig:info.geomSig,fullLines:[info.basePts],rows:[],records:[]};
   }
   function prReplay(info,rows){
     const st=prNewState(info);let cur=st.basePts;
@@ -479,20 +479,21 @@
     return {positions:pos,indices:new Uint32Array(idx),boundary:T.boundary,closed:true};
   }
   function prRegisterSolid(surface,cut,V,T){
-    const origem='projecoes-taludes:'+String(prState.lineId),old=(S.solidos||[]).find(s=>s.modo==='projecoes-taludes'&&s.origem===origem);
+    const origem='projecoes-taludes:'+String(prState.lineId),L=prLayerById(prState.lineId);
     /* TIN e MDT raster são superfícies e podem permanecer abertos. Somente o
        comando Concluir solicita e registra a casca volumétrica estanque. */
     const solicitado=!!document.getElementById('prSolido')?.checked;
-    if(!prState?.concluido||!solicitado||!cut?.d||!V.valid){if(old&&(!prState?.concluido||!solicitado))solApaga(old);return null;}
+    if(!prState?.concluido||!solicitado||!cut?.d||!V.valid)return null;
     const closedMesh=prClosedSolidMesh(T,cut);
-    if(!closedMesh){if(old)solApaga(old);return null;}
-    const sol=solRegistra(null,{nome:old?.nome||'Sólido DCE fechado',modo:'projecoes-taludes',origem,volume:V.volume,zmin:V.zmin,zmax:V.zmax,res:surface.d.cs,dom:{x0:surface.d.xll,y0:surface.d.yll,x1:surface.d.xll+surface.d.nc*surface.d.cs,y1:surface.d.yll+surface.d.nr*surface.d.cs},fontes:{superficieProjetadaId:surface.id,superficieTrabalhoId:cut.id},regras:[{tipo:'entre',a:surface.id,b:cut.id}],cor:'#f59f00'});
+    if(!closedMesh)return null;
+    const abaCava=solAbaDaCamada(L)||prState.abaCava;
+    const sol=solRegistra(null,{nome:L?.name||'Sólido de projeção',abaCava,modo:'projecoes-taludes',origem,volume:V.volume,zmin:V.zmin,zmax:V.zmax,res:surface.d.cs,dom:{x0:surface.d.xll,y0:surface.d.yll,x1:surface.d.xll+surface.d.nc*surface.d.cs,y1:surface.d.yll+surface.d.nr*surface.d.cs},fontes:{superficieProjetadaId:surface.id,superficieTrabalhoId:cut.id},regras:[{tipo:'entre',a:surface.id,b:cut.id}],cor:'#f59f00'});
     if(sol){sol.atualizado=new Date().toISOString();sol.iteracoes=prState.rows.length;sol.mesh=closedMesh;sol.fechado=true;surface._solidMesh=closedMesh;surface._solidClosed=true;
       /* o sólido fechado ganha o próprio objeto 3D: não depende do MDT ligado */
       try{if(typeof solGarantaGrupo==='function'&&solGarantaGrupo(sol))solPosiciona(sol);}catch(e){}}
     return sol;
   }
-  async function prRenderState(message,quiet){
+  async function prRenderState(message,quiet,gerarSolido=false){
     if(!prState)return;
     const seq=++prBuildSeq;prRemoveOutputLines();
     const features=prVisibleFeatures(prState),L=prLayerById(prState.lineId);let linhasLayer=null;
@@ -511,7 +512,11 @@
         superficie={id:rid++,name:(produto==='tin'?'TIN':'MDT')+' — Taludes projetados',d:T.g,style:{mode:'hipso_hs',opacity:.8},visible:true,overlay:null,groupId:prState.groupId,_projecaoOutput:true,_projecaoLineId:prState.lineId,_projecaoImplicit:true,_projecao:{linhaId:prState.lineId,corteId:cut?.id||null,iteracoes:prState.rows.length,resolucao:T.g.cs}};
         if(produto==='tin'){superficie.tinPuro=true;superficie._tinMethod='projecoes-taludes';superficie._tinSourceId=prState.lineId;superficie._tinMesh=T.mesh;tinAnexaExato(superficie.d,T.xs,T.ys,T.zs,T.tri,0,null);}
         S.rasters.push(superficie);placeProductAbove(superficie,L);S.selRaster=superficie;renderRaster(superficie);if(superficie.tinPuro)try{renderTinMalha2D(superficie);}catch(e){}
-        V=prVolumeBetween(T.g,cut,prKeepSide());solido=prRegisterSolid(superficie,cut,V,T);
+        V=prVolumeBetween(T.g,cut,prKeepSide());
+        if(gerarSolido){
+          solido=prRegisterSolid(superficie,cut,V,T);
+          prState.solidoId=solido?.id;
+        }else if(prState.concluido)solido=(S.solidos||[]).find(s=>s.id===prState.solidoId);
         let inter=prIntersectionFeatures(T.g,cut);
         if(!inter.length)inter=prDirectIntersectionFeatures(prState.fullLines,cut,step);
         if(prState.concluido){inter=prCloseIntersectionFeatures(inter,Math.max(T.g.cs,step)*1.35,T.g,cut,prKeepSide());inter=prLevelClosedIntersections(inter,prState,T.g,cut);}
@@ -519,25 +524,21 @@
         if(prState.concluido){
           const finais=prFinalLineFeatures(prState,T,inter,cut,step),fields=[{name:'ITERACAO',type:'N',length:8,decimal:0},{name:'TIPO',type:'C',length:24,decimal:0},{name:'CLASSE',type:'C',length:16,decimal:0},{name:'LADO',type:'C',length:12,decimal:0},{name:'ALTURA',type:'N',length:12,decimal:2},{name:'ANGULO',type:'N',length:12,decimal:2},{name:'BERMA',type:'N',length:12,decimal:2},{name:'COTA',type:'N',length:12,decimal:2},{name:'FECHADA',type:'N',length:1,decimal:0}];
           const fl=addLayer({sourceLayer:L,name:'DCE cortado — linhas finais e interseção fechada',gtype:'line',crs:S.workCRS,features:finais,fields,color:'#f59f00'});fl._projecaoOutput=true;fl._projecaoLineId=prState.lineId;fl._projecaoFinal=true;fl._projecaoCortada=true;fl.weight=3;fl.groupId=L?(L.groupId??null):prState.groupId;if(fl.sym){fl.sym.color='#f59f00';fl.sym.stroke='#f59f00';fl.sym.weight=3;}drawLayer(fl);
-          const aneis=(inter||[]).filter(f=>Array.isArray(f.geom)&&f.geom.length>=4).map(f=>({geom:f.geom.map(p=>p.slice()),multi:false,zg:null,props:{NOME:'Sólido DCE fechado',VOLUME_M3:V.volume,AREA_M2:V.area,Z_MIN:V.zmin,Z_MAX:V.zmax,FECHADO:1}}));
+          const aneis=(inter||[]).filter(f=>Array.isArray(f.geom)&&f.geom.length>=4).map(f=>({geom:f.geom.map(p=>p.slice()),multi:false,zg:null,props:{NOME:solido?.nome,VOLUME_M3:V.volume,AREA_M2:V.area,Z_MIN:V.zmin,Z_MAX:V.zmax,FECHADO:1}}));
           if(solido&&aneis.length){
             const sf=[{name:'NOME',type:'C',length:60,decimal:0},{name:'VOLUME_M3',type:'N',length:18,decimal:2},{name:'AREA_M2',type:'N',length:18,decimal:2},{name:'Z_MIN',type:'N',length:12,decimal:2},{name:'Z_MAX',type:'N',length:12,decimal:2},{name:'FECHADO',type:'N',length:1,decimal:0}];
-            const sl=addLayer({sourceLayer:L,name:'Sólido DCE fechado — '+fmtP(V.volume)+' m³',gtype:'polygon',crs:S.workCRS,features:aneis,fields:sf,color:'#d97706'});sl._projecaoOutput=true;sl._projecaoLineId=prState.lineId;sl._projecaoSolidFootprint=true;sl._solidId=solido.id;sl.groupId=L?(L.groupId??null):prState.groupId;sl.fillOpacity=.28;sl.weight=2;if(sl.sym){sl.sym.color='#d97706';sl.sym.stroke='#92400e';sl.sym.fill='#d97706';sl.sym.weight=2;sl.sym.fillOpacity=.28;}drawLayer(sl);
+            const sl=addLayer({sourceLayer:L,name:solido.nome+' — '+fmtP(V.volume)+' m³',gtype:'polygon',crs:S.workCRS,features:aneis,fields:sf,color:'#d97706'});sl._projecaoOutput=true;sl._projecaoLineId=prState.lineId;sl._projecaoSolidFootprint=true;sl._solidId=solido.id;sl.groupId=L?(L.groupId??null):prState.groupId;sl.fillOpacity=.28;sl.weight=2;if(sl.sym){sl.sym.color='#d97706';sl.sym.stroke='#92400e';sl.sym.fill='#d97706';sl.sym.weight=2;sl.sym.fillOpacity=.28;}drawLayer(sl);
           }
           if(linhasLayer){linhasLayer.visible=false;try{drawLayer(linhasLayer);}catch(e){}}
         }
       }
       if(!quiet)hideLoad();
     }else{
-      /* Sem iterações não existe superfície nem sólido: o Voltar até zero
-         não pode deixar TIN/MDT e sólido órfãos na cena. */
       prRemoveOutputSurfaces();
-      const origem='projecoes-taludes:'+String(prState.lineId),
-        sol=(S.solidos||[]).find(s=>s.modo==='projecoes-taludes'&&s.origem===origem);
-      if(sol)solApaga(sol);
     }
     refreshUI();
-    const out=document.getElementById('prjOut');if(out){out.style.display='block';out.innerHTML=`Cota inicial: <b>${fmtP(prState.zRef)} m</b> · iterações: <b>${prState.rows.length}</b>`+(V.valid?` · volume: <b>${fmtP(V.volume)} m³</b>`:'')+`<br>Superfície, interseção e sólido são recalculados com a linha-base.`+(message?`<br>${escP(message)}`:'');}
+    const out=document.getElementById('prjOut');if(out){out.style.display='block';out.innerHTML=`Cota inicial: <b>${fmtP(prState.zRef)} m</b> · iterações: <b>${prState.rows.length}</b>`+(V.valid?` · volume: <b>${fmtP(V.volume)} m³</b>`:'')+`<br>Superfície e interseção acompanham a linha-base.`+(message?`<br>${escP(message)}`:'');}
+    return solido;
   }
   async function projecaoIterar(){
     if(prSyncBusy){toast('Aguarde: a projeção está sendo realocada com a linha-base.');return;}
@@ -580,8 +581,7 @@
     const gerarSolido=!!document.getElementById('prSolido')?.checked;
     const cortar=document.getElementById('prCortarLinhas');if(cortar)cortar.checked=true;
     prState.concluido=true;
-    await prRenderState(gerarSolido?'Projeção concluída com sólido fechado.':'Projeção e corte concluídos; o sólido poderá ser gerado posteriormente entre as superfícies.');
-    const origem='projecoes-taludes:'+String(prState.lineId),sol=(S.solidos||[]).find(s=>s.modo==='projecoes-taludes'&&s.origem===origem&&s.fechado===true);
+    const sol=await prRenderState(gerarSolido?'Projeção concluída com sólido fechado.':'Projeção e corte concluídos.',false,gerarSolido);
     if(gerarSolido&&!sol){prState.concluido=false;await prRenderState('O sólido não pôde ser fechado; a projeção segue aberta.');toast('O corte foi gerado, mas não foi possível fechar o sólido: parte do perímetro está fora da superfície de trabalho ou sobre área sem cota');return;}
     if(sol){sol.concluido=true;sol.atualizado=new Date().toISOString();}
     if(document.getElementById('prFurar3D')?.checked&&cut&&cut.d){
@@ -612,8 +612,10 @@
     refreshUI();refreshProjecoesPanel();const s=document.getElementById('prLinha');if(s)s.value=String(L.id);setTool('line');toast('Desenhe a linha-base aberta e finalize com duplo clique ou Enter.');
   }
   function abreProjecoes(btn){
+    const abaCava=solOrigemDoComando(false);
+    prAbaDoComando={projeto:S.projectId,aba:abaCava};
     RIB_CAT_ATUAL='mineracao';switchView('geo');RIB_CAT_ATUAL='mineracao';ribbonBuild();
-    setTimeout(()=>{try{refreshProjecoesPanel();}catch(e){}const sec=document.getElementById('secProjecoes'),ancora=[...document.querySelectorAll('#ribbon .rbtn')].find(b=>b.textContent.trim()==='Projeções')||btn;if(sec&&ancora)ribbonOpen(sec,ancora,'Projeções de taludes · linha aberta');},0);
+    setTimeout(()=>{try{refreshProjecoesPanel();}catch(e){}const sec=document.getElementById('secProjecoes'),ancora=[...document.querySelectorAll('#ribbon .rbtn')].find(b=>b.textContent.trim()==='Projeções')||btn;if(sec&&ancora){ribbonOpen(sec,ancora,'Projeções de taludes · linha aberta');RIB.abaCava=abaCava;RIB.projetoDaAba=S.projectId;}},0);
   }
   function projecaoFinishHook(L){
     if(!(L&&L._projecaoBase))return;

@@ -335,7 +335,7 @@ async function bmImportCsv(file,mapping=null){
     const lithRaw=idx.lith>=0?String(a[idx.lith]??'').trim():'',lith=lithRaw||'Sem litologia';
     if(lithAllowed.size&&!lithAllowed.has(bmNorm(lith)))return;
     if(genericIdx.some(f=>!f.allowed.has(bmNorm(a[f.i]))))return;
-    if(useRest&&!cubIn(x,y,z,spatialRules)){spatialRejected++;return;}
+    if(useRest&&!cubIn(x,y,z,spatialRules,dx,dy)){spatialRejected++;return;}
     const benchRaw=idx.bench>=0?String(a[idx.bench]??'').trim():'',b0=benchBase+Math.floor((z-benchBase)/benchH)*benchH,
       bench=benchRaw||`${b0.toLocaleString('pt-BR',{maximumFractionDigits:2})}–${(b0+benchH).toLocaleString('pt-BR',{maximumFractionDigits:2})} m`;
     matched++;const vv=dx*dy*dz;vol+=vv;if(Number.isFinite(av)){amin=Math.min(amin,av);amax=Math.max(amax,av);}
@@ -563,12 +563,27 @@ function cubAbrirRestricoes(btn){
 
 /* Assinatura das restrições: usada para impedir que um modelo de blocos
    calculado com regras antigas seja confundido com o sólido atual. */
-function cubRestSig(){
-  const norm=(S._cubRest||[]).map(r=>({
+function cubRestSig(regras=S._cubRest||[]){
+  const norm=regras.map(r=>({
     tipo:r.tipo||'',a:String(r.a||''),b:String(r.b||''),lim:String(r.lim||''),
     zmin:r.zmin==null?null:+r.zmin,zmax:r.zmax==null?null:+r.zmax
   }));
-  return JSON.stringify(norm);
+  const zonas=cubContatosDasRegras(regras).map(v=>v.contatos.assinatura);
+  return JSON.stringify(zonas.length?[norm,zonas]:norm);
+}
+function cubContatosDasRegras(regras){
+  const ids=new Set();
+  for(const r of regras||[]){
+    if(['entre','acima','abaixo'].includes(r.tipo))ids.add(String(r.a));
+    if(r.tipo==='entre')ids.add(String(r.b));
+  }
+  const zonas=[];
+  for(const raster of S.rasters||[]){
+    if(!ids.has(String(raster.id)))continue;
+    const contatos=window.CCMGISCava2?.contactsForVolume(raster);
+    if(contatos)zonas.push({raster,contatos});
+  }
+  return zonas;
 }
 function cubMarcaModeloDesatualizado(){
   if(S._cub) S._cub._stale = S._cub.rulesSig!==cubRestSig();
@@ -586,10 +601,148 @@ function cubTemFechamentoVertical(rules){
   return {teto,piso};
 }
 
+// Os contatos podem ser arcos com duas extremidades comuns ou ramificações.
+// Percorrer as faces do grafo planar evita fechar uma lacuna por uma corda.
+function cubFacesDosContatos(linhas){
+  const nos=new Map(),arestas=[],faces=[],porLinha=new Map(),tol=.002;
+  function no(p){
+    const u=Math.floor(p[0]/tol),v=Math.floor(p[1]/tol);
+    for(let j=v-1;j<=v+1;j++)for(let i=u-1;i<=u+1;i++){
+      for(const n of nos.get(i+','+j)||[])if(Math.hypot(n.p[0]-p[0],n.p[1]-p[1])<=tol)return n;
+    }
+    const chave=u+','+v,n={p,saidas:[]};
+    if(!nos.has(chave))nos.set(chave,[]);nos.get(chave).push(n);return n;
+  }
+  function lado(linha,reverso){
+    const p=reverso?linha.at(-1):linha[0],origem=no(p),inc=reverso?-1:1;
+    let i=reverso?linha.length-2:1;
+    while(i>=0&&i<linha.length&&Math.hypot(linha[i][0]-p[0],linha[i][1]-p[1])<1e-7)i+=inc;
+    if(!linha[i])return null;
+    return {linha,reverso,origem,ang:Math.atan2(linha[i][1]-p[1],linha[i][0]-p[0])};
+  }
+  for(const l of linhas){
+    if(!l||l.length<2)continue;
+    const a=lado(l,false),b=lado(l,true);if(!a||!b)continue;
+    a.inversa=b;b.inversa=a;arestas.push(a,b);a.origem.saidas.push(a);b.origem.saidas.push(b);porLinha.set(l,a);
+  }
+  for(const grupo of nos.values())for(const n of grupo){
+    const e=n.saidas.sort((a,b)=>a.ang-b.ang);
+    for(let i=0;i<e.length;i++)e[i].inversa.proxima=e[(i+e.length-1)%e.length];
+  }
+  let seq=0;
+  for(const a of arestas){
+    if(a.face)continue;
+    const P=[];let e=a;seq++;
+    do{
+      e.face=seq;
+      for(let i=0;i<e.linha.length-1;i++)P.push(e.linha[e.reverso?e.linha.length-1-i:i]);
+      e=e.proxima;
+    }while(e!==a);
+    if(P.length<3)continue;
+    let area=0;const o=P[0];
+    for(let i=1;i+1<P.length;i++)area+=(P[i][0]-o[0])*(P[i+1][1]-o[1])-(P[i][1]-o[1])*(P[i+1][0]-o[0]);
+    if(area>1e-8)faces.push({P,area:area/2});
+  }
+  return {faces,abertas:linhas.filter(l=>{const a=porLinha.get(l);return a&&a.face===a.inversa.face;})};
+}
+function cubPintaFace(grade,nc,nr,xll,yll,cs,sy,P,valor){
+  const cortes=new Map();
+  for(let i=0;i<P.length;i++){
+    const a=P[i],b=P[(i+1)%P.length],lo=Math.max(0,Math.ceil((Math.min(a[1],b[1])-yll)/sy-.5)),
+      hi=Math.min(nr,Math.ceil((Math.max(a[1],b[1])-yll)/sy-.5));
+    for(let j=lo;j<hi;j++){
+      if(!cortes.has(j))cortes.set(j,[]);
+      cortes.get(j).push(a[0]+(yll+(j+.5)*sy-a[1])*(b[0]-a[0])/(b[1]-a[1]));
+    }
+  }
+  for(const [j,xs] of cortes){
+    xs.sort((a,b)=>a-b);
+    for(let i=0;i+1<xs.length;i+=2){
+      const c=Math.max(0,Math.ceil((xs[i]-xll)/cs-.5)),fim=Math.min(nc,Math.ceil((xs[i+1]-xll)/cs-.5));
+      if(c<fim)grade.fill(valor,j*nc+c,j*nc+fim);
+    }
+  }
+}
+const cubMascarasDeContato=new WeakMap();
+// Usa a grade nativa do recorte. O sólido ocupa os componentes de aterro (DCE)
+// ou escavação (cava) que chegam a um contato conservado com o terreno.
+function cubMascaraDeContatos(R,contatos){
+  const {presentes,retiradas,fonte,assinatura}=contatos, g=R.d;
+  const anterior=cubMascarasDeContato.get(g);
+  if(anterior?.assinatura===assinatura&&anterior.fonte===fonte?.d)return anterior.mascara;
+  if(!presentes.length)return {cobre:()=>false};
+  if(!fonte?.d)throw new Error('O MDT de origem do recorte é necessário para identificar as zonas de interseção.');
+  const {nc,nr,xll,yll,cs}=g, sy=g.csy||cs, total=nc*nr;
+  const estado=new Uint8Array(total), fila=new Int32Array(total);
+  const sinal=contatos.tipo==='pilha'?1:-1;
+  // Índices em ordem sul-norte; o raster armazena as linhas a partir do norte.
+  for(let j=0;j<nr;j++){
+    const y=yll+(j+.5)*sy, origem=(nr-1-j)*nc;
+    for(let i=0;i<nc;i++){
+      const z=g.z[origem+i];
+      if(Number.isFinite(z)&&sinal*(z-cava2CotaMdt(fonte.d,xll+(i+.5)*cs,y))>1e-6)estado[j*nc+i]=1;
+    }
+  }
+  const vivas=cubFacesDosContatos(presentes);
+  const original=contatos.originais?.length?cubFacesDosContatos(contatos.originais):
+    retiradas.length?cubFacesDosContatos([...presentes,...retiradas]):vivas;
+  const dominio=new Uint8Array(total);
+  for(const f of original.faces)cubPintaFace(dominio,nc,nr,xll,yll,cs,sy,f.P,3);
+  const zonas=vivas.faces.map(f=>({...f,valor:1}));
+  // Ordenar do exterior para o interior preserva os vazios e eventuais ilhas.
+  for(const f of cubFacesDosContatos(retiradas).faces)zonas.push({...f,valor:2});
+  for(const f of zonas.sort((a,b)=>b.area-a.area))cubPintaFace(dominio,nc,nr,xll,yll,cs,sy,f.P,f.valor);
+  for(let k=0;k<total;k++)if(dominio[k]&&estado[k])estado[k]=dominio[k]===1?2:0;
+  let fim=0;
+  function marca(k){if(estado[k]===1){estado[k]=2;fila[fim++]=k;}}
+  // O contato passa entre centros de célula. Procurar o material mais próximo
+  // de cada amostra, sem saltar de uma ilha para a próxima pela borda do raster.
+  function toca(x,y){
+    const c=Math.floor((x-xll)/cs),j=Math.floor((y-yll)/sy);
+    let melhor=Infinity, proxima=-1;
+    for(let b=Math.max(0,j-2);b<=Math.min(nr-1,j+2);b++)for(let a=Math.max(0,c-2);a<=Math.min(nc-1,c+2);a++){
+      const k=b*nc+a;if(!estado[k])continue;
+      const dx=(x-xll)/cs-a-.5,dy=(y-yll)/sy-b-.5,dist=dx*dx+dy*dy;
+      if(dist<melhor){melhor=dist;proxima=k;}
+    }
+    if(proxima>=0&&melhor<=6.25)marca(proxima);
+  }
+  const perto=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1])<=.002;
+  function aberturaOriginal(l){
+    return original.abertas.some(a=>a===l||perto(a[0],l[0])&&perto(a.at(-1),l.at(-1))||
+      perto(a[0],l.at(-1))&&perto(a.at(-1),l[0]));
+  }
+  for(const linha of vivas.abertas.filter(aberturaOriginal))for(let t=1;t<linha.length;t++){
+    const a=linha[t-1],b=linha[t],dx=b[0]-a[0],dy=b[1]-a[1];
+    const n=Math.max(1,Math.ceil(Math.hypot(dx/cs,dy/sy)));
+    for(let i=0;i<=n;i++)toca(a[0]+dx*i/n,a[1]+dy*i/n);
+  }
+  for(let i=0;i<fim;i++){
+    const k=fila[i],c=k%nc;
+    if(c>0)marca(k-1);if(c+1<nc)marca(k+1);
+    if(k>=nc)marca(k-nc);if(k+nc<total)marca(k+nc);
+  }
+  // Tabela de áreas para testar toda a base de uma célula ou de um bloco.
+  // Assim uma célula grossa também respeita um vazio estreito no seu interior.
+  const passo=nc+1, soma=new Uint32Array(passo*(nr+1));
+  for(let j=0;j<nr;j++){let n=0;
+    for(let i=0;i<nc;i++){if(estado[j*nc+i]===2)n++;soma[(j+1)*passo+i+1]=soma[j*passo+i+1]+n;}
+  }
+  const mascara={contagem(i,j,w,h){
+    return soma[(j+h)*passo+i+w]-soma[j*passo+i+w]-soma[(j+h)*passo+i]+soma[j*passo+i];
+  },cobre(x,y,dx=0,dy=0){
+    const c0=Math.floor((x-dx/2-xll)/cs+1e-8),j0=Math.floor((y-dy/2-yll)/sy+1e-8);
+    const c1=dx?Math.max(c0+1,Math.ceil((x+dx/2-xll)/cs-1e-8)):c0+1;
+    const j1=dy?Math.max(j0+1,Math.ceil((y+dy/2-yll)/sy-1e-8)):j0+1;
+    if(c0<0||j0<0||c1>nc||j1>nr)return false;
+    return soma[j1*passo+c1]-soma[j0*passo+c1]-soma[j1*passo+c0]+soma[j0*passo+c0]===(j1-j0)*(c1-c0);
+  }};
+  cubMascarasDeContato.set(g,{fonte:fonte.d,assinatura,mascara});return mascara;
+}
 /* Prepara as regras (resolve ids -> objetos, pré-calcula anéis) */
-function cubPrepRest(){
+function cubPrepRest(regras=S._cubRest||[]){
   const out=[];
-  for(const R of S._cubRest){
+  for(const R of regras){
     const A=S.rasters.find(r=>String(r.id)===String(R.a));
     const B=S.rasters.find(r=>String(r.id)===String(R.b));
     if(R.tipo==='entre'){ if(!A||!B) return {err:'Restrição “entre”: escolha topo e base'}; out.push({t:'entre',A,B}); }
@@ -611,6 +764,12 @@ function cubPrepRest(){
   out.forEach(R=>{ if(R.A)surfs.push(R.A); if(R.B)surfs.push(R.B); });
   const nT=surfs.filter(r=>r.tinPuro||(r.d&&r.d.tin)).length;
   S._cubFontes=!surfs.length?null:(nT===surfs.length?'TIN':(nT?'mista (TIN + raster)':'raster'));
+  try{
+    for(const {raster,contatos} of cubContatosDasRegras(regras)){
+      if(!contatos.presentes.length)return {err:'Nenhuma zona delimitada pelas linhas de interseção deste recorte.'};
+      out.push({t:'zonaCava',mascara:cubMascaraDeContatos(raster,contatos)});
+    }
+  }catch(e){return {err:e.message};}
   return {rules:out};
 }
 /* Anéis de limite a partir de POLÍGONO ou LINHA.
@@ -662,7 +821,7 @@ function cubFaixaEntre(a,b){
   return a>=b ? {piso:b,teto:a,invertida:false} : {piso:a,teto:b,invertida:true};
 }
 /* ponto satisfaz TODAS as regras? */
-function cubIn(x,y,z,rules){
+function cubIn(x,y,z,rules,dx=0,dy=0){
   for(const R of rules){
     if(R.t==='entre'){ const a=sampleZbil(R.A.d,x,y), b=sampleZbil(R.B.d,x,y);
       const f=cubFaixaEntre(a,b);
@@ -672,6 +831,7 @@ function cubIn(x,y,z,rules){
     else if(R.t==='acima'){ const a=sampleZbil(R.A.d,x,y); if(isNaN(a)||z<a) return false; }
     else if(R.t==='dentro'){ if(!cubPointInRings(x,y,R.rings)) return false; }
     else if(R.t==='fora'){ if(cubPointInRings(x,y,R.rings)) return false; }
+    else if(R.t==='zonaCava'&&!R.mascara.cobre(x,y,dx,dy))return false;
     else if(R.t==='cota'){ if(z<R.zmin||z>R.zmax) return false; }
   }
   return true;
@@ -747,11 +907,12 @@ async function runCubagem(){
           const px=xc0+(a&1?bx:0), py=yc0+(a&2?by:0), pz=zc0+(a&4?bz:0);
           if(cubIn(px,py,pz,R)) nIn++;
         }
-        const centro=cubIn(cx,cy,cz,R); if(centro) nIn++;
+        const centro=cubIn(cx,cy,cz,R); if(centro)nIn++;
+        const paiCabe=centro&&R.every(r=>r.t!=='zonaCava'||r.mascara.cobre(cx,cy,bx,by));
         if(nIn===0) continue;                       // fora do sólido
-        const cheio=(nIn===9);
+        const cheio=(nIn===9&&paiCabe);
         if(modo==='nao'){                            // sem sub-blocagem: centro decide
-          if(centro){ blocos.push({x:cx,y:cy,z:cz,dx:bx,dy:by,dz:bz,sub:0}); vol+=bx*by*bz; nPai++; }
+          if(paiCabe){ blocos.push({x:cx,y:cy,z:cz,dx:bx,dy:by,dz:bz,sub:0}); vol+=bx*by*bz; nPai++; }
           continue;
         }
         if(cheio && modo==='borda'){                 // interior: mantém bloco pai
@@ -760,7 +921,7 @@ async function runCubagem(){
         // subdivide
         for(let kk=0;kk<sz;kk++) for(let jj=0;jj<sy;jj++) for(let ii=0;ii<sx;ii++){
           const sxc=xc0+(ii+0.5)*dsx, syc=yc0+(jj+0.5)*dsy, szc=zc0+(kk+0.5)*dsz;
-          if(cubIn(sxc,syc,szc,R)){
+          if(cubIn(sxc,syc,szc,R,dsx,dsy)){
             blocos.push({x:sxc,y:syc,z:szc,dx:dsx,dy:dsy,dz:dsz,sub:1});
             vol+=dsx*dsy*dsz; nSub++;
           }
@@ -894,19 +1055,21 @@ async function cubSolidoLiso(rules, res, zCorteMax, zCorteMin){
   const P=(i,j,z)=>[dom.x0+i*res, dom.y0+j*res, z];
   const tri=(a,b,c)=>{ pos.push(...a,...b,...c);
     const zm=(a[2]+b[2]+c[2])/3; zval.push(zm,zm,zm); };
+  const zonas=rules.filter(r=>r.t==='zonaCava');
   const val4=(i,j)=>{ if(i<0||j<0||i>=nx-1||j>=ny-1) return false;
     const a=j*nx+i;
     /* A célula só entra na casca lisa se os quatro cantos tiverem espessura.
        Antes bastava UM canto: os outros podiam ter topo=piso e cada parede
        afunilava até zero, produzindo os dentes triangulares da lateral. */
     return !!(ok[a]&&ok[a+1]&&ok[a+nx]&&ok[a+nx+1]) &&
-           !!(esp[a]&&esp[a+1]&&esp[a+nx]&&esp[a+nx+1]); };
+           !!(esp[a]&&esp[a+1]&&esp[a+nx]&&esp[a+nx+1]) &&
+           zonas.every(r=>r.mascara.cobre(dom.x0+(i+.5)*res,dom.y0+(j+.5)*res,res,res)); };
   let nQuad=0, vol=0;
   for(let j=0;j<ny-1;j++) for(let i=0;i<nx-1;i++){
     if(!val4(i,j)) continue; nQuad++;
     const k00=j*nx+i, k10=k00+1, k01=k00+nx, k11=k01+1;
     // volume aproximado (trapézio) só para conferência
-    vol += ((zt[k00]-zb[k00])+(zt[k10]-zb[k10])+(zt[k01]-zb[k01])+(zt[k11]-zb[k11]))/4*res*res;
+    vol += (2*(zt[k00]-zb[k00])+(zt[k10]-zb[k10])+(zt[k01]-zb[k01])+2*(zt[k11]-zb[k11]))/6*res*res;
     // TETO (normal p/ cima)
     tri(P(i,j,zt[k00]), P(i+1,j,zt[k10]), P(i+1,j+1,zt[k11]));
     tri(P(i,j,zt[k00]), P(i+1,j+1,zt[k11]), P(i,j+1,zt[k01]));
@@ -999,6 +1162,9 @@ async function cubRenderSolido(){
   const out=document.getElementById('cubSolOut');
   let modo=(document.getElementById('cubSolModo')||{}).value||'liso';
   let G,C=S._cub;
+  const projeto=S.projectId,abaCava=cubAbaDaGeracao(),regrasDoSolido=(S._cubRest||[]).map(r=>({...r}));
+  const assinatura=cubRestSig(regrasDoSolido),resPedida=document.getElementById('cubSolRes')?.value;
+  const prep=modo==='liso'&&!C?.imported?cubPrepRest(regrasDoSolido):null, fontes=S._cubFontes;
   if(S._bmExternal&&(!C||!C.imported)){
     const msg='O arquivo MDL carregado forneceu o cabeçalho e os atributos, mas ainda não há geometria de blocos. Importe o CSV Surpac com X, Y, Z, DX, DY e DZ para gerar o sólido, a projeção 2D e a cubagem.';
     if(out)out.innerHTML='<span style="color:#e0a">'+esc(msg)+'</span>';const bmOut=document.getElementById('bmOut');if(bmOut)bmOut.innerHTML=bmMdlResumo(S._bmExternal)+'<br><b style="color:#e0a">Geometria pendente:</b> '+esc(msg);toast('Falta a geometria dos blocos');return;
@@ -1015,7 +1181,6 @@ async function cubRenderSolido(){
 
   if(modo==='liso'){
     // não depende do modelo de blocos: resolve as restrições direto nas superfícies
-    const prep=cubPrepRest();
     if(prep.err){ out.innerHTML='<span style="color:#e0a">'+esc(prep.err)+'</span>'; return; }
     if(!prep.rules.length){ out.innerHTML='<span style="color:#e0a">Adicione ao menos uma restrição.</span>'; return; }
     const fecha=cubTemFechamentoVertical(prep.rules);
@@ -1024,7 +1189,7 @@ async function cubRenderSolido(){
       out.innerHTML='<span style="color:#e0a">O sólido não está fechado verticalmente: falta definir '+falta+'. Use “Entre duas superfícies”, combine “Abaixo” + “Acima” ou informe cotas mín./máx.</span>';
       return;
     }
-    let res=parseFloat(String((document.getElementById('cubSolRes')||{}).value||'1').replace(',','.'));
+    let res=parseFloat(String(resPedida||'1').replace(',','.'));
     if(!isFinite(res)||res<=0) res=1;
     // Guarda de tamanho: domínios grandes com resolução fina geram milhões de
     // triângulos, o que trava a cena e produz um bloco chapado sem leitura.
@@ -1047,15 +1212,15 @@ async function cubRenderSolido(){
     // domínio/cotas para cor e enquadramento
     let zmn=Infinity,zmx=-Infinity;
     for(let i=0;i<G.zval.length;i++){ const v=G.zval[i]; if(v<zmn)zmn=v; if(v>zmx)zmx=v; }
-    const atual = C && C.rulesSig===cubRestSig() && !C._stale;
-    C = {...(atual?C:{}), dom:G.dom, zmn, zmx, vol:atual&&C.vol!=null?C.vol:G.volAprox,
-         dens:atual?C.dens:null, blocos:atual&&C.blocos?C.blocos:[], rulesSig:cubRestSig(), _stale:false};
+    const atual = C && C.rulesSig===assinatura && !C._stale;
+    C = {...(atual?C:{}), dom:G.dom, zmn, zmx, vol:G.volAprox,
+         dens:atual?C.dens:null, blocos:atual&&C.blocos?C.blocos:[], rulesSig:assinatura, _stale:false};
     S._relDom=C;                       // permite reenquadrar sem refazer o sólido
   } else {
     if(!C||!C.blocos.length){
       out.innerHTML='<span style="color:#e0a">O modo escalonado usa o modelo de blocos — gere o modelo na seção 3.</span>';
       toast('Gere o modelo de blocos primeiro'); return; }
-    if(C._stale || C.rulesSig!==cubRestSig()){
+    if(C._stale || C.rulesSig!==assinatura){
       out.innerHTML='<span style="color:#e0a">As restrições mudaram desde o último modelo de blocos. Gere o modelo novamente antes de renderizar o sólido escalonado.</span>';
       toast('Modelo de blocos desatualizado'); return; }
     showLoad('Extraindo a casca do modelo…'); await new Promise(r=>setTimeout(r,20));
@@ -1064,6 +1229,7 @@ async function cubRenderSolido(){
     if(G.err){ hideLoad(); out.innerHTML='<span style="color:#e0a">'+esc(G.err)+'</span>'; return; }
   }
 
+  if(S.projectId!==projeto){hideLoad();return;}
   const VE=parseFloat(document.getElementById('cubVE').value)||1;
   const chk=(id,d)=>{ const e=document.getElementById(id); return e? e.checked : d; };
   try{
@@ -1075,9 +1241,7 @@ async function cubRenderSolido(){
     V3.OX=OX; V3.OY=OY; V3.z0=z0; V3.VE=ve; }
 
   // limpa render anterior (sólido ou blocos)
-  if(V3.cubGroup){ V3.scene.remove(V3.cubGroup);
-    V3.cubGroup.traverse(o=>{ if(o.geometry)o.geometry.dispose(); if(o.material)o.material.dispose(); });
-    V3.cubGroup=null; }
+  solLimpaPrevia();
 
   // vértices para a cena (origem local + exagero)
   const n=G.pos.length/3;
@@ -1108,11 +1272,11 @@ async function cubRenderSolido(){
   }
   V3.cubGroup=grupo; V3.scene.add(grupo);
   /* o sólido agora é um item de camada, não só um objeto solto na cena */
-  try{ solRegistra(grupo,{modo:modo,origem:'cubagem',res:(G&&G.res)!=null?G.res:null,
+  try{ solRegistra(grupo,{modo:modo,origem:'cubagem',modelo:C,abaCava,regras:regrasDoSolido,regrasSig:assinatura,res:(G&&G.res)!=null?G.res:null,
     volume:C&&C.vol!=null?C.vol:(G&&G.volAprox!=null?G.volAprox:null),
     densidade:C&&C.dens!=null?C.dens:null,zmin:C&&C.zmn!=null?C.zmn:null,zmax:C&&C.zmx!=null?C.zmx:null,
     dom:C&&C.dom?{...C.dom}:null,nBlocos:C&&C.totalBlocks!=null?C.totalBlocks:(C&&C.blocos?C.blocos.length:null),
-    nExibidos:C&&C.blocos?C.blocos.length:null,fontes:S._cubFontes||null,
+    nExibidos:C&&C.blocos?C.blocos.length:null,fontes:fontes||null,
     cor:(document.getElementById('cubColor')||{}).value||null}); }catch(e){ console.warn('solRegistra',e); }
   (V3.meshes||[]).forEach(m=>{ m.visible=chk('cubSurfShow',false); });
 
@@ -1251,12 +1415,13 @@ async function cubRenderSurf(){
       ? '<br>Agora toque em <b>Renderizar blocos</b> para sobrepor o modelo.'
       : '<br>Gere o modelo de blocos para sobrepô-lo aqui.');
   toast('🗻 Superfícies renderizadas');
-  if(blocosNaCena) cubRenderBlocos();     // reaplica os blocos que estavam em cena
+  if(blocosNaCena && S._cub?._solidoBlocosId && S.solidos.some(s=>s.id===S._cub._solidoBlocosId))cubRenderBlocos(true);     // reaplica os blocos que estavam em cena
 }
 
 /* ---- BOTÃO 2: blocos ---- */
-async function cubRenderBlocos(){
-  const C=S._cub, out=document.getElementById('cub3dOut');
+async function cubRenderBlocos(reexibir=false){
+  const abaCava=cubAbaDaGeracao();
+  const C=S._cub, regrasDoModelo=(C?.rules||(C?.imported?[]:S._cubRest)||[]).map(r=>({...r})), out=document.getElementById('cub3dOut');
   if(!C||!C.blocos.length){ toast('Gere o modelo de blocos primeiro (seção 3)'); return; }
   cubProjecao2D(C);
   try{switchView('v3d');await new Promise(r=>setTimeout(r,30));}catch(e){}
@@ -1285,9 +1450,7 @@ async function cubRenderBlocos(){
     V3.OX=OX; V3.OY=OY; V3.z0=z0; V3.VE=ve;
   }
   // limpa blocos anteriores
-  if(V3.cubGroup){ V3.scene.remove(V3.cubGroup);
-    V3.cubGroup.traverse(o=>{ if(o.geometry)o.geometry.dispose(); if(o.material)o.material.dispose(); });
-    V3.cubGroup=null; }
+  solLimpaPrevia();
 
   const clipPct=+document.getElementById('cubClip').value/100;
   const zCorte=C.zmn+(C.zmx-C.zmn)*clipPct;
@@ -1328,9 +1491,9 @@ async function cubRenderBlocos(){
     wm.instanceMatrix.needsUpdate=true; grupo.add(wm);
   }
   V3.cubGroup=grupo; V3.scene.add(grupo);
-  try{ const sol=solRegistra(grupo,{modo:'blocos',origem:'cubagem',nBlocos:C.totalBlocks!=null?C.totalBlocks:usados.length,nExibidos:usados.length,
+  try{ const sol=solRegistra(grupo,{modo:'blocos',origem:'cubagem',modelo:C,abaCava,reexibirId:reexibir===true?C._solidoBlocosId:null,regras:regrasDoModelo,regrasSig:C.rulesSig,nBlocos:C.totalBlocks!=null?C.totalBlocks:usados.length,nExibidos:usados.length,
     cor:(document.getElementById('cubColor')||{}).value||null});
-    if(sol)sol._blocos=C.blocos;      /* todos os blocos (não só os exibidos): volume por cota exato */
+    if(sol){sol._blocos=C.blocos;C._solidoBlocosId=sol.id;}      /* todos os blocos (não só os exibidos): volume por cota exato */
   }catch(e){ console.warn('solRegistra',e); }
 
   // Enquadra sempre o sólido recém-renderizado: antes a câmera só era
@@ -2030,9 +2193,7 @@ async function seqRender(z){
   if(!isFinite(OX)){ OX=(ref.dom.x0+ref.dom.x1)/2; OY=(ref.dom.y0+ref.dom.y1)/2; z0=zmn; ve=VE;
     V3.OX=OX; V3.OY=OY; V3.z0=z0; V3.VE=ve; }
 
-  if(V3.cubGroup){ V3.scene.remove(V3.cubGroup);
-    V3.cubGroup.traverse(o=>{ if(o.geometry)o.geometry.dispose(); if(o.material)o.material.dispose(); });
-    V3.cubGroup=null; }
+  solLimpaPrevia();
   const grupo=new THREE.Group();
   let nTri=0;
   if(G&&!G.err){ grupo.add(seqMalha(G,OX,OY,z0,ve,null,1)); nTri+=G.nTri; }

@@ -302,7 +302,9 @@ window.saveProject=async function(salvarComo,opcoes){
        intervalo outro projeto foi aberto, nunca serializamos o novo conteúdo
        para o handle capturado do projeto anterior. */
     if(!mesmoProjeto())throw new Error('o projeto mudou durante a preparação; salvamento cancelado');
-    d=projectData(planoDrive?{borrowGeometry:true}:undefined);d.projectFileName=fname;
+    const imagensPerfil=await profImagensParaGravar();
+    if(!mesmoProjeto())throw new Error('O projeto mudou durante a preparação das imagens.');
+    d=projectData({borrowGeometry:!!planoDrive,imagensPerfil});d.projectFileName=fname;
     if(planoDrive){
       // Capture AND serialize in the same synchronous turn. No event/await
       // can edit borrowed geometry before it becomes an immutable Blob.

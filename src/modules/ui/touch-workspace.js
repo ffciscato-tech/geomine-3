@@ -28,7 +28,7 @@ function key(value,modifiers={}){
 }
 function finish(){
  const draft=['line','poly'].includes(S.tool)&&S.drawBuf?.length;
- if(draft){if(!prepareDrawingCommand()){key('Escape');setTool('select');}sync();return;}
+ if(draft){completeDrawing();sync();return;}
  const active=!['select','pan','vertex'].includes(S.tool)||typeof cmdEmAndamento==='function'&&cmdEmAndamento()||typeof S._pickPonto==='function'||typeof S._pickLimite==='function'||typeof ED!=='undefined'&&(ED.pend||ED.drag);
  if(active){if(!key('Enter'))key('Escape');sync();return;}
  if(typeof ED!=='undefined'&&ED.on&&typeof edLigar==='function')edLigar(false,true);
@@ -73,7 +73,7 @@ function clearNativeEditing(doc=document){
  }}catch(_){}
 }
 function installNativeContextGuard(doc){
- const scope=t=>{const e=t?.nodeType===1?t:t?.parentElement;return !!e?.closest?.(nativeSurface)&&!nativeEditor(e);};
+ const scope=t=>{const e=t?.nodeType===1?t:t?.parentElement;return !!e?.closest?.(nativeSurface)&&!nativeEditor(e)&&!e.matches('#propDock img.pr-miniatura');};
  const clearEditing=()=>clearNativeEditing(doc);
  const style=doc.createElement('style');style.id='gmNativeContextGuard';
  style.textContent=`:where(${nativeSurface}),:where(${nativeSurface}) *{-webkit-touch-callout:none!important;-webkit-user-select:none!important;user-select:none!important}
@@ -165,7 +165,7 @@ function install(doc){
    if(hold!==q||contacts.size!==1||S.projectId!==q.project||!q.target.isConnected)return;
    hold=null;consumed={x:q.x,y:q.y,until:Date.now()+900};
    if(inMap&&doc===document&&!['select','pan'].includes(S.tool)){tap=null;key('Enter');return;}
-   q.target.dispatchEvent(new MouseEvent('contextmenu',{clientX:q.x,clientY:q.y,button:2,buttons:0,bubbles:true,cancelable:true,view:doc.defaultView}));
+   q.target.dispatchEvent(Object.assign(new MouseEvent('contextmenu',{clientX:q.x,clientY:q.y,button:2,buttons:0,bubbles:true,cancelable:true,view:doc.defaultView}),{gmLongPress:true}));
   },550);
  },{capture:true,passive:true});
  doc.addEventListener('pointermove',e=>{

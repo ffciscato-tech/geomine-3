@@ -874,10 +874,7 @@
       "open_tag": "<script id=\"cava2-workspace-module\">",
       "close_tag": "</script>",
       "embed_files": {
-        "__GEOMINE_CAVA_V106_SOURCE__": {
-          "path": "modules/mining/cava2/cava-pilha-v106.html",
-          "close_tags": "all"
-        }
+        "__GEOMINE_CAVA_V106_SOURCE__": "modules/mining/cava2/cava-pilha-v106.html"
       }
     },
     {
@@ -1681,9 +1678,7 @@
       "path": "modules/publish/publisher.js",
       "parts": [
         "modules/publish/publisher-pack.js",
-        "modules/publish/publisher.js",
-        "modules/publish/apresentacao-pack.js",
-        "modules/publish/apresentacao.js"
+        "modules/publish/publisher.js"
       ],
       "open_tag": "<script id=\"geomine-publisher\">",
       "close_tag": "</script>",
@@ -1710,22 +1705,6 @@
         },
         "__GMPUB_FILE_APP__": {
           "path": "modules/publish/viewer-app.js",
-          "close_tags": "all"
-        },
-        "__GMAP_FILE_ESQUELETO__": {
-          "path": "modules/publish/apresentacao.html",
-          "close_tags": "all"
-        },
-        "__GMAP_FILE_FONTES__": {
-          "path": "modules/publish/apresentacao-fontes.css",
-          "close_tags": "all"
-        },
-        "__GMAP_FILE_CARDS__": {
-          "path": "modules/publish/apresentacao-pack.js",
-          "close_tags": "all"
-        },
-        "__GMAP_FILE_PAGINA__": {
-          "path": "modules/publish/apresentacao-app.js",
           "close_tags": "all"
         }
       }

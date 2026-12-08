@@ -447,7 +447,7 @@ function fvPoligonosDasClasses(res){
   return n;
 }
 function abreCalculadoraCampo(){
-  const L=activeLayer();
+  const L=S.layers.find(l=>String(l.id)===document.getElementById('attrBody').dataset.lid);
   if(!L){ toast('Selecione uma camada vetorial'); return; }
   if(typeof canEditLayer==='function'&&!canEditLayer(L,false)){canEditLayer(L,true);return;}
   const campos=(L.fields||[]).map(f=>f.name);

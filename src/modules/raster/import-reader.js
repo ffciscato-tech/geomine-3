@@ -29,7 +29,7 @@ function helpers(){
   return h;
 }
 function signalCheck(signal){if(signal&&signal.aborted)throw aborted();}
-function sourceCheck(state){if(state.closed)throw aborted();signalCheck(state.signal);}
+function sourceCheck(state){if(state.closed)throw aborted();signalCheck(state.signal);if(state.blob.driveRef)state.blob.checkAccess();}
 function reserveRanges(state,slices){
   if(!mobile)return 0;
   let requested=0;
@@ -78,29 +78,45 @@ function drain(){
     catch(error){job.settled=true;job.reject(error);continue;}
     job.started=true;active++;counters.physicalReads++;counters.maxActive=Math.max(counters.maxActive,active);
     Promise.resolve().then(()=>{
-      const part=job.state.blob.slice(job.offset,job.end);
+      const source=job.state.blob;
+      if(typeof source.readRange==='function')return source.readRange(job.offset,job.end,job.controller.signal);
+      const part=source.slice(job.offset,job.end);
       if(!part||part.size!==job.end-job.offset)throw unreadable();
       return helpers().read(part,{signal:job.controller.signal,timeoutMs:job.state.timeoutMs});
     }).then(data=>{
       signalCheck(job.controller.signal);
       if(!data||Object.prototype.toString.call(data)!=='[object ArrayBuffer]'||data.byteLength!==job.end-job.offset)throw unreadable();
-      counters.readBytes+=data.byteLength;put(job.key,data);return data;
+      counters.readBytes+=data.byteLength;return data;
     }).then(data=>{job.settled=true;job.resolve(data);},error=>{job.settled=true;job.reject(error);})
       .finally(()=>{active--;drain();});
   }
 }
-function block(state,index){
+function block(state,index,last=index){
   sourceCheck(state);
-  const key=state.id+':'+index,known=cache.get(key);
+  const keyFor=i=>state.id+':'+i,key=keyFor(index),known=cache.get(key);
   if(known){cache.delete(key);cache.set(key,known);counters.hits++;return Promise.resolve(known);}
   if(pending.has(key)){counters.deduplicated++;return pending.get(key);}
-  counters.misses++;
-  const job={state,key,offset:index*state.blockBytes,end:Math.min(state.blob.size,(index+1)*state.blockBytes),
+  // One physical read for adjacent missing blocks, without enlarging a sparse lookup.
+  const limit=Math.min(last,index+Math.floor(state.maxReadBytes/state.blockBytes)-1);
+  let stop=index;
+  while(stop<limit&&!pending.has(keyFor(stop+1))&&!cache.has(keyFor(stop+1)))stop++;
+  const job={state,offset:index*state.blockBytes,end:Math.min(state.blob.size,(stop+1)*state.blockBytes),
     controller:new AbortController(),started:false,settled:false};
-  const promise=new Promise((resolve,reject)=>{job.resolve=resolve;job.reject=reject;});
-  pending.set(key,promise);state.jobs.add(job);queue.push(job);
-  const cleanup=()=>{if(pending.get(key)===promise)pending.delete(key);state.jobs.delete(job);};
-  promise.then(cleanup,cleanup);drain();return promise;
+  const read=new Promise((resolve,reject)=>{job.resolve=resolve;job.reject=reject;});
+  state.jobs.add(job);queue.push(job);
+  for(let i=index;i<=stop;i++){
+    const partKey=keyFor(i),start=(i-index)*state.blockBytes;
+    const result=read.then(data=>{
+      sourceCheck(state);
+      const part=stop===index?data:data.slice(start,start+state.blockBytes);
+      put(partKey,part);return part;
+    });
+    pending.set(partKey,result);counters.misses++;
+    const clear=()=>{if(pending.get(partKey)===result)pending.delete(partKey);};
+    result.then(clear,clear);
+  }
+  const first=pending.get(key),finish=()=>state.jobs.delete(job);
+  read.then(finish,finish);drain();return first;
 }
 async function range(state,slice){
   sourceCheck(state);
@@ -118,7 +134,7 @@ async function range(state,slice){
   // Retain at most one source block here; only the requested output is large.
   const output=new Uint8Array(end-offset);
   for(let index=first;index<=last;index++){
-    const data=await block(state,index);sourceCheck(state);
+    const data=await block(state,index,last);sourceCheck(state);
     const start=Math.max(offset,index*blockBytes),stop=Math.min(end,(index+1)*blockBytes);
     output.set(new Uint8Array(data,start-index*blockBytes,stop-start),start-offset);
   }
@@ -131,8 +147,9 @@ function makeSource(blob,control){
   // Smaller Android blocks bound provider read-ahead for distant IFDs and
   // overviews. Keep this size fixed for the source, including after adoption:
   // cached and pending block indexes must always denote the same byte range.
-  const android=typeof navigator==='object'&&/Android/i.test(navigator.userAgent||'');
+  const android=geoMineAndroidRasterBrowser();
   state.blockBytes=blob.size>=1024*1024*1024?128*1024:android?ANDROID_BLOCK_BYTES:BLOCK_BYTES;
+  state.maxReadBytes=android?BLOCK_BYTES:state.blockBytes;
   state.onAbort=()=>cancelSource(state);
   if(state.signal)state.signal.addEventListener('abort',state.onAbort,{once:true});
   state.source={fileSize:blob.size,
@@ -168,7 +185,7 @@ function protectImageReads(tiff){
 async function open(src,control={}){
   signalCheck(control.signal);const h=helpers(),g=window.GeoTIFF;
   if(!g)throw new Error('Biblioteca GeoTIFF indisponível.');
-  const isBlob=src&&Number.isSafeInteger(src.size)&&src.size>=0&&typeof src.slice==='function';
+  const isBlob=src&&Number.isSafeInteger(src.size)&&src.size>=0&&(typeof src.slice==='function'||typeof src.readRange==='function');
   if(!isBlob)return protectImageReads(await h.wait(g.fromArrayBuffer(src),control));
   if(!g.GeoTIFF||typeof g.GeoTIFF.fromSource!=='function')
     throw new Error('A biblioteca GeoTIFF não oferece a API pública de leitura por intervalos.');

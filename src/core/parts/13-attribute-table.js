@@ -22,33 +22,100 @@ function attrFieldTypeLabel(field){
   const code=String(field&&field.type||'C').toUpperCase();
   return ({C:'Texto',N:'Número',F:'Número',L:'Sim/Não',D:'Data',M:'Texto longo'})[code]||code;
 }
+var attrView=null,attrSyncPending=false;
+// Preserve a referência da feição. Uma reordenação da camada pode mudar o índice da linha.
+function attrSelection(layer,feature){
+  const groups=new Map(),layers=new Map(S.layers.map(l=>[String(l.id),l]));
+  const items=S.msel?.items?.length?S.msel.items:S.selFeat?[S.selFeat]:[];
+  for(const item of items){
+    const l=layers.get(String(item.layerId??item.layer?.id)),idx=item.idx,f=l?.features[idx];
+    if(!f||!Number.isInteger(idx))continue;
+    if(!groups.has(l))groups.set(l,new Map());
+    groups.get(l).set(f,idx);
+  }
+  if(feature&&!groups.get(layer)?.has(feature))return new Map([[layer,new Map([[feature,layer.features.indexOf(feature)]])]]);
+  return groups;
+}
+function attrSelectionCount(groups){
+  let count=0;
+  for(const features of groups.values())count+=features.size;
+  return count;
+}
+function openSelectedAttr(){
+  const selection=attrSelection();
+  openAttr(undefined,selection.size?{selection,activate:true}:{layer:activeLayer()});
+}
+function attrSelectionChanged(){
+  const panel=document.getElementById('attrPanel');
+  if(!attrView?.selection||attrSyncPending||!panel?.classList.contains('open'))return;
+  attrSyncPending=true;
+  queueMicrotask(()=>{
+    attrSyncPending=false;
+    if(!attrView?.selection||attrView.project!==S.projectId||!panel.classList.contains('open'))return;
+    const current=attrSelection(),saved=attrView.selection;
+    if(current.size===saved.size&&[...current].every(([l,features])=>{
+      const old=saved.get(l);
+      return old?.size===features.size&&[...features].every(([f,i])=>old.get(f)===i);
+    }))return;
+    openAttr(undefined,{layer:activeLayer()||attrView.layer,selection:current});
+  });
+}
+function attrOpenLayer(L,idx){
+  if(!S.layers.includes(L))return;
+  S.activeId=L.id;S.selRaster=null;
+  openAttr(idx,{layer:L});
+}
 function openAttr(selIdx,options={}){
-  const L=options.layer||activeLayer(); const panel=document.getElementById('attrPanel');
-  if(!L){toast('Sem camada ativa');return;}
-  const featureOnly=options.featureOnly===true,target=options.feature||L.features?.[selIdx];
-  if(featureOnly){
-    if(!S.layers.includes(L)||!target||(selIdx=L.features.indexOf(target))<0){toast('A feição não está mais disponível.');return;}
-    S.activeId=L.id;S.selRaster=null;S.selFeat={layer:L,layerId:L.id,idx:selIdx};
+  const panel=document.getElementById('attrPanel'),body=document.getElementById('attrBody');
+  let L=options.layer||activeLayer(),selection=options.selection;
+  if(options.featureOnly){
+    const f=options.feature||L?.features[selIdx];
+    if(!S.layers.includes(L)||!f||!L.features.includes(f)){toast('A feição não está mais disponível.');return;}
+    selection=selection||attrSelection(L,f);
+  }else if(!selection&&!options.layer&&attrView?.selection&&panel.classList.contains('open')&&
+      attrView.project===S.projectId&&(attrView.layer===L||attrView.selection.has(L)))selection=attrView.selection;
+  const selected=selection!=null,groups=new Map();
+  if(selected){
+    for(const [layer,features] of selection){
+      if(!S.layers.includes(layer))continue;
+      let indices;
+      const valid=new Map();
+      for(const [f,idx] of features){
+        if(layer.features[idx]===f){valid.set(f,idx);continue;}
+        if(!indices)indices=new Map(layer.features.map((feat,i)=>[feat,i]));
+        if(indices.has(f))valid.set(f,indices.get(f));
+      }
+      if(valid.size)groups.set(layer,valid);
+    }
+    if(groups.size&&!groups.has(L))L=groups.keys().next().value;
   }
-  // Projetos legados podem trazer nomes simples ou somente props. A consulta
-  // da feição não pode falhar por uma definição de coluna ausente/incompleta.
-  const fields=(Array.isArray(L.fields)?L.fields:[]).map(f=>typeof f==='string'?{name:f,type:'C',length:254}:f).filter(f=>f&&f.name),
-    known=new Set(fields.map(f=>f.name)),samples=featureOnly?[target]:(L.features||[]).slice(0,200);
-  if(featureOnly||!fields.length)for(const f of samples)for(const [name,value] of Object.entries(f?.props||{}))if(!known.has(name)){
-    known.add(name);fields.push({name,type:typeof value==='number'?'N':typeof value==='boolean'?'L':'C',length:typeof value==='number'?20:254,decimal:typeof value==='number'?6:0});
+  if(!L||!S.layers.includes(L)){panel.classList.remove('open');attrView=null;toast('Sem camada ativa');return;}
+  const count=attrSelectionCount(groups),mixed=groups.size>1;
+  if(selected&&(options.activate||options.featureOnly)){
+    S.activeId=L.id;S.selRaster=null;
+    if(count===1&&options.featureOnly&&!S.msel?.items?.length){
+      const idx=groups.get(L).values().next().value;
+      if(S.selFeat?.layer!==L||S.selFeat.idx!==idx)S.selFeat={layer:L,layerId:L.id,idx};
+    }
   }
-  L.fields=fields;
-  const somenteLeitura=typeof canEditLayer==='function'&&!canEditLayer(L,false);
-  if(L.gtype==='polygon'){if(featureOnly)autoAreaSyncFeature(L,target);else autoAreaSyncLayer(L);}
-  // camada de drenagem: corrige nomes duplicados antes de listar (feições antigas)
-  if(L.name && /^Drenagem — /.test(L.name) && typeof drenCorrigeDuplicados==='function'){
-    try{ const t=L.name.replace(/^Drenagem — /,''); const n=drenCorrigeDuplicados(L, t);
-      if(n){ try{ drawLayer(L); }catch(e){} toast(n+' nome(s) duplicado(s) corrigido(s)'); } }catch(e){}
+  const focus=document.activeElement;
+  if(body.contains(focus)&&focus.isContentEditable)focus.blur();
+  attrView={layer:L,project:S.projectId,selection:selected?groups:null};
+  body.dataset.lid=String(L.id);body.dataset.featureOnly=String(selected);
+  let title;
+  if(selected){
+    const amount=count.toLocaleString('pt-BR')+(count===1?' feição selecionada':' feições selecionadas');
+    const index=count===1?' · #'+groups.get(L).values().next().value:'';
+    title=mixed?'Atributos · '+amount+' em '+groups.size+' camadas':'Atributos · '+L.name+' ('+amount+index+')';
+  }else{
+    const filter=L.attrFilter&&L.attrFilter.enabled!==false&&L.attrFilter.field;
+    title='Atributos · '+L.name+' ('+(filter?attrFilterCount(L)+' de ':'')+L.features.length+')';
   }
-  const nAttr=featureOnly?1:attrFilterCount(L),temAttr=!!(L.attrFilter&&L.attrFilter.enabled!==false&&L.attrFilter.field);
-  document.getElementById('attrTtl').textContent=featureOnly?`Atributos da feição · ${L.name} (#${selIdx})`:`Atributos · ${L.name} (${temAttr?nAttr+' de ':''}${L.features.length})`;
+  document.getElementById('attrTtl').textContent=title;
   const allRows=document.getElementById('attrAllRows');
-  if(allRows){allRows.style.display=featureOnly?'':'none';allRows.onclick=()=>{if(!S.layers.includes(L))return;S.activeId=L.id;openAttr(selIdx,{layer:L});};}
+  allRows.style.display=selected&&!mixed?'':'none';
+  allRows.onclick=()=>attrOpenLayer(L,selIdx);
+  for(const id of ['btnAddField','btnDeleteFields'])document.getElementById(id).style.display=mixed?'none':'';
   // botão "Recalcular pelo MDT" + seletor de qual MDT usar: aparecem para
   // camadas de drenagem OU qualquer linha com os campos geométricos do terreno
   const bR=document.getElementById('btnAttrRecalc');
@@ -56,7 +123,7 @@ function openAttr(selIdx,options={}){
   {
     const ehDren=(typeof edEhDrenagem==='function' && edEhDrenagem(L));
     const temCampos = L.gtype==='line' && (L.fields||[]).some(f=>/^(COTA_INI|COMP_2D|DECL_PCT|DESNIVEL_M)$/.test(f.name));
-    const mostra=(ehDren || temCampos);
+    const mostra=!mixed&&(ehDren||temCampos);
     if(bR) bR.style.display = mostra ? '' : 'none';
     if(selM){
       if(mostra && typeof drenMDTsDisponiveis==='function'){
@@ -72,9 +139,42 @@ function openAttr(selIdx,options={}){
       } else { selM.style.display='none'; }
     }
   }
-  const body=document.getElementById('attrBody');
-  body.dataset.lid=String(L.id);            // de qual camada é esta tabela
-  body.dataset.featureOnly=String(featureOnly);
+  if(mixed){
+    body.replaceChildren();
+    for(const [layer,features] of groups){
+      const section=document.createElement('section'),heading=document.createElement('div');
+      heading.className='attrbar';
+      const label=document.createElement('b');
+      label.textContent=layer.name+' ('+features.size+')';
+      const all=document.createElement('button');all.type='button';all.className='tbtn';
+      all.textContent='Tabela da camada';all.setAttribute('aria-label','Tabela da camada '+layer.name);
+      all.onclick=()=>attrOpenLayer(layer);
+      heading.append(label,all);
+      const grid=document.createElement('div');
+      section.append(heading,grid);body.appendChild(section);
+      renderAttrLayer(grid,layer,[...features],undefined);
+    }
+  }else renderAttrLayer(body,L,selected?[...(groups.get(L)||[])]:null,selIdx);
+  panel.classList.add('open');
+  if(!selected)attrDestacaSelecao();
+}
+function renderAttrLayer(body,L,rows,selIdx){
+  const featureOnly=rows!=null;
+  // Projetos legados podem trazer nomes simples ou somente props. A consulta
+  // da feição não pode falhar por uma definição de coluna ausente/incompleta.
+  const fields=(Array.isArray(L.fields)?L.fields:[]).map(f=>typeof f==='string'?{name:f,type:'C',length:254}:f).filter(f=>f&&f.name),
+    known=new Set(fields.map(f=>f.name)),samples=featureOnly?rows.map(([f])=>f):(L.features||[]).slice(0,200);
+  if(featureOnly||!fields.length)for(const f of samples)for(const [name,value] of Object.entries(f?.props||{}))if(!known.has(name)){
+    known.add(name);fields.push({name,type:typeof value==='number'?'N':typeof value==='boolean'?'L':'C',length:typeof value==='number'?20:254,decimal:typeof value==='number'?6:0});
+  }
+  L.fields=fields;
+  const somenteLeitura=typeof canEditLayer==='function'&&!canEditLayer(L,false);
+  if(L.gtype==='polygon'){if(featureOnly)for(const [f] of rows)autoAreaSyncFeature(L,f);else autoAreaSyncLayer(L);}
+  // camada de drenagem: corrige nomes duplicados antes de listar (feições antigas)
+  if(L.name && /^Drenagem — /.test(L.name) && typeof drenCorrigeDuplicados==='function'){
+    try{ const t=L.name.replace(/^Drenagem — /,''); const n=drenCorrigeDuplicados(L, t);
+      if(n){ try{ drawLayer(L); }catch(e){} toast(n+' nome(s) duplicado(s) corrigido(s)'); } }catch(e){}
+  }
   const soFID=(L.fields||[]).every(f=>f.name==='FID');
   const banner=soFID&&!featureOnly? `<div style="background:#3a2b12;border:1px solid var(--amber);border-radius:8px;padding:8px 10px;margin:6px 8px;display:flex;gap:10px;align-items:center;font-size:12px">
       ⚠ Esta camada veio <b>sem o .dbf</b> (só a geometria).
@@ -102,17 +202,16 @@ function openAttr(selIdx,options={}){
   const avisoColab=somenteLeitura
     ?'<div class="attr-readonly">🔒 Tabela em modo leitura: a camada está congelada.</div>'
     :'';
-  let html=avisoColab+banner+(featureOnly&&!fields.length?'<div class="hint" style="padding:8px">Esta feição não possui atributos.</div>':'')+'<table><thead><tr><th>#</th>'+fields.map(f=>{
+  let html=avisoColab+banner+(featureOnly&&rows.length&&!fields.length?'<div class="hint" style="padding:8px">Esta feição não possui atributos.</div>':'')+'<table><thead><tr><th>#</th>'+fields.map(f=>{
     const tipo=attrFieldTypeLabel(f),tam=f.length?' · '+f.length:'';
     return `<th>${esc(f.name)}<br><span title="Tipo DBF: ${esc(String(f.type||'C'))}" style="color:var(--ink-dim);font-weight:400">${esc(tipo)}${tam}</span></th>`;
   }).join('')+'</tr></thead><tbody>';
   const display=(f,fl)=>GeoMineNumberFormat.field(L,fl.name,f.props?.[fl.name]);
   const renderedFeatures=new Map();
-  const rows=featureOnly?[[target,selIdx]]:L.features.map((f,i)=>[f,i]);
-  rows.forEach(([f,i])=>{
+  (rows||L.features.map((f,i)=>[f,i])).forEach(([f,i])=>{
     if(!f||(!featureOnly&&!attrFilterMatch(L,f)))return;
     renderedFeatures.set(i,f);
-    html+=`<tr data-i="${i}" class="${i===selIdx?'sel':''}"><td>${i}</td>`+
+    html+=`<tr data-lid="${esc(String(L.id))}" data-i="${i}" class="${featureOnly||i===selIdx?'sel':''}"><td>${i}</td>`+
       fields.map((fl,fi)=>autoAreaFieldReadOnly(fl)
         ?`<td data-derived-area="1" title="Calculado automaticamente pela geometria" data-fi="${fi}" data-i="${i}">${esc(display(f,fl))}</td>`
         :`<td ${somenteLeitura?'data-readonly="1" title="Somente leitura"':'contenteditable'} data-fi="${fi}" data-i="${i}">${esc(display(f,fl))}</td>`).join('')+'</tr>';
@@ -128,7 +227,7 @@ function openAttr(selIdx,options={}){
     td.addEventListener('input',()=>{changed=true;});
     td.addEventListener('blur',()=>{try{
       if(!editing||!changed){show();return;}
-      if(typeof canEditLayer==='function'&&!canEditLayer(L,false)){canEditLayer(L,true);openAttr(selIdx,options);return;}
+      if(typeof canEditLayer==='function'&&!canEditLayer(L,false)){canEditLayer(L,true);openAttr();return;}
       if(!S.layers.includes(L)||!L.features.includes(feat)){toast('A feição não está mais disponível.');return;}
       if(!fld||!fn)return;
       let v=td.textContent.trim();
@@ -144,17 +243,14 @@ function openAttr(selIdx,options={}){
       show();
     }catch(err){toast('Não foi possível salvar a célula: '+(err.message||err));}});
   });
-  /* Recém-montada, a tabela já mostra a feição que estiver selecionada. */
-  setTimeout(()=>{ try{ attrDestacaSelecao(); }catch(e){} },0);
   body.querySelectorAll('tr[data-i]').forEach(tr=>tr.addEventListener('click',e=>{
     if(e.target.isContentEditable) return; const i=L.features.indexOf(renderedFeatures.get(+tr.dataset.i));if(i<0)return;
     S.selFeat={layer:L, layerId:L.id, idx:i}; S.activeId=L.id;
     window.GeoMineBoxSelection?.sync();
     highlightSel(); zoomToSel();
-    body.querySelectorAll('tr').forEach(r=>r.classList.remove('sel')); tr.classList.add('sel');
+    attrDestacaSelecao();
   }));
-  window.GeoMineAttributeSort?.install(L,body,fields,renderedFeatures,featureOnly);
-  panel.classList.add('open');
+  window.GeoMineAttributeSort?.install(L,body,fields,renderedFeatures,featureOnly&&rows.length<=1);
 }
 document.getElementById('attrClose').onclick=()=>document.getElementById('attrPanel').classList.remove('open');
 /* Fechada, a tabela fica com altura zero mas continua na página. Uma célula que
@@ -167,6 +263,7 @@ document.getElementById('attrClose').onclick=()=>document.getElementById('attrPa
   if(!panel||typeof MutationObserver!=='function')return;
   new MutationObserver(()=>{
     if(panel.classList.contains('open'))return;
+    attrView=null;
     const active=document.activeElement;
     if(active&&active!==panel&&panel.contains(active)&&typeof active.blur==='function')active.blur();
     const selection=typeof getSelection==='function'?getSelection():null;
@@ -178,7 +275,7 @@ document.getElementById('attrClose').onclick=()=>document.getElementById('attrPa
    TODAS as feições da camada ativa a partir do MDT — corrige, por exemplo,
    linhas quebradas que ficaram sem cota. */
 function attrRecalcMDT(){
-  const L=activeLayer();
+  const L=S.layers.find(l=>String(l.id)===document.getElementById('attrBody').dataset.lid);
   const ehDren=(typeof edEhDrenagem==='function' && edEhDrenagem(L));
   const temCampos = L && L.gtype==='line' && (L.fields||[]).some(f=>/^(COTA_INI|COMP_2D|DECL_PCT|DESNIVEL_M)$/.test(f.name));
   if(!L || !(ehDren||temCampos)){ toast('Selecione uma camada de drenagem (ou linha com cotas)'); return; }

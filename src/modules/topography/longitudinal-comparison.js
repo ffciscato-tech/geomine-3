@@ -137,5 +137,5 @@
     return {dist,total:met.total,pts,series,method,...(sampling.limited?{effectiveStep:sampling.effectiveStep}:{}),
       source:rasters.length?sequence(vector.series).length?'comparacao':'raster':'linhas'};
   }
-  root.GeoMineLongitudinalComparison=Object.freeze({sample});
+  root.GeoMineLongitudinalComparison=Object.freeze({sample,rasterSampler});
 })(typeof window!=='undefined'?window:globalThis);

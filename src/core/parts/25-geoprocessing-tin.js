@@ -735,60 +735,188 @@ async function tinCavaToGrid(L,cs,opt){
   return {nc,nr,cs,xll,yll,z,tris:0,skipped:0,cavaBreaklines:true,valid};
 }
 /* ---------- marching squares: curvas de nível a partir da grade ---------- */
-function contourGrid(d, interval, origin=0){
-  const {nc,nr,cs,xll,yll,z}=d;
-  let mn=Infinity,mx=-Infinity;
-  for(let k=0;k<z.length;k++){ const v=z[k]; if(!isNaN(v)){ if(v<mn)mn=v; if(v>mx)mx=v; } }
-  if(!isFinite(mn)) return [];
-  const out=[];
-  const Z=(r,c)=>z[r*nc+c];
-  const PX=(r,c)=>[xll+c*cs, yll+(nr-1-r)*cs];
-  const lerp=(p1,p2,v1,v2,lv)=>{ const t=(lv-v1)/(v2-v1);
-    return [p1[0]+t*(p2[0]-p1[0]), p1[1]+t*(p2[1]-p1[1])]; };
-  /* `origin` alinha as curvas às cotas construtivas de uma cava/DCE. O valor
-     padrão zero mantém exatamente o comportamento histórico dos demais MDT. */
-  const lv0=origin+Math.ceil((mn-origin)/interval)*interval;
-  for(let lv=lv0; lv<=mx; lv+=interval){
-    const segs=[];
-    for(let r=0;r<nr-1;r++) for(let c=0;c<nc-1;c++){
-      const v=[Z(r,c),Z(r,c+1),Z(r+1,c+1),Z(r+1,c)];      // TL,TR,BR,BL
-      if(v.some(isNaN)) continue;
-      const p=[PX(r,c),PX(r,c+1),PX(r+1,c+1),PX(r+1,c)];
-      const pts=[];
-      for(let e=0;e<4;e++){
-        const a=e, b=(e+1)%4;
-        if((v[a]<lv)!==(v[b]<lv)) pts.push(lerp(p[a],p[b],v[a],v[b],lv));
-      }
-      if(pts.length===2) segs.push(pts);
-      else if(pts.length===4){ segs.push([pts[0],pts[1]]); segs.push([pts[2],pts[3]]); }
-    }
-    if(!segs.length) continue;
-    // costura dos segmentos em polilinhas
-    const key=q=>q[0].toFixed(3)+','+q[1].toFixed(3);
-    const idx=new Map();
-    segs.forEach(s=>{ [0,1].forEach(i=>{ const k=key(s[i]);
-      if(!idx.has(k)) idx.set(k,[]); idx.get(k).push(s); }); });
-    const done=new Set();
-    segs.forEach(s=>{
-      if(done.has(s)) return;
-      done.add(s);
-      const line=[s[0],s[1]];
-      for(const dir of [1,0]){                        // estende pelas duas pontas
-        let end = dir ? line[line.length-1] : line[0];
-        let guard=0;
-        while(guard++ < 500000){
-          const cand=(idx.get(key(end))||[]).find(t=>!done.has(t));
-          if(!cand) break;
-          done.add(cand);
-          const nx = (key(cand[0])===key(end)) ? cand[1] : cand[0];
-          if(dir) line.push(nx); else line.unshift(nx);
-          end=nx;
+function* contourGridSteps(d, interval, origin=0) {
+  if (!Number.isFinite(interval) || interval <= 0 || !Number.isFinite(origin))
+    throw new Error('Equidistância ou cota de referência inválida.');
+  const {nc,nr,cs,xll,yll,z} = d;
+  if (nc < 2 || nr < 2) return [];
+  const missing = new Set();
+  for (const raw of [d.noData,d.nodata,d._nd]) {
+    if (raw == null || raw === '' || !Number.isFinite(Number(raw))) continue;
+    missing.add(Number(raw));
+    if (z instanceof Float32Array) missing.add(Math.fround(Number(raw)));
+  }
+  // A block owns cells, so its bounds include the samples on its right and bottom edges.
+  const side=16, cols=Math.ceil((nc-1)/side), rows=Math.ceil((nr-1)/side);
+  const low=new Float64Array(cols*rows), high=new Float64Array(cols*rows);
+  const progress={stage:'Indexando cotas',done:0,total:low.length};
+  let minimum=Infinity,maximum=-Infinity;
+  for (let by=0; by<rows; by++) {
+    const y0=by*side,y1=Math.min(nr-1,y0+side);
+    for (let bx=0; bx<cols; bx++) {
+      const x0=bx*side,x1=Math.min(nc-1,x0+side),block=by*cols+bx;
+      let lo=Infinity,hi=-Infinity;
+      for (let row=y0; row<=y1; row++) {
+        const stop=row*nc+x1;
+        for (let i=row*nc+x0; i<=stop; i++) {
+          const v=z[i];
+          if (!Number.isFinite(v) || (missing.size && missing.has(v))) continue;
+          if (v<lo) lo=v;
+          if (v>hi) hi=v;
         }
       }
-      if(line.length>=2) out.push({z:lv, pts:line});
-    });
+      low[block]=lo; high[block]=hi;
+      if (lo<minimum) minimum=lo;
+      if (hi>maximum) maximum=hi;
+      if ((block&127)===127) {progress.done=block+1;yield progress;}
+    }
+  }
+  if (!(minimum<maximum)) return [];
+  const first=origin+Math.ceil((minimum-origin)/interval)*interval;
+  const out=[];
+  progress.stage='Traçando curvas'; progress.done=0;
+  progress.total=Math.max(1,Math.floor((maximum-first)/interval)+1);
+  // Edges are TL→TR→BR→BL→TL. At saddle points keep the same pair ordering.
+  const edges=[[],[0,3],[0,1],[1,3],[1,2],[0,1,2,3],[0,2],[2,3],
+               [2,3],[0,2],[0,1,2,3],[1,2],[1,3],[0,1],[0,3],[]];
+  for (let level=first; level<=maximum; level+=interval) {
+    if (level+interval<=level) throw new Error('Equidistância abaixo da precisão da cota.');
+    const nodes=new Map(), at=[], points=[];
+    function append(x,y) {
+      // Keep the existing millimetre join tolerance and row-major insertion order.
+      const key=x.toFixed(3)+','+y.toFixed(3);
+      let node=nodes.get(key);
+      if (!node) {node={ends:[],cursor:0}; nodes.set(key,node);}
+      node.ends.push(points.length);
+      at.push(node);points.push([x,y]);
+    }
+    for (let by=0; by<rows; by++) {
+      const active=[];
+      for (let bx=0; bx<cols; bx++) {
+        const i=by*cols+bx;
+        if (low[i]<level && level<=high[i]) active.push(bx);
+      }
+      const y0=by*side,y1=Math.min(nr-1,y0+side);
+      for (let row=y0; active.length && row<y1; row++) {
+        const top=yll+(nr-1-row)*cs,bottom=yll+(nr-2-row)*cs,off=row*nc;
+        for (let j=0; j<active.length; j++) {
+          const x0=active[j]*side,x1=Math.min(nc-1,x0+side);
+          for (let col=x0; col<x1; col++) {
+            const i=off+col, a=z[i], b=z[i+1], c=z[i+nc+1], e=z[i+nc];
+            const mask=(a<level?1:0)|(b<level?2:0)|(c<level?4:0)|(e<level?8:0);
+            if (!mask || mask===15) continue;
+            if (!Number.isFinite(a)||!Number.isFinite(b)||!Number.isFinite(c)||!Number.isFinite(e)) continue;
+            if (missing.size && (missing.has(a)||missing.has(b)||missing.has(c)||missing.has(e))) continue;
+            const left=xll+col*cs,right=xll+(col+1)*cs;
+            for (const edge of edges[mask]) {
+              switch (edge) {
+                case 0: append(left+(level-a)/(b-a)*(right-left),top); break;
+                case 1: append(right,top+(level-b)/(c-b)*(bottom-top)); break;
+                case 2: append(right+(level-c)/(e-c)*(left-right),bottom); break;
+                case 3: append(left,bottom+(level-e)/(a-e)*(top-bottom)); break;
+              }
+            }
+          }
+          if ((j&127)===127) yield progress;
+        }
+      }
+      if ((by&3)===3) yield progress;
+    }
+    nodes.clear();
+    const used=new Uint8Array(points.length/2);
+    for (let start=0; start<points.length; start+=2) {
+      if ((start&8191)===0) yield progress;
+      if (used[start/2]) continue;
+      used[start/2]=1;
+      const forward=[points[start],points[start+1]],backward=[];
+      for (const side of [1,0]) {
+        const part=side?forward:backward;
+        let node=at[start+side],added=0;
+        // Each incidence is consumed once, including branches and coincident endpoints.
+        while (node.cursor<node.ends.length && added<500000) {
+          const segment=Math.floor(node.ends[node.cursor++]/2);
+          if (used[segment]) continue;
+          used[segment]=1;
+          const next=2*segment+(at[2*segment]===node?1:0);
+          part.push(points[next]);node=at[next];
+          if ((++added&8191)===0) yield progress;
+        }
+      }
+      out.push({z:level,pts:backward.length?backward.reverse().concat(forward):forward});
+    }
+    progress.done++;
+    yield progress;
   }
   return out;
+}
+
+function contourGrid(d,interval,origin=0) {
+  const steps=contourGridSteps(d,interval,origin);
+  let step;
+  do {step=steps.next();} while (!step.done);
+  return step.value;
+}
+
+function contourPrecision(interval) {
+  const [mantissa, exponent='0']=String(interval).toLowerCase().split('e');
+  return Math.min(12,Math.max(0,(mantissa.split('.')[1]||'').length-Number(exponent)));
+}
+
+function contourElevation(level, interval) {
+  return Number(level.toFixed(contourPrecision(interval)));
+}
+
+let contourJob=null;
+async function generateRasterContours(raster,interval,readyGrid,consume) {
+  const project=S.projectId, generation=window.GeoMineSessionAutosave?.state?.generation;
+  const current=()=>S.projectId===project && window.GeoMineSessionAutosave?.state?.generation===generation &&
+    S.rasters.includes(raster);
+  if (contourJob && !contourJob.cancelled && contourJob.current()) {
+    toast('A geração de curvas já está em andamento.');return false;
+  }
+  const job={current,cancelled:false};
+  contourJob=job;
+  const check=()=>{
+    if (contourJob!==job || job.cancelled || !current()) throw new DOMException('Geração de curvas cancelada.','AbortError');
+  };
+  let shown=false, outcome;
+  try {
+    const grid=readyGrid || await gridProd(raster,'gerar as curvas de nível');
+    check();
+    if (!grid?.z || grid.z.length!==grid.nc*grid.nr) throw new Error('Grade de elevação indisponível.');
+    if (!readyGrid && grid.nc*grid.nr>60e6 && !confirm('Grade de '+(grid.nc*grid.nr/1e6).toFixed(0)+' M células. Continuar?')) return false;
+    shown=true;
+    showLoad('Gerando curvas de '+interval+' m sobre '+grid.nc+'×'+grid.nr+'…');
+    await cedeUI();check();
+    const start=performance.now(),steps=contourGridSteps(grid,interval);
+    let nextYield=start+20, nextPaint=start,stage='',step;
+    while (!(step=steps.next()).done) {
+      const now=performance.now();
+      if (now<nextYield) continue;
+      if (now>=nextPaint || stage!==step.value.stage) {
+        if (stage!==step.value.stage) {stage=step.value.stage;showLoad(stage+' · '+raster.name);}
+        window.GeoMineLoadProgress?.set(step.value.done/step.value.total);
+        nextPaint=now+150;
+      }
+      await cedeUI();check();nextYield=performance.now()+20;
+    }
+    const traceMs=performance.now()-start;
+    check();
+    showLoad('Preparando curvas para o mapa…');
+    await cedeUI();check();
+    await consume(step.value,grid,traceMs,check);
+    return true;
+  } catch (error) {
+    outcome=error.name==='AbortError'?'cancel':'error';
+    if (outcome==='error' && current()) toast('Falha ao gerar curvas: '+error.message);
+    return false;
+  } finally {
+    if (contourJob===job) {
+      contourJob=null;
+      if (shown && current() && !job.cancelled) hideLoad(outcome);
+      else if (shown && !job.cancelled && S.projectId===project && window.GeoMineSessionAutosave?.state?.generation===generation) hideLoad('cancel');
+    }
+  }
 }
 
 /* ---------- Ferramentas de geometria (Geoproc) ----------
@@ -1261,81 +1389,56 @@ function polyLen(pts){ let L=0;
 
 async function runContour(){
   const r=ctActiveRaster();
-  if(!r){ toast('Selecione uma superfície'); return; }
+  if(!r){toast('Selecione uma superfície');return;}
   const iv=+document.getElementById('ctInt').value;
-  if(!(iv>0)){ toast('Equidistância inválida'); return; }
-  const mst=Math.max(0, +document.getElementById('ctMaster').value||0);
-  const sm=Math.max(0, Math.min(4, +document.getElementById('ctSmooth').value||0));
-  const minL=Math.max(0, +document.getElementById('ctMinLen').value||0);
+  if(!(iv>0) || !Number.isFinite(iv)){toast('Equidistância inválida');return;}
+  const mst=Math.max(0,+document.getElementById('ctMaster').value||0);
+  const sm=Math.max(0,Math.min(4,+document.getElementById('ctSmooth').value||0));
+  const minL=Math.max(0,+document.getElementById('ctMinLen').value||0);
   const split=document.getElementById('ctSplit').checked;
-
-  const g=await gridProd(r,'gerar as curvas de nível');
-  if(g.nc*g.nr>60e6 && !confirm(`Grade de ${(g.nc*g.nr/1e6).toFixed(0)} M células — pode levar minutos. Continuar?`)) return;
-
-  showLoad(`Curvas ${iv} m sobre ${g.nc}×${g.nr}…`);
-  await new Promise(rs=>setTimeout(rs,10));
-  const t0=performance.now();
-  let lines=[];
-  try{ lines=contourGrid(g, iv); }
-  catch(e){ hideLoad(); toast('Falha: '+e.message); return; }
-  const t1=performance.now();
-  if(!lines.length){ hideLoad(); toast('Nenhuma curva gerada — verifique a equidistância'); return; }
-
-  const ehMestra=z => mst>0 && Math.abs(z/mst - Math.round(z/mst))<1e-6;
-  let nDesc=0, nVtx=0;
-  const feats=[];
-  lines.forEach(ln=>{
-    let pts=ln.pts;
-    if(minL>0 && polyLen(pts)<minL){ nDesc++; return; }
-    if(sm>0) pts=chaikin(pts, sm);
-    nVtx+=pts.length;
-    feats.push({geom:pts, multi:false,
-      props:{COTA:+ln.z.toFixed(2), MESTRA: ehMestra(ln.z)?1:0,
-             // com mst=0 não há classificação: o campo fica vazio em vez de
-             // declarar todas como secundárias, o que seria falso
-             TIPO: (mst>0 ? (ehMestra(ln.z)?'Mestra':'Secundária') : ''),
-             COMPR:+polyLen(pts).toFixed(1)}});
+  const place=document.getElementById('ctLabelPlace').value;
+  const dec=Number(document.getElementById('ctLabelDec').value);
+  await generateRasterContours(r,iv,null,async(lines,g,traceMs,check)=>{
+    if(!lines.length){toast('Nenhuma curva gerada — verifique a equidistância');return;}
+    const feats=[], masters=[], secondary=[];
+    let nDesc=0,nVtx=0,lo=Infinity,hi=-Infinity,nextYield=performance.now()+20;
+    for(const line of lines){
+      let pts=line.pts;
+      const length=polyLen(pts);
+      if(length<minL){nDesc++;}
+      else{
+        if(sm>0)pts=chaikin(pts,sm);
+        const altitude=contourElevation(line.z,iv),master=mst>0 && Math.abs(line.z/mst-Math.round(line.z/mst))<1e-6;
+        const f={geom:pts,multi:false,props:{COTA:altitude,MESTRA:master?1:0,
+          TIPO:mst>0?(master?'Mestra':'Secundária'):'',COMPR:+(sm>0?polyLen(pts):length).toFixed(1)}};
+        feats.push(f);(master?masters:secondary).push(f);
+        nVtx+=pts.length;lo=Math.min(lo,altitude);hi=Math.max(hi,altitude);
+      }
+      if(performance.now()>=nextYield){await cedeUI();check();nextYield=performance.now()+20;}
+    }
+    if(!feats.length){toast('Todas as curvas ficaram abaixo do comprimento mínimo');return;}
+    const fields=[{name:'COTA',type:'N',length:16,decimal:Math.max(2,contourPrecision(iv))},{name:'MESTRA',type:'N',length:1,decimal:0},
+      {name:'TIPO',type:'C',length:12,decimal:0},{name:'COMPR',type:'N',length:12,decimal:1}];
+    const create=(name,features,color,weight,labelField='')=>addLayer({undo:true,sourceLayer:r,
+      name:r.name+' — '+name,gtype:'line',crs:S.workCRS,fields:fields.map(f=>({...f})),features,color,
+      initialLineWeight:weight,labelField,lbl:{place,rot:place==='curva'?'1':'0',dec,lineOrientationSet:true}});
+    check();
+    const nM=masters.length;
+    if(split && mst>0 && nM){
+      create('curvas '+iv+' m',secondary,'#37c0aa',1);
+      create('mestras '+mst+' m',masters,'#e0af68',2.2,'COTA');
+    }else create('curvas '+iv+' m',feats,'#37c0aa',1.2);
+    const nativa=g.native || !(r.d.resampled>1);
+    document.getElementById('ctOut').innerHTML=
+      'Superfície: <b>'+esc(r.name)+'</b> · grade <b>'+(nativa?'nativa':'de tela')+'</b> '+
+      g.nc+'×'+g.nr+' · '+g.cs.toFixed(2)+' m/célula\n'+
+      'Equidistância: <b>'+iv+' m</b>'+(mst>0?' · mestras a cada <b>'+mst+' m</b> ('+nM+')':'')+'\n'+
+      'Polilinhas: <b>'+feats.length.toLocaleString('pt-BR')+'</b> · vértices '+nVtx.toLocaleString('pt-BR')+
+      (nDesc?' · '+nDesc+' descartadas (< '+minL+' m)':'')+(sm?' · suavizadas ('+sm+'×)':'')+'\n'+
+      'Cotas: <b>'+lo.toFixed(1)+'</b> – <b>'+hi.toFixed(1)+'</b> m · traçado '+Math.round(traceMs)+' ms';
+    refreshUI();
+    toast(feats.length+' curvas a cada '+iv+' m');
   });
-  if(!feats.length){ hideLoad(); toast('Todas as curvas ficaram abaixo do comprimento mínimo'); return; }
-
-  const fields=[{name:'COTA',type:'N',length:12,decimal:2},
-                {name:'MESTRA',type:'N',length:1,decimal:0},
-                {name:'TIPO',type:'C',length:12,decimal:0},
-                {name:'COMPR',type:'N',length:12,decimal:1}];
-  const nM=feats.filter(f=>f.props.MESTRA===1).length;
-
-  // addLayer não aceita espessura/rótulo direto: ajusta depois e redesenha
-  const setStyle=(L,w,lbl)=>{ L.weight=w; L.sym.weight=w;
-    if(lbl){ L.labelField=lbl; } drawLayer(L); };
-  if(split && mst>0 && nM){
-    const Lc=addLayer({undo:true,sourceLayer:r,name:r.name+' — curvas '+iv+' m', gtype:'line', crs:S.workCRS,
-      features:feats.filter(f=>f.props.MESTRA===0), fields:fields.map(f=>({...f})),
-      color:'#37c0aa'});
-    setStyle(Lc, 1, null);
-    const Lm=addLayer({undo:true,sourceLayer:r,name:r.name+' — mestras '+mst+' m', gtype:'line', crs:S.workCRS,
-      features:feats.filter(f=>f.props.MESTRA===1), fields:fields.map(f=>({...f})),
-      color:'#e0af68'});
-    setStyle(Lm, 2.2, 'COTA');
-  } else {
-    const L1=addLayer({undo:true,sourceLayer:r,name:r.name+' — curvas '+iv+' m', gtype:'line', crs:S.workCRS,
-      features:feats, fields, color:'#37c0aa'});
-    setStyle(L1, 1.2, null);
-  }
-  zApply();
-  hideLoad();
-
-  const zs=feats.map(f=>f.props.COTA);
-  const nativa = g.native || !(r.d.resampled>1);
-  document.getElementById('ctOut').innerHTML=
-    `Superfície: <b>${esc(r.name)}</b> · grade <b>${nativa?'nativa':'de tela'}</b> `+
-    `${g.nc}×${g.nr} · ${g.cs.toFixed(2)} m/célula\n`+
-    `Equidistância: <b>${iv} m</b>`+(mst>0?` · mestras a cada <b>${mst} m</b> (${nM})`:'')+`\n`+
-    `Polilinhas: <b>${feats.length.toLocaleString('pt-BR')}</b> · vértices ${nVtx.toLocaleString('pt-BR')}`+
-    (nDesc?` · ${nDesc} descartadas (< ${minL} m)`:'')+(sm?` · suavizadas (${sm}×)`:'')+`\n`+
-    `Cotas: <b>${Math.min(...zs).toFixed(1)}</b> – <b>${Math.max(...zs).toFixed(1)}</b> m · `+
-    `tempo ${(t1-t0).toFixed(0)} ms`;
-  refreshUI();
-  toast(`${feats.length} curvas a cada ${iv} m`);
 }
 
 function bindGtPanel(){
@@ -3992,15 +4095,18 @@ async function runTIN(){
 
   if(document.getElementById('tinContour').checked){
     const iv=+document.getElementById('tinCInt').value||5;
-    showLoad('Gerando curvas de nível…');
-    await new Promise(rs=>setTimeout(rs,10));
-    const lines=contourGrid(r.d, iv);
-    if(lines.length){
-      addLayer({undo:true,sourceLayer:r,name:L.name+' — curvas '+iv+' m', gtype:'line', crs:S.workCRS,
-        features:lines.map(ln=>({geom:ln.pts, multi:false, props:{COTA:+ln.z.toFixed(2)}})),
-        fields:[{name:'COTA',type:'N',length:12,decimal:2}], color:'#37c0aa'});
-      out+=`Curvas geradas: <b>${lines.length}</b> polilinhas a cada ${iv} m\n`;
-    } else out+=`Curvas: nenhuma gerada (verifique o intervalo)\n`;
+    const complete=await generateRasterContours(r,iv,r.d,lines=>{
+      if(!lines.length){out+='Curvas: nenhuma gerada (verifique o intervalo)\n';return;}
+      addLayer({undo:true,sourceLayer:r,name:L.name+' — curvas '+iv+' m',gtype:'line',crs:S.workCRS,
+        features:lines.map(ln=>({geom:ln.pts,multi:false,props:{COTA:contourElevation(ln.z,iv)}})),
+        fields:[{name:'COTA',type:'N',length:16,decimal:Math.max(2,contourPrecision(iv))}],
+        color:'#37c0aa',lbl:{place:'curva',rot:'1',lineOrientationSet:true}});
+      out+='Curvas geradas: <b>'+lines.length+'</b> polilinhas a cada '+iv+' m\n';
+    });
+    if(!complete){
+      if(S.rasters.includes(r)){document.getElementById('tinOut').innerHTML=out;refreshUI();}
+      return;
+    }
   }
 
   document.getElementById('tinOut').innerHTML=out;
@@ -4329,7 +4435,7 @@ function estPerfil(){
     toast('Não foi possível preparar o eixo para o perfil'); return;
   }
   S.prof=S.prof||{};
-  S.prof.axisSelection=null;
+  S.prof.axisSelection=null;S.prof.axisPick='';S.prof.selecaoMapa=profSelecaoDoMapa();delete S.prof.savedAxis;
   S.prof.line=E.tr.pts.map(p=>[p[0],p[1]]);
   /* runProfile recebe o traçado interativo em [lat,lon]. Alimentar apenas
      S.prof.line deixava o botão sem eixo quando nenhuma feição estava
@@ -4352,7 +4458,7 @@ function estPerfil(){
       const vector=S.layers.find(L=>String(L.id)===String(E.id)&&profLinhaTemZ(L));
       const fromGeometry=document.getElementById('estZ')?.value!=='surf'&&E.tr.z?.some(Number.isFinite);
       if(vector&&(!r||fromGeometry)){
-        profUpdateSourceMode('vector');S.prof.sourceLineIds=[];
+        profUpdateSourceMode('vector');
         document.getElementById('prVectorSel').value=String(vector.id);profRenderVectorSources();
       }else profUpdateSourceMode('raster');
       Promise.resolve(runProfile()).catch(e=>{
@@ -4842,7 +4948,7 @@ function sampleZbil(d,x,y){ // bilinear nos centros de célula
   /* superfície triangulada: amostra o triângulo exato (estilo Surpac),
      a grade fica só para exibição */
   if(d&&d.tin)return tinSampleZ(d.tin,x,y);
-  const gc=(x-d.xll)/d.cs-0.5, gr=(d.nr-0.5)-(y-d.yll)/d.cs;
+  const gc=(x-d.xll)/d.cs-0.5, gr=(d.nr-0.5)-(y-d.yll)/(d.csy||d.cs);
   const c0=Math.floor(gc), r0=Math.floor(gr);
   if(c0<-1||r0<-1||c0>d.nc-1||r0>d.nr-1) return NaN;
   const fx=gc-c0, fy=gr-r0;
@@ -4853,6 +4959,13 @@ function sampleZbil(d,x,y){ // bilinear nos centros de célula
   [[v00,(1-fx)*(1-fy)],[v01,fx*(1-fy)],[v10,(1-fx)*fy],[v11,fx*fy]].forEach(([v,w])=>{
     if(!isNaN(v)){ sv+=v*w; sw+=w; } });
   return sw>0.05 ? sv/sw : NaN;
+}
+function cava2CotaMdt(d,x,y){
+  if(d?.tin)return tinSampleZ(d.tin,x,y);
+  if(!d?.z)return NaN;
+  const c=Math.floor((x-d.xll)/d.cs),j=Math.floor((y-d.yll)/(d.csy||d.cs));
+  if(c<0||c>=d.nc||j<0||j>=d.nr||!Number.isFinite(d.z[(d.nr-1-j)*d.nc+c]))return NaN;
+  return sampleZbil(d,x,y);
 }
 function sampleZnear(d,x,y){ // cota CRUA da célula (sem interpolação)
   if(d&&d.tin)return tinSampleZ(d.tin,x,y);
@@ -4933,6 +5046,18 @@ function profTituloVertices(nome,n){
     return `Perfil ${V[0]} – ${V[V.length-1]}`;
   return R.titulo;
 }
+const profAlturaCabecalho=24;
+function profDesenhaCabecalho(ctx,titulo,largura){
+  ctx.save();
+  ctx.font='600 16px Signika, sans-serif';ctx.fillStyle='#111';ctx.textAlign='center';
+  ctx.fillText(titulo,largura/2,17,largura-32);
+  ctx.restore();
+}
+function profTituloGrafico(prof){
+  const eixo=S.prof?.savedAxis;
+  if(eixo?.result===prof&&S.layers.includes(eixo.layer)&&eixo.layer.features.includes(eixo.feature))return eixo.layer.name;
+  return prof.layerTitle || prof.axisDecor?.titulo || profTituloVertices(prof.nome,prof.vertDist?.length||2);
+}
 /* Distância acumulada de cada vértice ao longo do eixo (para marcar as
    letras no gráfico exatamente onde a linha muda de direção). */
 function profDistVertices(pts){
@@ -4950,6 +5075,269 @@ function profProximaLetra(){
 }
 
 const PROF_CORES=['#b3781a','#2b6cb0','#c53030','#2f855a','#6b46c1','#0f8b8d','#d97706'];
+// Cada decoração pertence a uma feição. Os valores são calculados no sentido do traçado.
+function profPartesDoEixo(f){
+  return Array.isArray(f.geom?.[0]?.[0])?f.geom:[f.geom||[]];
+}
+function profChaveDaGeometria(L,f){
+  const texto=JSON.stringify([L.crs,f.geom]);let hash=2166136261;
+  for(let i=0;i<texto.length;i++)hash=Math.imul(hash^texto.charCodeAt(i),16777619);
+  return texto.length+':'+(hash>>>0);
+}
+function profCoordenadasMetricas(L,partes){
+  const origem=L.crs||S.workCRS;
+  try{
+    const def=proj4(origem).oProj;
+    if(!['longlat','latlong','merc'].includes(def.projName)){
+      const m=Number(def.to_meter||1);
+      return partes.map(p=>p.map(v=>[v[0]*m,v[1]*m]));
+    }
+    const primeiro=partes.find(p=>p.length)?.[0];
+    if(!primeiro)return [];
+    const ll=proj4(origem,'EPSG:4326',primeiro.slice(0,2));
+    const zona=Math.max(1,Math.min(60,Math.floor((ll[0]+180)/6)+1));
+    const conv=proj4(origem,'+proj=utm +zone='+zona+(ll[1]<0?' +south':'')+' +datum=WGS84 +units=m +no_defs');
+    return partes.map(p=>p.map(v=>conv.forward(v.slice(0,2))));
+  }catch{return partes.map(p=>p.map(()=>[NaN,NaN]));}
+}
+function profCotaNaEstacao(dist,z,s){
+  if(!Number.isFinite(s)||!dist?.length||!z)return null;
+  let lo=0,hi=dist.length;
+  while(lo<hi){const m=Math.floor((lo+hi)/2);if(dist[m]<s)lo=m+1;else hi=m;}
+  const tol=Math.max(1e-8,1e-12*Math.abs(s));
+  const i=lo<dist.length&&Math.abs(dist[lo]-s)<=tol?lo:lo&&Math.abs(dist[lo-1]-s)<=tol?lo-1:-1;
+  if(i>=0)return Number.isFinite(z[i])?z[i]:null;
+  if(!lo||lo>=dist.length||!Number.isFinite(z[lo-1])||!Number.isFinite(z[lo]))return null;
+  return z[lo-1]+(z[lo]-z[lo-1])*(s-dist[lo-1])/(dist[lo]-dist[lo-1]);
+}
+function profIdSerie(sr,i){return 'serie:'+(sr.sourceKey||i);}
+function profFontePadrao(f){const s=f.profileChart?.series;return s?.length?profIdSerie(s[0],0):'eixo';}
+function profCotasDaDecoracao(L,f,cfg,partes){
+  const origem=cfg.fonte||profFontePadrao(f),g=f.profileChart;
+  if(origem==='eixo'){
+    const aninhado=Array.isArray(f.geom?.[0]?.[0]);
+    return partes.flatMap((p,k)=>p.map((xy,i)=>{
+      const z=(aninhado?f.zg?.[k]:f.zg)?.[i];return Number.isFinite(z)?z:Number.isFinite(xy[2])?xy[2]:null;
+    }));
+  }
+  if(origem.startsWith('raster:')){
+    const r=cfg.raster;
+    return r&&origem==='raster:'+r.id&&r.geometria===profChaveDaGeometria(L,f)?r.cotas:[];
+  }
+  const sr=g?.series?.find((s,i)=>profIdSerie(s,i)===origem)||
+    (/^serie:\d+$/.test(origem)?g?.series?.[Number(origem.slice(6))]:null);
+  if(!sr||partes.length!==1||g.vertDist?.length!==partes[0].length||
+      (g.axisSignature||cfg.geometria)&& (g.axisSignature||cfg.geometria)!==profChaveDaGeometria(L,f))return [];
+  return g.vertDist.map(s=>profCotaNaEstacao(g.dist,sr.z,s));
+}
+function profNomeDaEstaca(nome,i,n,cfg){
+  if(cfg?.extremos!==false&&i===0)return 'Início '+nome;
+  if(cfg?.extremos!==false&&i===n-1)return 'Fim '+nome;
+  return nome;
+}
+function profDadosDecoracao(L,f,cfg=f.profileDecor){
+  const partes=profPartesDoEixo(f),nomes=profNomesDosVertices(f,partes.reduce((n,p)=>n+p.length,0),cfg);
+  const metros=profCoordenadasMetricas(L,partes);
+  const cotas=cfg.z||cfg.percentual||cfg.graus||cfg.desnivel?profCotasDaDecoracao(L,f,cfg,partes):[];
+  const casas=Number.isInteger(cfg.casas)&&cfg.casas>=0&&cfg.casas<=GeoMineNumberFormat.MAX?cfg.casas:GeoMineNumberFormat.decimals(L);
+  const num=v=>GeoMineNumberFormat.format(v,casas);
+  const estacas=nomes.map((nome,i)=>profNomeDaEstaca(nome,i,nomes.length,cfg));
+  const vertices=[],trechos=[],legenda=[];let k=0,acumulada=0;
+  function vertice(i){
+    return [estacas[i],cfg.z?'Z '+(Number.isFinite(cotas[i])?num(cotas[i])+' m':'—'):'',
+      cfg.progressiva?'Prog. '+(Number.isFinite(acumulada)?num(acumulada)+' m':'—'):''].filter(Boolean).join('\n');
+  }
+  metros.forEach(p=>{
+    if(p.length)vertices.push(vertice(k));
+    const grupo=[];trechos.push(grupo);
+    for(let j=1;j<p.length;j++){
+      const de=k+j-1,ate=de+1,dx=p[j][0]-p[j-1][0],dy=p[j][1]-p[j-1][1],d=Math.hypot(dx,dy);
+      const valido=Number.isFinite(d)&&d>0, dz=Number.isFinite(cotas[de])&&Number.isFinite(cotas[ate])?cotas[ate]-cotas[de]:NaN;
+      const i=valido?dz/d:NaN,az=valido?(Math.atan2(dx,dy)*180/Math.PI+360)%360:NaN;
+      const medida=(v,un)=>Number.isFinite(v)?num(v)+un:'—';
+      const valores=[];
+      if(cfg.percentual)valores.push('i '+medida(i*100,'%'));
+      if(cfg.graus)valores.push('i '+medida(Math.atan(i)*180/Math.PI,'°'));
+      if(cfg.azimute)valores.push('Az '+medida(Number.isFinite(az)?Number(az.toFixed(casas))%360:NaN,'°'));
+      const medidas=[];
+      if(cfg.comprimento)medidas.push('L '+medida(d,' m'));
+      if(cfg.desnivel)medidas.push('ΔZ '+medida(dz,' m'));
+      acumulada+=d;vertices.push(vertice(ate));
+      const texto=[valores.join(' · '),medidas.join(' · ')].filter(Boolean).join('\n');
+      const par=nomes[de]+' → '+nomes[ate];
+      grupo.push([cfg.par?par:'',texto].filter(Boolean).join('\n'));
+      if(texto||cfg.par)legenda.push([par,texto.replace(/\n/g,' · ')].filter(Boolean).join('   '));
+    }
+    k+=p.length;
+  });
+  return {nomes,estacas,vertices,trechos,legenda};
+}
+function profAfastamentoDaEstaca(texto,n,fonte,folga){
+  const linhas=texto.split('\n'),largura=Math.max(...linhas.map(v=>v.length))*.30*fonte;
+  return folga+Math.abs(n[0])*largura+Math.abs(n[1])*linhas.length*.57*fonte;
+}
+function profAnguloLegivel(dx,dy){
+  let a=Math.atan2(dy,dx)*180/Math.PI;
+  if(a>90)a-=180;else if(a< -90)a+=180;
+  return a;
+}
+function profDecoraTrechosNoMapa(partes,textos,pane,css){
+  const meios=[],itens=[];
+  partes.forEach((parte,k)=>{
+    const linha=[],dados=[];meios.push(linha);itens.push(dados);
+    for(let j=1;j<parte.length;j++){
+      const txt=textos[k]?.[j-1];if(!txt)continue;
+      const a=map.project(parte[j-1],18),b=map.project(parte[j],18),dx=b.x-a.x,dy=b.y-a.y;
+      if(!dx&&!dy)continue;
+      linha.push(map.unproject(a.add(b).divideBy(2),18));dados.push({txt,angulo:profAnguloLegivel(dx,dy)});
+    }
+  });
+  return profMarcasDosVertices(meios,(ll,k,idx,j)=>{
+    const item=itens[k][j],span=document.createElement('span');
+    span.textContent=item.txt;span.style.cssText=css;span.style.whiteSpace='pre';
+    const afastamento=.35+.575*item.txt.split('\n').length;
+    span.style.transform='translate(-50%,-50%) rotate('+item.angulo+'deg) translateY('+afastamento+'em)';
+    return L2.marker(ll,{pane,interactive:false,keyboard:false,icon:L2.divIcon({className:'gm-prof-trecho',html:span,iconSize:[0,0],iconAnchor:[0,0]})});
+  },true);
+}
+function profFolhaDecoracao(L,f){
+  const cfg=f.profileDecor;
+  if(!cfg?.grafico||!f.profileChart?.series?.length)return null;
+  const dados=profDadosDecoracao(L,f,cfg);
+  return {titulo:cfg.titulo||'',nomes:dados.estacas,
+    linhas:[...(cfg.z||cfg.progressiva?dados.vertices.map((v,i)=>(dados.estacas[i]?v:dados.nomes[i]+' · '+v).replace(/\n/g,' · ')):[]),...dados.legenda]};
+}
+function profRodapeDecorado(ctx,folha,W,H){
+  if(!folha?.linhas.length)return;
+  ctx.save();ctx.strokeStyle='#c4ccd3';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(16,H+2);ctx.lineTo(W-16,H+2);ctx.stroke();
+  ctx.fillStyle='#253342';ctx.font='11px Signika, sans-serif';ctx.textAlign='left';
+  const largura=(W-32)/2;
+  folha.linhas.forEach((texto,i)=>ctx.fillText(texto,16+(i%2)*largura,H+18+Math.floor(i/2)*16,largura-12));
+  ctx.restore();
+}
+function profAtualizaDecoracao(L,f){
+  const folha=profFolhaDecoracao(L,f),g=f.profileChart;
+  if(g?.series?.length&&(folha||g.axisDecor)){
+    const salvo=S.prof.savedAxis,ativo=salvo?.feature===f&&salvo.result&&salvo.result===S.prof.result;
+    if(ativo){
+      if(folha)salvo.result.axisDecor=folha;else delete salvo.result.axisDecor;
+      drawProfChart(salvo.result,g.ve);
+    }else{
+      const atualizado={...g};delete atualizado.png;
+      if(folha)atualizado.axisDecor=folha;else delete atualizado.axisDecor;
+      f.profileChart=atualizado;profGuardaPNG(L,f);
+    }
+  }
+  drawLayer(L);refreshUI();
+  window.GeoMineSessionAutosave?.markDirty('decorações do perfil');
+}
+
+async function profLerCotasDoRaster(L,f,r){
+  const partes=profPartesDoEixo(f);
+  const linhas=partes.map(p=>p.map(v=>proj4(L.crs,S.workCRS,v.slice(0,2))));
+  const g=await gridBruto(r,'ler as cotas dos vértices do perfil',linhas);
+  if(!g)throw Error('Não foi possível ler o MDT escolhido.');
+  const fonte={id:r.id,name:r.name,d:g,crs:g.crs||r.d?.crs||r.crs||S.workCRS,_exactClipRings:r._exactClipRings,
+    noData:r.noData??r.d?.noData,nodata:r.nodata??r.d?.nodata,_nd:r._nd??r.d?._nd};
+  const ler=GeoMineLongitudinalComparison.rasterSampler(fonte,{method:'bilinear',workCRS:L.crs,
+    reproject:(de,para,x,y)=>proj4(de,para,[x,y]),sampleTin:typeof tinSampleZ==='function'?tinSampleZ:undefined});
+  return partes.flatMap(p=>p.map(v=>{const z=ler(v);return Number.isFinite(z)?z:null;}));
+}
+
+function profEditorDoEixo(card,L,f){
+  const painel=card.querySelector('[data-prof-decor]'),bloqueado=!canEditLayer(L);
+  if(!painel)return;
+  const serie=f.profileChart?.series||[],rasters=(S.rasters||[]).filter(r=>r.d);
+  const fontes=JSON.stringify([serie.map((sr,i)=>[profIdSerie(sr,i),sr.name]),rasters.map(r=>[r.id,r.name])]);
+  const mesma=painel._feicao===f;
+  if(mesma&&painel._opcoes===f.profileDecor&&painel._bloqueado===bloqueado&&painel._fontes===fontes)return;
+  const verticeAnterior=mesma?painel.querySelector('[data-vert]')?.value:null;
+  const nomesAbertos=mesma&&painel.querySelector('.pr-decor-nomes')?.open;
+  painel._feicao=f;painel._opcoes=f.profileDecor;painel._bloqueado=bloqueado;painel._fontes=fontes;
+  const corpo=painel.querySelector('[data-prof-campos]');corpo.replaceChildren();
+  function montar(){
+    if(!painel.open||corpo.firstElementChild)return;
+    const anterior=f.profileDecor,partes=profPartesDoEixo(f),n=partes.reduce((a,p)=>a+p.length,0);
+    const nomesBase=profNomesDosVertices(f,n,null);
+    const cfg={extremos:true,fonte:profFontePadrao(f),...anterior,apelidos:{...anterior?.apelidos}};
+    const opcoes=[...serie.map((s,i)=>[profIdSerie(s,i),'Perfil · '+s.name]),['eixo','Z da geometria'],
+      ...rasters.map(r=>['raster:'+r.id,'MDT · '+r.name])];
+    if(cfg.raster&&!opcoes.some(o=>o[0]==='raster:'+cfg.raster.id))opcoes.push(['raster:'+cfg.raster.id,'Cotas salvas · '+cfg.raster.nome]);
+    if(/^serie:\d+$/.test(cfg.fonte)&&serie[Number(cfg.fonte.slice(6))])cfg.fonte=profIdSerie(serie[Number(cfg.fonte.slice(6))],Number(cfg.fonte.slice(6)));
+    if(!opcoes.some(o=>o[0]===cfg.fonte))opcoes.push([cfg.fonte,'Fonte indisponível']);
+    const campo=(key,label)=>'<label class="pr-decor-check"><input type="checkbox" data-op="'+key+'"'+(cfg[key]?' checked':'')+'>'+label+'</label>';
+    corpo.innerHTML='<fieldset class="pr-decor-form"'+(bloqueado?' disabled':'')+'>'+
+      '<div class="pr-decor-extremos"></div><div class="pr-decor-grupo"><b>Nos vértices</b>'+campo('z','Cota Z (m)')+
+      campo('extremos','Início e fim')+campo('progressiva','Distância acumulada (m)')+'</div>'+
+      '<div class="pr-decor-grupo"><b>Em cada trecho</b>'+campo('percentual','Inclinação (%)')+campo('graus','Inclinação (°)')+
+      campo('azimute','Azimute (°)')+campo('comprimento','Comprimento (m)')+campo('desnivel','Desnível ΔZ (m)')+campo('par','Vértices (A → B)')+'</div>'+
+      '<div class="hint">Inclinação média no sentido do traçado. Azimute a partir do norte da quadrícula.</div>'+
+      '<label>Fonte das cotas<select data-fonte></select></label><label>Casas decimais<select data-casas></select></label>'+
+      '<details class="pr-decor-nomes"><summary>Nomenclatura</summary><label>Nome exibido no eixo<input type="text" data-titulo maxlength="100"></label>'+
+      '<label>Vértice<select data-vert></select></label><label>Nome do vértice<input type="text" data-apelido maxlength="32"></label></details>'+
+      (serie.length?campo('grafico','Mostrar também no gráfico e no PNG'):'')+
+      '<button type="button" class="mini pr-decor-aplicar">Aplicar ao perfil</button></fieldset>'+
+      '<div class="hint pr-decor-status" role="status"></div>';
+    const get=sel=>corpo.querySelector(sel),fonte=get('[data-fonte]'),casas=get('[data-casas]'),vert=get('[data-vert]'),
+      apelido=get('[data-apelido]'),titulo=get('[data-titulo]'),botao=get('button'),status=get('[role=status]');
+    const extremos=()=>get('.pr-decor-extremos').textContent='Início '+(cfg.apelidos[0]||nomesBase[0]||'—')+' → Fim '+(cfg.apelidos[n-1]||nomesBase[n-1]||'—');
+    extremos();
+    opcoes.forEach(([id,label])=>fonte.add(new Option(label,id)));fonte.value=cfg.fonte;
+    casas.add(new Option('Da camada ('+GeoMineNumberFormat.decimals(L)+')',''));
+    for(let d=0;d<=GeoMineNumberFormat.MAX;d++)casas.add(new Option(String(d),String(d)));
+    casas.value=cfg.casas??'';
+    titulo.value=cfg.titulo||'';titulo.placeholder=f.props?.PERFIL||f.profileAxisName||'Perfil';
+    nomesBase.forEach((nome,i)=>vert.add(new Option((i+1)+' · '+(cfg.apelidos[i]||nome),String(i))));
+    const nomeAtual=()=>{apelido.value=cfg.apelidos[vert.value]||'';apelido.placeholder=nomesBase[+vert.value]||'';};
+    if(verticeAnterior!=null&&vert.options[Number(verticeAnterior)])vert.value=verticeAnterior;
+    if(nomesAbertos)get('.pr-decor-nomes').open=true;
+    vert.onchange=nomeAtual;nomeAtual();
+    apelido.oninput=()=>{
+      const i=+vert.value,nome=apelido.value.trim();
+      if(nome&&nome!==nomesBase[i])cfg.apelidos[i]=nome;else delete cfg.apelidos[i];
+      extremos();
+      if(vert.options[i])vert.options[i].text=(i+1)+' · '+(cfg.apelidos[i]||nomesBase[i]);
+    };
+    if(bloqueado)status.textContent='Camada bloqueada para edição.';
+    botao.onclick=async()=>{
+      if(!canEditLayer(L,true)||!S.layers.includes(L)||!L.features.includes(f))return;
+      const geom=profChaveDaGeometria(L,f);
+      const novo={...cfg,apelidos:{...cfg.apelidos},titulo:titulo.value.trim(),fonte:fonte.value,
+        casas:casas.value===''?null:Number(casas.value),geometria:geom};
+      corpo.querySelectorAll('[data-op]').forEach(input=>{novo[input.dataset.op]=input.checked;});
+      const atual=()=>botao.isConnected&&activeLayer()===L&&L.features.includes(f)&&f.profileDecor===anterior&&canEditLayer(L)&&profChaveDaGeometria(L,f)===geom;
+      try{
+        get('fieldset').disabled=true;
+        if(novo.fonte.startsWith('raster:')&&(novo.z||novo.percentual||novo.graus||novo.desnivel)&&
+            !(novo.raster&&'raster:'+novo.raster.id===novo.fonte&&novo.raster.geometria===geom)){
+          const r=rasters.find(r=>'raster:'+r.id===novo.fonte);
+          if(!r||!S.rasters.includes(r))throw Error('Selecione um MDT disponível no projeto.');
+          status.textContent='Lendo as cotas dos vértices…';
+          const cotas=await profLerCotasDoRaster(L,f,r);
+          if(!atual()||!S.rasters.includes(r)){
+            if(botao.isConnected)status.textContent='O eixo ou o MDT mudou. Aplique novamente.';
+            return;
+          }
+          novo.raster={id:r.id,nome:r.name,geometria:geom,cotas};
+        }
+        if(!atual())return;
+        if(novo.raster&&novo.fonte!=='raster:'+novo.raster.id)delete novo.raster;
+        const acao={t:'profdecor',L,f,antes:anterior,depois:novo,projeto:S.projectId};
+        f.profileDecor=novo;undoPush(acao);
+        profAtualizaDecoracao(L,f);
+        const resultado=card.querySelector('.pr-decor-status');
+        if(resultado){
+          const precisa=novo.z||novo.percentual||novo.graus||novo.desnivel;
+          const semZ=precisa&&profCotasDaDecoracao(L,f,novo,partes).filter(Number.isFinite).length<n;
+          resultado.textContent=semZ?'Aplicado. O traço (—) indica uma cota ausente na fonte escolhida.':'Decorações aplicadas ao eixo.';
+        }
+      }catch(e){if(botao.isConnected)status.textContent=e.message||'Falha ao aplicar as decorações.';}
+      finally{if(botao.isConnected)get('fieldset').disabled=!canEditLayer(L);}
+    };
+  }
+  painel.ontoggle=montar;montar();
+}
+
 function profEstiloPadrao(i){return {color:PROF_CORES[i%PROF_CORES.length],width:2,dash:'solid',visible:true};}
 function profTracado(estilo){
   return estilo==='dash'?[9,5]:estilo==='dot'?[2,4]:estilo==='dashdot'?[9,4,2,4]:[];
@@ -4990,7 +5378,7 @@ function profAtualizaEditorEstilos(prof){
       s.width=Math.max(.5,Math.min(10,+row.querySelector('.pr-peso').value||2));
       s.dash=row.querySelector('.pr-traco').value||'solid';
       S.prof.styles=S.prof.styles||{};S.prof.styles[sr.sourceKey||sr.sourceName]={...s,name:sr.name};
-      drawProfChart(prof,+document.getElementById('prVE')?.value||2);
+      drawProfChart(prof);
     };
     row.querySelectorAll('input,select').forEach(e=>e.addEventListener(e.type==='text'?'change':'input',redesenha));
     row.querySelector('.pr-traco').addEventListener('change',redesenha);
@@ -4999,52 +5387,80 @@ function profAtualizaEditorEstilos(prof){
   });
 }
 
-function drawProfChart(prof, VE){
-  const cv=document.getElementById('profChart'); if(!cv||!cv.getContext) return;
-  const mL2=56,mB2=40,mT2=18,mR2=16;
-  const W=cv.width;                       // largura fixa (860)
-  const plotW=W-mL2-mR2;
-  let zmn=Infinity,zmx=-Infinity;
-  prof.series.forEach(sr=>sr.z.forEach(v=>{ if(!isNaN(v)){ if(v<zmn)zmn=v; if(v>zmx)zmx=v; } }));
-  if(!isFinite(zmn)){ toast('Linha fora do raster'); return; }
-  const pad=(zmx-zmn)*0.05+0.5; zmn-=pad; zmx+=pad;
+function profExageroVertical(mostrarErro=false){
+  const campo=document.getElementById('prVE');
+  const ve=GeoMineNumberFormat.number(campo.value.trim().replace(',','.'));
+  campo.setCustomValidity(ve>0?'':'Informe um exagero vertical maior que zero.');
+  if(ve>0)return ve;
+  if(mostrarErro)campo.reportValidity();
+  return null;
+}
 
-  // --- escala vertical: y = VE × escala horizontal ---
-  // O EV é uma propriedade geométrica: NÃO se mexe nele para preencher a tela.
-  // Em vez disso, a ALTURA DO GRÁFICO acompanha o que o perfil realmente ocupa,
-  // eliminando o espaço morto (antes o canvas tinha altura fixa de 430 px).
-  const sxp=plotW/prof.total;
-  let syp=sxp*VE, veEff=VE;
-  const H_MIN=170, H_MAX=620;                       // limites do canvas (px)
-  let plotH=(zmx-zmn)*syp;                          // altura EXIGIDA pelo EV
-  const plotH_MAX=H_MAX-mT2-mB2, plotH_MIN=H_MIN-mT2-mB2;
-  if(plotH>plotH_MAX){                              // perfil alto demais: reduz o EV efetivo
-    plotH=plotH_MAX; syp=plotH/(zmx-zmn); veEff=syp/sxp;
-  } else if(plotH<plotH_MIN){                       // perfil baixo demais: garante altura mínima
-    plotH=plotH_MIN; syp=plotH/(zmx-zmn); veEff=syp/sxp;
+function drawProfChart(prof, VE=profExageroVertical(), saida){
+  const previa=document.getElementById('profChart'),cv=saida||previa;
+  if(!cv?.getContext||!Number.isFinite(VE)||VE<=0||!Number.isFinite(prof.total)||prof.total<=0)return;
+  const margemEsquerda=56,mB2=40,mT2=18,mR2=16;
+  const W=Number(previa?.dataset.larguraOriginal)||previa?.width||860,larguraMax=W-margemEsquerda-mR2;
+  if(previa)previa.dataset.larguraOriginal=String(W);
+  const alturaMin=170-mT2-mB2,alturaMax=620-mT2-mB2;
+  let minimo=Infinity,maximo=-Infinity;
+  for(const serie of prof.series)for(const z of serie.z)if(Number.isFinite(z)){
+    minimo=Math.min(minimo,z);maximo=Math.max(maximo,z);
   }
+  if(!Number.isFinite(minimo)){toast('Linha fora do raster');return;}
+
+  // Um único fator de enquadramento para os dois eixos mantém sy/sx igual ao EV.
+  // O espaço livre em perfis planos amplia apenas o intervalo de cotas da grade.
+  const centroZ=minimo+(maximo-minimo)/2,faixaZ=(maximo-minimo)*1.1+1;
+  const sxp=Math.min(larguraMax/prof.total,alturaMax/faixaZ/VE),syp=sxp*VE;
+  const plotW=prof.total*sxp,plotH=Math.max(alturaMin,faixaZ*syp);
+  const faixaVisivel=plotH/syp;
+  if(!(sxp>0&&syp>0&&Number.isFinite(faixaVisivel)))return;
+  const mL2=margemEsquerda+(larguraMax-plotW)/2;
+  const zmn=centroZ-faixaVisivel/2,zmx=centroZ+faixaVisivel/2;
   const H=Math.round(plotH+mT2+mB2);
-  if(cv.height!==H) cv.height=H;                    // redimensiona (limpa o contexto)
-  cv.style.display='block';
+  const folha=prof.axisDecor,linhas=folha?.linhas?.length||0;
+  const altura=profAlturaCabecalho+H+(linhas?10+16*Math.ceil(linhas/2):0);
+  const fator=Math.min(saida?4:1,Math.sqrt(16000000/(W*altura)),16384/altura);
+  const larguraPx=Math.max(1,Math.floor(W*fator)),alturaPx=Math.max(1,Math.floor(altura*fator));
+  if(cv.width!==larguraPx)cv.width=larguraPx;
+  if(cv.height!==alturaPx)cv.height=alturaPx;
+  if(!saida){cv.style.display='block';cv.dataset.exagero=String(VE);}
   const ctx=cv.getContext('2d');
-  ctx.fillStyle='#fff'; ctx.fillRect(0,0,W,H);
+  if(!ctx)return;
+  ctx.setTransform(fator,0,0,fator,0,0);
+  ctx.fillStyle='#fff'; ctx.fillRect(0,0,W,altura);
+  profDesenhaCabecalho(ctx,profTituloGrafico(prof),W);
+  ctx.translate(0,profAlturaCabecalho);
   const yBase=mT2+plotH; // z mínimo na base
-  const X=t=>mL2+t*sxp, Y=z=>yBase-(z-zmn)*syp;
+  const X=t=>mL2+t*sxp, Y=z=>mT2+plotH/2-(z-centroZ)*syp;
   // grade
   ctx.strokeStyle='#e2e2e2'; ctx.fillStyle='#333'; ctx.font='11px Signika, sans-serif'; ctx.lineWidth=1;
-  const dstep=[10,25,50,100,250,500,1000,2500,5000].find(v=>prof.total/v<=10)||5000;
-  for(let t=0;t<=prof.total;t+=dstep){ ctx.beginPath();ctx.moveTo(X(t),mT2);ctx.lineTo(X(t),yBase);ctx.stroke();
-    ctx.textAlign='center'; ctx.fillText(t>=1000?(t/1000)+' km':t+' m',X(t),yBase+15); }
-  const zstep=[1,2,5,10,20,50,100].find(v=>(zmx-zmn)/v<=8)||100;
-  for(let z=Math.ceil(zmn/zstep)*zstep;z<=zmx;z+=zstep){ ctx.beginPath();ctx.moveTo(mL2,Y(z));ctx.lineTo(W-mR2,Y(z));ctx.stroke();
-    ctx.textAlign='right'; ctx.fillText(z.toFixed(0),mL2-5,Y(z)+4); }
-  // séries
-  profAplicaEstilosGuardados(prof);
+  const maxDivX=Math.max(1,Math.min(10,Math.floor(plotW/65)));
+  const dstep=niceStep(prof.total/maxDivX);
+  const numeroGrade=n=>Number(n.toPrecision(12)).toString().replace('.',',');
+  for(let i=0;i<=maxDivX;i++){
+    const t=i*dstep,px=X(t);
+    if(!(t<=prof.total))break;
+    ctx.beginPath();ctx.moveTo(px,mT2);ctx.lineTo(px,yBase);ctx.stroke();
+    ctx.textAlign='center';ctx.fillText(t>=1000?numeroGrade(t/1000)+' km':numeroGrade(t)+' m',px,yBase+15);
+  }
+  const maxDivZ=Math.max(1,Math.min(8,Math.floor(plotH/20)));
+  const zstep=niceStep(faixaVisivel/maxDivZ);
+  const primeira=Math.ceil(zmn/zstep)*zstep;
+  for(let i=0;i<=maxDivZ;i++){
+    const z=primeira+i*zstep,py=Y(z);
+    if(!(z<=zmx))break;
+    ctx.beginPath();ctx.moveTo(mL2,py);ctx.lineTo(X(prof.total),py);ctx.stroke();
+    ctx.textAlign='right';ctx.fillText(numeroGrade(z),mL2-5,py+4);
+  }
+  // Os estilos de um gráfico arquivado pertencem à sua própria camada.
+  if(prof===S.prof.result)profAplicaEstilosGuardados(prof);
   prof.series.forEach((sr,i)=>{
     const estilo=sr.style||profEstiloPadrao(i);if(estilo.visible===false)return;
     ctx.strokeStyle=estilo.color;ctx.lineWidth=Math.max(.5,+estilo.width||2);
     ctx.setLineDash(profTracado(estilo.dash));ctx.beginPath(); let started=false;
-    sr.z.forEach((v,k)=>{ if(isNaN(v)){started=false;return;}
+    sr.z.forEach((v,k)=>{ if(!Number.isFinite(v)){started=false;return;}
       if(!started){ctx.moveTo(X(prof.dist[k]),Y(v));started=true;} else ctx.lineTo(X(prof.dist[k]),Y(v)); });
     ctx.stroke();ctx.setLineDash([]);
     ctx.fillStyle=estilo.color; ctx.textAlign='left';
@@ -5053,8 +5469,8 @@ function drawProfChart(prof, VE){
   // moldura + A/A' + VE
   ctx.strokeStyle='#111'; ctx.strokeRect(mL2,mT2,plotW,plotH);
   // círculo crítico do Bishop (se houver, e se a série bater)
-  const B=S.prof.bishop;
-  if(B && prof===S.prof.result){
+  const B=prof===S.prof.result?S.prof.bishop:prof.bishop;
+  if(B?.circle&&B.xb>B.xa){
     // linha do NA (azul tracejada)
     if(B.zw){
       ctx.save(); ctx.beginPath(); ctx.rect(mL2,mT2,plotW,plotH); ctx.clip();
@@ -5083,7 +5499,8 @@ function drawProfChart(prof, VE){
     ctx.beginPath(); ctx.rect(mL2,mT2,plotW,plotH); ctx.clip();
     ctx.beginPath();
     let first=true;
-    for(let xx=B.xa; xx<=B.xb; xx+=(B.xb-B.xa)/160){
+    for(let i=0;i<=160;i++){
+      const xx=B.xa+(B.xb-B.xa)*i/160;
       const q=R*R-(xx-xc)*(xx-xc); if(q<=0) continue;
       const zz=yc-Math.sqrt(q);
       const px=X(xx), py=Y(zz);
@@ -5106,7 +5523,7 @@ function drawProfChart(prof, VE){
   ctx.fillStyle='#111'; ctx.font='bold 13px Signika, sans-serif';
   const RT=profRotulos(prof.nome);
   const VD=Array.isArray(prof.vertDist)?prof.vertDist:[];
-  const VL=profRotulosVertices(prof.nome, VD.length||2);
+  const VL=folha?.nomes||profRotulosVertices(prof.nome, VD.length||2);
   ctx.textAlign='center';
   if(VD.length>2){
     /* Uma letra por VÉRTICE, na distância exata da quebra, com um traço
@@ -5125,27 +5542,13 @@ function drawProfChart(prof, VE){
       ctx.fillText(VL[i]||'', xq, mT2-5);
     });
   }else{
-    ctx.fillText(RT.a,mL2,mT2-5); ctx.fillText(RT.b,W-mR2,mT2-5);
+    ctx.fillText(VL[0]??RT.a,X(0),mT2-5); ctx.fillText(VL.at(-1)??RT.b,X(prof.total),mT2-5);
   }
-  // título do perfil
-  ctx.save(); ctx.font='600 13px Signika, sans-serif'; ctx.fillStyle='#111';
-  const tit=profTituloVertices(prof.nome, VD.length||2);
-  if(VD.length>2){
-    /* Com letra em cada quebra, o topo pode ficar disputado: se alguma letra
-       cair perto do centro, o título vai para o rodapé à esquerda em vez de
-       montar em cima dela. */
-    const tot=prof.total||VD[VD.length-1]||1, xc=mL2+plotW/2;
-    const meia=ctx.measureText(tit).width/2+26;   /* folga generosa: a fonte real é mais larga que a de fallback */
-    const colide=VD.some(dv=>Math.abs((mL2+plotW*(dv/tot))-xc)<meia);
-    if(colide){ ctx.textAlign='left'; ctx.fillText(tit, mL2, H-6); }
-    else { ctx.textAlign='center'; ctx.fillText(tit, xc, mT2-5); }
-  }else{
-    ctx.textAlign='center'; ctx.fillText(tit, mL2+plotW/2, mT2-5);
-  }
-  ctx.restore();
-  ctx.font='11px Signika, sans-serif'; ctx.textAlign='right';
-  ctx.fillText('EV '+veEff.toFixed(1)+'× · cota (m) × distância', W-mR2, H-6);
-  return veEff;
+  ctx.font='11px Signika, sans-serif';ctx.textAlign='right';
+  ctx.fillText('EV '+String(VE).replace('.',',')+'× · cota (m) × distância',W-mR2,H-6);
+  profRodapeDecorado(ctx,folha,W,H);
+  if(!saida&&prof===S.prof.result)profAtualizaGraficoSalvo(prof,VE);
+  return VE;
 }
 // Profile choices refer only to sources in the current project. Do not keep
 // deleted IDs as synthetic layers or silently replace them with another one.
@@ -5171,38 +5574,43 @@ function profReconcileSources(){
   const axis=S.prof.axisSelection;
   if(axis&&!axisValid(axis.layer,axis.idx,axis.partIdx,axis.feature)){
     S.prof.axisSelection=null;S.prof.buf=[];S.prof.line=null;changed=true;
-    if(S.tool==='profile')redrawProfPreview();
+    profLimpaPrevia();
   }
   const select=document.getElementById('prAxisVectorSel'),pick=S.prof.axisPick??select?.value;
   if(pick){
     const key=String(pick).split(':'),partIdx=Number(key.pop()),idx=Number(key.pop()),layer=(S.layers||[]).find(L=>String(L.id)===key.join(':'));
     if(!axisValid(layer,idx,partIdx)){S.prof.axisPick='';if(select)select.value='';changed=true;}
   }
+  const saved=S.prof.savedAxis;
+  if(saved&&(!S.layers.includes(saved.layer)||!saved.layer.features.includes(saved.feature))){
+    delete S.prof.savedAxis;changed=true;
+  }
+  const preview=S.prof.preview;
+  if(preview&&axis&&preview.parent!==axis.layer.llayer)redrawProfPreview();
   if(changed)profInvalidateResult();return changed;
 }
 function profSyncSources(){
   const changed=profReconcileSources();
   const panel=document.getElementById('sidePerfis');
   if(!panel||panel.style.display==='none')return;
+  profSyncEixoMapa();
   // A tree refresh need not rebuild the same profile lists on every style
   // or map update. Revisions capture edited geometries and elevation fields.
   const key=JSON.stringify([S.projectId,(S.rasters||[]).map(r=>[r.id,r.name,!!r.d]),
     (S.layers||[]).map(L=>[L.id,L.name,L.gtype,L._rev,L.features?.length])]);
   if(changed||S.prof._catalogKey!==key){refreshProfPanel();S.prof._catalogKey=key;}
 }
-function profSelectedRasters(){
+function profSelectedRasters(mode=profSourceMode()){
   profReconcileSources();
-  if(profSourceMode()==='vector')return [];
   const ids=new Set((S.prof.sourceRasterIds||[]).map(String)),picked=document.getElementById('prRasterSel')?.value;
-  if(picked)ids.add(String(picked));
+  if(mode!=='vector'&&picked)ids.add(String(picked));
   return [...ids].map(id=>S.rasters.find(r=>String(r.id)===id)).filter(Boolean);
 }
-function profSelectedLines(){
+function profSelectedLines(mode=profSourceMode()){
   profReconcileSources();
-  if(profSourceMode()==='raster')return [];
   const ids=new Set((S.prof.sourceLineIds||[]).map(String));
   const picked=document.getElementById('prVectorSel')?.value;
-  if(picked)ids.add(String(picked));
+  if(mode!=='raster'&&picked)ids.add(String(picked));
   return [...ids].map(id=>S.layers.find(L=>String(L.id)===id&&profLinhaTemZ(L))).filter(Boolean);
 }
 function profSourceMode(){
@@ -5364,8 +5772,8 @@ function profRenderVectorSources(){
   S.prof.sourceLineIds=[...ids];
   box.innerHTML=S.prof.sourceLineIds.length?S.prof.sourceLineIds.map((id,i)=>{
     const L=S.layers.find(q=>String(q.id)===String(id));
-    return `<span class="tag" style="display:inline-flex;align-items:center;gap:5px;max-width:100%"><span style="overflow:hidden;text-overflow:ellipsis">${i+1}. ${esc(L.name)}</span><button type="button" class="prSrcRemove" data-id="${esc(String(id))}" title="Remover esta fonte" style="border:0;background:none;color:inherit;cursor:pointer;padding:0">×</button></span>`;
-  }).join(''):'<span class="hint gm-card-help-text" data-gm-help="Camada vetorial 3D">Sem fontes adicionais para comparação.</span>';
+    return `<span class="tag" style="display:inline-flex;align-items:center;gap:5px;max-width:100%"><span style="overflow:hidden;text-overflow:ellipsis">${(S.prof.sourceRasterIds?.length||0)+i+1}. ${esc(L.name)}</span><button type="button" class="prSrcRemove" data-id="${esc(String(id))}" title="Remover esta fonte" style="border:0;background:none;color:inherit;cursor:pointer;padding:0">×</button></span>`;
+  }).join(''):'';
 }
 function profRenderRasterSources(){
   profReconcileSources();
@@ -5374,7 +5782,7 @@ function profRenderRasterSources(){
   box.innerHTML=S.prof.sourceRasterIds.length?S.prof.sourceRasterIds.map((id,i)=>{
     const r=S.rasters.find(r=>String(r.id)===id);
     return `<span class="tag" style="display:inline-flex;align-items:center;gap:5px;max-width:100%"><span style="overflow:hidden;text-overflow:ellipsis">${i+1}. ${esc(r.name)}</span><button type="button" class="prRasterRemove" data-id="${esc(id)}" title="Remover este MDT" style="border:0;background:none;color:inherit;cursor:pointer;padding:0">×</button></span>`;
-  }).join(''):'<span class="hint gm-card-help-text" data-gm-help="Superfície raster / MDT">A superfície escolhida será utilizada. Use “Comparar” para manter mais de uma.</span>';
+  }).join(''):'';
 }
 function profAxisOptions(){
   const out=[],layers=S.layers.filter(L=>L.gtype==='line'),counts=new Map();
@@ -5421,22 +5829,76 @@ function profInvalidateResult(){
 function profUpdateSourceMode(mode){
   mode=['vector','mixed'].includes(mode)?mode:'raster';S.prof.sourceMode=mode;
   const select=document.getElementById('prSourceMode');if(select)select.value=mode;
-  for(const id of ['prRasWrap','prRasterSampling']){
-    const e=document.getElementById(id);if(e)e.style.display=mode!=='vector'?'':'none';
-  }
+  const temRaster=mode!=='vector'||!!S.prof.sourceRasterIds?.length;
+  const ras=document.getElementById('prRasWrap'),amostra=document.getElementById('prRasterSampling');
+  if(ras)ras.style.display=mode!=='vector'?'':'none';
+  if(amostra)amostra.style.display=temRaster?'':'none';
   const lines=document.getElementById('prLineWrap');if(lines)lines.style.display=mode!=='raster'?'':'none';
-  const label=document.getElementById('prStepLabel');if(label)label.textContent=mode==='vector'
+  const label=document.getElementById('prStepLabel');if(label)label.textContent=!temRaster
     ?'Passo adicional (m) — vértices e cotas originais são preservados'
     :'Passo de amostragem (m) — vazio = célula';
 }
+function profSelecaoDoMapa(){
+  const itens=S.msel?.items;
+  return itens?.length?(itens.length===1?itens[0]:null):S.selFeat;
+}
+
+function profEscolheEixo(key){
+  if(S.tool==='profile')setTool('select');
+  S.prof.selecaoMapa=profSelecaoDoMapa();
+  S.prof.axisPick=key;
+  S.prof.axisSelection=null;
+  S.prof.buf=[];S.prof.line=null;
+  delete S.prof.savedAxis;
+  profLimpaPrevia();
+  profInvalidateResult();
+}
+
+// O seletor, o clique no mapa e o desenho manual são três entradas para o
+// mesmo eixo. Uma atualização da árvore não pode desfazer a última escolha.
+function profSyncEixoMapa(){
+  const sel=profSelecaoDoMapa();
+  if(!S.prof||S.prof.selecaoMapa===sel)return;
+  S.prof.selecaoMapa=sel;
+  const L=sel&&(sel.layer||S.layers.find(l=>l.id===sel.layerId));
+  if(S.tool==='profile'||L?.gtype!=='line'||!S.layers.includes(L))return;
+  const geom=L.features[sel.idx]?.geom;
+  if(!geom?.length)return;
+  const multipart=Array.isArray(geom[0]?.[0]);
+  const parte=Number.isInteger(sel.partIdx)?sel.partIdx:multipart&&geom.length>1?null:0;
+  const key=parte==null?'':String(L.id)+':'+sel.idx+':'+parte;
+  if(S.prof.axisPick===key&&key)return;
+  profEscolheEixo(key);
+  profRenderAxisChoices();
+}
+
+function profBuscaMesmaOrigem(eixo,nome,pontos){
+  if(!eixo)return null;
+  for(const layer of S.layers){
+    if(layer.gtype!=='line')continue;
+    const feature=layer.features.find(f=>{
+      const ref=f.profileAxisSource;
+      if(!ref||f.profileAxisName!==nome||ref.layerId!==eixo.layer.id||ref.idx!==eixo.idx||ref.partIdx!==eixo.partIdx||
+         !Array.isArray(f.geom)||f.geom.length!==pontos.length)return false;
+      // Um índice reutilizado após apagar uma feição não identifica o mesmo traçado.
+      return f.geom.every(([x,y],i)=>{
+        const xy=layer.crs===S.workCRS?[x,y]:reproj(layer.crs,S.workCRS,x,y);
+        return Math.hypot(xy[0]-pontos[i][0],xy[1]-pontos[i][1])<=1e-6;
+      });
+    });
+    if(feature)return {layer,feature};
+  }
+  return null;
+}
+
 function profVectorAxisSelection(layers){
   const choice=document.getElementById('prAxisVectorSel')?.value;
   if(choice)return profAxisOptions().find(option=>option.key===choice)||null;
-  const sel=S.selFeat;
-  if(sel?.layer?.gtype==='line'&&(S.layers||[]).includes(sel.layer)){
-    const parts=profVectorParts(sel.layer.features[sel.idx]);
+  const sel=profSelecaoDoMapa(),layer=sel&&(sel.layer||S.layers.find(l=>l.id===sel.layerId));
+  if(layer?.gtype==='line'&&S.layers.includes(layer)&&layer.features[sel.idx]){
+    const parts=profVectorParts(layer.features[sel.idx]);
     const part=Number.isInteger(sel.partIdx)?parts.find(p=>p.partIdx===sel.partIdx):parts.length===1?parts[0]:null;
-    if(part?.xy.length>=2)return {...sel,partIdx:part.partIdx};
+    if(part?.xy.length>=2)return {...sel,layer,partIdx:part.partIdx};
     return null;
   }
   if(layers.length===1&&layers[0].features.length===1){
@@ -5446,6 +5908,7 @@ function profVectorAxisSelection(layers){
   return null;
 }
 function profUseVectorAxis(){
+  profSyncEixoMapa();
   const axis=profVectorAxisSelection(profSelectedLines());
   if(!axis){toast('Escolha o eixo na lista ou selecione no mapa a linha/parte desejada');return;}
   const part=profVectorParts(axis.layer.features[axis.idx]).find(p=>p.partIdx===axis.partIdx);
@@ -5463,7 +5926,7 @@ function refreshProfPanel(){
     `<option value="${esc(String(r.id))}">${esc(r.name)}${S.rasters.filter(x=>x.name===r.name).length>1?' · #'+esc(String(r.id)):''}</option>`).join('');
   if(oldR){
     rs.value=[...rs.options].some(o=>String(o.value)===String(oldR))?oldR:'';
-  }else if(S.prof.rasterPick==null&&!(S.prof.sourceRasterIds||[]).length){
+  }else if(S.prof.rasterPick==null&&!S.prof.sourceRasterIds?.length&&!S.prof.sourceLineIds?.length){
     const topo=S.rasters.find(r=>String(r.id)===String(S.topoRasterId))||S.rasters.find(r=>r===S.selRaster);
     rs.value=topo?String(topo.id):'';
   }
@@ -5474,7 +5937,7 @@ function refreshProfPanel(){
     ls.value=[...ls.options].some(o=>String(o.value)===String(oldPick))?oldPick:'';
   }else ls.value='';
   ls.disabled=!linhas.length;
-  if(S.prof.vectorPick==null&&!ls.value&&!(S.prof.sourceLineIds||[]).length){
+  if(S.prof.vectorPick==null&&!ls.value&&!S.prof.sourceLineIds?.length&&!S.prof.sourceRasterIds?.length){
     const active=linhas.find(L=>String(L.id)===String(S.selFeat?.layer?.id??S.activeId))||(linhas.length===1?linhas[0]:null);
     if(active)ls.value=String(active.id);
   }
@@ -5482,22 +5945,168 @@ function refreshProfPanel(){
   profRenderVectorSources();profRenderRasterSources();profRenderAxisChoices();
   profUpdateSourceMode(S.prof.sourceMode||(!S.rasters.length&&linhas.length?'vector':'raster'));
 }
-function redrawProfPreview(){
-  S.drawLayer.clearLayers();
-  if(S.prof.buf.length){
-    L2.polyline(S.prof.buf,{pane:'alagis_desenho',interactive:false,color:'#ff5252',weight:2,dashArray:'6 4'}).addTo(S.drawLayer);
-    const V=profRotulosVertices(null,S.prof.buf.length);
-    S.prof.buf.forEach((p,i)=>L2.circleMarker(p,{pane:'alagis_desenho',interactive:false,radius:4,color:'#fff',fillColor:'#ff5252',fillOpacity:1})
-      .bindTooltip(V[i]||'',{permanent:true,direction:'top',className:'prof-vert'})
-      .addTo(S.drawLayer));
+/* O eixo é uma feição de linha. As marcas usam os vértices dessa mesma
+   geometria, inclusive em arquivos anteriores ao identificador do perfil. */
+function profEixoSalvo(f){
+  if(typeof f?.profileAxisName==='string')return true;
+  const p=f?.props;
+  return typeof p?.VERTICES==='string'&&typeof p.INICIO==='string'&&typeof p.FIM==='string'&&
+    p.PERFIL===p.INICIO+'-'+p.FIM&&'COMPR_M' in p&&'Z_MIN' in p&&'Z_MAX' in p;
+}
+function profNomesDosVertices(f,n,cfg=f.profileDecor){
+  if(cfg?.apelidos&&Object.keys(cfg.apelidos).length){
+    const base=profNomesDosVertices(f,n,null);
+    return base.map((nome,i)=>cfg.apelidos[i]||nome);
   }
+  const p=f.props||{},nomes=String(p.VERTICES||'').split('-');
+  if(nomes.length===n&&nomes.every(Boolean))return nomes;
+  if(!f.profileAxisName&&n>2&&/^.+1$/.test(p.INICIO||'')){
+    const prefixo=p.INICIO.slice(0,-1);
+    return Array.from({length:n},(_,i)=>prefixo+(i+1));
+  }
+  return profRotulosVertices(f.profileAxisName||p.INICIO||'A',n);
+}
+// Normais no espaço de desenho (tela ou papel). Na dobra, a tangente é a
+// bissetriz das duas direções unitárias, sem favorecer o segmento mais longo.
+function profNormaisDosVertices(pontos){
+  const normais=new Array(pontos.length);
+  let anterior=null;
+  for(let i=0;i<pontos.length;){
+    const p=pontos[i];
+    if(!p){normais[i++]=[0,-1];anterior=null;continue;}
+    let j=i+1;
+    while(j<pontos.length&&pontos[j]?.[0]===p[0]&&pontos[j][1]===p[1])j++;
+    const q=pontos[j];
+    let proxima=null;
+    if(q){
+      const dx=q[0]-p[0],dy=q[1]-p[1],d=Math.hypot(dx,dy);
+      proxima=[dx/d,dy/d];
+    }
+    const tx=(anterior?.[0]||0)+(proxima?.[0]||0),ty=(anterior?.[1]||0)+(proxima?.[1]||0);
+    const d=Math.hypot(tx,ty),alternativa=proxima||anterior||[1,0];
+    const n=d>1e-8?[ty/d,-tx/d]:[alternativa[1],-alternativa[0]];
+    for(;i<j;i++)normais[i]=n;
+    anterior=proxima;
+  }
+  return normais;
+}
+function profNormaisNoMapa(parte){
+  return profNormaisDosVertices(parte.map(ll=>{
+    const p=map.project(ll,18);
+    return [p.x,p.y];
+  }));
+}
+function profEstacaNoMapa(ll,n,cor,pane,interativa){
+  const x=8*n[0],y=8*n[1];
+  const icon=L2.divIcon({className:'gm-profile-vertex gm-profile-station',iconSize:[18,18],iconAnchor:[9,9],tooltipAnchor:[0,0],
+    html:'<svg width="18" height="18" viewBox="-9 -9 18 18" aria-hidden="true"><line class="gm-profile-tick" x1="'+(-x)+'" y1="'+(-y)+
+      '" x2="'+x+'" y2="'+y+'" stroke="'+esc(cor)+'" stroke-width="2"/><circle r="3" fill="'+esc(cor)+'" stroke="white" stroke-width="1.25"/></svg>'});
+  return L2.marker(ll,{pane,icon,interactive:interativa,keyboard:false});
+}
+function profRotuloDaEstaca(marca,texto,normal,pane,interativa,tamanho){
+  const afastamento=Math.max(18,profAfastamentoDaEstaca(texto.textContent,normal,tamanho,10));
+  marca.bindTooltip(texto,{permanent:true,interactive:interativa,direction:'center',
+    offset:[normal[0]*afastamento,normal[1]*afastamento],pane,
+    className:interativa?'prof-vert gm-profile-vertex':'prof-vert'});
+  return marca;
+}
+
+function profMarcasDosVertices(partes,criar,todos=false){
+  const total=partes.reduce((n,parte)=>n+parte.length,0);
+  let k=0;
+  if(total<=400)return partes.flatMap((parte,i)=>parte.map((ll,j)=>criar(ll,i,k++,j)));
+  // Um eixo importado pode ter milhares de quebras. Crie os símbolos só ao
+  // alcance da vista, mantendo os índices originais ao aproximar o mapa.
+  const grupo=L2.featureGroup(),ativos=new Map();
+  function atualiza(){
+    const limites=map.getBounds().pad(.05),celulas=new Set(),vistos=new Set();
+    let idx=0;
+    partes.forEach((parte,i)=>parte.forEach((ll,j)=>{
+      const id=idx++;
+      if(!limites.contains(ll))return;
+      if(!todos){
+        const p=map.latLngToLayerPoint(ll),celula=Math.floor(p.x/18)+','+Math.floor(p.y/18);
+        if(celulas.has(celula)&&j!==0&&j!==parte.length-1)return;
+        celulas.add(celula);
+      }
+      vistos.add(id);
+      if(!ativos.has(id))ativos.set(id,criar(ll,i,id,j).addTo(grupo));
+    }));
+    for(const [id,marca] of ativos)if(!vistos.has(id)){grupo.removeLayer(marca);ativos.delete(id);}
+  }
+  grupo.on('add',()=>{atualiza();map.on('moveend resize',atualiza);});
+  grupo.on('remove',()=>{map.off('moveend resize',atualiza);grupo.clearLayers();ativos.clear();});
+  return [grupo];
+}
+function profMarcasNoMapa(layers,L,f,idx,lls,st,R,paneRotulos){
+  if(!profEixoSalvo(f))return;
+  const partes=Array.isArray(lls[0]?.[0])?lls:[lls];
+  const cfg=labelCfg(L),rotular=cfg.onMap!==false&&labelAtivo(L)&&labelText(L,f,idx)!=null;
+  const css=rotular?labelCSS(cfg,Math.max(7,(+cfg.size||8)*1.35)):'';
+  const decor=rotular&&f.profileDecor?profDadosDecoracao(L,f):null;
+  const base=decor?null:profNomesDosVertices(f,partes.reduce((n,p)=>n+p.length,0));
+  const nomes=decor?.vertices||base.map((nome,i)=>profNomeDaEstaca(nome,i,base.length));
+  if(decor)layers.push(...profDecoraTrechosNoMapa(partes,decor.trechos,paneRotulos,css));
+  const owners=partes.map((_,i)=>({L,f,idx,ringIndex:partes.length>1?i:null}));
+  const normais=partes.map(profNormaisNoMapa);
+  layers.push(...profMarcasDosVertices(partes,(ll,part,k,j)=>{
+    const owner=owners[part],n=normais[part][j],marker=profEstacaNoMapa(ll,n,st.stroke||st.color,R.pane,true);
+    marker._fidx=idx;
+    marker._gmProfileOwner=owner;
+    marker.on('add',()=>{const el=marker.getElement();if(el)el._gmProfileOwner=owner;});
+    if(rotular&&nomes[k]){
+      const text=document.createElement('span');text.textContent=nomes[k];text.style.cssText=css;text.style.whiteSpace='pre';
+      profRotuloDaEstaca(marker,text,n,paneRotulos,true,Math.max(7,(+cfg.size||8)*1.35));
+      marker.on('tooltipopen',({tooltip})=>{const el=tooltip.getElement();if(el)el._gmProfileOwner=owner;});
+    }
+    return marker;
+  },rotular));
+}
+function profDonoDaMarca(event){
+  const target=event?.originalEvent?.target||event?.target;
+  const owner=target?.closest?.('.gm-profile-vertex')?._gmProfileOwner||event?.layer?._gmProfileOwner;
+  if(!owner)return null;
+  const {L,f,idx}=owner;
+  return L.features[idx]===f&&S.layers.includes(L)&&L.visible!==false&&!treeGroupHidden(L)&&featureVisible(L,f)?owner:null;
+}
+
+function profLimpaPrevia(){
+  const previa=S.prof?.preview;
+  if(!previa)return;
+  previa.parent.removeLayer(previa.group);
+  previa.group.clearLayers();
+  delete S.prof.preview;
+}
+function redrawProfPreview(){
+  profLimpaPrevia();
+  if(!S.prof.buf.length)return;
+  const eixo=S.prof.axisSelection,fonte=eixo?.layer;
+  if(fonte&&(!fonte.llayer||!S.layers.includes(fonte)||!featureVisible(fonte,eixo.feature)))return;
+  const parent=fonte?fonte.llayer:S.drawLayer;
+  const pane=fonte?panelDaCamada('L'+fonte.id):'alagis_desenho';
+  const paneRotulos=fonte?panelDosRotulos('L'+fonte.id):'tooltipPane';
+  const group=L2.layerGroup();
+  const V=profRotulosVertices(null,S.prof.buf.length);
+  L2.polyline(S.prof.buf,{pane,interactive:false,color:'#ff5252',weight:2,dashArray:'6 4'}).addTo(group);
+  const normais=profNormaisNoMapa(S.prof.buf);
+  profMarcasDosVertices([S.prof.buf],(ll,_,i)=>{
+    const text=document.createElement('span');text.textContent=profNomeDaEstaca(V[i]||'',i,V.length);
+    return profRotuloDaEstaca(profEstacaNoMapa(ll,normais[i],'#ff5252',pane,false),text,normais[i],paneRotulos,false,12);
+  },true).forEach(marca=>group.addLayer(marca));
+  group.addTo(parent);
+  S.prof.preview={group,parent};
+}
+function profEncerraPrevia(){
+  profLimpaPrevia();
+  if(S.tool==='profile')setTool('select');
 }
 function resetProfile(rearm){
+  S.prof.selecaoMapa=profSelecaoDoMapa();
   // limpa TUDO: traçado, resultado, gráfico e textos — e (opcional) rearma o traçado
+  profLimpaPrevia();delete S.prof.savedAxis;
   S.prof.buf=[]; S.prof.line=null; S.prof.result=null;S.prof.axisSelection=null;
   S.prof.revision=(S.prof.revision||0)+1;
   S.prof.axisPick='';const axisSelect=document.getElementById('prAxisVectorSel');if(axisSelect)axisSelect.value='';
-  S.drawLayer.clearLayers();
   const cv=document.getElementById('profChart');
   if(cv){ const c=cv.getContext('2d'); c.clearRect(0,0,cv.width,cv.height); cv.style.display='none'; }
   document.getElementById('prOut').innerHTML='Nenhum perfil gerado.';
@@ -5518,12 +6127,18 @@ function resetProfile(rearm){
 function profResetProject(){
   // IDs e eixo são locais ao arquivo: não reutilizar uma seleção do anterior.
   try{resetProfile(false);}catch(e){}
+  profLiberaDownload('propriedades');profLiberaDownload('comando');
+  const download=document.getElementById('prDownloadPNG');
+  download.removeAttribute('href');download.setAttribute('aria-disabled','true');download.onclick=null;
+  document.getElementById('profFotoOriginal')?.close();
   S.prof={buf:[],line:null,result:null,hist:[]};
   for(const id of ['prRasterSel','prVectorSel','prAxisVectorSel']){const el=document.getElementById(id);if(el){el.innerHTML='<option value="">— escolha uma fonte do projeto —</option>';el.value='';}}
   const name=document.getElementById('prName');if(name)name.value='A';
   profRenderRasterSources();profRenderVectorSources();
 }
 async function runProfile(){
+  if(profExageroVertical(true)==null)return;
+  profSyncEixoMapa();
   // Shortcuts such as the progressive line choose the DOM source directly.
   // Capture that choice before a panel refresh can restore the older pick.
   S.prof.rasterPick=document.getElementById('prRasterSel')?.value||'';
@@ -5537,17 +6152,17 @@ async function runProfile(){
   if(missingR.length||missingL.length){toast('Há fontes indisponíveis na comparação. Remova-as da lista ou carregue novamente as camadas.');return;}
   if(!rs.length&&!ls.length){toast('Selecione um raster ou ao menos uma camada vetorial 3D');return;}
   let ptsCRS=null,axisSelection=null;
-  if(S.prof.buf.length>=2){
+  if(!S.prof.axisSelection&&S.prof.buf.length>=2){
     ptsCRS=S.prof.buf.map(([lat,lng])=>{const c=fromWGS(S.workCRS,lng,lat);return[c[0],c[1]];});
-    axisSelection=S.prof.axisSelection||null;
-  } else {
-    axisSelection=profVectorAxisSelection(ls);
+  }else if(S.tool!=='profile'){
+    axisSelection=S.prof.axisSelection||profVectorAxisSelection(ls);
     if(axisSelection){
       const part=profVectorParts(axisSelection.layer.features[axisSelection.idx]).find(p=>p.partIdx===axisSelection.partIdx);
       ptsCRS=part.xy.map(pt=>reproj(axisSelection.layer.crs,S.workCRS,pt[0],pt[1]));
     }
   }
   if(!ptsCRS||ptsCRS.length<2){toast('Trace o eixo do perfil ou selecione uma linha');return;}
+  const origem=axisSelection?.layer.features[axisSelection.idx],geometria=origem?.geom;
   // grade: nativa (padrão, relê o TIFF se preciso) ou de trabalho (checkbox desmarcado).
   // O perfil é produto — na opção nativa não sai da grade reamostrada de tela;
   // se a fonte não estiver ao alcance, o app pede o arquivo em vez de suavizar calado.
@@ -5558,7 +6173,7 @@ async function runProfile(){
       let g;
       try{g=await gridBruto(r, 'traçar o perfil', [ptsCRS]);}
       catch(e){toast('Não foi possível ler “'+r.name+'”: '+(e?.message||'erro na fonte raster'));return;}
-      if(S.prof!==profileState||S.prof.revision!==revision||rs.some(source=>!(S.rasters||[]).includes(source))||ls.some(source=>!(S.layers||[]).includes(source))){toast('Fontes ou projeto alterados durante a leitura; gere novamente o perfil.');return;}
+      if(S.prof!==profileState||S.prof.revision!==revision||axisSelection&&(!S.layers.includes(axisSelection.layer)||axisSelection.layer.features[axisSelection.idx]!==origem||origem.geom!==geometria)||rs.some(source=>!(S.rasters||[]).includes(source))||ls.some(source=>!(S.layers||[]).includes(source))){toast('Fontes ou projeto alterados durante a leitura; gere novamente o perfil.');return;}
       if(!g){ toast('Perfil cancelado — sem a grade bruta de “'+r.name+'”'); return; }
       G.push(g);
     } else {
@@ -5567,7 +6182,8 @@ async function runProfile(){
   }
   let step=+document.getElementById('prStep').value;
   if(!step||step<=0){step=G.length?Math.max(.5,Math.min(...G.map(g=>g.cs))):1;document.getElementById('prStep').value=step;}
-  const VE=+document.getElementById('prVE').value||2;
+  const VE=profExageroVertical(true);
+  if(VE==null)return;
   const mth=(document.getElementById('prMethod')||{}).value||'bilinear';
   let prof=null;
   const vectorProfile=ls.length?sampleProfileLines(ptsCRS,ls,step,axisSelection):null;
@@ -5586,10 +6202,11 @@ async function runProfile(){
   prof.nome=profNome();
   prof.vertices=ptsCRS.map(q=>[q[0],q[1]]);        // para rotular as quebras
   prof.vertDist=profDistVertices(ptsCRS);
+  S.prof.bishop=null;
   S.prof.result=prof; S.prof.line=ptsCRS;
   S.prof.hist=S.prof.hist||[];
   if(!S.prof.hist.includes(prof.nome)) S.prof.hist.push(prof.nome);
-  const ve=drawProfChart(prof, VE);
+  profSalvaLinha(prof,ptsCRS,VE,axisSelection);
   profAtualizaEditorEstilos(prof);
   const RT=profRotulos(prof.nome);
   const resTxt=G.map((g)=>{
@@ -5598,7 +6215,7 @@ async function runProfile(){
   }).join(', ');
   const gradeUsada = usarNativo ? 'nativa' : 'de trabalho (tela)';
   const _nv=(prof.vertDist||[]).length||2, _VL=profRotulosVertices(prof.nome,_nv);
-  let out=`<b>${esc(profTituloVertices(prof.nome,_nv))}</b>`+
+  let out=`<b data-prof-titulo>${esc(profTituloGrafico(prof))}</b>`+
     (_nv>2? `\nVértices: <b>${_VL.join(' – ')}</b>`:'')+
     `\nExtensão: <b>${fmtLen(prof.total)}</b> · passo ${step} m · ${prof.dist.length} amostras`+
           (rs.length?` · raster em grade <b>${gradeUsada}</b> · resolução <b>${resTxt}</b> · amostragem <b>${mth==='near'?'crua':'bilinear'}</b>`:'')+
@@ -5624,23 +6241,21 @@ async function runProfile(){
     const sf=document.getElementById('g5EmbSurf'); if(!sf||!prof||!prof.series) return;
     sf.innerHTML=prof.series.map(s=>'<option>'+esc(s.name)+'</option>').join('');
   })();
-  profSalvaLinha(prof, ptsCRS);          // alinhamento vai para camada automaticamente
-  S.prof.bishop=null; refreshBishopPanel();
+  refreshBishopPanel();
   if(typeof drawBishopFig==='function') drawBishopFig();   // limpa a figura da ruptura
   // desarma a ferramenta: cliques no mapa não devem mais acrescentar vértices
   // ao traçado já processado (era isso que impedia gerar um segundo perfil)
   try{setTool('select');}catch(e){S.tool='select';map.getContainer().style.cursor='default';}
-  toast('Perfil gerado — use “Traçar no mapa” ou “Limpar” para começar outro');
+  toast('Perfil gerado. Para gerar outro, selecione a próxima linha ou toque em Traçar no mapa.');
 }
 /* Salva o alinhamento do perfil como camada de linha, no padrão do app.
-   Se já existir a camada daquele perfil (mesmo nome), ela é substituída —
-   assim retraçar o perfil A não deixa vários "Perfil A – a" duplicados.     */
-function profSalvaLinha(prof, ptsCRS){
-  if(!ptsCRS||ptsCRS.length<2) return null;
-  const RT=profRotulos(prof.nome);
+   O eixo conserva sua camada ao regenerar, inclusive após renomear ou mover.
+   Os atributos e as demais feições da camada continuam associados a ela.     */
+function profSalvaLinha(prof, ptsCRS, ve=profExageroVertical(true), eixo=S.prof.axisSelection){
+  if(!ptsCRS||ptsCRS.length<2||ve==null)return null;
   const V=profRotulosVertices(prof.nome, ptsCRS.length);
   const par=`${V[0]}-${V[V.length-1]}`;
-  const nome=`Perfil ${par}`;
+  const nome=/^[A-Za-z0-9]{1,3}$/.test(prof.nome)?`Perfil ${par}`:prof.nome;
   const props={PERFIL:par, INICIO:V[0], FIM:V[V.length-1],
     VERTICES:V.join('-'),                       // ex.: A-B-C-D-E
     COMPR_M:+(prof.total||0).toFixed(1),
@@ -5652,35 +6267,564 @@ function profSalvaLinha(prof, ptsCRS){
     {name:'FIM',type:'C',length:5},{name:'VERTICES',type:'C',length:60},
     {name:'COMPR_M',type:'N',length:12,decimal:1},
     {name:'Z_MIN',type:'N',length:12,decimal:2},{name:'Z_MAX',type:'N',length:12,decimal:2}];
-  const feat={geom:ptsCRS.map(p=>[p[0],p[1]]), multi:false, props};
-  const ja=S.layers.find(l=>l.name===nome && l.gtype==='line');
-  if(ja){
-    // Regenerating a profile may legitimately update its own saved axis.
-    // Keep that reference current before reconciling the source lists.
+  profLimpaPrevia();
+  let saved=S.prof.savedAxis;
+  const manterOrigem=!eixo&&saved?.result===prof;
+  const fonte=manterOrigem?saved.fonte:eixo?.layer.features[eixo.idx],parte=manterOrigem?saved.parte:eixo?.partIdx;
+  if(saved&&(saved.name!==prof.nome||!S.layers.includes(saved.layer)||!saved.layer.features.includes(saved.feature)||
+    (saved.result!==prof&&(saved.fonte!==fonte||saved.parte!==parte))))saved=null;
+  if(!saved&&eixo&&S.layers.includes(eixo.layer)&&profEixoSalvo(fonte)&&(fonte.profileAxisName===prof.nome||(!fonte.profileAxisName&&fonte.props.PERFIL===par))){
+    saved={layer:eixo.layer,feature:fonte};
+  }
+  if(!saved)saved=profBuscaMesmaOrigem(eixo,prof.nome,ptsCRS);
+  if(saved&&!canEditLayer(saved.layer))saved=null;
+  let layer=saved?.layer;
+  const crs=layer?.crs||S.workCRS;
+  const geom=ptsCRS.map(([x,y])=>crs===S.workCRS?[x,y]:reproj(S.workCRS,crs,x,y));
+  const feat={...saved?.feature,geom,multi:false,profileAxisName:prof.nome,profileChart:profDadosDoGrafico(prof,ve,S.prof.bishop),props:{...saved?.feature.props,...props}};
+  feat.profilePngName=profArquivoParaEixo(prof.nome,saved?.feature);
+  if(eixo&&fonte!==saved?.feature)feat.profileAxisSource={layerId:eixo.layer.id,idx:eixo.idx,partIdx:eixo.partIdx};
+  if(saved){
+    delete feat.zg;
+    const idx=layer.features.indexOf(saved.feature);
+    layer.features=layer.features.slice();layer.features[idx]=feat;
+    const existing=new Set((layer.fields||[]).map(field=>field.name));
+    layer.fields=[...(layer.fields||[]),...fields.filter(field=>!existing.has(field.name))];
     const axis=S.prof.axisSelection;
-    if(axis?.layer===ja&&axis.idx===0&&axis.partIdx===0)axis.feature=feat;
-    ja.features=[feat]; ja.fields=fields; drawLayer(ja); refreshUI();
-    toast(`Alinhamento atualizado em “${nome}”`); return ja; }
-  const L=addLayer({name:nome, gtype:'line', crs:S.workCRS, features:[feat], fields, color:'#ff5252'});
-  if(L){ L.labelField='PERFIL'; try{ drawLayer(L); }catch(e){} }
+    if(axis?.layer===layer&&axis.idx===idx)axis.feature=feat;
+    drawLayer(layer);
+  }else{
+    const usados=new Set(S.layers.map(L=>L.name));
+    let nomeLivre=nome;
+    for(let n=2;usados.has(nomeLivre);n++)nomeLivre=nome+' ('+n+')';
+    layer=addLayer({name:nomeLivre,gtype:'line',crs,features:[feat],fields,color:'#ff5252',labelField:'PERFIL'});
+    layer.sym.dash='6 4';drawLayer(layer);
+  }
+  S.prof.savedAxis={layer,feature:feat,name:prof.nome,result:prof,fonte:saved&&fonte===saved.feature?feat:fonte,parte};
+  prof.axisSignature=profChaveDaGeometria(layer,feat);feat.profileChart.axisSignature=prof.axisSignature;
+  prof.layerTitle=layer.name;
+  const folha=profFolhaDecoracao(layer,feat);
+  if(folha)prof.axisDecor=folha;else delete prof.axisDecor;
+  drawProfChart(prof,ve);
+  window.GeoMineSessionAutosave?.markDirty('perfil gerado');
   refreshUI();
-  toast(`Alinhamento salvo em “${nome}”`);
-  return L;
+  toast('Alinhamento '+(saved?'atualizado':'salvo')+' em “'+layer.name+'”');
+  return layer;
 }
+/* O desenho de cada eixo leva suas próprias amostras, escala e simbologia no .ccmgis. */
+function profDadosDoGrafico(prof,ve,bishop){
+  const grafico={
+    nome:prof.nome,layerTitle:prof.layerTitle,ve,total:prof.total,dist:prof.dist,vertDist:prof.vertDist,
+    ...(prof.axisDecor?{axisDecor:prof.axisDecor}:{}),...(prof.axisSignature?{axisSignature:prof.axisSignature}:{}),
+    series:prof.series.map((s,i)=>({name:s.name,sourceKey:s.sourceKey,z:s.z,style:{...(s.style||profEstiloPadrao(i))}}))
+  };
+  if(bishop?.circle){
+    const {FS,circle,xa,xb,dist,zb,zw}=bishop;
+    grafico.bishop={FS,circle:{...circle},xa,xb,dist,zb,zw};
+  }
+  return grafico;
+}
+
+function profNomePNG(nome){
+  return 'perfil_'+String(nome||'A').replace(/[^\w-]+/g,'_')+'.png';
+}
+function profArquivoParaEixo(nome,anterior){
+  if(anterior?.profilePngName)return anterior.profilePngName;
+  const base=profNomePNG(nome),usados=new Set();
+  for(const layer of S.layers)if(layer.gtype==='line'){
+    for(const f of layer.features)if(f!==anterior&&profEixoSalvo(f)){
+      usados.add((f.profilePngName||profNomePNG(f.profileAxisName||f.props?.INICIO)).toLowerCase());
+    }
+  }
+  let arquivo=base;
+  for(let i=2;usados.has(arquivo.toLowerCase());i++)arquivo=base.slice(0,-4)+'_'+i+'.png';
+  return arquivo;
+}
+
+async function profPNG(prof,ve){
+  const cv=document.createElement('canvas');
+  try{
+    await document.fonts?.ready;
+    if(drawProfChart(prof,ve,cv)==null)throw new Error('Gráfico indisponível');
+    return await layoutPNG300(cv);
+  }finally{cv.width=1;cv.height=1;}
+}
+
+function profSincronizaTituloAberto(){
+  const salvo=S.prof?.savedAxis,prof=S.prof?.result;
+  if(!prof||salvo?.result!==prof||salvo.layer.name===prof.layerTitle||
+      !S.layers.includes(salvo.layer)||!salvo.layer.features.includes(salvo.feature))return;
+  prof.layerTitle=salvo.layer.name;
+  const resumo=document.querySelector('#prOut [data-prof-titulo]');
+  if(resumo)resumo.textContent=prof.layerTitle;
+  drawProfChart(prof,salvo.feature.profileChart?.ve??profExageroVertical());
+}
+function profAtualizaGraficoSalvo(prof,ve){
+  const alvo=S.prof.savedAxis;
+  if(alvo?.result!==prof||alvo.name!==prof.nome||!S.layers.includes(alvo.layer)||
+     !alvo.layer.features.includes(alvo.feature)||!canEditLayer(alvo.layer))return;
+  alvo.feature.profileChart=profDadosDoGrafico(prof,ve,S.prof.bishop);
+  profGuardaPNG(alvo.layer,alvo.feature);
+  window.GeoMineSessionAutosave?.markDirty('gráfico do perfil');
+  if(activeLayer()===alvo.layer)propRefresh();
+}
+
+function profDataURL(blob){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result);
+    reader.onerror=()=>reject(reader.error||new Error('Falha ao ler a imagem'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+// Reutiliza a imagem pronta nos redesenhos do dock. O compartilhamento no iPad
+// precisa receber o arquivo dentro do toque, depois de encerrada a renderização.
+const profImagens=new WeakMap();
+function profArquivoDaCamada(layer,f,perfis){
+  const varios=(perfis||layer.features.filter(profEixoSalvo)).length>1;
+  const sufixo=varios?' - '+(f.props?.PERFIL||f.profileAxisName||'Perfil')+' #'+(layer.features.indexOf(f)+1):'';
+  return profNomeDownload(layer.name+sufixo);
+}
+function profPngComCabecalho(g,titulo){
+  return !!g.png&&g.pngTitle===titulo&&g.pngLayout==='cabecalho-camada';
+}
+function profDadosDaImagem(g,titulo,url){
+  const campos={layerTitle:titulo,pngTitle:titulo,pngLayout:'cabecalho-camada',png:url};
+  if(!g.dist?.length||!g.series?.length){
+    campos.originalPng=g.originalPng||g.png;
+    if(!g.originalPng&&g.pngTitle)campos.originalPngTitle=g.pngTitle;
+  }
+  return campos;
+}
+function profRegistraImagem(layer,f,grafico,titulo,url){
+  if(f.profileChart!==grafico||layer.name!==titulo||!canEditLayer(layer)||profPngComCabecalho(grafico,titulo))return;
+  Object.assign(grafico,profDadosDaImagem(grafico,titulo,url));
+  window.GeoMineSessionAutosave?.markDirty('PNG do perfil');
+}
+
+// Um PNG antigo pode ser a única cópia de um perfil. Reconhece o título nas
+// margens do modelo GeoMine antes de substituir texto na cópia de apresentação.
+function profTituloNaMargem(ctx,w,h,texto){
+  const k=w/860;
+  if(!texto||h/k<165)return null;
+  function manchas(y,altura,espaco){
+    const dados=ctx.getImageData(0,y,w,altura).data,grupos=[];
+    let ultima=-Infinity;
+    for(let x=0;x<w;x++){
+      let escuro=false;
+      for(let j=0,i=x*4;j<altura;j++,i+=w*4){
+        if(dados[i+3]>180&&Math.max(dados[i],dados[i+1],dados[i+2])<140){escuro=true;break;}
+      }
+      if(!escuro)continue;
+      if(x-ultima>espaco)grupos.push({x,fim:x});else grupos.at(-1).fim=x;
+      ultima=x;
+    }
+    return grupos;
+  }
+  const moldura=manchas(Math.round(18*k),1,1).find(g=>g.fim-g.x>w*.12&&Math.abs((g.fim+g.x)/2-450*k)<3*k);
+  if(!moldura)return null;
+  const base=manchas(Math.round(h-40*k),1,1).some(g=>Math.abs(g.x-moldura.x)<2*k&&Math.abs(g.fim-moldura.fim)<2*k);
+  if(!base)return null;
+  const centro=(moldura.x+moldura.fim)/2,largura=ctx.measureText(texto).width;
+  for(const topo of [false,true]){
+    const y=topo?0:Math.round(h-20*k),altura=Math.floor(k*(topo?16:18));
+    const grupos=manchas(y,Math.max(1,altura),7*k);
+    for(let i=0;i<grupos.length;i++){
+      const {x,fim}=grupos[i],ancora=topo?(x+fim)/2:x;
+      if(Math.abs(ancora-(topo?centro:moldura.x))>3*k||
+          Math.abs(fim-x-largura)>Math.max(4*k,largura*.22))continue;
+      return {x:x-k,fim:fim+k,y,altura};
+    }
+  }
+  return null;
+}
+async function profPNGArquivado(grafico,titulo,f){
+  const img=new Image();img.src=grafico.originalPng||grafico.png;
+  await Promise.all([img.decode(),document.fonts?.ready]);
+  const w=img.naturalWidth,h=img.naturalHeight,k=w/860,faixa=Math.max(1,Math.round(profAlturaCabecalho*k));
+  const cv=document.createElement('canvas');
+  try{
+    cv.width=w;cv.height=h;
+    const ctx=cv.getContext('2d');
+    ctx.drawImage(img,0,0);ctx.font='600 '+(13*k)+'px Signika, sans-serif';
+    const n=profPartesDoEixo(f)[0]?.length||2;
+    const nomes=[grafico.originalPngTitle||(!grafico.originalPng&&grafico.pngTitle),grafico.axisDecor?.titulo,
+      profTituloVertices(f.profileAxisName||f.props?.INICIO||'A',n)];
+    for(const antigo of new Set(nomes.filter(Boolean))){
+      const area=profTituloNaMargem(ctx,w,h,antigo);
+      if(!area)continue;
+      ctx.fillStyle='#fff';
+      ctx.fillRect(Math.floor(area.x),area.y,Math.ceil(area.fim)-Math.floor(area.x)+1,area.altura);
+      break;
+    }
+    const saida=document.createElement('canvas');
+    try{
+      const escala=Math.min(1,16384/w,16384/(h+faixa),Math.sqrt(16000000/(w*(h+faixa))));
+      saida.width=Math.max(1,Math.floor(w*escala));saida.height=Math.max(1,Math.floor((h+faixa)*escala));
+      const c=saida.getContext('2d');c.scale(escala,escala);c.fillStyle='#fff';c.fillRect(0,0,w,h+faixa);
+      c.drawImage(cv,0,faixa);c.scale(k,k);profDesenhaCabecalho(c,titulo,w/k);
+      return await layoutPNG300(saida);
+    }finally{saida.width=saida.height=1;}
+  }finally{cv.width=cv.height=1;}
+}
+function profImagem(grafico,titulo,f){
+  const anterior=profImagens.get(grafico);
+  if(anterior?.titulo===titulo)return anterior.promessa;
+  const entrada={titulo};
+  entrada.promessa=(async()=>{
+    const amostras=grafico.series?.length&&grafico.dist?.length;
+    if(typeof grafico.png==='string'&&(!amostras||profPngComCabecalho(grafico,titulo))){
+      const prefix='data:image/png;base64,';
+      if(!grafico.png.startsWith(prefix+'iVBORw0KGgo'))throw new Error('PNG do perfil inválido');
+      if(profPngComCabecalho(grafico,titulo)){
+        return {url:grafico.png,blob:new Blob([b64ToBytes(grafico.png.slice(prefix.length))],{type:'image/png'})};
+      }
+      const blob=await profPNGArquivado(grafico,titulo,f);
+      return {blob,url:await profDataURL(blob)};
+    }
+    const blob=await profPNG({...grafico,layerTitle:titulo},grafico.ve);
+    return {blob,url:await profDataURL(blob)};
+  })().catch(e=>{
+    if(profImagens.get(grafico)===entrada)profImagens.delete(grafico);
+    throw e;
+  });
+  profImagens.set(grafico,entrada);
+  return entrada.promessa;
+}
+
+async function profImagensParaGravar(){
+  const imagens=new Map(),sessao=S.prof;
+  for(const L of S.layers){
+    if(L.gtype!=='line')continue;
+    for(const f of L.features){
+      if(S.prof!==sessao)return imagens;
+      const g=f.profileChart,titulo=L.name;
+      if(!g||profPngComCabecalho(g,titulo)||(!g.png&&(!g.series?.length||!g.dist?.length)))continue;
+      try{
+        const {url}=await profImagem(g,titulo,f);
+        if(!imagens.has(L))imagens.set(L,new Map());
+        imagens.get(L).set(f,{g,titulo,grafico:{...g,...profDadosDaImagem(g,titulo,url)}});
+      }catch(e){
+        console.warn('Não foi possível atualizar a imagem de “'+titulo+'” na cópia do projeto.',e);
+      }
+    }
+  }
+  return imagens;
+}
+function profFeicoesParaGravar(L,imagens){
+  const prontas=imagens?.get(L);
+  if(!prontas)return L.features;
+  return L.features.map(f=>{
+    const item=prontas.get(f);
+    return item&&item.g===f.profileChart&&item.titulo===L.name?{...f,profileChart:item.grafico}:f;
+  });
+}
+
+function profNomeDownload(nome){
+  return String(nome||'Perfil').replace(/[\\/:*?"<>|\x00-\x1f]/g,'_')+'.png';
+}
+// Cada local mantém o arquivo publicado até a próxima imagem. O clique no link
+// entrega o download ao navegador, inclusive quando o projeto está offline.
+const profDownloads=new Map();
+function profLiberaDownload(local){
+  const anterior=profDownloads.get(local);
+  if(!anterior)return;
+  profDownloads.delete(local);
+  if(anterior.usado)setTimeout(()=>URL.revokeObjectURL(anterior.url),60000);
+  else URL.revokeObjectURL(anterior.url);
+}
+function profPreparaDownload(link,blob,nome,local){
+  let item=profDownloads.get(local);
+  if(!item||item.blob!==blob||item.nome!==nome){
+    profLiberaDownload(local);
+    const anexo=new File([blob],nome,{type:'application/octet-stream'});
+    item={blob,nome,url:URL.createObjectURL(anexo),usado:false};
+    profDownloads.set(local,item);
+  }
+  link.href=item.url;link.download=nome;link.title='Baixar em Downloads';
+  link.onclick=()=>{item.usado=true;};
+}
+function profLinkPNG(blob,nome){
+  const link=document.createElement('a');
+  link.className='mini pr-baixar';link.textContent='Baixar PNG';
+  profPreparaDownload(link,blob,nome,'propriedades');
+  return link;
+}
+
+function profMostraFoto(url,nome){
+  document.getElementById('profFotoOriginal')?.close();
+  const dialog=document.createElement('dialog');
+  dialog.id='profFotoOriginal';dialog.setAttribute('aria-label','Salvar em Fotos');
+  dialog.innerHTML='<div class="modal-h"><b>Salvar em Fotos</b><button type="button" class="mini" autofocus>Fechar</button></div>'+
+    '<div class="modal-b"><p class="hint">Mantenha a imagem pressionada e escolha “Salvar em Fotos” ou “Salvar Imagem”.</p></div>';
+  const img=new Image();img.alt=nome;img.src=url;
+  dialog.lastElementChild.append(img);
+  dialog.querySelector('button').onclick=()=>dialog.close();
+  dialog.onclose=()=>dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+}
+function profAcaoFotos(acoes,imagem,nome){
+  const ios=/iPad|iPhone|iPod/i.test(navigator.userAgent)||/Mac/i.test(navigator.platform)&&navigator.maxTouchPoints>1;
+  const toque=ios||navigator.maxTouchPoints>0||matchMedia('(pointer:coarse)').matches;
+  const arquivo=new File([imagem.blob],nome,{type:'image/png'}),dados={files:[arquivo]};
+  let aceita=typeof navigator.share==='function';
+  try{if(aceita&&typeof navigator.canShare==='function')aceita=navigator.canShare(dados);}catch{aceita=false;}
+  if(!aceita&&!toque)return;
+  const botao=document.createElement('button');botao.type='button';botao.className='mini';
+  botao.textContent=ios||!aceita?'Salvar em Fotos':'Compartilhar';
+  botao.onclick=async()=>{
+    if(aceita){
+      try{await navigator.share(dados);return;}
+      catch(e){if(e?.name==='AbortError')return;}
+    }
+    if(botao.isConnected)profMostraFoto(imagem.url,nome);
+  };
+  acoes.append(botao);
+}
+
+// Guarda a imagem na mesma feição que já contém as amostras e a escala.
+// Se o projeto for salvo enquanto o PNG codifica, essas amostras já estão no arquivo.
+function profGuardaPNG(layer,f){
+  const grafico=f.profileChart,sessao=S.prof,link=document.getElementById('prDownloadPNG');
+  if(!grafico?.dist?.length||!grafico.series?.length)return;
+  const titulo=layer.name;
+  const atual=()=>S.prof===sessao&&S.layers.includes(layer)&&layer.features.includes(f)&&f.profileChart===grafico&&layer.name===titulo;
+  const noComando=()=>sessao.savedAxis?.feature===f&&sessao.savedAxis.result===sessao.result;
+  if(noComando()){
+    link.removeAttribute('href');link.setAttribute('aria-disabled','true');link.title='Preparando PNG…';
+  }
+  Promise.resolve().then(async()=>{
+    if(!atual())return;
+    const {url,blob}=await profImagem(grafico,titulo,f);
+    if(!atual())return;
+    profRegistraImagem(layer,f,grafico,titulo,url);
+    if(noComando()){
+      profPreparaDownload(link,blob,profArquivoDaCamada(layer,f),'comando');
+      link.removeAttribute('aria-disabled');
+    }
+  }).catch(e=>{if(atual()&&noComando())link.title='Falha ao preparar o PNG: '+e.message;});
+}
+
+async function profGraficoDoArquivo(arquivo){
+  const url=await profDataURL(new Blob([arquivo],{type:'image/png'}));
+  if(!url.startsWith('data:image/png;base64,iVBORw0KGgo'))throw new Error('O arquivo encontrado não é um PNG válido.');
+  const img=new Image();img.src=url;await img.decode();
+  return {png:url};
+}
+
+// Em arquivos antigos o nome da camada pode ter sido alterado depois da exportação.
+function profNomeExportadoAnterior(f){
+  if(f.profilePngName)return f.profilePngName;
+  if(f.profileAxisName)return profNomePNG(f.profileAxisName);
+  const p=f.props;
+  if(p&&/^[A-Za-z]$/.test(p.INICIO))return profNomePNG(p.INICIO);
+  return '';
+}
+
+async function profPNGDaPastaLocal(registro,nome,interativo){
+  const pasta=registro.folder;
+  if(await pasta.queryPermission({mode:'read'})!=='granted'){
+    if(!interativo||await pasta.requestPermission({mode:'read'})!=='granted')return null;
+  }
+  let handle;
+  try{handle=await pasta.getFileHandle(nome);}
+  catch(e){if(e.name==='NotFoundError')return null;throw e;}
+  // Uma pasta compartilhada por dois projetos pode conter dois "perfil_A.png" de origens diferentes.
+  let encontrou=false;
+  for await(const item of pasta.values()){
+    if(item.kind!=='file'||!/\.(?:ccmgis|alagis|geocampo)$/i.test(item.name))continue;
+    if(item.name!==registro.name)return null;
+    encontrou=true;
+  }
+  return encontrou?handle.getFile():null;
+}
+
+const profImagensAnteriores=new WeakMap();
+function profBuscaPNGAnterior(L,f,interativo){
+  const anterior=profImagensAnteriores.get(f);
+  if(anterior&&(!interativo||anterior.grafico||(anterior.interativo&&anterior.pendente)))return anterior.promessa;
+  const sessao=S.prof,projeto=S.projectId,nome=profNomeExportadoAnterior(f);
+  const entrada={pendente:true,interativo};
+  entrada.promessa=(async()=>{
+    if(!nome)throw Error('O eixo antigo não registra o nome do PNG. Escolha o arquivo já exportado.');
+    if(S.layers.some(l=>l.gtype==='line'&&l.features.some(outro=>outro!==f&&profEixoSalvo(outro)&&
+        profNomeExportadoAnterior(outro).toLowerCase()===nome.toLowerCase()))){
+      throw Error('Há mais de um eixo com o nome de exportação '+nome+'. Escolha o PNG deste perfil.');
+    }
+    const registro=window.GeoMineProjectTabSession?.state?.().record;
+    let arquivo=null;
+    if(registro?.projectId===projeto&&registro.source?.kind!=='drive'&&registro.folder?.kind==='directory'){
+      arquivo=await profPNGDaPastaLocal(registro,nome,interativo);
+    }
+    if(!arquivo)arquivo=await window.GeoMineDriveSave?.readProfileExport?.(projeto,nome,interativo);
+    if(!arquivo)throw Error('O PNG '+nome+' não foi encontrado na pasta do projeto. Você pode vincular a cópia exportada.');
+    const grafico=await profGraficoDoArquivo(arquivo);
+    if(profImagensAnteriores.get(f)!==entrada||S.prof!==sessao||S.projectId!==projeto||!S.layers.includes(L)||!L.features.includes(f))return null;
+    entrada.grafico=f.profileChart||grafico;
+    if(!f.profileChart&&canEditLayer(L)){
+      f.profileChart=grafico;
+      window.GeoMineSessionAutosave?.markDirty('PNG original do perfil');
+    }
+    return entrada.grafico;
+  })().finally(()=>{entrada.pendente=false;});
+  profImagensAnteriores.set(f,entrada);
+  return entrada.promessa;
+}
+
+function profFichaAnterior(corpo,L,f,atualizar){
+  corpo.innerHTML='<div data-prof-antigo><div class="pr-acoes"><button type="button" class="mini pr-baixar" data-prof-baixar>Localizar PNG</button></div>'+
+    '<div class="hint" role="status">Localizando a imagem salva na pasta do projeto…</div>'+
+    '<div class="pr-acoes" data-prof-opcoes hidden><button type="button" class="mini" data-prof-vincular>Vincular PNG</button>'+
+    '<button type="button" class="mini" data-prof-gerar>Gerar pelo eixo</button></div><input type="file" accept="image/png,.png" hidden></div>';
+  const painel=corpo.firstElementChild,botao=painel.querySelector('[data-prof-baixar]'),status=painel.querySelector('[role=status]');
+  const opcoes=painel.querySelector('[data-prof-opcoes]'),input=painel.querySelector('input');
+  async function buscar(interativo){
+    if(interativo){botao.disabled=true;status.textContent='Buscando o PNG do perfil…';}
+    try{
+      const grafico=await profBuscaPNGAnterior(L,f,interativo);
+      if(!grafico||!painel.isConnected||activeLayer()!==L)return;
+      atualizar(interativo);
+    }catch(e){
+      if(!painel.isConnected||(!interativo&&botao.disabled))return;
+      if(e.code==='drive/authorization-needed'){
+        botao.textContent='Acessar PNG no Drive';
+        status.textContent='Autorize a leitura da imagem já exportada.';
+      }else status.textContent=e.message;
+      opcoes.hidden=false;
+    }finally{if(interativo)botao.disabled=false;}
+  }
+  painel.querySelector('[data-prof-vincular]').onclick=()=>{if(canEditLayer(L,true))input.click();};
+  input.onchange=()=>profVinculaPNG(L,f,input.files[0]);
+  painel.querySelector('[data-prof-gerar]').onclick=()=>profGerarPeloEixo(L,f);
+  botao.onclick=()=>buscar(true);
+  buscar(false);
+}
+
+function profGerarPeloEixo(L,f){
+  if(!S.layers.includes(L)||!L.features.includes(f)||!canEditLayer(L,true))return;
+  document.querySelector('#ribCats [data-cat-id="topografia"]')?.click();
+  document.querySelector('#ribbon [aria-label="Perfil Longitudinal"]')?.click();
+  const inicio=f.props.INICIO||'A';
+  const nome=f.profileAxisName||(/1$/.test(inicio)&&f.geom.length>2?inicio.slice(0,-1)+' · '+L.name:inicio);
+  document.getElementById('prName').value=nome;
+  profEscolheEixo(String(L.id)+':'+L.features.indexOf(f)+':0');
+  profRenderAxisChoices();
+  profUseVectorAxis();
+  if(S.prof.axisSelection?.feature===f)S.prof.savedAxis={layer:L,feature:f,name:nome,fonte:f,parte:0};
+}
+
+async function profVinculaPNG(L,f,arquivo){
+  if(!arquivo||!canEditLayer(L,true))return;
+  const anterior=f.profileChart;
+  try{
+    const grafico=await profGraficoDoArquivo(arquivo);
+    if(!S.layers.includes(L)||!L.features.includes(f)||f.profileChart!==anterior||!canEditLayer(L,true))return;
+    f.profileChart=grafico;
+    window.GeoMineSessionAutosave?.markDirty('imagem do perfil');
+    if(activeLayer()===L)propRefresh();
+  }catch(e){toast('Falha ao vincular o PNG: '+e.message);}
+}
+
+const profEscolhaDaCamada=new WeakMap();
+function profFichaDaCamada(host,L,perfis){
+  const card=host.querySelector('[data-prof-ficha]');
+  if(!card)return;
+  const seletor=card.querySelector('[data-prof-escolha]');
+  const selecionada=ppSelectedFeature(L)?.f;
+  const anterior=profEscolhaDaCamada.get(L);
+  let atual=anterior&&selecionada===anterior.selecionada?anterior.atual:selecionada;
+  if(!perfis.includes(atual))atual=perfis[0];
+  if(seletor){
+    profEscolhaDaCamada.set(L,{selecionada,atual});
+    const nomes=perfis.map(f=>(f.props?.PERFIL||f.profileAxisName)+' · #'+(L.features.indexOf(f)+1));
+    if(nomes.length!==seletor.length||nomes.some((n,i)=>seletor.options[i].text!==n))
+      seletor.replaceChildren(...nomes.map((n,i)=>new Option(n,String(i))));
+    seletor.value=String(perfis.indexOf(atual));
+    seletor.onchange=()=>{atual=perfis[+seletor.value];profEscolhaDaCamada.set(L,{selecionada,atual});mostrar(atual);};
+  }
+  mostrar(atual);
+
+  function mostrar(f,avisar=false){
+    const corpo=card.querySelector('[data-prof-corpo]'),grafico=f.profileChart||profImagensAnteriores.get(f)?.grafico;
+    corpo.dataset.profIndice=String(L.features.indexOf(f));
+    profEditorDoEixo(card,L,f);
+    const titulo=L.name,nome=profArquivoDaCamada(L,f,perfis);
+    const exibido=corpo._perfilExibido;
+    if(exibido?.f===f&&exibido.grafico===grafico&&exibido.titulo===titulo&&exibido.nome===nome)return;
+    corpo._perfilExibido={f,grafico,titulo,nome};
+    if(!grafico){
+      profFichaAnterior(corpo,L,f,avisar=>mostrar(f,avisar));
+      return;
+    }
+    corpo.innerHTML='<div class="hint" role="status">Preparando miniatura…</div>';
+    const status=corpo.firstElementChild;
+    profImagem(grafico,titulo,f).then(imagem=>{
+      const {url,blob}=imagem;
+      if(!status.isConnected||activeLayer()!==L||L.name!==titulo||(f.profileChart||profImagensAnteriores.get(f)?.grafico)!==grafico)return;
+      profRegistraImagem(L,f,grafico,titulo,url);
+      const img=new Image();img.className='pr-miniatura';img.alt='Gráfico de '+L.name+' · '+(f.props?.PERFIL||grafico.nome);img.src=url;
+      const acoes=document.createElement('div');acoes.className='pr-acoes';
+      const baixar=profLinkPNG(blob,nome);acoes.append(baixar);
+      profAcaoFotos(acoes,imagem,nome);
+      corpo.replaceChildren(img,acoes);
+      if(avisar){
+        const pronto=document.createElement('div');pronto.className='hint';pronto.setAttribute('role','status');
+        pronto.textContent='Imagem pronta. Toque em Baixar PNG para salvar em Downloads.';
+        corpo.append(pronto);baixar.focus({preventScroll:true});
+      }
+    }).catch(e=>{
+      if(!status.isConnected)return;
+      delete corpo._perfilExibido;
+      status.textContent='Falha ao preparar a miniatura: '+e.message;
+    });
+  }
+}
+
 function bindProfPanel(){
-  const sourceMode=document.getElementById('prSourceMode');if(sourceMode)sourceMode.onchange=()=>{profUpdateSourceMode(sourceMode.value);profInvalidateResult();};
+  const sourceMode=document.getElementById('prSourceMode');
+  if(sourceMode)sourceMode.onchange=()=>{
+    const anterior=S.prof.sourceMode||'raster',proximo=sourceMode.value;
+    const chaves=modo=>JSON.stringify([profSelectedRasters(modo).map(r=>r.id),profSelectedLines(modo).map(l=>l.id)]);
+    const antes=chaves(anterior);
+    // Commit a manually chosen source, or one already used in the chart, before hiding its picker.
+    for(const [modo,id,lista,escolha] of [['raster','prRasterSel','sourceRasterIds','rasterPick'],['vector','prVectorSel','sourceLineIds','vectorPick']]){
+      const sel=document.getElementById(id),v=sel.value;
+      if(proximo===modo||proximo==='mixed'||(anterior!==modo&&anterior!=='mixed')||!v)continue;
+      if(S.prof[escolha]===v||S.prof.result?.series.some(s=>s.sourceKey===(modo==='raster'?'R:':'L:')+v)){
+        S.prof[lista]=[...new Set([...(S.prof[lista]||[]),v])];
+        sel.value='';S.prof[escolha]='';
+      }
+    }
+    profRenderRasterSources();profRenderVectorSources();profUpdateSourceMode(proximo);
+    if(antes!==chaves(proximo))profInvalidateResult();
+  };
+  const importar=document.getElementById('btnPrImportTiff'),arquivo=document.getElementById('prTiffFile');
+  importar.onclick=()=>arquivo.click();
+  arquivo.onchange=async()=>{
+    const f=arquivo.files?.[0];arquivo.value='';if(!f)return;
+    const perfil=S.prof,projeto=S.projectId;importar.disabled=true;
+    try{
+      const r=await handleFiles([f],{elevationOnly:true});
+      if(!r?.ok||S.projectId!==projeto||S.prof!==perfil||!r.rasterIds?.length)return;
+      perfil.sourceRasterIds=[...new Set([...(perfil.sourceRasterIds||[]),...r.rasterIds.map(String)])];
+      perfil.rasterPick='';document.getElementById('prRasterSel').value='';
+      refreshProfPanel();profInvalidateResult();
+    }finally{importar.disabled=false;}
+  };
   const axisSelect=document.getElementById('prAxisVectorSel');if(axisSelect)axisSelect.onchange=()=>{
-    S.prof.axisPick=axisSelect.value;S.prof.axisSelection=null;S.prof.buf=[];S.prof.line=null;redrawProfPreview();profInvalidateResult();
+    profEscolheEixo(axisSelect.value);
   };
   const useAxis=document.getElementById('btnPrUseVectorAxis');if(useAxis)useAxis.onclick=profUseVectorAxis;
   { const add=document.getElementById('btnPrRasterAdd'),sel=document.getElementById('prRasterSel'),box=document.getElementById('prRasterChosen');
     if(sel)sel.onchange=()=>{S.prof.rasterPick=sel.value;profInvalidateResult();};
     if(add)add.onclick=()=>{const id=sel?.value;if(!id){toast('Escolha um MDT para comparar');return;}
       S.prof.sourceRasterIds=[...new Set([...(S.prof.sourceRasterIds||[]).map(String),String(id)])];
-    profRenderRasterSources();sel.value='';S.prof.rasterPick='';profInvalidateResult();};
+    profRenderRasterSources();profRenderVectorSources();sel.value='';S.prof.rasterPick='';profInvalidateResult();};
     if(box)box.onclick=e=>{const button=e.target.closest('.prRasterRemove');if(!button)return;
       S.prof.sourceRasterIds=(S.prof.sourceRasterIds||[]).filter(id=>String(id)!==String(button.dataset.id));
-      if(sel.value===button.dataset.id)sel.value='';S.prof.rasterPick=sel.value;profRenderRasterSources();profInvalidateResult();}; }
+      if(sel.value===button.dataset.id)sel.value='';S.prof.rasterPick=sel.value;profRenderRasterSources();profRenderVectorSources();profUpdateSourceMode(profSourceMode());profInvalidateResult();}; }
   { const add=document.getElementById('btnPrVectorAdd'),sel=document.getElementById('prVectorSel'),box=document.getElementById('prVectorChosen');
     if(sel)sel.onchange=()=>{S.prof.vectorPick=sel.value;profInvalidateResult();};
     if(add)add.onclick=()=>{const id=sel&&sel.value;if(!id){toast('Escolha uma camada vetorial 3D');return;}
@@ -5697,16 +6841,22 @@ function bindProfPanel(){
     { const R=profRotulos(); toast(`Toque no mapa para os vértices do perfil (${R.a} → ${R.b}). Depois: Gerar perfil`); }
   };
   document.getElementById('btnPrClear').onclick=()=>{ resetProfile(false); toast('Perfil e traçado limpos'); };
+  const campoVE=document.getElementById('prVE');
+  campoVE.oninput=campoVE.onchange=()=>{
+    const ve=profExageroVertical();
+    if(ve!=null&&S.prof.result&&String(ve)!==document.getElementById('profChart').dataset.exagero)
+      drawProfChart(S.prof.result,ve);
+  };
   document.getElementById('btnPrRun').onclick=runProfile;
   document.getElementById('btnPrNext').onclick=()=>{
     document.getElementById('prName').value=profProximaLetra();
-    redrawProfPreview();
+    if(S.prof.preview)redrawProfPreview();
     toast('Perfil '+document.getElementById('prName').value);
   };
   document.getElementById('prName').addEventListener('input',()=>{
-    redrawProfPreview();                       // atualiza as pontas no mapa ao vivo
+    if(S.prof.preview)redrawProfPreview();
     const p=S.prof.result;
-    if(p){ p.nome=profNome(); drawProfChart(p, +document.getElementById('prVE').value||2); }
+    if(p){ p.nome=profNome(); drawProfChart(p); }
   });
   document.getElementById('btnPrCSV').onclick=()=>{
     const p=S.prof.result; if(!p)return;
@@ -5714,9 +6864,29 @@ function bindProfPanel(){
     p.dist.forEach((t,k)=>{ csv+=t.toFixed(1)+';'+p.series.map(sr=>isNaN(sr.z[k])?'':sr.z[k].toFixed(2)).join(';')+'\n'; });
     download(new Blob([csv],{type:'text/csv'}), 'perfil_'+profNome().replace(/[^\w-]+/g,'_')+'.csv');
   };
-  document.getElementById('btnPrPNG').onclick=()=>{
-    const cv=document.getElementById('profChart'); if(!cv||!cv.toBlob)return;
-    cv.toBlob(b=>download(b,'perfil_'+profNome().replace(/[^\w-]+/g,'_')+'.png'),'image/png');
+  document.getElementById('btnPrPNG').onclick=async function(){
+    const perfil=S.prof.result;
+    if(!perfil||this.disabled)return;
+    const ve=profExageroVertical(true);
+    if(ve==null)return;
+    const salvo=S.prof.savedAxis;
+    const nome=salvo?.result===perfil?profArquivoDaCamada(salvo.layer,salvo.feature):profNomePNG(perfil.nome);
+    this.disabled=true;
+    try{
+      const grafico=salvo?.result===perfil&&salvo.feature.profileChart;
+      const blob=grafico?.series?.length&&grafico.ve===ve
+        ?(await profImagem(grafico,salvo.layer.name,salvo.feature)).blob
+        :await profPNG({...perfil},ve);
+      if(S.prof.result!==perfil)return;
+      const gravado=await download(blob,nome,{reportResult:true});
+      if((gravado?.status==='written'||gravado?.status==='drive')&&salvo?.result===perfil&&S.layers.includes(salvo.layer)&&
+         salvo.layer.features.includes(salvo.feature)&&canEditLayer(salvo.layer)){
+        salvo.feature.profilePngName=gravado.name||nome;
+        window.GeoMineSessionAutosave?.markDirty('arquivo do perfil');
+      }
+    }catch(e){
+      toast('Falha ao exportar o perfil: '+e.message);
+    }finally{this.disabled=false;}
   };
   { const eb=document.getElementById('g5Emb'), ebx=document.getElementById('g5EmbBox');
     if(eb&&ebx) eb.onchange=()=>{ ebx.style.display=eb.checked?'block':'none'; };
@@ -5876,7 +7046,7 @@ function profDXF(paraGeo5){
         dxfTexto(L, RT.a, X0, z1+h*0.6, h*1.6, 'ROTULOS', 1);
         dxfTexto(L, RT.b, X1, z1+h*0.6, h*1.6, 'ROTULOS', 1);
       }
-      dxfTexto(L, profTituloVertices(prof.nome, VD.length||2), (X0+X1)/2, z1+h*2.8, h*1.4, 'ROTULOS', 1);
+      dxfTexto(L, profTituloGrafico(prof), (X0+X1)/2, z1+h*2.8, h*1.4, 'ROTULOS', 1);
     }
     prof.series.forEach((s,i)=>
       dxfTexto(L, s.name, X1+3, z1-i*h*1.5, h, 'LEGENDA', 0));
@@ -5907,7 +7077,7 @@ function estimaPesoMB(alvoCell){
   let cels=0;
   (S.rasters||[]).forEach(r=>{ const d=r.d; if(!d) return;
     let nc=d.nc, nr=d.nr;
-    if(alvoCell && d.cs && alvoCell>d.cs*1.01){ const f=Math.max(1,Math.round(alvoCell/d.cs));
+    if(!['cava2-clipped','cava2-clipped-terrain','cava2-terrain-reference','geostatistics'].includes(r.src?.kind)&&alvoCell && d.cs && alvoCell>d.cs*1.01){ const f=Math.max(1,Math.round(alvoCell/d.cs));
       nc=Math.floor(nc/f); nr=Math.floor(nr/f); }
     cels+=nc*nr; });
   return cels*4*4/3/1048576;   // MB aproximados só dos rasters

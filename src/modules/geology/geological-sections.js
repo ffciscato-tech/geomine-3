@@ -592,7 +592,8 @@
       const item={key,name:option.name,mode:option.mode,color:colors[index%colors.length],segments:[],points:[]};
       if(option.mode==='design')Object.assign(item,projectDesignProfile(option.source,line,met,step,terrain));
       else if(option.mode==='vector'){
-        const L=option.source,parts=(L.features||[]).filter(f=>featureVisibleSafe(L,f)).flatMap(f=>projectVectorParts(f).map(p=>({...p,props:f.props||{}})))
+        const L=option.source,parts=(L.features||[]).filter(f=>featureVisibleSafe(L,f)&&
+          !(L._cava2DesignId&&L.gtype==='line'&&f.props?.ELEMENTO==='Interseção')).flatMap(f=>projectVectorParts(f).map(p=>({...p,props:f.props||{}})))
           .map(p=>({...p,xy:p.xy.map(x=>projectXY(L.crs,x))}));
         if(projectIsPit(L))Object.assign(item,projectVectorProfile(L,line,met,parts));
         else Object.assign(item,projectCrossings(line,met,parts),{method:'cruzamentos XYZ/zg; sem superfície interpolada'});

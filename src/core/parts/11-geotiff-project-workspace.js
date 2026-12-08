@@ -462,13 +462,18 @@ function projectNativeContext(item,kind){
     (kind==='ortho'?item._sourceRaw:item._projectSourceRaw)===source&&
     (kind==='ortho'?(item.url===data||typeof orthoMaskPreviewIdentity==='function'&&orthoMaskPreviewIdentity(item)===preview):item.d===data)&&projectNativePreview(item,kind)===preview;
 }
-async function projectNativeFingerprint(file){
+const driveRasterFingerprints=new WeakMap();
+async function projectNativeFingerprint(file,signal){
+  if(file.driveRef&&driveRasterFingerprints.has(file))return driveRasterFingerprints.get(file);
   const chunk=65536,offsets=[0,Math.max(0,Math.floor(file.size/2)-chunk/2),Math.max(0,file.size-chunk)],out=[];
   for(const offset of [...new Set(offsets)]){
-    const bytes=new Uint8Array(await file.slice(offset,Math.min(file.size,offset+chunk)).arrayBuffer());
+    const end=Math.min(file.size,offset+chunk);
+    const bytes=new Uint8Array(file.driveRef?await file.readRange(offset,end,signal):await file.slice(offset,end).arrayBuffer());
     out.push(offset+':'+projectNativeHash(bytes));
   }
-  return file.size+':'+out.join(':');
+  const fingerprint=file.size+':'+out.join(':');
+  if(file.driveRef)driveRasterFingerprints.set(file,fingerprint);
+  return fingerprint;
 }
 async function projectNativeMatches(file,d){
   // Sincronizadores podem alterar só a data da cópia. A identidade segue o
@@ -770,17 +775,17 @@ async function projectAutoSaveOrtho(askPermission,queued=false){
   if(!queued&&window.GeoMineNativeReuse)return GeoMineNativeReuse.serialize(I,()=>S.img===I?projectAutoSaveOrtho(askPermission,true):false);
   const current=projectNativeContext(I,'ortho');
   const valid=projectNativeRestoreAllowed(I,'ortho');
+  if(I._sourceRaw?.driveRef&&!askPermission)return true;
   if(!valid)projectNativeInvalidate(I);
   /* O original fica em memória como ArrayBuffer (lido do .tif) ou Blob
      (arquivo religado): qualquer um dos dois vira a cópia gravada. */
   const raw=I._sourceRaw;
-  const temRaw=!!raw && ((typeof Blob!=='undefined'&&raw instanceof Blob) || raw instanceof ArrayBuffer || ArrayBuffer.isView(raw));
+  const temRaw=orthoTemOriginal(I);
   if(!temRaw){
     if(valid)return true; // Referência já conferida; não trocar a prévia por um TIFF inventado.
     projectFolderStatus('A ortofoto está só como prévia: religue o GeoTIFF original antes de gravar.',false);
     return false;
   }
-  const arquivoNativo=(raw instanceof Blob)?raw:new Blob([raw],{type:'image/tiff'});
   try{
     let ds=await projectDirs(!!askPermission);
     if(!ds && askPermission){
@@ -798,6 +803,8 @@ async function projectAutoSaveOrtho(askPermission,queued=false){
       projectFolderStatus('✓ ortofoto existente: '+esc(reused.name),true);
       if(typeof cmdLog==='function')cmdLog('ortofoto reutilizada, sem nova cópia: '+I.projectFile,'info');return true;
     }
+    const arquivoNativo=raw.driveRef?await raw.originalFile():raw instanceof Blob?raw:new Blob([raw],{type:'image/tiff'});
+    if(!current())return false;
     const saved=await projectNativeWrite(ds,I,arquivoNativo,'ortho',current);
     if(!saved)return false;
     const nome=saved.name;

@@ -3,9 +3,9 @@ function addLayer(o){
   const palette=['#f5a524','#37c0aa','#e05252','#7aa2f7','#bb9af7','#9ece6a','#e0af68'];
   const col=o.color||palette[S.layers.length%palette.length];
   const L={id:uid++, name:o.name, gtype:o.gtype, features:o.features, fields:o.fields, crs:o.crs,
-    color:col, weight:2, fill:0.35, visible:true,
+    color:col, weight:2, fill:0.35, visible:o.visible!==false,
     labelField:o.labelField||'', labelFields:Array.isArray(o.labelFields)?o.labelFields.slice():null,
-    llayer:null, groupId:null,
+    llayer:null, groupId:o.groupId??null,
     /* Em pontos, cada feição representa uma observação. Portanto textos
        repetidos não podem apagar o rótulo de outro ponto. O argumento final
        também migra estilos antigos que haviam herdado unique:true. */
@@ -13,6 +13,9 @@ function addLayer(o){
     src:o.src||S._srcNow||null,          // arquivo de origem
     sym:{mode:'single', color:col, stroke:col, hatch:'solid', hatchScale:1, weight:2, fill:0.35, dash:'',
          field:'', classes:[], cats:[], ramp:'amber'}};
+  if(L.gtype==='line' && Number.isFinite(o.initialLineWeight)){
+    L.weight=o.initialLineWeight; L.sym.weight=o.initialLineWeight;
+  }
   /* Camada geográfica CONVERTE para o UTM de trabalho na entrada: shapefile
      oficial vem em SIRGAS geográfica, e mantê-la em graus deixava coordenada,
      tabela e exportação fora do padrão do projeto. A conversão é física — a
@@ -33,7 +36,7 @@ function addLayer(o){
     if(L.gtype==='point' && window.GeoMinePointSymbols)
       window.GeoMinePointSymbols.autoApplyLayer(L);
   }catch(e){ console.warn('biblioteca de símbolos pontuais',e); }
-  if(!L.labelField&&L.src&&(L.src.url||L.src.provider))window.GeoMineAutomaticLabels?.apply(L,L.src);
+  if(!L.labelField&&!Array.isArray(L.labelFields)&&!L.lbl.expr&&L.src&&(L.src.url||L.src.provider))window.GeoMineAutomaticLabels?.apply(L,L.src);
   S.layers.unshift(L);
   if(o.sourceLayer)placeProductAbove(L,o.sourceLayer);
   /* Produto de um comando (Mesclar, Dissolver, curvas, bacias...): entra na
@@ -685,16 +688,16 @@ function cnApply(L){
       const flat=(Array.isArray(f.zg[0])? f.zg.flat() : f.zg).filter(v=>isFinite(v));
       return flat.length? flat[0] : NaN;
     }
-    return parseFloat(String(f.props[src]).replace(',','.'));
+    return labelNumericValue(f.props[src])??NaN;
   };
-  const dec=Number.isInteger(intM)?0:1;
+  const dec=Math.min(8,contourPrecision(intM));
   let nM=0,nS=0,nX=0;
   L.features.forEach(f=>{
     const z=zOf(f);
     if(!isFinite(z)){ f.props.CLASSE='SECUND'; f.props.COTA_TXT=''; nX++; return; }
     const m=Math.abs(z/intM-Math.round(z/intM))*intM<=eps;
     f.props.CLASSE=m?'MESTRA':'SECUND';
-    f.props.COTA_TXT=m? z.toLocaleString('pt-BR',{minimumFractionDigits:dec,maximumFractionDigits:dec}) : '';
+    f.props.COTA_TXT=m? z.toLocaleString('pt-BR',{minimumFractionDigits:dec,maximumFractionDigits:Math.max(8,dec)}) : '';
     if(m)nM++; else nS++;
   });
   [['CLASSE','C',8],['COTA_TXT','C',12]].forEach(([nm,tp,ln])=>{
@@ -706,9 +709,13 @@ function cnApply(L){
     {value:'SECUND', color:shadeHex(base,1.35), weight:wS},
   ]};
   if(rotular){
-    L.labelField='COTA_TXT';
-    const c=labelCfg(L); c.place='center'; c.size=Math.max(c.size,8);
-  } else if(L.labelField==='COTA_TXT') L.labelField='';
+    const c=labelCfg(L);
+    if(!labelAtivo(L)&&!c.lineOrientationSet){c.place='curva';c.rot='1';c.lineOrientationSet=true;}
+    L.labelField='COTA_TXT'; L.labelFields=['COTA_TXT'];
+  } else if(L.labelField==='COTA_TXT'){
+    L.labelFields=labelCampos(L).filter(field=>field!=='COTA_TXT');
+    L.labelField=L.labelFields[0]||'';
+  }
   drawLayer(L); refreshUI();
   toast(`Curvas: ${nM} mestras (${intM} m) · ${nS} secundárias`+(nX?` · ${nX} sem cota`:''));
 }
@@ -1116,16 +1123,26 @@ function labelCampoEhCota(nome){
     t.startsWith('elev')||t.startsWith('altim'));
 }
 /* Valor de UM campo, já formatado (caixa, decimais, prefixo/sufixo). */
+function labelNumericValue(value, grouped=false){
+  if(grouped && typeof value==='string' && /^[-+]?\d{1,3}(?:\.\d{3})+$/.test(value.trim()))
+    return GeoMineNumberFormat.number(value.trim().replace(/\./g,''));
+  if(typeof value==='string' && /^[-+]?(?:\d+|\d{1,3}(?:\.\d{3})+),\d+(?:e[-+]?\d+)?$/i.test(value.trim()))
+    return GeoMineNumberFormat.number(value.trim().replace(/\./g,'').replace(',','.'));
+  return GeoMineNumberFormat.number(value);
+}
 function labelValor(L, f, fld, c, pointIndex=0){
   let v = fld.charAt(0)==='$' ? geomValor(L,f,fld,pointIndex) : (f.props ? f.props[fld] : null);
+  if(fld==='PERFIL'&&f.profileDecor?.titulo)v=f.profileDecor.titulo;
   /* Shapefile/GeoJSON 3D pode trazer o Z na geometria, sem preencher COTA no
      DBF. Para um campo claramente altimétrico, usa esse Z apenas quando o
      atributo está vazio; um ponto realmente sem Z continua sem rótulo. */
   if((v==null||v==='')&&L.gtype==='point'&&labelCampoEhCota(fld))v=geomValor(L,f,'$Z',pointIndex);
   if(v==null || v==='') return null;
-  if(c.dec>=0){
-    const n=GeoMineNumberFormat.number(typeof v==='string'?v.replace(',','.'):v);
-    if(n!==null)v=GeoMineNumberFormat.format(n,c.dec);
+  if(c.dec>=0 || (fld==='COTA_TXT' && f.props?.CLASSE==='MESTRA')){
+    const n=labelNumericValue(v,fld==='COTA_TXT' && f.props?.CLASSE==='MESTRA');
+    const identifier=/^(?:\$?ID|FID|OBJECTID|OID|COD_IMOVEL)$/i.test(fld) ||
+      (typeof v==='string' && /^[-+]?0\d/.test(v.trim()) && L.fields?.some(fd=>fd.name===fld&&fd.type==='C'));
+    if(n!==null && !identifier)v=GeoMineNumberFormat.format(n,c.dec>=0?c.dec:GeoMineNumberFormat.decimals(L));
   }else if(fld.charAt(0)==='$'&&typeof v==='number'&&fld!=='$ID')v=GeoMineNumberFormat.format(v,GeoMineNumberFormat.decimals(L));
   else v=GeoMineNumberFormat.field(L,fld,v);
   let t=String(v);
@@ -1169,7 +1186,7 @@ function labelUniqueSet(L){
      A opção "nomes iguais somente uma vez" continua valendo para linhas sem
      repetição e para as demais geometrias. */
   const repeteLinha=L.gtype==='line'&&(+c.rep||0)>0;
-  if(c.unique===false || (L.gtype!=='point'&&c.place==='curva') || repeteLinha)return null;
+  if(c.unique===false || repeteLinha || (c.place==='curva'&&!c.lineOrientationSet))return null;
   const best=new Map();
   for(let idx=0;idx<(L.features||[]).length;idx++){
     const f=L.features[idx];
@@ -1277,8 +1294,8 @@ function labelPontosCurva(L, f, repM){
       acumFeic+=tot;
     }
     if(!alvos.length) return;
+    let acc=0,i=0;
     alvos.forEach(sAlvo=>{
-      let acc=0, i=0;
       while(i<segL.length && acc+segL[i]<sAlvo){ acc+=segL[i]; i++; }
       if(i>=segL.length) i=segL.length-1;
       const t=segL[i]>0 ? (sAlvo-acc)/segL[i] : 0;
@@ -1290,10 +1307,155 @@ function labelPontosCurva(L, f, repM){
       const dA=M[i], dB=M[i+1];
       let ang=Math.atan2(-(dB[1]-dA[1]), dB[0]-dA[0])*180/Math.PI;
       if(ang>90) ang-=180; else if(ang<-90) ang+=180;   // mant\u00e9m o texto leg\u00edvel
-      out.push({ll:[w[1],w[0]], pt:[px,py], ang});
+      out.push({ll:[w[1],w[0]], pt:[px,py], ang,ring:r,segment:i});
     });
   });
   return out;
+}
+
+let curveLabelId=0;
+let curveMeasureContext;
+function curveLabelWidth(text,config,size) {
+  curveMeasureContext ||= document.createElement('canvas').getContext('2d');
+  const ctx=curveMeasureContext;
+  const italic=config.style.includes('italic')?'italic':'normal';
+  const weight=config.style.includes('bold')?'700':'400';
+  // Measure at the same relative size in screen pixels and in layout millimetres.
+  ctx.font=italic+' '+weight+' 100px '+config.font;
+  let width=0;
+  for(const line of String(text).split('\n'))width=Math.max(width,ctx.measureText(line).width);
+  return (width*.005+.45)*size;
+}
+
+// Extract a centred portion of this part in the coordinates of the actual display.
+function curveLabelPath(sample,project,half) {
+  const ring=sample.ring;
+  if(!ring || !(half>0))return null;
+  const centre=project(sample.pt), last=ring.length-1;
+  if(!centre.every(Number.isFinite))return null;
+  const closed=last>1 && ring[0][0]===ring[last][0] && ring[0][1]===ring[last][1];
+  function side(start,dir) {
+    const points=[];
+    let prev=centre, remaining=half, idx=start, travelled=0;
+    // A closed path may cross its seam. Do not pile letters onto a second lap.
+    for(let visited=0;visited<=last;visited++,idx+=dir) {
+      if(idx<0 || idx>last){
+        if(!closed)break;
+        idx=idx<0?last-1:1;
+      }
+      const p=project(ring[idx]),length=Math.hypot(p[0]-prev[0],p[1]-prev[1]);
+      if(!Number.isFinite(length))return null;
+      if(length<1e-8)continue;
+      if(length>=remaining){
+        const t=remaining/length;
+        points.push([prev[0]+t*(p[0]-prev[0]),prev[1]+t*(p[1]-prev[1])]);
+        return points;
+      }
+      remaining-=length;travelled+=length;points.push(p);prev=p;
+    }
+    // Short open features keep their terminal direction beyond the last vertex.
+    if(closed || !travelled)return null;
+    const before=points.length>1?points[points.length-2]:centre;
+    const t=remaining/Math.hypot(prev[0]-before[0],prev[1]-before[1]);
+    points.push([prev[0]+t*(prev[0]-before[0]),prev[1]+t*(prev[1]-before[1])]);
+    return points;
+  }
+  const left=side(sample.segment,-1),right=side(sample.segment+1,1);
+  if(!left || !right)return null;
+  const points=left.reverse().concat([centre],right);
+  const a=points[0],b=points[points.length-1],dx=b[0]-a[0],dy=b[1]-a[1];
+  if(Math.hypot(dx,dy)<half*.4)return null; // a very tight turn is more legible on its tangent
+  if(dx<0 || (Math.abs(dx)<1e-8 && dy>0))points.reverse();
+  return points.map((p,i)=>(i?'L':'M')+p[0].toFixed(3)+' '+p[1].toFixed(3)).join('');
+}
+function curveLabelSVG(path,text,c,size,strokeWidth) {
+  const id='gm-label-path-'+(++curveLabelId);
+  const attr=v=>esc(String(v)).replace(/"/g,'&quot;');
+  const lines=String(text).split('\n');
+  const body=lines.map((line,i)=>{
+    const dy=(.34+(i-(lines.length-1)/2)*1.15)*size;
+    return '<text dy="'+dy.toFixed(3)+'"><textPath href="#'+id+'" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#'+id+
+      '" text-anchor="middle" startOffset="50%" xml:space="preserve">'+esc(line)+'</textPath></text>';
+  }).join('');
+  return '<defs><path id="'+id+'" d="'+path+'"/></defs><g font-family="'+attr(c.font)+'" font-size="'+size+
+    '" font-weight="'+(c.style.includes('bold')?'700':'400')+'" font-style="'+(c.style.includes('italic')?'italic':'normal')+
+    '" fill="'+attr(c.color)+'" stroke="'+(strokeWidth>0?attr(c.halo):'none')+'" stroke-width="'+strokeWidth+
+    '" stroke-linejoin="round" paint-order="stroke fill">'+body+'</g>';
+}
+function curveMapMarker(L,f,sample,text,c,pane,px,offset) {
+  const rotate=String(c.rot??'1')!=='0';
+  const dimension=!!window.GeoMineDimensions?.isFeature(L,f);
+  const tangent=rotate?' rotate('+sample.ang.toFixed(1)+'deg)':'';
+  const flat='<div'+(dimension?' class="gm-dimension-text"':'')+' style="'+labelCSS(c,px)+
+    ';transform:translate(-50%,-50%)'+offset+tangent+';white-space:nowrap;text-align:center;line-height:1.15">'+labelHTML(text)+'</div>';
+  const follow=rotate && c.place==='curva' && sample.ring && !dimension;
+  const marker=L2.marker(sample.ll,{interactive:dimension,keyboard:dimension,pane,
+    icon:L2.divIcon({className:'gc-label'+(dimension?' gm-dimension-label':''),iconSize:[0,0],html:follow?'':flat})});
+  if(follow){
+    function paint(){
+      const element=marker.getElement();
+      if(!element)return;
+      const zoom=map.getZoom(),origin=map.project(sample.ll,zoom);
+      const project=p=>{
+        const w=toWGS(L.crs,p[0],p[1]);
+        const screen=map.project([w[1],w[0]],zoom);
+        return [screen.x-origin.x,screen.y-origin.y];
+      };
+      const path=curveLabelPath(sample,project,curveLabelWidth(text,c,px));
+      element.innerHTML=path?'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1" style="position:absolute;left:0;top:0;overflow:visible;pointer-events:none">'+
+        curveLabelSVG(path,text,c,px,2*(+c.haloW||0))+'</svg>':flat;
+    }
+    marker.on('add',()=>{
+      paint();map.on('zoomend',paint);
+      if(document.fonts?.status==='loading')
+        document.fonts.ready.then(()=>{if(marker.getElement()?.isConnected)paint();});
+    })
+          .on('remove',()=>map.off('zoomend',paint));
+  }
+  if(dimension)GeoMineDimensions.registerLabel(L,f,marker);
+  return marker;
+}
+
+
+function largeLineLabels(L,pane) {
+  const group=L2.layerGroup(),c=labelCfg(L),unique=labelUniqueSet(L);
+  const px=Math.max(7,(+c.size||8)*1.35);
+  function paint(){
+    group.clearLayers();
+    const bounds=map.getBounds().pad(.06), dots=new Set(),mapSize=map.getSize();
+    const maxLabels=Math.min(600,Math.max(80,Math.ceil(mapSize.x*mapSize.y/1600)));
+    const [dx,dy]=c.place==='curva'?[0,0]:labelShift(c);
+    const offset=(dx||dy)?' translate('+dx*3+'px,'+dy*3+'px)':'';
+    const along=c.place==='curva'||c.rep>0;
+    let n=0;
+    for(let idx=0;idx<L.features.length && n<maxLabels;idx++){
+      const f=L.features[idx],line=L._vertexPaths.get(f);
+      const box=line?.getBounds();
+      if(!box?.isValid() || !bounds.intersects(box) || (unique && !unique.has(f)))continue;
+      const text=labelText(L,f,idx);
+      if(text==null)continue;
+      let samples;
+      if(along)samples=labelPontosCurva(L,f,+c.rep||0);
+      else{
+        const p=labelAnchorPt(L,f);
+        if(!p)continue;
+        const w=toWGS(L.crs,p[0],p[1]);
+        samples=[{ll:[w[1],w[0]],ang:0}];
+      }
+      for(const sample of samples){
+        if(n>=maxLabels)break;
+        if(!bounds.contains(sample.ll))continue;
+        const p=map.latLngToContainerPoint(sample.ll);
+        const cell=Math.floor(p.x/(3*px))+','+Math.floor(p.y/(1.5*px));
+        if(dots.has(cell))continue;
+        dots.add(cell);n++;
+        group.addLayer(curveMapMarker(L,f,sample,text,c,pane,px,offset));
+      }
+    }
+  }
+  group.on('add',()=>{paint();map.on('moveend',paint);})
+       .on('remove',()=>{map.off('moveend',paint);group.clearLayers();});
+  return group;
 }
 
 /* Ponto de ancoragem do rótulo, no CRS da camada */
@@ -1340,10 +1502,29 @@ function labelCSS(c, px){
 /* aplica hachura ao path SVG do Leaflet (mapa) */
 /* CSS do quadradinho de amostra no painel de camadas — reflete o estilo real:
    sem preenchimento = vazado (só o contorno); hachura = listra indicativa. */
+/* Um estilo aplicado com o pincel só representa a classe inteira quando as
+   feições exibidas concordam. As propriedades divergentes vêm da simbologia da classe. */
+function commonLegendStyles(layer,features){
+  if(!features||(layer.gtype!=='line'&&layer.gtype!=='polygon'))return null;
+  let samples=null;
+  for(const f of features){
+    if(window.GeoMineFeatureStyleBrush?.has(layer,f)){samples=new Map();break;}
+  }
+  if(!samples)return null;
+  for(const f of features){
+    if(!f?.geom||!featureVisible(layer,f))continue;
+    const key=classOf(layer,f),style=featureStyle(layer,f),common=samples.get(key);
+    if(!common){samples.set(key,{...style});continue;}
+    for(const prop of Object.keys(common)){
+      if(common[prop]!==style[prop])delete common[prop];
+    }
+  }
+  return samples;
+}
 /* Miniatura da camada/classe. Para PONTO, desenha o próprio símbolo em SVG —
    a caixinha colorida genérica não representa a feição (era a queixa: painel
    e legenda diferentes do mapa).                                            */
-function swatchHTML(L, item){
+function swatchHTML(L, item, featureStyles){
   if(L.gtype==='point'){
     const cfg=ptCfg(L);
     const shape=(item&&item.shape)||cfg.shape||'circle';
@@ -1355,8 +1536,8 @@ function swatchHTML(L, item){
     return `<span class="swatch" style="background:#fff;display:flex;align-items:center;justify-content:center">`+
       ptSVG({shape,size:13,rot:0,dip:null,params,def}, co, st, wt)+`</span>`;
   }
-  const it=item||L.sym;
   if(L.gtype==='line'){
+    const it={...(item||L.sym),...featureStyles?.get(item||null)};
     const co=it.stroke||it.color, wt=Math.min(4, it.weight??L.sym.weight??2);
     const dash=(it.dash??L.sym.dash)||'';
     return `<span class="swatch" style="background:#fff;display:flex;align-items:center;justify-content:center">`+
@@ -1365,7 +1546,17 @@ function swatchHTML(L, item){
       (dash?`stroke-dasharray="${dash}" `:'')+`stroke-linecap="round"/>`+
       (window.GeoMineLineArrows?GeoMineLineArrows.svg([1,10],[11,2],{...GeoMineLineArrows.style(it,L.sym),arrowSize:4},co,Math.min(wt,1.3)): '')+`</svg></span>`;
   }
-  return `<span class="swatch" style="${swatchCSS({color:it.color, stroke:it.stroke||L.sym.stroke||it.color, hatch:it.hatch??L.sym.hatch, fill:it.fill??L.sym.fill}, it.color)}"></span>`;
+  const it=item||L.sym;
+  const style={color:it.color,stroke:it.stroke||it.color||L.sym.stroke,hatch:it.hatch??L.sym.hatch,
+    fill:it.fill??L.sym.fill,weight:it.weight??L.sym.weight,dash:it.dash??L.sym.dash,...featureStyles?.get(item||null)};
+  const background=swatchCSS(style,style.color);
+  const weight=Number(style.weight??2),dash=dashValues(style.dash).join(' ');
+  if(weight<=0)return `<span class="swatch" style="${background};border:0"></span>`;
+  if(!dash)return `<span class="swatch" style="${background}"></span>`;
+  const width=Math.min(3,Math.max(0.5,weight)),inset=width/2,size=20-width;
+  return `<span class="swatch" style="display:flex;align-items:center;justify-content:center;border:0;background:transparent">`+
+    `<svg width="100%" height="100%" viewBox="0 0 20 20" aria-hidden="true" style="${background};border:0">`+
+    `<rect x="${inset}" y="${inset}" width="${size}" height="${size}" fill="none" stroke="${style.stroke||style.color}" stroke-width="${width}" stroke-dasharray="${dash}"/></svg></span>`;
 }
 function swatchCSS(sym, cor){
   const c = cor || sym.color;
@@ -1615,7 +1806,7 @@ function desenhaNuvemCanvas(L){
   const ov=L2.imageOverlay(cv.toDataURL('image/png'),
     [[sw[1],sw[0]],[ne[1],ne[0]]],{opacity:0.95, pane:panelDaCamada('L'+L.id)});
   const fg=L2.featureGroup([ov]);
-  if(L.visible!==false)fg.addTo(map);
+  if(L.visible!==false&&!treeGroupHidden(L))fg.addTo(map);
   L.llayer=fg;
   if(!L._nuvemAviso){ L._nuvemAviso=1;
     toast(`"${L.name}": ${L.features.length.toLocaleString('pt-BR')} pontos — desenho de nuvem (canvas)`); }
@@ -1730,10 +1921,10 @@ function drawLayer(L,options){
      passam a abrir diretamente com a quantidade de unidades. */
   if(typeof containerCountLayerRole==='function'&&containerCountLayerRole(L)==='pontos'){
     if(!L._containerLabelMigrated){
-      if(!L.labelField||L.labelField==='ID')L.labelField='EMPILHADOS';
+      if(!Array.isArray(L.labelFields)&&!labelCfg(L).expr&&(!L.labelField||L.labelField==='ID'))L.labelField='EMPILHADOS';
       L._containerLabelMigrated=true;
     }
-    L.lbl=Object.assign(defaultLabelCfg(),L.lbl||{},{unique:false,onMap:true});
+    L.lbl=Object.assign(defaultLabelCfg(),L.lbl||{},{unique:false});
   }
   L._snapCache=null; L._endCache=null;   // vértices mudaram: invalida os caches de snap
   /* Revisão geométrica usada pela assinatura do 3D. Antes a assinatura
@@ -1776,7 +1967,7 @@ function drawLayer(L,options){
     R={renderer:L._cnvR, pane:paneNome};
   } else R={pane:paneNome};
   const labelUnicas=(!big&&labelAtivo(L))?labelUniqueSet(L):null;
-  if(big && labelAtivo(L) && !L._bigWarn){ L._bigWarn=1;
+  if(big && L.gtype!=='line' && labelAtivo(L) && !L._bigWarn){ L._bigWarn=1;
     toast(`"${L.name}": ${L.features.length.toLocaleString('pt-BR')} feições — modo desempenho (canvas, sem rótulos/padrões SVG)`); }
   (append?L.features.slice(appendFrom):L.features).forEach((f,localIdx)=>{
     const idx=localIdx+(append?appendFrom:0);
@@ -1831,6 +2022,7 @@ function drawLayer(L,options){
       const lls=featToLatLngs(L,f); const lyr=L2.polyline(lls,style); lyr._fidx=idx; layers.push(lyr);L._vertexPaths.set(f,lyr);
       if(window.GeoMineDimensions?.isFeature(L,f))GeoMineDimensions.registerGeometry(L,f,lyr);
       if(window.GeoMineLineArrows)layers.push(...GeoMineLineArrows.leaflet(lls,st,R));
+      profMarcasNoMapa(layers,L,f,idx,lls,st,R,paneRotulos);
     } else {
       const lls=featToLatLngs(L,f); const lyr=L2.polygon(lls,style); lyr._fidx=idx; layers.push(lyr);L._vertexPaths.set(f,lyr);
       if(!big){
@@ -1884,17 +2076,10 @@ function drawLayer(L,options){
       const aoLongo=L.gtype!=='point'&&(cfg.place==='curva'||repeteLinha);
       if(txt!=null && cfg.onMap!==false && aoLongo){
         const px=Math.max(7,(+cfg.size||8)*1.35);
-        const gira=String(cfg.rot??'1')!=='0';
         const [ddx,ddy]=cfg.place==='curva'?[0,0]:labelShift(cfg);
         const desloc=(ddx||ddy)?` translate(${ddx*3}px,${ddy*3}px)`:'';
         labelPontosCurva(L,f,+cfg.rep||0).forEach(pt=>{
-          const rot = gira? ` rotate(${pt.ang.toFixed(1)}deg)` : '';
-          const dimension=!!window.GeoMineDimensions?.isFeature(L,f);
-          const textMarker=L2.marker(pt.ll,{interactive:dimension, keyboard:dimension, pane:paneRotulos,
-            icon:L2.divIcon({className:'gc-label'+(dimension?' gm-dimension-label':''), iconSize:[0,0],
-              html:`<div${dimension?' class="gm-dimension-text"':''} style="${labelCSS(cfg,px)};transform:translate(-50%,-50%)${desloc}${rot};white-space:nowrap;text-align:center;line-height:1.15">${labelHTML(txt)}</div>`})});
-          if(dimension)GeoMineDimensions.registerLabel(L,f,textMarker);
-          layers.push(textMarker);
+          layers.push(curveMapMarker(L,f,pt,txt,cfg,paneRotulos,px,desloc));
         });
       }
       else if(cfg.onMap!==false){
@@ -1929,7 +2114,9 @@ function drawLayer(L,options){
     zApply();setTimeout(()=>polyRefs.forEach(([lyr,st])=>applyHatch(lyr,st)),0);
     return;
   }
-  const fg=L2.featureGroup(layers).addTo(map);
+  if(big && L.gtype==='line' && labelAtivo(L) && labelCfg(L).onMap!==false)
+    layers.push(largeLineLabels(L,paneRotulos));
+  const fg=L2.featureGroup(layers);
   // Ferramentas que trabalham SOBRE o mapa (traçar perfil, bacia, desenhar geometrias)
   // precisam receber o clique mesmo quando ele cai em cima de uma feição vetorial.
   // Antes o DomEvent.stop() era incondicional e engolia o clique, impedindo, p.ex.,
@@ -1950,7 +2137,7 @@ function drawLayer(L,options){
     // O ponto real do cursor consulta a hierarquia inteira antes de selecionar.
     if(['select','del','pan','vertex'].includes(S.tool)){
       const ll=(e.originalEvent&&map.mouseEventToLatLng)?map.mouseEventToLatLng(e.originalEvent):e.latlng;
-      const hit=window.GeoMineDimensions?.componentOwner?.(e)||feicaoSobPonto(ll,S.touch?Math.round(SNAP_PX*1.6):SNAP_PX);
+      const hit=profDonoDaMarca(e)||window.GeoMineDimensions?.componentOwner?.(e)||feicaoSobPonto(ll,S.touch?Math.round(SNAP_PX*1.6):SNAP_PX);
       if(hit)pickFeature(hit.L,hit.idx,ll,{partIdx:hit.ringIndex,originalEvent:e.originalEvent});
       L2.DomEvent.stop(e);return;
     }
@@ -1967,7 +2154,7 @@ function drawLayer(L,options){
     }
     L2.DomEvent.stop(e);
   });
-  L.llayer=fg; if(!L.visible) map.removeLayer(fg);
+  L.llayer=fg; if(L.visible!==false&&!treeGroupHidden(L))fg.addTo(map);
   L._drawnFeatures=L.features;L._drawnCount=L.features.length;L._drawnBig=big;
   zApply();
   // aplicar hachuras após render (paths já existem no DOM)

@@ -74,6 +74,7 @@ function gmBatchSourceKind(type,source){
 function gmBatchOriginalRaster(source){
   const raw=source&&source._sourceRaw;
   if(!raw)return null;
+  if(raw.driveRef&&typeof raw.originalFile==='function')return raw;
   if(typeof Blob!=='undefined'&&raw instanceof Blob)return raw.size>0?raw:null;
   if(typeof ArrayBuffer!=='undefined'&&raw instanceof ArrayBuffer)return raw.byteLength>0?raw:null;
   if(typeof ArrayBuffer!=='undefined'&&ArrayBuffer.isView&&ArrayBuffer.isView(raw))return raw.byteLength>0?raw:null;
@@ -452,7 +453,7 @@ async function buildLayerExportArtifact(job,usedNames){
   }else if(format==='tifsrc'){
     const raw=gmBatchOriginalRaster(source);actualCRS=gmBatchImageCRS(source,format);
     dimensions=[+source._W0||null,+source._H0||null];sourceDimensions=dimensions.slice();
-    files.push({path:folder+base+'.tif',data:raw});
+    files.push({path:folder+base+'.tif',data:raw.driveRef?await raw.originalFile():raw});
   }else{
     const payload=await gmBatchImagePNG(source);actualCRS=payload.crs;dimensions=[payload.width,payload.height];cellCount=payload.width*payload.height;
     sourceDimensions=[+source._W0||payload.width,+source._H0||payload.height];

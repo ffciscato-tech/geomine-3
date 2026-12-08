@@ -276,8 +276,7 @@ function runBishop(){
     }
     out+=`${r.nS} fatias · ${r.tried.toLocaleString('pt-BR')} círculos · <span style="color:var(--ink-dim)">Válido para ruptura circular (solo/saprolito/estéril/maciço muito fraturado). Rocha com descontinuidades persistentes: usar análise cinemática.</span>`;
     document.getElementById('bshOut').innerHTML=out;
-    const VE=+document.getElementById('profVE').value||2;
-    drawProfChart(prof,VE);
+    drawProfChart(prof);
     drawBishopFig();
     toast('Bishop: FS = '+r.FS.toFixed(2));
   },30);

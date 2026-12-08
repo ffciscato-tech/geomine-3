@@ -296,7 +296,7 @@ function bindRightSelect(){
     const confirmed=!el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true}));
     if(confirmed||commandActive){mark(x,y);return true;}
     const r=el.getBoundingClientRect(),ll=map.containerPointToLatLng([x-r.left,y-r.top]);
-    const hit=window.GeoMineDimensions?.componentOwner?.(e)||feicaoSobPonto(ll,S.touch?Math.round(SNAP_PX*1.6):SNAP_PX);
+    const hit=profDonoDaMarca(e)||window.GeoMineDimensions?.componentOwner?.(e)||feicaoSobPonto(ll,S.touch?Math.round(SNAP_PX*1.6):SNAP_PX);
     if(hit){
       S.selRaster=null;
       if(typeof ED!=='undefined'&&ED.on&&typeof edSelecionar==='function')
@@ -325,7 +325,7 @@ function bindRightSelect(){
        propriedades, como o botão direito do Windows. */
     if(e.button===0&&e.ctrlKey&&S.tool==='select'&&!(S.drawBuf&&S.drawBuf.length)){
       const r=el.getBoundingClientRect(),ll=map.containerPointToLatLng([e.clientX-r.left,e.clientY-r.top]);
-      const hit=window.GeoMineDimensions?.componentOwner?.(e)||feicaoSobPonto(ll,S.touch?Math.round(SNAP_PX*1.6):SNAP_PX);
+      const hit=profDonoDaMarca(e)||window.GeoMineDimensions?.componentOwner?.(e)||feicaoSobPonto(ll,S.touch?Math.round(SNAP_PX*1.6):SNAP_PX);
       if(hit&&typeof pickFeature==='function')pickFeature(hit.L,hit.idx,ll,{partIdx:hit.ringIndex,originalEvent:e});
       return;
     }
@@ -459,11 +459,17 @@ function setTool(t){
     if(S._drenTmp){ try{ map.removeLayer(S._drenTmp); }catch(e){} S._drenTmp=null; }
     S._drenBuf=null; S._drenCont=null; S._drenNome=null;
   }
+  if(S.tool==='profile'&&t!=='profile')profLimpaPrevia();
   if(S.tool==='geoSection'&&t!=='geoSection'){
     const geology=window.GeoMineGeology;
     if(geology&&typeof geology.sectionEndPreview==='function')geology.sectionEndPreview();
   }
   S.tool=t; document.querySelectorAll('.mtool').forEach(b=>{ if(b.id==='btnSnap'||b.id==='btnVertexGuides') return; b.classList.toggle('on',b.dataset.tool===t); });
+  const tracarPerfil=document.getElementById('btnPrDraw');
+  if(tracarPerfil){
+    tracarPerfil.setAttribute('aria-pressed',String(t==='profile'));
+    tracarPerfil.classList.toggle('gm-card-primary',t==='profile');
+  }
   if(typeof inundPointButtonUI==='function')inundPointButtonUI(t==='inund');
   if(t!=='forma' && typeof formaLimpaPrev==='function'){ formaLimpaPrev(); if(typeof FORMA==='object'){ FORMA.tipo=null; FORMA.dim=null; } if(typeof formaArrastoFim==='function') formaArrastoFim(); }
   clearDraw(); clearVertices();
@@ -501,7 +507,7 @@ function setTool(t){
   }
   if(t!=='info' && typeof infoFecha==='function') infoFecha();
   if(t==='attr'){
-    openAttr(); S.tool='select';
+    openSelectedAttr(); S.tool='select';
     const bs=document.querySelector('[data-tool="select"]'), ba=document.querySelector('[data-tool="attr"]');
     if(bs) bs.classList.add('on'); if(ba) ba.classList.remove('on');
   }
@@ -516,8 +522,8 @@ const TOOL_INSTR={
   pan:'Navegação: pressione a roda do mouse e arraste para mover; gire a roda para zoom.',
   select:'Seleção ligada: toque numa feição para selecionar/editar. Pressione a roda e arraste para mover o mapa.',
   point:'Desenhar PONTO: toque no mapa para criar cada ponto. Esc encerra.',
-  line:'Desenhar LINHA: toque para somar vértices; Ctrl+Z desfaz o último; toque duplo ou Esc conclui.',
-  poly:'Desenhar POLÍGONO: toque para somar vértices; Ctrl+Z desfaz; toque duplo ou Esc fecha e conclui.',
+  line:'Marque os vértices da linha. Ctrl+Z desfaz o último vértice. Para concluir, pressione Enter ou Esc ou dê um toque duplo.',
+  poly:'Marque os vértices do polígono. Ctrl+Z desfaz o último vértice. Para fechar o polígono, pressione Enter ou Esc ou dê um toque duplo.',
   profile:'PERFIL: toque nos pontos da linha de perfil; toque duplo conclui e gera o gráfico. Esc cancela.',
   basin:'BACIA: toque no ponto de saída (exutório) sobre o MDT para delimitar a área de contribuição.',
   measure:'MEDIR: marque dois pontos sobre uma ou duas linhas para obter ΔZ, distância 3D, inclinação e azimute. Esc limpa a medição sem sair da ferramenta.',

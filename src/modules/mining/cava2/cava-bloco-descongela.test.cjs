@@ -19,7 +19,6 @@ function ambiente(){
     const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)), rad=g=>g*Math.PI/180, fmt=(n,c=1)=>(isFinite(n)?n:0).toFixed(c);
     ${fonte.slice(i0,f0+3)}
     const objs={}, tipoDe=k=>k.indexOf("pilha")===0?"pilha":"cava", parametros=()=>({});
-    let segueUmaVez=null;      // só o Apagar a rampa liga (cava-apagar-rampa.test.cjs); aqui fica sempre desligado
     const travasFixas=k=>{ const o=objs[k]; return (o && o.bermas && Array.isArray(o.bermas._travas)) ? o.bermas._travas : []; };
     const soltaPinos=t=>{ t.P=null; t.projecaoEntrada=null; };
     const anelDaGeracao=(d,g)=>(d && d.aneis && d.aneis[d.aneis.length-1-g]) || null;

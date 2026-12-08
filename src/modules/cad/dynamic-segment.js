@@ -28,10 +28,24 @@ function focus(key){const el=document.getElementById(key==='angle'?'gmSegmentAng
 function keyEvent(e){const d=draft();if(!d||!context||d.key!==context.key)return;const inside=box?.contains(e.target),input=e.target?.tagName==='INPUT';
  if(e.key==='Tab'&&(inside||!e.target?.closest?.('input,textarea,select,[contenteditable="true"]'))){e.preventDefault();e.stopImmediatePropagation();focus(document.activeElement?.id==='gmSegmentLength'?'angle':'length');return;}
  if(e.key==='Escape'&&inside){e.preventDefault();e.stopImmediatePropagation();locks={length:null,angle:null};document.activeElement?.blur();refresh();map.getContainer().focus({preventScroll:true});return;}
- if(e.key==='Enter'&&(inside||locks.length!=null||locks.angle!=null)){e.preventDefault();e.stopImmediatePropagation();commit();return;}
+ const mapFocus=e.target===document.body||e.target===document||e.target===map.getContainer();
+ if(e.key==='Enter'&&!e.isComposing&&(inside||mapFocus&&(locks.length!=null||locks.angle!=null))){
+   e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)commit();return;
+ }
  if(!inside&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&/^[0-9.,+\-]$/.test(e.key)&&!e.target?.closest?.('input,textarea,select,[contenteditable="true"]')){e.preventDefault();e.stopImmediatePropagation();const el=focus('length');el.value=e.key;locks.length=e.key;refresh();}
 }
 document.addEventListener('keydown',keyEvent,true);
+// Enter após a entrada de medidas conclui a feição, inclusive na linha de comandos vazia.
+document.addEventListener('keydown',e=>{
+  if((e.key!=='Enter'&&e.code!=='NumpadEnter')||e.defaultPrevented||e.isComposing||
+      e.ctrlKey||e.altKey||e.metaKey||e.shiftKey)return;
+  if(!['line','poly'].includes(S.tool)||!S.drawBuf.length||
+      (S._view&&!['map','2d'].includes(S._view))||document.querySelector('.modal-bg.on,dialog[open]'))return;
+  const target=e.target,command=target?.id==='cmdIn'||target?.id==='a3CmdIn';
+  if(command?target.value.trim():target?.isContentEditable||target?.closest?.('input,textarea,select,button,a[href],[role="button"],[role="dialog"]'))return;
+  e.preventDefault();e.stopImmediatePropagation();
+  if(!e.repeat)completeDrawing();
+},true);
 // Invalidate a floating editor when a different command/project takes over.
 setInterval(()=>{if(context&&draft()?.key!==context.key)reset();},200);
 function beginAt(ll){if(draft())GeoMineOrtho.drawing(ll,false);}

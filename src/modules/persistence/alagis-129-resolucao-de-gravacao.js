@@ -62,7 +62,7 @@ function pesoRastersMB(alvoCell){
   let cels=0;
   (S.rasters||[]).forEach(r=>{ const d=r.d; if(!d) return;
     let nc=d.nc, nr=d.nr;
-    if(alvoCell && d.cs && alvoCell>d.cs*1.01){ const f=Math.max(1,Math.round(alvoCell/d.cs));
+    if(!['cava2-clipped','cava2-clipped-terrain','cava2-terrain-reference','geostatistics'].includes(r.src?.kind)&&alvoCell && d.cs && alvoCell>d.cs*1.01){ const f=Math.max(1,Math.round(alvoCell/d.cs));
       nc=Math.floor(nc/f); nr=Math.floor(nr/f); }
     cels+=nc*nr; });
   return cels*4*4/3/1048576;
@@ -94,21 +94,19 @@ window.escolheResolucaoSalvar=function(noCel){
     }
 
     const cabe=mb=>mb<TETO_MB*0.97;
+    opts.sort((a,b)=>(a.cell||0)-(b.cell||0));
+    const pesos=opts.map(a=>pesoRastersMB(a.cell)+vet);
+    const recomendado=pesos.findIndex(cabe);
     const linhas=opts.map((a,i)=>{
-      const mb=pesoRastersMB(a.cell)+vet;
-      const estoura=!cabe(mb);
-      const risco = estoura? 'style="color:#e5534b;font-weight:600"'
-                  : (mb>TETO_MB*0.85?'style="color:var(--amber)"':'');
-      const marca = estoura? ' · <span style="color:#e5534b">não cabe</span>'
-                  : (i===opts.findIndex(o=>cabe(pesoRastersMB(o.cell)+vet)) ? ' · recomendado' : '');
-      return `<label class="loel" style="display:flex;align-items:center;gap:10px;padding:9px 11px;
-        border:1px solid var(--line);border-radius:8px;margin:5px 0;cursor:pointer;${estoura?'opacity:.62':''}">
-        <input type="radio" name="resSalvar" value="${i}" style="accent-color:var(--amber)">
-        <div style="flex:1"><b>${a.rot}</b>${marca}</div>
-        <div ${risco} style="font-family:var(--mono);font-size:12px">~${mb.toFixed(0)} MB</div></label>`;
+      const estimativa=pesos[i],risco=!cabe(estimativa),nome=a.cell==null?'Nativa':a.rot;
+      const marca=risco?' · excede o limite':i===recomendado?' · recomendada':'';
+      return `<label class="gm-save-choice">
+        <input type="radio" name="resSalvar" value="${i}">
+        <span><b>${nome}</b><span class="gm-save-note">${marca}</span></span>
+        <span class="gm-save-size${risco?' high':''}">~${estimativa.toFixed(0)} MB</span>
+      </label>`;
     }).join('');
-
-    let idxIni=opts.findIndex(o=>cabe(pesoRastersMB(o.cell)+vet));
+    let idxIni=recomendado;
     if(idxIni<0) idxIni=opts.length-1;
 
     const bg=document.createElement('div'); bg.className='modal-bg on';
@@ -118,21 +116,15 @@ window.escolheResolucaoSalvar=function(noCel){
            resolução não mexe neles. Mesmo na opção mais baixa o arquivo não desce disso.
            Para ganhar espaço de verdade, recorte as camadas à área de estudo.</div>`
       : '';
-    bg.innerHTML=`<div class="modal" style="width:min(480px,100%)">
-      <div class="modal-h"><b>Resolução das superfícies ao salvar</b><div style="flex:1"></div>
-        <span class="gset" id="resX" style="font-size:16px;cursor:pointer">✕</span></div>
+    bg.classList.add('gm-save-resolution');
+    bg.innerHTML=`<div class="modal" role="dialog" aria-labelledby="gmSaveResTitle">
+      <div class="modal-h"><b id="gmSaveResTitle">Resolução das superfícies ao salvar</b><div style="flex:1"></div>
+        <button type="button" class="gset" id="resX" aria-label="Fechar">×</button></div>
       <div class="modal-b">
-        <div class="hint" style="margin-bottom:8px">
-          O <b>.ccmgis</b> é um JSON de uma linha, e o navegador não produz texto acima de
-          <b>${TETO_MB.toFixed(0)} MB</b> — acima disso a gravação falha, em qualquer destino.
-          Escolha com que resolução as superfícies vão para o arquivo; os rasters na tela
-          <b>não</b> mudam.</div>
-        ${linhas}
+        <div class="gm-work-card gm-save-options" role="radiogroup" aria-labelledby="gmSaveResTitle">${linhas}</div>
         ${avisoVet}
-        <div style="display:flex;gap:8px;margin-top:12px">
-          <button class="tbtn" id="resCancel" style="flex:1;justify-content:center">Cancelar</button>
-          <button class="tbtn" id="resOk" style="flex:1;justify-content:center;background:var(--amber);color:#1a1206;font-weight:600">Salvar</button>
-        </div>
+        <div class="gm-save-actions"><button class="tbtn" id="resCancel">Cancelar</button>
+          <button class="tbtn" id="resOk">Salvar</button></div>
       </div></div>`;
     document.body.appendChild(bg);
     { const rs=bg.querySelectorAll('input[name="resSalvar"]'); if(rs[idxIni]) rs[idxIni].checked=true; }

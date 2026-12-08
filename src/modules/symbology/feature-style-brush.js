@@ -1,5 +1,4 @@
-/* Pincel contínuo por feição. A aparência é um retrato independente da
-   classificação da camada; geometria, atributos e rótulos não são copiados. */
+/* Pincel contínuo. Cada destino recebe a aparência e os valores da origem em uma única edição. */
 (function(){
 'use strict';
 const TOOL='feature-style-brush',KEY='_featureStyle';
@@ -60,14 +59,118 @@ function active(){
  return true;
 }
 function instruction(){
- if(current)current.text.textContent='Pincel · '+current.count+' aplicação(ões) · clique nas feições · Esc encerra';
+ if(current)current.text.textContent='Estilo e atributos · '+current.count+' '+(current.count===1?'aplicação':'aplicações')+' · Esc encerra';
 }
+const fieldKey=name=>String(name??'').trim().toLocaleLowerCase('pt-BR');
+const sameValue=(a,b)=>Object.is(a,b)||(a!=null&&b!=null&&typeof a==='object'&&typeof b==='object'&&JSON.stringify(a)===JSON.stringify(b));
+const numericTypes=/^(?:N|F|I|B|O|INTEGER|REAL|DOUBLE|FLOAT|NUMBER|NUMERIC)$/i;
+function inferredField(name,value){
+ const number=typeof value==='number',logical=typeof value==='boolean';
+ return {name,type:number?'N':logical?'L':'C',length:number?20:logical?1:254,decimal:number?6:0};
+}
+function brushFields(L){
+ return (L.fields||[]).map(field=>typeof field==='string'?{name:field,type:'C',length:254}:field).filter(field=>field?.name);
+}
+function transferable(L,field){
+ const k=fieldKey(field.name);
+ if(!k||k.startsWith('$')||/^(?:__|_alagis_|_geomine_|_gm_)/.test(k)||['constructor','prototype'].includes(k))return false;
+ if(/^(?:fid|id|oid|ogc_fid|object_?id|global_?id|gid|uuid|guid|rowid)$/.test(k)||field.readOnly||field.primaryKey||autoAreaFieldReadOnly(field))return false;
+ if(/^(?:shape_+(?:area|len|leng|length)|area_(?:m2|ha|km2)|perim_(?:m|km)|comp_[23]d|cota_(?:ini|fim)|desnivel_m|decl_(?:pct|gr))$/.test(k))return false;
+ if(k==='sentido'&&edEhDrenagem(L))return false;
+ // Uma cota CAD armazena as pontas e a medição ao lado dos atributos do usuário.
+ if(window.GeoMineDimensions?.isLayer(L)&&/^(?:dim_cad|dist_m|medida|texto|angulo|(?:a|b|pos|txt)_[xy])$/.test(k))return false;
+ return true;
+}
+function matchField(fields,name){
+ const exact=fields.find(field=>field.name===name);
+ if(exact)return exact;
+ const key=fieldKey(name),matches=fields.filter(field=>fieldKey(field.name)===key);
+ if(matches.length>1)throw Error('O campo “'+name+'” corresponde a mais de uma coluna.');
+ return matches[0];
+}
+function snapshotAttributes(L,f){
+ const schema=brushFields(L),attributes=[];
+ for(const [name,value] of Object.entries(f.props||{})){
+  if(value===undefined)continue;
+  const field=matchField(schema,name)||inferredField(name,value);
+  if(transferable(L,field))attributes.push({field:clone(field),value:clone(value)});
+ }
+ return attributes;
+}
+function valueForField(value,source,target){
+ const from=String(source.type||'C').toUpperCase(),to=String(target.type||'C').toUpperCase();
+ if(value==null||from===to||(numericTypes.test(from)&&numericTypes.test(to)))return clone(value);
+ if(numericTypes.test(to)){
+  if(value==='')return null;
+  const text=typeof value==='string'&&value.includes(',')?value.replace(/\./g,'').replace(',','.'):value;
+  const n=GeoMineNumberFormat.number(text);
+  if(n!==null)return n;
+ }else if(to==='L'){
+  if(value==='')return null;
+  if(/^(true|t|v|sim|s|y|1)$/i.test(String(value)))return true;
+  if(/^(false|f|não|nao|n|0)$/i.test(String(value)))return false;
+ }else if(to==='C'||to==='M'){
+  if(['string','boolean','number'].includes(typeof value))return String(value);
+ }else if(to==='D'&&typeof value==='string'&&/^(?:\d{8}|\d{4}-\d{2}-\d{2})$/.test(value))return value;
+ throw Error('O valor de “'+source.name+'” é incompatível com a coluna “'+target.name+'” do destino.');
+}
+function planAttributes(L,f,source){
+ const fieldsBefore=L.fields,schema=brushFields(L),added=[],changes=[],claimed=new Set();
+ // Uma camada antiga pode ter colunas somente nas props de outras feições.
+ const legacy=new Map();
+ const samples=schema.length?[f]:L.features;
+ for(const feat of samples)for(const [name,value] of Object.entries(feat.props||{})){
+  if(!legacy.has(name))legacy.set(name,inferredField(name,value));
+ }
+ const inferred=[...legacy.values()],base=schema.length?schema:inferred;
+ for(const item of source){
+  const fd=item.field,declared=matchField(base,fd.name),existing=declared||matchField(inferred,fd.name);
+  const target=existing||fd,name=target.name;
+  if(!transferable(L,target))continue;
+  if(claimed.has(name))throw Error('Mais de um atributo da origem corresponde à coluna “'+name+'”.');
+  claimed.add(name);
+  if(!declared)added.push(clone(target));
+  let value=valueForField(item.value,fd,target);
+  if(name==='NOME'&&value&&edEhDrenagem(L)){
+   value=drenNomeUnicoBase(L,String(value),L.name.replace(/^Drenagem — /,''),L.features.indexOf(f));
+  }
+  if(!own(f.props,name)||!sameValue(f.props[name],value))
+   changes.push({name,had:own(f.props,name),before:clone(f.props?.[name]),after:value});
+ }
+ const fieldsAfter=added.length?[...base,...added]:fieldsBefore;
+ return {changes,added,definitions:added.map(field=>JSON.stringify(field)),fieldsBefore,fieldsAfter,
+  hadProps:own(f,'props'),nullProps:f.props==null,oldEmptyProps:f.props==null?f.props:undefined};
+}
+function setAttributeValues(f,plan,forward){
+ if(!plan?.changes.length)return;
+ const props={...f.props};
+ for(const v of plan.changes){
+  if(forward||v.had)props[v.name]=clone(forward?v.after:v.before);
+  else delete props[v.name];
+ }
+ if(!forward&&plan.nullProps&&!Object.keys(props).length){
+  if(plan.hadProps)f.props=plan.oldEmptyProps;else delete f.props;
+ }else f.props=props;
+}
+function removeAddedFields(L,plan){
+ if(!plan?.added.length)return;
+ const fields=L.fields||[],unused=new Set(plan.added.filter((field,i)=>fields.includes(field)&&JSON.stringify(field)===plan.definitions[i]));
+ if(!unused.size)return;
+ // Um campo novo pode ter passado a servir a outra feição, rótulo ou classificação.
+ for(const field of unused)if(L.features.some(f=>own(f.props,field.name)))unused.delete(field);
+ const refs=[L.sym?.field,L.labelField,...(L.labelFields||[]),L.lbl?.fltF,L.sym?.pt?.rotField,L.sym?.pt?.dipField,
+  ...[L.attrFilter,...(L.attrFilter?.rules||[]),...(L.attrFilterRules||[])].map(r=>r?.field)];
+ for(const field of unused)if(refs.includes(field.name)||String(L.lbl?.expr||'').includes('"'+field.name+'"'))unused.delete(field);
+ if(unused.size===plan.added.length&&fields.length===plan.fieldsAfter.length&&fields.every((f,i)=>f===plan.fieldsAfter[i]))
+  L.fields=plan.fieldsBefore;
+ else if(unused.size)L.fields=fields.filter(field=>!unused.has(field));
+}
+
 function snapshot(L,f){
  const effectiveStyle=featureStyle(L,f),style={};
  for(const key of keys)if(effectiveStyle[key]!==undefined)style[key]=clone(effectiveStyle[key]);
   const p=L.gtype==='point'?ptStyleOf(L,f,effectiveStyle):null;
- // RGB é uma aparência efetiva dos pontos importados, não um atributo a
- // transferir. Congele a cor vista sem transportar as colunas R/G/B.
+ // Capture a cor efetivamente exibida quando o ponto usa os valores RGB importados.
  if(p&&(p.shape==='circle'||L.features.length>BIG_LAYER)&&!has(L,f)&&f.props?.R!=null&&f.props?.G!=null&&f.props?.B!=null&&L._pintaRGB!==false){
   style.color=style.stroke=`rgb(${f.props.R|0},${f.props.G|0},${f.props.B|0})`;
   style.weight=0.4;
@@ -83,7 +186,7 @@ function start(L,idx){
   const f=L?.features?.[idx];
   if(!S.layers.includes(L)||!f||!['point','line','polygon'].includes(L.gtype))throw Error('Escolha uma feição vetorial para copiar o estilo.');
   if(!mapaVista2D())throw Error('Use o pincel no mapa 2D.');
-  const copied=snapshot(L,f);
+  const copied=snapshot(L,f),attributes=snapshotAttributes(L,f);
   cancel(false);setTool(TOOL);
   if(typeof ED!=='undefined'){ED.pend=null;ED.drag=null;try{edRedraw();}catch(_){}}
   closeFeatMenu();
@@ -94,25 +197,38 @@ function start(L,idx){
   const end=document.createElement('button');end.type='button';end.textContent='Encerrar';end.title='Encerrar pincel (Esc)';end.onclick=()=>cancel();hint.append(end);
   L2.DomEvent.disableClickPropagation(hint);L2.DomEvent.disableScrollPropagation(hint);
   map.getContainer().append(hint);map.getContainer().classList.add('gm-style-brush-on');
-  current={copied,project:S.projectId,generation:generation(),hint,text,count:0};instruction();
-  toast('Pincel de estilo: clique nas feições de destino. Esc ou botão direito encerra.');
+  current={copied,attributes,source:f,project:S.projectId,generation:generation(),hint,text,count:0};instruction();
+  toast('Toque nas feições de destino para aplicar o estilo e os atributos. Esc ou botão direito encerra.');
   return true;
  }catch(e){toast(e.message||String(e));return false;}
 }
-function refresh(L){
+function refresh(L,attributes){
+ const classes=L.sym?.mode==='cat'?L.sym.cats:L.sym?.mode==='grad'?L.sym.classes:null;
+ if(classes&&attributes?.changes.some(item=>item.name===L.sym.field)){
+  for(const c of classes)c.count=0;
+  for(const f of L.features){const c=classOf(L,f);if(c)c.count++;}
+ }
  drawLayer(L);refreshUI();
+ if(attributes&&attrView&&document.getElementById('attrPanel')?.classList.contains('open')&&
+   (attrView.layer===L||attrView.selection?.has(L)))openAttr(undefined,{layer:attrView.layer,selection:attrView.selection});
  try{layoutSeVisivel();}catch(_){}
- window.GeoMineSessionAutosave?.markDirty('estilo da feição alterado');
+ window.GeoMineSessionAutosave?.markDirty(attributes?'estilo e atributos da feição':'estilo da feição alterado');
 }
-function change(L,f,next){
+function change(L,f,next,attributes){
  const before={had:own(f,KEY),value:clone(f[KEY])};
  try{
   if(next===undefined)delete f[KEY];else f[KEY]=clone(next);
-  refresh(L);
-  undoPush({t:'featurestylebrush',project:S.projectId,L,f,before,after:JSON.stringify(f[KEY])});
+  if(attributes){
+   if(attributes.added.length)L.fields=attributes.fieldsAfter;
+   setAttributeValues(f,attributes,true);
+  }
+  refresh(L,attributes);
+  undoPush({t:'featurestylebrush',project:S.projectId,L,f,before,after:JSON.stringify(f[KEY]),attributes});
  }catch(e){
   if(before.had)f[KEY]=before.value;else delete f[KEY];
-  try{refresh(L);}catch(_){}throw e;
+  if(attributes?.added.length)L.fields=attributes.fieldsBefore;
+  setAttributeValues(f,attributes,false);
+  try{refresh(L,attributes);}catch(_){}throw e;
  }
 }
 function pick(L,idx){
@@ -123,8 +239,10 @@ function pick(L,idx){
   if(L.gtype!==current.copied.gtype)throw Error('O destino precisa ter o mesmo tipo de geometria da origem.');
   if(!editable(L))throw Error('A camada de destino está congelada ou sem permissão de edição.');
   requireActive(L,idx);
-  if(JSON.stringify(f[KEY])===JSON.stringify(current.copied))return true;
-  change(L,f,current.copied);current.count++;instruction();
+  if(f===current.source)return true;
+  const attributes=planAttributes(L,f,current.attributes);
+  if(!attributes.changes.length&&!attributes.added.length&&JSON.stringify(f[KEY])===JSON.stringify(current.copied))return true;
+  change(L,f,current.copied,attributes);current.count++;instruction();
   return true;
  }catch(e){toast(e.message||String(e));return false;}
 }
@@ -189,13 +307,15 @@ function resetLayer(L,{predicate}={}){
  return n;
 }
 function undo(a){
- if(a.project!==S.projectId||!S.layers.includes(a.L)||!a.L.features.includes(a.f)||!editable(a.L)||JSON.stringify(a.f[KEY])!==a.after){
+ if(a.project!==S.projectId||!S.layers.includes(a.L)||!a.L.features.includes(a.f)||!editable(a.L)||JSON.stringify(a.f[KEY])!==a.after||
+    a.attributes?.changes.some(v=>!own(a.f.props,v.name)||!sameValue(a.f.props[v.name],v.after))){
   toast('Não foi possível desfazer: a feição mudou ou a camada está bloqueada.');return false;
  }
  if(a.before.had)a.f[KEY]=clone(a.before.value);else delete a.f[KEY];
- if(S.undo.at(-1)===a)S.undo.pop();refresh(a.L);
- if(active()){current.count=Math.max(0,current.count-1);instruction();}
- toast('Estilo da feição desfeito.');return true;
+ setAttributeValues(a.f,a.attributes,false);removeAddedFields(a.L,a.attributes);
+ if(S.undo.at(-1)===a)S.undo.pop();refresh(a.L,a.attributes);
+ if(a.attributes&&active()){current.count=Math.max(0,current.count-1);instruction();}
+ toast(a.attributes?'Aplicação do pincel desfeita.':'Estilo da feição desfeito.');return true;
 }
 document.addEventListener('keydown',e=>{
  if(!active()||!['Escape','Enter'].includes(e.key))return;

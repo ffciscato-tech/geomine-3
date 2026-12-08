@@ -324,7 +324,8 @@ async function rasterURLPlot(r,options={}){
   const key=[options.preview?'preview':'native',styleKey,(+r._rev||0),g.nc+'x'+g.nr,g.xll,g.yll,g.cs,g.csy,
     plotBounds.join(',')].join('|');
   r._urlPlotBounds=plotBounds;
-  if(r._urlHi && r._hiKey===key) return r._urlHi;
+  const result=url=>options.withBounds?{url,bounds:plotBounds}:url;
+  if(r._urlHi&&r._hiKey===key)return result(r._urlHi);
   showLoad(`Renderizando ${r.name} em ${g.nc}×${g.nr}…`);
   await new Promise(rs=>setTimeout(rs,0));
   const cv=rasterCanvas(r, g);
@@ -334,7 +335,7 @@ async function rasterURLPlot(r,options={}){
      superfície e informar o erro do que desenhá-la fora do limite. */
   if(!cv) return null;
   r._hiKey=key; r._urlHi=cv.toDataURL('image/png');
-  return r._urlHi;
+  return result(r._urlHi);
 }
 
 /* Reprojeta a grade de exibição para Web Mercator, para que o retângulo do
@@ -869,6 +870,7 @@ async function ortoReligarTIFF(file,options){
     window.GeoMineSessionAutosave?.state?.generation===generation&&I._nativeRelinkRequest===request&&
     (!options.isCurrent||options.isCurrent());
   showLoad('Lendo o GeoTIFF da ortofoto…');
+  let opened;
   try{
     if(!options.restoreNative)await window.GeoMineImportRecovery?.before(options);
     file=await window.GeoMineOriginalSources?.stageFile?.(file,{...options,sourceKind:'ortho',isCurrent:current})||file;
@@ -877,9 +879,10 @@ async function ortoReligarTIFF(file,options){
     // A prévia salva já está visível. Religamos por intervalos sem aguardar
     // uma segunda cópia integral do TIFF no provedor Android.
     const src=await bufferFonte(file,{preferDirect:true});
-    const tiff=await rasterImportOpen(src);
+    const tiff=opened=await rasterImportOpen(src,{signal:options.signal,tiff:options.tiff});
     if(!current())return false;
     const img0=await tiff.getImage(0);
+    if(options.verifyImage&&!options.verifyImage(img0))throw Error('O arquivo não corresponde à ortofoto gravada no projeto.');
     const bb=img0.getBoundingBox();
     if(!bb || bb.some(v=>!isFinite(v))) throw new Error('GeoTIFF sem georreferência');
     const spp=img0.getSamplesPerPixel();
@@ -1027,13 +1030,16 @@ async function ortoReligarTIFF(file,options){
     // no mesmo pedido, sem manter dependência do File temporário do provedor.
     if(!options.restoreNative&&current())await window.GeoMineOriginalSources?.rememberFile(I,'ortho',file,{deferLocalHandoff:true});
     if(!current())return false;
-    if(!options.restoreNative)await window.GeoMineRasterSourceUI?.preferLocal(I,current);
+    if(!options.restoreNative&&!file.driveRef)await window.GeoMineRasterSourceUI?.preferLocal(I,current);
     if(!current())return false;
     orthoMaskRefreshUI(I);return true;
   }catch(e){
     if(current())toast('Não foi possível religar: '+(e&&e.message||e));
     return false;
-  }finally{ hideLoad(); }
+  }finally{
+    if(opened&&I._tiff!==opened)try{await opened.close();}catch(_){}
+    hideLoad();
+  }
 }
 
 /* ============================================================================
@@ -1216,7 +1222,7 @@ function clearDemTiles(){
 function demTilesAtivo(r){ return !!(r && !r._nativeCopyPending && !r._nativeSourceHolds?.size && r.demHD && r.d && (r.d._img0||r.d._full||!rasterPrecisaFonteTela(r.d)||r.style?.mode==='relevo_local') && r.visible!==false); }
 function demPreviewOpacity(r,tilesProntos){
   if(!r||!r.overlay||typeof r.overlay.setOpacity!=='function')return;
-  if(r.style?.mode==='relevo_local'){r.overlay.setOpacity(0);return;}
+  if(r.visible===false||r.style?.mode==='relevo_local'){r.overlay.setOpacity(0);return;}
   r.overlay.setOpacity(tilesProntos?0:((r.style&&r.style.opacity)??0.9));
 }
 function demTileFallbackState(gl){
@@ -1248,6 +1254,7 @@ function syncDemTiles(r){
   const alvos = r? [r] : (S.rasters||[]);
   for(const R of alvos){
     if(!R) continue;
+    if(R.visible===false&&R.overlay&&map.hasLayer(R.overlay))map.removeLayer(R.overlay);
     const id=String(R.id), quer=demTilesAtivo(R), atual=_demGrids.get(id);
     if(quer && !atual){
       const pane='demHD'+id;
@@ -1531,7 +1538,7 @@ function orthoOpacidade(){
 }
 function orthoPreviewOpacity(tilesProntos){
   const I=S.img; if(!I||!I.overlay||typeof I.overlay.setOpacity!=='function') return;
-  I.overlay.setOpacity((tilesProntos&&_orthoGrid)?0:orthoOpacidade());
+  I.overlay.setOpacity((I.visible===false||tilesProntos&&_orthoGrid)?0:orthoOpacidade());
 }
 function orthoSetOpacity(v){
   window.GeoMineLayoutLive?.change();
@@ -1568,7 +1575,9 @@ function orthoTileReadComplete(gl,cv,coords,mode){
   cv._orthoReadMode=mode;
   const fallback=gl._orthoFallbackTiles||(gl._orthoFallbackTiles=new Set());
   if(mode==='native'||mode==='fora'){
-    fallback.delete(cv);orthoTileRetryCancel(gl,cv);rasterTileCachePut(gl,cv,coords);
+    fallback.delete(cv);orthoTileRetryCancel(gl,cv);
+    // Outside the footprint, rebuilding an empty tile takes no source I/O.
+    if(mode==='native'||!geoMineAndroidRasterBrowser())rasterTileCachePut(gl,cv,coords);
   }else fallback.add(cv);
   orthoTileFallbackStatus(gl);
 }
@@ -1643,7 +1652,12 @@ function syncOrthoTiles(){
             if(!job.isCurrent()){finish();return;}
             orthoTileReadComplete(gl,cv,coords,'fallback');
             gl._nativeError=String(err?.message||err);
-            if(!gl._nativeNotice){gl._nativeNotice=true;toast('Original temporariamente indisponível. Prévia temporária; a resolução nativa continua selecionada.');}
+            if(!gl._nativeNotice){
+              gl._nativeNotice=true;
+              const message=err?.code==='drive/authorization-needed'?'Reconecte o Google Drive pelo botão ↻ ao lado do nome do projeto.':
+                err?.code==='drive/original-changed'?err.message:'Original temporariamente indisponível. Prévia temporária; a resolução nativa continua selecionada.';
+              toast(message);
+            }
             finish();orthoTileRetry(gl,cv,coords,px,job,err);
           });
         return cv;
@@ -1677,6 +1691,7 @@ function syncOrthoTiles(){
     map.removeLayer(_orthoGrid); _orthoGrid=null;
     if(I && I.overlay && I.visible!==false && !map.hasLayer(I.overlay)) I.overlay.addTo(map);
   }
+  if(I?.visible===false&&I.overlay&&map.hasLayer(I.overlay))map.removeLayer(I.overlay);
   if(!quer && I && I.overlay) orthoPreviewOpacity(false);   // sem tiles, a prévia volta à opacidade do controle
   /* Com a prévia por baixo, o pane dos tiles precisa ficar logo acima dela. */
   if(_orthoGrid){ const pn=map.getPane('orthoHD');
@@ -2149,7 +2164,7 @@ async function addRasterFromTIFF(f, fname, fsize,control){
   S.rasters.push(r); renderRaster(r); refreshUI();
   if(!control?.deferNative)projectAutoSaveRaster(r);
   const b=r.overlay&&r.overlay.getBounds?r.overlay.getBounds():null;
-  if(b) safeFit(b);
+  if(b&&!control?.keepView)safeFit(b);
   toast('Raster '+r.name+': original '+d._W0+'×'+d._H0+' células · resolução nativa por tiles');
   return r;
 }
@@ -3033,22 +3048,19 @@ function bindRasModal(){
     if(be) be.onclick=()=>exportaMDT(rasCur); }
   const bCT=document.getElementById('rasContour');
   if(bCT) bCT.onclick=async()=>{
-    if(!rasCur) return;
+    const raster=rasCur;
+    if(!raster)return;
     const iv=+document.getElementById('rasCInt').value;
-    if(!(iv>0)){ toast('Equidistância inválida'); return; }
-    const g=await gridProd(rasCur,'gerar a imagem da superfície');
-    if(g.nc*g.nr>60e6 && !confirm(`Grade de ${(g.nc*g.nr/1e6).toFixed(0)} M células — a geração pode levar minutos. Continuar?`)) return;
-    showLoad(`Curvas ${iv} m sobre ${g.nc}×${g.nr}…`);
-    await new Promise(rs=>setTimeout(rs,10));
-    let lines=[];
-    try{ lines=contourGrid(g, iv); }catch(e){ hideLoad(); toast('Falha: '+e.message); return; }
-    hideLoad();
-    if(!lines.length){ toast('Nenhuma curva gerada — verifique o intervalo'); return; }
-    addLayer({sourceLayer:rasCur,name:rasCur.name+' — curvas '+iv+' m', gtype:'line', crs:S.workCRS,
-      features:lines.map(ln=>({geom:ln.pts, multi:false, props:{COTA:+ln.z.toFixed(2)}})),
-      fields:[{name:'COTA',type:'N',length:12,decimal:2}], color:'#37c0aa'});
-    toast(`${lines.length} polilinhas a cada ${iv} m (grade ${g.native?'nativa':'de tela'} ${g.cs.toFixed(2)} m)`);
-    close();
+    if(!(iv>0) || !Number.isFinite(iv)){toast('Equidistância inválida');return;}
+    await generateRasterContours(raster,iv,null,(lines,g)=>{
+      if(!lines.length){toast('Nenhuma curva gerada — verifique o intervalo');return;}
+      addLayer({sourceLayer:raster,name:raster.name+' — curvas '+iv+' m',gtype:'line',crs:S.workCRS,
+        features:lines.map(ln=>({geom:ln.pts,multi:false,props:{COTA:contourElevation(ln.z,iv)}})),
+        fields:[{name:'COTA',type:'N',length:16,decimal:Math.max(2,contourPrecision(iv))}],
+        color:'#37c0aa',lbl:{place:'curva',rot:'1',lineOrientationSet:true}});
+      toast(lines.length+' polilinhas a cada '+iv+' m (grade '+(g.native?'nativa':'de tela')+' '+g.cs.toFixed(2)+' m)');
+      if(rasCur===raster)close();
+    });
   };
   document.getElementById('rasRenameBtn').onclick=()=>{
     if(!rasCur) return;

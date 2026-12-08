@@ -834,13 +834,17 @@ function dashEspacamento(){
   const v=e?parseFloat(e.value):1;
   return Math.max(0.25,Math.min(4,isFinite(v)?v:1));
 }
+function dashValues(dash){
+  if(!dash)return [];
+  const values=String(dash).trim().split(/[\s,]+/).map(Number);
+  return values.every(n=>Number.isFinite(n)&&n>=0)&&values.some(n=>n>0)?values:[];
+}
 function escalaDash(dash, w, dens, gap){
   if(!dash) return '';
   const d=Math.max(0.3, Math.min(4, +dens || dashDensidade()));
   const g=Math.max(0.25,Math.min(4,+gap||dashEspacamento()));
   const k=Math.max(0.6, (+w||0.5)/0.5*0.55) / d;   // dash calibrado p/ w≈0.5 mm
-  return dash.trim().split(/\s+/).map((v,i)=>{ const n=parseFloat(v);
-    return isFinite(n)?Math.max(0.05,n*k*(i%2?g:1)).toFixed(2):v; }).join(' ');
+  return dashValues(dash).map((n,i)=>Math.max(0.05,n*k*(i%2?g:1)).toFixed(2)).join(' ');
 }
 const DASH_OPTS=[
   ['','Sólida'],
@@ -1352,10 +1356,12 @@ async function abreLocalFonteCamada(L){
 }
 /* ---------- aba Rótulos ---------- */
 function lpTab(t){
+  if(t!=='lbl')lpCloseLabelFields(false);
   document.querySelectorAll('.lptabs .tbtn').forEach(b=>b.classList.toggle('on', b.dataset.lpt===t));
   document.getElementById('lpPaneSym').style.display = t==='sym'?'block':'none';
   document.getElementById('lpPaneLbl').style.display = t==='lbl'?'block':'none';
   document.getElementById('lpPaneFlt').style.display = t==='flt'?'block':'none';
+  if(t==='lbl')document.querySelector('#lpModal .modal-b').scrollTop=0;
 }
 document.querySelectorAll('.lptabs .tbtn').forEach(b=>b.onclick=()=>lpTab(b.dataset.lpt));
 
@@ -1425,7 +1431,7 @@ document.getElementById('lpFltClear').onclick=lpClearFilter;
 
 const LB_IDS={lbFont:'font', lbStyle:'style', lbSize:'size', lbColor:'color', lbHalo:'halo',
   lbHaloW:'haloW', lbPlace:'place', lbAnchor:'anchor', lbDx:'dx', lbDy:'dy',
-  lbCase:'case', lbDec:'dec', lbPre:'pre', lbSuf:'suf', lbRep:'rep', lbRot:'rot', lbSep:'sep',
+  lbCase:'case', lbDec:'dec', lbPre:'pre', lbSuf:'suf', lbRep:'rep', lbSep:'sep',
   lbFltF:'fltF', lbFltV:'fltV', lbFltLen:'fltLen'};
 
 function lpFormulaExpr(){const e=document.getElementById('lbFormula');return e?String(e.value||'').trim():'';}
@@ -1444,18 +1450,128 @@ function lpLabelRepBoxSync(L,place){
      controle continua disponível somente quando o perímetro é a referência. */
   const mostra=!!L&&(L.gtype==='line'||(L.gtype==='polygon'&&place==='curva'));
   box.style.display=mostra?'':'none';
+  document.getElementById('lbLineOrientation').hidden=!L || L.gtype==='point';
+  if(!L)return;
+  const c=labelCfg(L);
+  document.getElementById('lbRot').value=String(c.rot??'1')!=='0' &&
+    (place==='curva'||(L.gtype==='line' && +document.getElementById('lbRep').value>0))?'1':'0';
 }
+function lpFillLabelFields(L, campos) {
+  const picker = document.getElementById('lbField');
+  const list = document.getElementById('lbFieldOptions');
+  picker.open = false;
+  list.replaceChildren();
+  function addOption(kind, text, value) {
+    const row = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.dataset.kind = kind;
+    input.value = value;
+    row.append(input, document.createTextNode(text));
+    list.append(row);
+  }
+  addOption('none', 'Sem rótulo', '');
+  addOption('formula', 'Fórmula', '');
+  const geometric = new Set(geomCamposDe(L.gtype));
+  for (const key of geometric) addOption('field', GEOM_CAMPOS[key], key);
+  const attributes = new Set([...campos.map(f => f?.name ?? f), ...labelCampos(L)]
+    .filter(name => typeof name === 'string' && name && !geometric.has(name)));
+  if (attributes.size) {
+    const heading = document.createElement('div');
+    heading.className = 'lb-field-group';
+    heading.textContent = 'Campos da tabela';
+    list.append(heading);
+    for (const name of attributes) addOption('field', name, name);
+  }
+  lpSyncLabelFields(L);
+}
+
+function lpSyncLabelFields(L) {
+  const config = labelCfg(L);
+  const fields = new Set(labelCampos(L));
+  const names = [];
+  for (const option of document.querySelectorAll('#lbFieldOptions input')) {
+    const row = option.parentElement;
+    switch (option.dataset.kind) {
+      case 'none':
+        option.checked = !fields.size && !config.expr;
+        break;
+      case 'formula':
+        row.hidden = !config.expr && !config.savedExpr;
+        option.checked = !!config.expr;
+        break;
+      default:
+        option.checked = fields.has(option.value);
+        if (option.checked) names.push(row.textContent);
+    }
+  }
+  const summary = document.getElementById('lbFieldValue');
+  summary.textContent = config.expr ? 'Fórmula' : names.join(', ') || 'Sem rótulo';
+  summary.title = summary.textContent;
+}
+
+function lpCloseLabelFields(returnFocus) {
+  const picker = document.getElementById('lbField');
+  if (!picker.open) return;
+  picker.open = false;
+  if (returnFocus) picker.querySelector('summary').focus({preventScroll: true});
+}
+document.addEventListener('pointerdown', event => {
+  if (!event.target.closest('#lbField')) lpCloseLabelFields(false);
+});
+document.getElementById('lbField').addEventListener('keydown', event => {
+  if (event.key === 'Escape' && event.currentTarget.open) {
+    event.preventDefault();
+    event.stopPropagation();
+    lpCloseLabelFields(true);
+  }
+});
+document.getElementById('lbField').addEventListener('focusout', event => {
+  if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) lpCloseLabelFields(false);
+});
+
+document.getElementById('lbFieldOptions').addEventListener('change', event => {
+  const option = event.target, kind = option.dataset.kind, L = lpLayer;
+  if (!kind || !L) return;
+  if (!canEditLayer(L, true)) { lpSyncLabelFields(L); return; }
+  const box = event.currentTarget, config = labelCfg(L), formula = document.getElementById('lbFormula');
+  if (kind === 'none' || (kind === 'formula' && !option.checked)) {
+    // The previous expression is available again under “Fórmula”.
+    if (config.expr) config.savedExpr = config.expr;
+    config.expr = '';
+    formula.value = '';
+    if (kind === 'none') {
+      for (const field of box.querySelectorAll('[data-kind=field]')) field.checked = false;
+      lpCloseLabelFields(true);
+    }
+  } else if (kind === 'formula') {
+    const value = config.savedExpr || '';
+    formula.value = value;
+    const check = labelFormulaValida(value, L);
+    if (!check.ok) {
+      lpSyncLabelFields(L); lpPreview(); formula.focus(); return;
+    }
+    config.expr = value;
+    delete config.savedExpr;
+  }
+  L.labelFields = [...box.querySelectorAll('[data-kind=field]:checked')].map(input => input.value);
+  L.labelField = L.labelFields[0] || '';
+  const cotas = document.getElementById('lbCotas');
+  if (cotas) L.cotasSeg = cotas.checked;
+  L._labelExprCache = null;
+  lpSyncLabelFields(L);
+  lpOptsAtivo(labelAtivo(L) || !!lpFormulaExpr());
+  lpPreview();
+  drawLayer(L);
+  refreshUI();
+  layoutSeVisivel();
+});
+
 function lpFillLabels(L){
   const c=labelCfg(L);
-  const fs=document.getElementById('lbField');
   const campos=(L.fields&&L.fields.length)? L.fields
     : Object.keys((L.features[0]&&L.features[0].props)||{}).map(n=>({name:n}));
-  const escolhidos=new Set(labelCampos(L));
-  const virt=geomCamposDe(L.gtype).map(k=>
-    `<option value="${k}" ${escolhidos.has(k)?'selected':''}>▸ ${esc(GEOM_CAMPOS[k])}</option>`).join('');
-  fs.innerHTML='<option value="" '+(escolhidos.size?'':'selected')+'>— sem rótulo —</option>'+virt+
-    (campos.length?'<option disabled>── campos da tabela ──</option>':'')+
-    campos.map(f=>`<option value="${esc(f.name)}" ${escolhidos.has(f.name)?'selected':''}>${esc(f.name)}</option>`).join('');
+  lpFillLabelFields(L,campos);
   const fx=document.getElementById('lbFormula');if(fx)fx.value=c.expr||'';
   const fxc=document.getElementById('lbFormulaCampo');
   if(fxc){fxc.innerHTML='<option value="">+ Inserir campo…</option>'+geomCamposDe(L.gtype).map(k=>
@@ -1477,6 +1593,7 @@ function lpFillLabels(L){
     }
   }
   Object.entries(LB_IDS).forEach(([id,k])=>{ const e=document.getElementById(id); if(e) e.value=c[k]??defaults[k]; });
+  document.getElementById('lbFormatDec').value=document.getElementById('lbDec').value;
   document.getElementById('lbMap').checked = c.onMap!==false;
   const unico=document.getElementById('lbUnique'), ehPonto=L.gtype==='point';
   if(unico){unico.checked=ehPonto?false:c.unique!==false;unico.disabled=ehPonto;}
@@ -1521,20 +1638,14 @@ function lpFltValores(){
   dl.innerHTML=ord.map(v=>`<option value="${esc(v)}"></option>`).join('');
 }
 function lpReadLabels(){
-  const L=lpLayer; if(!L) return null;
+  const L=lpLayer; if(!L||!canEditLayer(L,false))return null;
   const c=labelCfg(L);
   Object.entries(LB_IDS).forEach(([id,k])=>{
     const e=document.getElementById(id); if(!e) return;
-    c[k] = (e.type==='number') ? +e.value : e.value;
+    c[k] = (e.type==='number' || id==='lbDec') ? +e.value : e.value;
   });
   c.onMap=document.getElementById('lbMap').checked;
   c.unique=L.gtype==='point'?false:document.getElementById('lbUnique').checked;
-  /* Vários campos: a lista manda; labelField continua sendo o PRIMEIRO, para
-     tudo que já lia esse campo (painel lateral, cópia de estilo, projeto). */
-  const escolhidos=[...document.getElementById('lbField').selectedOptions]
-    .map(o=>o.value).filter(v=>v!=='');
-  L.labelFields=escolhidos;
-  L.labelField=escolhidos[0]||'';
   return c;
 }
 function lpPreview(){
@@ -1554,7 +1665,21 @@ function lpPreview(){
   const px=Math.max(11,(+c.size||8)*2.2);
   box.innerHTML=`<span style="${labelCSS(c,px)};display:inline-block;line-height:1.15;text-align:center">${labelHTML(txt)}</span>`;
 }
-['lbFont','lbStyle','lbSize','lbColor','lbHalo','lbHaloW','lbCase','lbDec','lbPre','lbSuf']
+{
+  const main=document.getElementById('lbDec'),format=document.getElementById('lbFormatDec');
+  format.replaceChildren(...Array.from(main.options,option=>option.cloneNode(true)));
+  const sync=event=>{
+    if(!lpLayer)return;
+    if(!canEditLayer(lpLayer,false)){main.value=format.value=String(labelCfg(lpLayer).dec??-1);return;}
+    main.value=format.value=event.currentTarget.value;
+    lpReadLabels();lpPreview();
+  };
+  for(const select of [main,format]){
+    select.addEventListener('input',sync);
+    select.addEventListener('change',sync);
+  }
+}
+['lbFont','lbStyle','lbSize','lbColor','lbHalo','lbHaloW','lbCase','lbPre','lbSuf']
   .forEach(id=>{ const e=document.getElementById(id);
     if(e) e.addEventListener('input',()=>{ lpReadLabels(); lpPreview(); }); });
 { const fx=document.getElementById('lbFormula');if(fx)fx.addEventListener('input',()=>{
@@ -1570,23 +1695,22 @@ function lpOptsAtivo(on){
   const av=document.getElementById('lbAviso');
   if(av) av.style.display = on? 'none' : 'block';
 }
-document.getElementById('lbField').onchange=()=>{
-  const L=lpLayer; if(!L) return;
-  {
-    const esc2=[...document.getElementById('lbField').selectedOptions]
-      .map(o=>o.value).filter(v=>v!=='');
-    L.labelFields=esc2; L.labelField=esc2[0]||'';
-  }
-  const cs=document.getElementById('lbCotas'); if(cs) L.cotasSeg=cs.checked;
-  lpLabelRepBoxSync(L,document.getElementById('lbPlace').value);
-  lpOptsAtivo(labelAtivo(L)||!!lpFormulaExpr());
-  lpPreview();
-};
 { const s=document.getElementById('lbSep');
   if(s) s.onchange=()=>{ lpReadLabels(); lpPreview(); }; }
+document.getElementById('lbRot').onchange=e=>{
+  const L=lpLayer;if(!L || !canEditLayer(L,true))return;
+  labelCfg(L).rot=e.target.value;labelCfg(L).lineOrientationSet=true;
+  if(e.target.value==='1')document.getElementById('lbPlace').value='curva';
+  lpReadLabels();lpLabelRepBoxSync(L,labelCfg(L).place);lpPreview();
+};
+document.getElementById('lbRep').addEventListener('input',()=>{
+  if(lpLayer)lpLabelRepBoxSync(lpLayer,document.getElementById('lbPlace').value);
+});
 { const s=document.getElementById('lbPlace');
   if(s) s.onchange=()=>{
-    const L=lpLayer;
+    const L=lpLayer;if(!L || !canEditLayer(L,true))return;
+    labelCfg(L).lineOrientationSet=true;
+    if(s.value==='curva')labelCfg(L).rot='1';
     lpReadLabels();
     lpLabelRepBoxSync(L,s.value);
     lpPreview();
@@ -1597,7 +1721,11 @@ document.getElementById('lbApply').onclick=()=>{
   lpReadLabels();
   const expr=lpFormulaExpr(),check=labelFormulaValida(expr,L);
   if(!check.ok){toast('Fórmula inválida: '+check.error);lpPreview();return;}
-  labelCfg(L).expr=expr;L._labelExprCache=null;
+  const config=labelCfg(L);
+  config.expr=expr;
+  if(expr)delete config.savedExpr;
+  L._labelExprCache=null;
+  lpSyncLabelFields(L);lpOptsAtivo(labelAtivo(L));lpPreview();
   drawLayer(L); refreshUI();
   // reflete no seletor de rótulo do painel lateral
   const st=document.getElementById('stLabel'); if(st && S.activeId===L.id) st.value=expr?'__formula__':(L.labelField||'');
@@ -1799,7 +1927,7 @@ function lpAplicaVivo(qual){
       if(qual==='rotulo'){
         lpReadLabels(); drawLayer(L); refreshUI(); lpPreview();
         const st=document.getElementById('stLabel');
-        if(st && S.activeId===L.id) st.value=L.labelField||'';
+        if(st && S.activeId===L.id) st.value=labelCfg(L).expr?'__formula__':(L.labelField||'');
       }else{
         lpCollect(true);                       // silencioso: sem toast a cada ajuste
       }
@@ -1815,6 +1943,7 @@ function lpAplicaVivo(qual){
     const ehRotulo=el=>!!(el.id&&/^lb/.test(el.id));
     const trata=e=>{
       const el=e.target; if(!el||!el.id&&!el.className) return;
+      if(el.closest('#lbField'))return; // já aplicado à camada no mesmo toque
       if(el.id==='lpOpacity') return lpAplicaVivo('simb');
       if(el.id==='lpRename') return;           // nome só muda no botão Renomear
       if(ehRotulo(el)) return lpAplicaVivo('rotulo');
@@ -1834,9 +1963,8 @@ document.getElementById('lpDecimals').addEventListener('change',()=>{
   L.sym.decimals=Number(document.getElementById('lpDecimals').value);
   renderLpClasses();drawLayer(L);refreshUI();renderClassList();lpPreview();layoutSeVisivel();
   const body=document.getElementById('attrBody'),panel=document.getElementById('attrPanel');
-  if(panel.classList.contains('open')&&body.dataset.lid===String(L.id)){
-    const featureOnly=body.dataset.featureOnly==='true',idx=featureOnly?Number(body.querySelector('tbody tr[data-i]')?.dataset.i):(S.selFeat?.layerId===L.id?S.selFeat.idx:undefined);
-    openAttr(idx,{layer:L,featureOnly});
+  if(panel.classList.contains('open')&&(body.dataset.lid===String(L.id)||attrView?.selection?.has(L))){
+    openAttr(undefined,{layer:attrView?.layer||L,selection:attrView?.selection||undefined});
   }
 });
 document.getElementById('lpClose').onclick=()=>document.getElementById('lpModal').classList.remove('on');
@@ -1860,14 +1988,17 @@ document.getElementById('lpRenameBtn').onclick=()=>{
 };
 document.getElementById('lpRename').addEventListener('keydown',e=>{
   if(e.key==='Enter') document.getElementById('lpRenameBtn').click(); });
-function deleteRaster(r){
+function deleteRaster(r,op){
+  if(!r||!(S.rasters||[]).includes(r))return false;
+  const cutOwner=!op?.groupedCut&&window.CCMGISCava2?.cutForOutput(r);
+  if(cutOwner)return window.CCMGISCava2.deleteCut(cutOwner.id);
   let cava2Delete=null;
   try{
-    cava2Delete=window.CCMGISCava2?.beforeRasterDelete?.(r)||null;
+    if(!op?.groupedCut)cava2Delete=window.CCMGISCava2?.beforeRasterDelete?.(r)||null;
   }catch(e){console.warn('snapshot da superfície Cava/DCE',e);}
   const action={t:'raster',r,idx:S.rasters.indexOf(r)};
   if(cava2Delete)Object.assign(action,{cava2Delete,stackIdx:(S.stack||[]).indexOf('R:'+r.id),demHD:r.demHD});
-  undoPush(action);
+  if(!op?.groupedCut)undoPush(action);
   r.demHD=false;
   try{ if(typeof syncDemTiles==='function') syncDemTiles(r); }catch(e){}
   if(r.overlay) map.removeLayer(r.overlay);
@@ -1954,6 +2085,15 @@ function doUndo(){
   const produto=gmUndoProdutoPendente();
   if(produto){gmUndoProdutoDesfaz(produto);return;}
   const proxima=S.undo[S.undo.length-1];
+  if(proxima?.t==='profdecor'){
+    const {L,f,antes,depois,projeto}=proxima;
+    if(projeto===S.projectId&&S.layers.includes(L)&&L.features.includes(f)&&f.profileDecor===depois){
+      if(!canEditLayer(L,true))return;
+      if(antes)f.profileDecor=antes;else delete f.profileDecor;
+      S.undo.pop();profAtualizaDecoracao(L,f);toast('Decorações do perfil desfeitas.');
+    }else S.undo.pop();
+    return;
+  }
   if(proxima?.t==='hydraulicstairs'&&window.GeoMineHydraulicStairs){GeoMineHydraulicStairs.undo(proxima);return;}
   if(proxima?.t==='slopehachures'&&window.GeoMineSlopeHachures){GeoMineSlopeHachures.undo(proxima);return;}
   if(proxima?.t==='blastingresult'&&window.GeoMineBlasting){GeoMineBlasting.undo(proxima);return;}
@@ -1970,6 +2110,7 @@ function doUndo(){
   if(proxima?.t==='catchmentresult'&&window.GeoMinePointCatchment?.undo){GeoMinePointCatchment.undo(proxima);return;}
   const a=S.undo.pop();
   if(!a){ toast('Nada para desfazer'); return; }
+  if(a.t==='cava2CutDeleted'){window.CCMGISCava2?.undoCutDeletion(a);return;}
   if(a.t==='attrfieldsdelete'){attrUndoDeleteFields(a);return;}
   if(a.t==='feat'){
     const i=a.L.features.indexOf(a.feat);
@@ -2099,6 +2240,16 @@ function doUndo(){
     renderRaster(a.r); refreshUI();
     if(a.cava2Delete&&typeof zApply==='function')zApply();
     toast('Superfície restaurada: "'+a.r.name+'"');
+  } else if(a.t==='solido'){
+    if(!S.solidos.some(s=>s.id===a.sol.id)){
+      if(a.geo)solGeoDoArquivo(a.sol,a.geo);
+      S.solidos.splice(Math.min(a.idx,S.solidos.length),0,a.sol);
+      if(a.stackIdx>=0)S.stack.splice(Math.min(a.stackIdx,S.stack.length),0,nodeKey('S',a.sol.id));
+      zApply();
+      if(a.sol.visible!==false&&V3.scene&&solGarantaGrupo(a.sol))solPosiciona(a.sol);
+      refreshUI();bmRefreshSolidSelect();window.GeoMineWorkspaceResume?.request();
+    }
+    toast('Sólido restaurado: '+a.sol.nome);
   } else if(a.t==='image'){
     S.img=a.img;
     if(a.img&&a.img.overlay&&a.img.visible!==false)try{a.img.overlay.addTo(map);}catch(e){}
@@ -2140,10 +2291,12 @@ document.addEventListener('keydown',e=>{
   }
 });
 function deleteVectorLayer(L,op){
-  if(!L) return;
+  if(!L||!(S.layers||[]).includes(L))return false;
+  const cutOwner=!op?.groupedCut&&window.CCMGISCava2?.cutForOutput(L);
+  if(cutOwner)return window.CCMGISCava2.deleteCut(cutOwner.id);
   if(typeof canEditLayer==='function'&&!canEditLayer(L,false)){canEditLayer(L,true);return;}
   let cava2Delete=null;
-  try{cava2Delete=window.CCMGISCava2?.beforeLayerDelete?.(L)||null;}catch(e){console.warn('snapshot Cava/DCE',e);}
+  try{if(!op?.groupedCut)cava2Delete=window.CCMGISCava2?.beforeLayerDelete?.(L)||null;}catch(e){console.warn('snapshot Cava/DCE',e);}
   /* APAGAR A CAMADA DE UM DESENHO DA CAVA APAGA O DESENHO INTEIRO — pergunta antes (28/11/2026:
      a cava bruta de um projeto foi perdida assim, apagando camadas na árvore, e o projeto foi
      salvo em seguida; o desfazer só vale até recarregar a página). A camada publicada e o
@@ -2156,7 +2309,7 @@ function deleteVectorLayer(L,op){
       return false;
     }
   }
-  undoPush({t:'layer', L, idx:S.layers.indexOf(L),cava2Delete});
+  if(!op?.groupedCut)undoPush({t:'layer', L, idx:S.layers.indexOf(L),cava2Delete});
   if(L.llayer) map.removeLayer(L.llayer);
   S.layers=S.layers.filter(l=>l.id!==L.id);
   /* Apagar a camada publicada deve apagar também o desenho editável e sua
@@ -2235,12 +2388,18 @@ document.getElementById('lpDel').onclick=()=>{
   document.getElementById('lpModal').classList.remove('on');
   deleteVectorLayer(lpLayer); lpLayer=null;
 };
-document.getElementById('lpApply').onclick=()=>{ lpCollect(); layoutSeVisivel(); };
+document.getElementById('lpApply').onclick=()=>{
+  if(document.querySelector('.lptabs [data-lpt="lbl"]').classList.contains('on')){
+    document.getElementById('lbApply').click();
+    return;
+  }
+  lpCollect(); layoutSeVisivel();
+};
 document.getElementById('lpZoom').onclick=()=>{ if(lpLayer) fitLayer(lpLayer); document.getElementById('lpModal').classList.remove('on'); };
 document.getElementById('lpAttr').onclick=()=>{ if(!lpLayer) return;
   S.activeId=lpLayer.id; document.getElementById('lpModal').classList.remove('on');
   if(window.matchMedia('(max-width:720px)').matches) document.getElementById('right').classList.remove('open');
-  openAttr(); };
+  attrOpenLayer(lpLayer); };
 document.getElementById('lpMode').addEventListener('change',()=>{
   if(!lpLayer) return;
   if(typeof canEditLayer==='function'&&!canEditLayer(lpLayer,false)){canEditLayer(lpLayer,true);lpSyncCtrl();return;}

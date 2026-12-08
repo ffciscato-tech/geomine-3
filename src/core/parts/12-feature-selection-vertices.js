@@ -87,7 +87,7 @@ function cmdEmAndamento(){
     if(S._drenBuf && S._drenBuf.length) return true;
     if(S.meas && S.meas.buf && S.meas.buf.length) return true;
     if(S.msel && S.msel.buf && S.msel.buf.length) return true;
-    if(S.prof && S.prof.buf && S.prof.buf.length) return true;
+    if(S.tool==='profile'&&S.prof?.buf?.length)return true;
     if(typeof BACIA==='object' && BACIA && BACIA.fase) return true;
     if(typeof BACIA_RAMPA!=='undefined' && BACIA_RAMPA) return true;
     if(typeof BACIA_EXT!=='undefined' && BACIA_EXT) return true;
@@ -200,12 +200,13 @@ function openFeatMenu(L, idx, latlng){
     `position:fixed;left:${Math.min(r.left+p.x+10, innerWidth-215)}px;top:${Math.min(r.top+p.y+10, innerHeight-260)}px;`+
     'z-index:3200;background:var(--panel,#151b26);border:1px solid var(--line,#2a3446);border-radius:10px;'+
     'box-shadow:0 8px 26px #000a;min-width:200px;overflow:hidden;font-size:13px;user-select:none';
-  const item=(act,ic,tx,sub)=>`<button type="button" role="menuitem" class="fm-it" data-act="${act}" style="width:100%;margin:0;padding:9px 12px;cursor:pointer;display:flex;gap:9px;align-items:center;border:0;border-top:1px solid var(--line,#2a3446);background:transparent;color:inherit;font:inherit;text-align:left;appearance:none;border-radius:0">
-      <span style="width:18px;flex:none;text-align:center" aria-hidden="true">${ic}</span><span>${tx}${sub?`<br><span style="font-size:10.5px;color:var(--ink-dim)">${sub}</span>`:''}</span></button>`;
+  const item=(act,ic,tx)=>`<button type="button" role="menuitem" class="fm-it" data-act="${act}">
+      <span class="fm-icon" aria-hidden="true" style="font-size:max(19px,1.35em)!important">${ic}</span><span>${tx}</span></button>`;
   /* Copiar/Mover levam a feição — ou a seleção múltipla que a contém — para
      outra camada; copiar não altera a origem, mover a retira dela. */
   const naSelecao=(S.msel&&S.msel.items||[]).some(x=>x.layerId===L.id&&x.idx===idx);
   const copiar=naSelecao?S.msel.items.slice():[{layerId:L.id,idx}];
+  const attrTargets=attrSelection(L,f),attrCount=attrSelectionCount(attrTargets);
   /* APAGAR SEGUE A SELEÇÃO (pedido de 19/11/2026: "quando eu selecionar várias
      feições e apagá-las todas devem ser apagadas"). Mover, Girar e Copiar
      deste menu já valiam para a seleção que contém a feição clicada; Apagar
@@ -218,23 +219,20 @@ function openFeatMenu(L, idx, latlng){
   featMenuEl.innerHTML=
     `<div style="padding:8px 12px;background:#0004;font-weight:600;display:flex;align-items:center;gap:8px">
        ${esc(L.name)} · ${esc(String(nm))}<button type="button" aria-label="Fechar ações da feição" style="margin-left:auto;cursor:pointer;color:var(--ink-dim);background:none;border:0;font:inherit;min-width:24px;min-height:24px" class="fm-x">✕</button></div>`+
-    item('vertex','✏️','Editar vértices','arraste p/ mover · toque no ○ do meio p/ adicionar · 2 toques p/ remover')+
-    (canContinue?item('continue','↪','Continuar desenhando',L.gtype==='line'?'pela extremidade mais próxima do clique':''):'')+
-    (window.GeoMineDragMove?item('mover','✥',naSelecao&&copiar.length>1?'Mover seleção':parte?'Mover somente esta parte':'Mover',
-      'arraste até o destino, ou clique na base e no destino'):'')+
-    (window.GeoMineMouseRotation?item('girar','⟳',naSelecao&&copiar.length>1?'Girar seleção':parte?'Girar somente esta parte':'Girar',
-      'com o mouse em torno do centro, ou por ângulo/azimute'):'')+
-    item('attr','📋','Atributos da feição','')+
-    (window.GeoMineFeatureStyleEditor?item('styleedit',GeoMineFeatureStyleEditor.icon,'Estilo da feição',''):'')+
-    (window.GeoMineFeatureStyleBrush?item('stylebrush',GeoMineFeatureStyleBrush.icon,'Pincel de estilo','')+
-      (GeoMineFeatureStyleBrush.has(L,f)?item('styleclear','↶','Usar estilo da camada',''):''):'')+
-    item('zoom','🔍','Zoom na feição','')+
-    (CB?item('clipcopy','⎘',copiar.length>1?'Copiar seleção':'Copiar',(copiar.length>1?copiar.length+' feições/partes · ':'')+'Ctrl+C')+
-      (nCB?item('clippaste','⤓','Colar',(nCB===1?'1 feição':nCB+' feições')+' nesta camada · Ctrl+V'):''):'')+
-    (window.GeoMineFeatureCopy?item('copy','⧉',copiar.length>1?'Copiar seleção para outra camada':'Copiar para outra camada',copiar.length>1?copiar.length+' feições/partes selecionadas':'')+
-      item('move','⇪',copiar.length>1?'Mover seleção para outra camada':'Mover para outra camada',copiar.length>1?copiar.length+' feições/partes selecionadas':''):'')+
-    item('del','🗑',apagarSelecaoInteira?'Apagar seleção':selParteValida(S.selFeat,L,f)?'Apagar somente esta parte':'Apagar feição',
-      apagarSelecaoInteira?copiar.length+' feições/partes selecionadas':'');
+    item('vertex','✏️','Editar vértices')+
+    (canContinue?item('continue','↪','Continuar desenhando'):'')+
+    (window.GeoMineDragMove?item('mover','✥',naSelecao&&copiar.length>1?'Mover seleção':parte?'Mover somente esta parte':'Mover'):'')+
+    (window.GeoMineMouseRotation?item('girar','⟳',naSelecao&&copiar.length>1?'Girar seleção':parte?'Girar somente esta parte':'Girar'):'')+
+    item('attr','📋',attrCount>1?'Atributos da seleção ('+attrCount+')':'Atributos da feição')+
+    (window.GeoMineFeatureStyleEditor?item('styleedit',GeoMineFeatureStyleEditor.icon,'Estilo da feição'):'')+
+    (window.GeoMineFeatureStyleBrush?item('stylebrush',GeoMineFeatureStyleBrush.icon,'Pincel de estilo')+
+      (GeoMineFeatureStyleBrush.has(L,f)?item('styleclear','↶','Usar estilo da camada'):''):'')+
+    item('zoom','🔍','Zoom na feição')+
+    (CB?item('clipcopy','⎘',copiar.length>1?'Copiar seleção':'Copiar')+
+      (nCB?item('clippaste','⤓','Colar'):''):'')+
+    (window.GeoMineFeatureCopy?item('copy','⧉',copiar.length>1?'Copiar seleção para outra camada':'Copiar para outra camada')+
+      item('move','⇪',copiar.length>1?'Mover seleção para outra camada':'Mover para outra camada'):'')+
+    item('del','🗑',apagarSelecaoInteira?'Apagar seleção':selParteValida(S.selFeat,L,f)?'Apagar somente esta parte':'Apagar feição');
   document.body.appendChild(featMenuEl);
   window.GeoMinePanelCards?.enhance(featMenuEl);
   featMenuColoca(featMenuEl,L,f,latlng,idx);
@@ -246,7 +244,7 @@ function openFeatMenu(L, idx, latlng){
     closeFeatMenu();
     const currentIdx=L.features.indexOf(f);
     if(S.projectId!==menuProject||!S.layers.includes(L)||currentIdx<0){toast('A feição não está mais disponível.');return;}
-    openAttr(currentIdx,{layer:L,feature:f,featureOnly:true});
+    openAttr(currentIdx,{layer:L,feature:f,featureOnly:true,selection:attrTargets});
   });
   acao('styleedit',()=>{closeFeatMenu();window.GeoMineFeatureStyleEditor.open(L,idx);});
   acao('stylebrush',()=>{closeFeatMenu();window.GeoMineFeatureStyleBrush.start(L,idx);});
@@ -304,7 +302,8 @@ function highlightSel(){
   /* durante a edição de vértices os marcadores JÁ mostram a feição —
      o halo laranja por cima só atrapalha a leitura dos pontos */
   if(S._vtxCtx||(S.vtxLayer&&S.vtxLayer.getLayers&&S.vtxLayer.getLayers().length))return;
-  if(!S.selFeat) return; const {layer:L,idx,partIdx}=S.selFeat; const f=L.features[idx]; if(!f) return;
+  if(!S.selFeat) return; const {layer:L,idx,partIdx}=S.selFeat; const f=L.features[idx];
+  if(!treeFeatureShown(L,f))return;
   let lls=featToLatLngs(L,f);
   if(selParteValida(S.selFeat,L,f)){
     const partes=featPartesLatLng(L,f);lls=partes[partIdx];
@@ -339,17 +338,22 @@ function attrDestacaSelecao(){
   const painel=document.getElementById('attrPanel');
   if(!painel || !painel.classList.contains('open')) return;
   const corpo=document.getElementById('attrBody'); if(!corpo) return;
-  corpo.querySelectorAll('tr.sel').forEach(r=>r.classList.remove('sel'));
-  const sel=S.selFeat; if(!sel) return;
-  /* Compara com a camada que GEROU a tabela (gravada em data-lid), não com a
-     camada ativa: criar/ativar outra camada troca a ativa sem reconstruir a
-     tabela, e aí a linha de mesmo índice seria marcada por engano. */
-  const Lsel=sel.layer||(S.layers||[]).find(x=>x.id===sel.layerId);
-  if(!Lsel || String(corpo.dataset.lid||'')!==String(Lsel.id)) return;
-  const tr=corpo.querySelector(`tr[data-i="${sel.idx}"]`);
-  if(!tr) return;                       // filtrada pelo filtro de atributos
-  tr.classList.add('sel');
-  try{ tr.scrollIntoView({block:'nearest',behavior:'smooth'}); }catch(e){ try{ tr.scrollIntoView(); }catch(_){} }
+  if(attrView?.selection){attrSelectionChanged();return;}
+  const items=S.msel?.items?.length?S.msel.items:S.selFeat?[S.selFeat]:[];
+  corpo.querySelectorAll('tr.sel').forEach(tr=>tr.classList.remove('sel'));
+  if(!items.length)return;
+  if(items.length===1){
+    const item=items[0],id=String(item.layerId??item.layer?.id);
+    if(!Number.isInteger(item.idx))return;
+    const tr=[...corpo.querySelectorAll('tr[data-i="'+item.idx+'"]')].find(row=>row.dataset.lid===id);
+    if(tr){
+      tr.classList.add('sel');
+      if(!attrView?.selection)tr.scrollIntoView({block:'nearest'});
+    }
+    return;
+  }
+  const keys=new Set(items.map(it=>String(it.layerId??it.layer?.id)+':'+it.idx));
+  for(const tr of corpo.querySelectorAll('tbody tr[data-i]'))if(keys.has(tr.dataset.lid+':'+tr.dataset.i))tr.classList.add('sel');
 }
 /* Enquadra a feição na parte VISÍVEL do mapa: a tabela de atributos cobre a
    faixa inferior, e centralizar no mapa inteiro esconderia a feição atrás
@@ -476,7 +480,7 @@ function vertexIndicesInBounds(ctx,bounds){
 function showVertices(){
   clearVertices(); if(!S.selFeat){toast('Selecione uma feição (ferramenta ◈)');return;}
   const {layer:L,idx,partIdx}=S.selFeat; const f=L.features[idx]; if(!f) return;
-  if(String(L.id)!==String(S.activeId)||L.locked)return;
+  if(String(L.id)!==String(S.activeId)||L.locked||!treeFeatureShown(L,f))return;
   if(!canEditLayer(L,true))return;
   GeoMineVertexHandles.beginLegacy(L,f,idx);
   // Em multipartes, edita exatamente o anel clicado, não o primeiro por acaso.

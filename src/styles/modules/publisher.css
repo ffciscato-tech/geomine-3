@@ -34,11 +34,6 @@
 .gpub-estado[hidden]{display:none}
 .gpub-estado[data-tipo=ok]{border-color:#1e8e3e}
 .gpub-estado[data-tipo=erro]{border-color:#d93025}
-/* Publicar apresentação: a mesma janela em cards; de novo, só o texto da capa e a nota das etapas */
-.gpub textarea{display:block;width:100%;min-width:0;min-height:48px;resize:vertical;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px 8px;font-family:var(--mono);font-size:12px;line-height:1.35}
-.gpub textarea:focus{outline:none;border-color:var(--amber)}
-.gpub-nota[hidden]{display:none}
-.gpub-nota b{color:var(--ink-bright);font-weight:600}
 /* Baixar satélite */
 .gsat-marca{display:flex;align-items:center;gap:8px;margin-top:7px;cursor:pointer;min-height:26px}
 .gsat-marca input{flex:none;width:16px;height:16px;margin:0}

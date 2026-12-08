@@ -325,24 +325,25 @@ function setLayerFrozen(L,frozen){
    Assim qualquer nó — inclusive a ortofoto e o MDT — pode ser arrastado e agrupado. */
 function nodeKey(t,id){ return t+':'+id; }
 function nodeLayer(n){ return n.t==='L' ? n.o.llayer : n.o.overlay; }
-function allNodes(){
+function allNodes(incluirSolidos=false){
   const out=[];
   S.layers.forEach(L=>out.push({t:'L', id:L.id, o:L}));
   (S.rasters||[]).forEach(r=>out.push({t:'R', id:r.id, o:r}));
   if(S.img && S.img.url) out.push({t:'I', id:0, o:S.img});
+  if(incluirSolidos)for(const sol of S.solidos||[])out.push({t:'S',id:sol.id,o:sol});
   return out;
 }
-function stackSync(){
-  const items=buildLayerTree(allNodes(),S.stack||[]);
+function stackSync(incluirSolidos=false){
+  const items=buildLayerTree(allNodes(true),S.stack||[]);
   S.stack=items.map(treeItemKey);
-  return items.filter(it=>it.n).map(it=>it.n);
+  return items.filter(it=>it.n && (incluirSolidos || it.n.t!=='S')).map(it=>it.n);
 }
 /* Produtos novos pertencem à posição da fonte usada no cálculo, inclusive
    quando ela está em um subgrupo ou a seleção mudou durante um await.
    Recebe o objeto original (ou uma chave tipada), nunca um nome/ID ambíguo.
    Só é chamado na criação: arrastes posteriores continuam livres. */
 function placeProductAbove(product,source){
-  const nodes=allNodes(),resolve=ref=>{
+  const nodes=allNodes(true),resolve=ref=>{
     if(typeof ref==='string')return nodes.find(n=>nodeKey(n.t,n.id)===ref);
     return nodes.find(n=>n.o===ref||(ref&&ref.o===n.o&&ref.t===n.t));
   };
@@ -365,10 +366,15 @@ function placeProductAbove(product,source){
   return true;
 }
 function nodeSetVis(n, vis){
-  vis=!!vis;n.o.visible=vis;
+  vis=!!vis&&!treeGroupHidden(n.o);
+  if(n.t==='S'){solSetVis(n.o,vis);return;}
+  n.o.visible=vis;
   if(vis)window.GeoMineProjectOpening?.ensure(n);
   const lyr=nodeLayer(n);
   if(lyr){ if(vis) lyr.addTo(map); else map.removeLayer(lyr); }
+  if(n.t==='R'&&typeof syncDemTiles==='function')syncDemTiles(n.o);
+  if(n.t==='I'&&typeof syncOrthoTiles==='function')syncOrthoTiles();
+  if(n.t==='L')treeSyncSelection(n.o);
   // O olho altera o projeto; o render congelado continua usando sua própria vista.
   window.GeoMineLayoutLive?.change();
   /* A aba Cava desenha as mesmas camadas e imagens: qualquer forma de ligar/desligar (olho,
@@ -408,13 +414,19 @@ function panelDosRotulos(chave){
 }
 function zApply(){
   window.GeoMineLayoutLive?.change();
+  const nodes=stackSync(true);
+  treeSyncHiddenGroups(nodes);
   try{ if(typeof syncOrthoTiles==='function') syncOrthoTiles(); }catch(e){}
   try{ if(typeof syncDemTiles==='function') syncDemTiles(); }catch(e){}
-  const nodes=stackSync();
   // z-index crescente de baixo para cima da pilha; vale entre vetor e raster
   const N=nodes.length,labelBase=Math.max(650,410+(N+1)*2+5),labelTop=labelBase+N;
   nodes.forEach((n,i)=>{
     const z=410+(N-i)*2;                 // topo da pilha = maior z
+    if(n.t==='S'){
+      const pane=map.getPane(panelDaCamada('S'+n.id));
+      pane.style.zIndex=z;pane.style.pointerEvents='none';
+      return;
+    }
     if(n.t==='L'){
       const pn=map.getPane(panelDosRotulos('L'+n.id));
       pn.style.zIndex=labelBase+N-i;
@@ -440,9 +452,6 @@ function zApply(){
       lyr.bringToFront();
     }
   });
-  // O sólido em planta fica sobre os MDTs, com os rótulos e as ferramentas acima.
-  const solPane=map.getPane('geomine_solidos_2d');
-  if(solPane)solPane.style.zIndex=410+(N+1)*2;
   // a régua fica sempre por cima: z calculado a partir do topo da pilha,
   // senão um projeto com muitas camadas voltaria a encobri-la
   try{ const pr=map.getPane('alagis_regua');

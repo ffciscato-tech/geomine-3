@@ -96,6 +96,7 @@ function prepRamps(list){
   const out=[];let prev=null;
   const ok=P=>Array.isArray(P)&&P.length>=2&&P.every(p=>Array.isArray(p)&&p.length>=3&&Number.isFinite(+p[0])&&Number.isFinite(+p[1])&&Number.isFinite(+p[2]));
   for(const r of list||[]){
+    if(r?.aposTrechoApagado)prev=null;
     if(r?.flat)continue; // retorno em patamar: não entra nem interrompe a sequência dos trechos
     if(!ok(r?.b1)||!ok(r?.b2)||r.b1.length!==r.b2.length){prev=null;continue;}
     const b1=r.b1.map(p=>[+p[0],+p[1],+p[2]]),b2=r.b2.map(p=>[+p[0],+p[1],+p[2]]);let e1=b1,e2=b2;
@@ -294,7 +295,7 @@ function bandFaces(A,B){
 }
 function intersect(input,g,options={}){
   if(!g||(!input?.length&&!options.triangles?.length))return [];
-  const sample=options.sample||root.sampleZbil;
+  const sample=options.sample||root.cava2CotaMdt||root.sampleZbil;
   if(typeof sample!=='function')throw new Error('Amostrador do MDT indisponível.');
   const cell=Math.max(.001,Math.min(Math.abs(g.cs)||1,Math.abs(g.csy||g.cs)||1)),
     step=cell*.75,tol=Math.max(1e-6,cell*1e-5),epsZ=1e-7,segments=[];
@@ -590,7 +591,7 @@ async function rasterize(parts,options={}){
      mantida fica quando o terreno a cobre por até essa altura; o volume não soma nada ali. */
   let volume=0,validCells=0;const mask=options.mask||parts?.mask||null,graze=Math.max(0,+options.graze||0);
   if(options.terrain){
-    const sample=options.sample||root.sampleZbil;
+    const sample=options.sample||root.cava2CotaMdt||root.sampleZbil;
     for(let row=0;row<nr;row++){
       for(let col=0;col<nc;col++){
         const i=row*nc+col;if(!Number.isFinite(z[i]))continue;
@@ -846,5 +847,30 @@ function heal(F,lines,options={}){
       }
       return dif>=same;}};
 }
-root.GeoMineCavaTerrain={intersect,clipPolygon,mergePolygons,rasterize,faces,heal,cover};
+// Tessellate the actual bench rings and their inclined road surfaces for the report.
+function presentationFaces(engineDesign,baseZ){
+  const triangles=[],rings=(engineDesign?.aneis||[]).map(a=>({z:baseZ+a.z,pts:(a.P||[]).map(p=>[p.x,p.y])}))
+    .filter(r=>Number.isFinite(r.z)&&r.pts.length>=3&&r.pts.every(p=>p.every(Number.isFinite)));
+  const ramps=prepRamps((engineDesign?.corredores||[]).map(c=>({flat:!!c.gancho,
+    b1:(c.borda1||[]).map(p=>[p.x,p.y,baseZ+p.z]),b2:(c.borda2||[]).map(p=>[p.x,p.y,baseZ+p.z])})));
+  for(let k=rings.length-1;k>0;k--){
+    const outer=rings[k],inner=rings[k-1],indices=bandFaces(outer.pts,inner.pts);if(!indices)continue;
+    const points=outer.pts.concat(inner.pts),surf=bandSurface(outer.pts,inner.pts,outer.z,inner.z,ramps);
+    const v=i=>[...points[i],surf?surf.z(points[i][0],points[i][1]):outer.z];
+    for(const f of indices)triangles.push(f.map(v));
+  }
+  const core=rings[0];
+  if(core?.pts.length>=3&&root.THREE?.ShapeUtils){
+    const v=core.pts.map(p=>new root.THREE.Vector2(p[0]-core.pts[0][0],p[1]-core.pts[0][1]));
+    for(const f of root.THREE.ShapeUtils.triangulateShape(v,[]))triangles.push(f.map(i=>[...core.pts[i],core.z]));
+  }
+  for(const c of engineDesign?.corredores||[]){
+    const l=c.borda1||[],r=c.borda2||[];
+    if(l.length!==r.length)continue;
+    const p=q=>[q.x,q.y,baseZ+q.z];for(let k=1;k<l.length;k++){triangles.push([p(l[k-1]),p(r[k-1]),p(l[k])],[p(r[k-1]),p(r[k]),p(l[k])]);}
+  }
+  return triangles;
+}
+
+root.GeoMineCavaTerrain={presentationFaces,intersect,clipPolygon,mergePolygons,rasterize,faces,heal,cover};
 })(typeof window==='object'?window:globalThis);

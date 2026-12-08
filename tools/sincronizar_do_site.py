@@ -81,11 +81,15 @@ for si,lst in edits.items():
     t=segs[si][0]
     for a,b,nv in sorted(lst,reverse=True): t=t[:a]+nv+t[b:]
     por_arq.setdefault((segs[si][2],segs[si][1]),[]).append((segs[si][3],len(segs[si][0]),t,segs[si][4],len(lst)))
-saida={}
+saida={}; trocas_de_modo={}
 for (cam,tipo),lst in sorted(por_arq.items()):
     if tipo=='embed':
         assert len(lst)==1; _,_,t,modo,q=lst[0]
-        txt=json.loads(t); assert literal(txt,modo)==t,'literal não fecha a volta: '+cam
+        txt=json.loads(t)
+        if literal(txt,modo)!=t:
+            outro='script' if modo=='all' else 'all'
+            assert literal(txt,outro)==t,'literal não fecha a volta em nenhum modo: '+cam
+            print('  MANIFESTO: o site embute',cam,'no modo',outro,'(a base declara',modo+')'); trocas_de_modo[cam]=outro
         saida[cam]=txt; print('  embutido',cam,q,'trecho(s)')
     else:
         txt=(root/cam).read_text(encoding='utf-8'); q=0
@@ -95,3 +99,13 @@ if aplica and not problemas:
     for cam,txt in saida.items():
         with (root/cam).open('w',encoding='utf-8',newline='') as f: f.write(txt)
     print('aplicado em',len(saida),'arquivo(s)')
+    if trocas_de_modo:
+        mp=root/'src/module-order.json'; mm=json.loads(mp.read_text(encoding='utf-8'))
+        for a in mm['assets']:
+            for tk,e in (a.get('embed_files') or {}).items():
+                cam='src/'+(e if isinstance(e,str) else e['path'])
+                if cam in trocas_de_modo:
+                    a['embed_files'][tk]={'path':cam[4:],'close_tags':trocas_de_modo[cam]} if trocas_de_modo[cam]=='all' else cam[4:]
+        orig=mp.read_text(encoding='utf-8'); ind=2
+        mp.write_text(json.dumps(mm,ensure_ascii=False,indent=ind)+('\n' if orig.endswith('\n') else ''),encoding='utf-8')
+        print('manifesto atualizado:',trocas_de_modo)
