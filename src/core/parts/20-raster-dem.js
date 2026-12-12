@@ -70,15 +70,17 @@ function warpRaster(d, fwd /*fn (x,y)->[X,Y] de src p/ dst*/, inv /*dst->src*/, 
     return [sx,sy];
   };
   const Z=(rr,cc)=>{ if(rr<0||cc<0||rr>=nr||cc>=nc) return NaN; return z[rr*nc+cc]; };
-  const zOut=new Float32Array(nc2*nr2);
+  const zOut=new Float32Array(nc2*nr2),coverOut=d._coverDetail?new Uint8Array(nc2*nr2):null;
   for(let r=0;r<nr2;r++){
     const Y=mnY+(nr2-1-r+0.5)*cs;                   // linha 0 = topo; célula EXATA = cs
     for(let c=0;c<nc2;c++){
       const X=mnX+(c+0.5)*cs;
       const [sx,sy]=srcOf(X,Y);
       const gc=(sx-xll)/cs-0.5, gr=(nr-1)-((sy-yll)/csy-0.5); // p/ linha 0 = topo no src
-      if(resample==='nearest' || resample==='native'){
-        zOut[r*nc2+c]=Z(Math.round(gr),Math.round(gc));
+      if(coverOut||resample==='nearest'||resample==='native'){
+        const row=Math.round(gr),col=Math.round(gc),dst=r*nc2+c;
+        zOut[dst]=Z(row,col);
+        if(coverOut&&Number.isFinite(zOut[dst]))coverOut[dst]=d._coverDetail[row*nc+col];
         continue;
       }
       const c0=Math.floor(gc), r0=Math.floor(gr), fx=gc-c0, fy=gr-r0;
@@ -94,7 +96,7 @@ function warpRaster(d, fwd /*fn (x,y)->[X,Y] de src p/ dst*/, inv /*dst->src*/, 
       zOut[r*nc2+c]=sw>1e-12?sv/sw:NaN;
     }
   }
-  return {nc:nc2,nr:nr2,cs,xll:mnX,yll:mnY,z:zOut};
+  return {nc:nc2,nr:nr2,cs,xll:mnX,yll:mnY,z:zOut,...(coverOut?{_coverDetail:coverOut}:{})};
 }
 
 /* Recupera o limite analítico da superfície, inclusive em projetos antigos
@@ -173,12 +175,14 @@ function rasterPainter(r,mn,rng){
     return [parseInt(c.slice(1,3),16)||0,parseInt(c.slice(3,5),16)||0,parseInt(c.slice(5,7),16)||0];};
   if(modo==='cn'||modo==='slopeclass'||modo==='classes'){
     const cs=(r.style.classes||[]).map(x=>({...x,rgb:px(x.color)})), fb=px('#777777');
-    if(modo==='cn') return (d,k,z,out)=>{
-      const v=d.z[k]; if(isNaN(v))return false;
-      let q=cs[0],bd=Infinity;
-      for(const x of cs){const dd=Math.abs(v-x.value); if(dd<bd){bd=dd;q=x;}}
-      const c=q?q.rgb:fb; out[0]=c[0];out[1]=c[1];out[2]=c[2]; return true;
-    };
+    if(modo==='cn'){
+      const find=cCoverClassFinder(cs);
+      return (d,k,z,out)=>{
+        if(!Number.isFinite(d.z[k]))return false;
+        const q=cs[find(d,k)];if(r._runoffOrto&&q?.vis===false)return false;
+        const c=q?q.rgb:fb;out[0]=c[0];out[1]=c[1];out[2]=c[2];return true;
+      };
+    }
     if(modo==='slopeclass') return (d,k,z,out)=>{
       const v=d.z[k]; if(isNaN(v))return false;
       const vv=Math.round(v);
@@ -286,8 +290,12 @@ function reduceGrid(g, maxCells, maxSide){
      anterior usava floor e descartava a última faixa de células; no Layout
      isso encolhia a imagem e a deslocava visualmente do limite vetorial. */
   const nc=Math.max(2,Math.ceil(g.nc/f)), nr=Math.max(2,Math.ceil(g.nr/f));
-  const z=new Float32Array(nc*nr);
+  const z=new Float32Array(nc*nr),detail=g._coverDetail?new Uint8Array(nc*nr):null;
   for(let r=0;r<nr;r++) for(let c=0;c<nc;c++){
+    if(detail){
+      const k=Math.floor((r+.5)*g.nr/nr)*g.nc+Math.floor((c+.5)*g.nc/nc);
+      z[r*nc+c]=g.z[k];detail[r*nc+c]=g._coverDetail[k];continue;
+    }
     let sv=0,n=0;
     const sr0=Math.floor(r*g.nr/nr),sr1=Math.max(sr0+1,Math.floor((r+1)*g.nr/nr));
     const sc0=Math.floor(c*g.nc/nc),sc1=Math.max(sc0+1,Math.floor((c+1)*g.nc/nc));
@@ -297,7 +305,7 @@ function reduceGrid(g, maxCells, maxSide){
     z[r*nc+c]= n? sv/n : NaN;
   }
   return {nc,nr,cs:(g.nc*g.cs)/nc,
-    csy:(g.nr*(g.csy||g.cs))/nr, xll:g.xll,yll:g.yll,z};
+    csy:(g.nr*(g.csy||g.cs))/nr, xll:g.xll,yll:g.yll,z,...(detail?{_coverDetail:detail}:{})};
 }
 
 /* PLOTAGEM — imagem do raster no CRS de trabalho (a grade pode ser reduzida
@@ -320,7 +328,7 @@ async function rasterURLPlot(r,options={}){
   const styleKey=JSON.stringify({mode:r.style&&r.style.mode,
     solidColor:r.style&&r.style.solidColor,
     classes:((r.style&&r.style.classes)||[]).map(c=>({
-      min:c&&c.min,max:c&&c.max,value:c&&c.value,color:c&&c.color,vis:c&&c.vis}))});
+      min:c&&c.min,max:c&&c.max,value:c&&c.value,coverId:c?.coverId,color:c&&c.color,vis:c&&c.vis}))});
   const key=[options.preview?'preview':'native',styleKey,(+r._rev||0),g.nc+'x'+g.nr,g.xll,g.yll,g.cs,g.csy,
     plotBounds.join(',')].join('|');
   r._urlPlotBounds=plotBounds;
@@ -870,7 +878,7 @@ async function ortoReligarTIFF(file,options){
     window.GeoMineSessionAutosave?.state?.generation===generation&&I._nativeRelinkRequest===request&&
     (!options.isCurrent||options.isCurrent());
   showLoad('Lendo o GeoTIFF da ortofoto…');
-  let opened;
+  let opened,outcome='cancel';
   try{
     if(!options.restoreNative)await window.GeoMineImportRecovery?.before(options);
     file=await window.GeoMineOriginalSources?.stageFile?.(file,{...options,sourceKind:'ortho',isCurrent:current})||file;
@@ -882,11 +890,11 @@ async function ortoReligarTIFF(file,options){
     const tiff=opened=await rasterImportOpen(src,{signal:options.signal,tiff:options.tiff});
     if(!current())return false;
     const img0=await tiff.getImage(0);
-    if(options.verifyImage&&!options.verifyImage(img0))throw Error('O arquivo não corresponde à ortofoto gravada no projeto.');
+    if(options.verifyImage&&!options.verifyImage(img0))throw Object.assign(Error('O arquivo não corresponde à ortofoto gravada no projeto.'),{code:'ortho/source-mismatch'});
     const bb=img0.getBoundingBox();
     if(!bb || bb.some(v=>!isFinite(v))) throw new Error('GeoTIFF sem georreferência');
     const spp=img0.getSamplesPerPixel();
-    if(spp<3) throw new Error('o arquivo tem '+spp+' banda(s); a ortofoto precisa de 3 ou mais');
+    if(spp<3)throw Object.assign(Error('A ortofoto precisa de três ou mais bandas.'),{code:'ortho/source-mismatch'});
     /* Confere se é MESMO a ortofoto desta tela: os centros têm de cair dentro
        da extensão um do outro. Sem isto, religar um arquivo de outra área
        deixaria os tiles pintando pixel de outro lugar sobre a mesma moldura. */
@@ -894,7 +902,7 @@ async function ortoReligarTIFF(file,options){
           ix=(I.b[0]+I.b[2])/2, iy=(I.b[1]+I.b[3])/2,
           dentro=(x,y,e)=>x>=e[0]&&x<=e[2]&&y>=e[1]&&y<=e[3];
     if(!(dentro(cx,cy,I.b)||dentro(ix,iy,bb)))
-      throw new Error('a área do arquivo não corresponde à ortofoto aberta');
+      throw Object.assign(Error('A área do arquivo difere da ortofoto aberta.'),{code:'ortho/source-mismatch'});
     const W0=img0.getWidth(), H0=img0.getHeight();
     let nd=null; try{ nd=img0.getGDALNoData(); }catch(e){}
     const cog=await (async()=>{ let nOv=0, tiled=false, tw=0, th=0;
@@ -913,7 +921,8 @@ async function ortoReligarTIFF(file,options){
       Object.defineProperty(I,'_sourceRaw',{value:file,writable:true,configurable:true});
       window.GeoMineOriginalSources?.validated(I,'ortho',previousPreview);
       if(globalThis.GeoMineRasterImport)GeoMineRasterImport.release(tiff);
-      S.orthoHD=true;S.orthoDispFull=true;orthoHDReset();syncOrthoTiles();orthoMaskRefreshUI(I);return true;
+      S.orthoHD=true;S.orthoDispFull=true;orthoHDReset();syncOrthoTiles();orthoMaskRefreshUI(I);
+      layoutInvalidateOrtho('ortofoto nativa restaurada');outcome='ok';return true;
     }
     /* RECONSTRÓI O PIXEL ORIGINAL DA PRÉVIA (_id).
        Sem ele, "Aplicar" (recorte do sem-dado), a opacidade e o reposicionamento
@@ -1032,13 +1041,16 @@ async function ortoReligarTIFF(file,options){
     if(!current())return false;
     if(!options.restoreNative&&!file.driveRef)await window.GeoMineRasterSourceUI?.preferLocal(I,current);
     if(!current())return false;
-    orthoMaskRefreshUI(I);return true;
+    orthoMaskRefreshUI(I);outcome='ok';return true;
   }catch(e){
-    if(current())toast('Não foi possível religar: '+(e&&e.message||e));
+    if(!current())return false;
+    outcome=e.name==='AbortError'?'cancel':window.GeoMineDriveOriginals?.authRequired(e)?'awaiting-drive':'error';
+    if(options.throwOnError)throw e;
+    toast('Não foi possível religar: '+(e&&e.message||e));
     return false;
   }finally{
     if(opened&&I._tiff!==opened)try{await opened.close();}catch(_){}
-    hideLoad();
+    hideLoad(outcome);
   }
 }
 
@@ -1069,27 +1081,31 @@ async function orthoWindow(bb, pxW, options){
 
   const gsdX=(E0-W0)/I._W0, gsdY=(N0-S0)/I._H0;     // metros por pixel do original
   // janela em pixels do TIFF (y cresce para baixo)
-  const px0=Math.max(0, Math.floor((x0-W0)/gsdX));
-  const px1=Math.min(I._W0, Math.ceil((x1-W0)/gsdX));
-  const py0=Math.max(0, Math.floor((N0-y1)/gsdY));
-  const py1=Math.min(I._H0, Math.ceil((N0-y0)/gsdY));
+  const [px0,py0,px1,py1]=options.pixelWindow||[
+    Math.max(0,Math.floor((x0-W0)/gsdX)),Math.max(0,Math.floor((N0-y1)/gsdY)),
+    Math.min(I._W0,Math.ceil((x1-W0)/gsdX)),Math.min(I._H0,Math.ceil((N0-y0)/gsdY))];
   if(px1<=px0 || py1<=py0) return null;
 
   // resolução de saída: a pedida, mas nunca acima da resolução original
   const nativeW=px1-px0, nativeH=py1-py0;
   const maxPixels=typeof EH_MOVEL!=='undefined'&&EH_MOVEL?4e6:16e6;
-  let outW=Math.max(1,Math.min(nativeW,Math.round(pxW)||nativeW)),outH=Math.max(1,Math.round(outW*nativeH/nativeW));
+  let outW=Math.max(1,Math.min(nativeW,Math.round(pxW)||nativeW)),outH=options.pxH?Math.max(1,Math.min(nativeH,Math.round(options.pxH))):Math.max(1,Math.round(outW*nativeH/nativeW));
   if(outW*outH>maxPixels){const factor=Math.sqrt(maxPixels/(outW*outH));outW=Math.max(1,Math.floor(outW*factor));outH=Math.max(1,Math.floor(outH*factor));}
+  const runtime=globalThis.GeoMineTileRuntime,sourceStep=Math.min(nativeW/outW,nativeH/outH);
+  // Output dimensions include the actual print DPI. A device level is usable
+  // only if its cells resolve both axes of that output pixel.
+  const local=options.useDeviceLevels&&runtime?await orthoLocalPyramid.select(I,sourceStep):null;
+  check();
+  if(local)orthoLocalPyramid.check(local.state);
   /* Cache pertence aos pixels da fonte, não só ao nome/extent do arquivo. */
   if(I._windowCacheImage!==sourceImage){I._cache=new Map();I._windowCacheImage=sourceImage;}
   if(!I._cache)I._cache=new Map();
-  const key=[sourceBounds,px0,py0,px1,py1,outW,outH,method,on,wTh,bTh,nd].join(':');
+  const key=[sourceBounds,px0,py0,px1,py1,outW,outH,method,on,wTh,bTh,nd,local?.level.fx||0].join(':');
   if(I._cache.has(key)) return I._cache.get(key);
   const smp=I._hasA?[0,1,2,3]:[0,1,2];
-  const runtime=globalThis.GeoMineTileRuntime;
   let image=sourceImage,fx=1,fy=1;
   if(runtime&&I._tiff){
-    const level=await runtime.overview(I._tiff,sourceImage,I._W0,I._H0,Math.min(nativeW/outW,nativeH/outH));
+    const level=local?.level||await runtime.overview(I._tiff,sourceImage,I._W0,I._H0,sourceStep);
     image=level.im;fx=level.fx;fy=level.fy;
   }
   check();
@@ -1114,7 +1130,16 @@ async function orthoWindow(bb, pxW, options){
       bottom=Math.min(image.getHeight(),Math.floor(sy1)+(method==='nearest'?1:2));
     const readOptions={samples:smp,window:[left,top,right,bottom]};
     let bands;
-    if(runtime)bands=await runtime.read(image,readOptions,{isCurrent:current,priority:0});
+    if(runtime){
+      try{bands=await runtime.read(image,readOptions,{isCurrent:current,priority:0});}
+      catch(error){
+        if(!local||error.name==='AbortError')throw error;
+        check();orthoLocalPyramid.check(local.state);
+        orthoLocalPyramid.invalidate(local.state,error);
+        return orthoWindow(bb,pxW,{...options,useDeviceLevels:false});
+      }
+      if(local)orthoLocalPyramid.check(local.state);
+    }
     else{await new Promise(resolve=>setTimeout(resolve,0));check();bands=await image.readRasters(readOptions);}
     check();
     const rw=right-left,rh=bottom-top,R=bands[0],G=bands[1],B=bands[2],A=I._hasA?bands[3]:null,
@@ -1171,8 +1196,9 @@ const _demGrids=new Map();          // rasterId -> L.GridLayer
 function rasterTileJob(gl,cv,coords,vigente){
   const epoch=gl._tileEpoch||0;
   let lastYield=Date.now();
-  const isCurrent=()=>!cv._tileCancelled&&(gl._tileEpoch||0)===epoch&&vigente()&&
-    (!map.getZoom||Math.round(map.getZoom())===coords.z);
+  // Leaflet requests the destination level before map.getZoom() changes and
+  // retains tiles across pinch frames. A tile belongs to its grid until unload.
+  const isCurrent=()=>!cv._tileCancelled&&(gl._tileEpoch||0)===epoch&&vigente();
   const checkpoint=async()=>{
     const check=()=>{if(!isCurrent()){const error=new Error('Tile substituído pela nova vista');error.name='AbortError';throw error;}};
     check();
@@ -1180,7 +1206,12 @@ function rasterTileJob(gl,cv,coords,vigente){
     await new Promise(resolve=>setTimeout(resolve,0));lastYield=Date.now();check();
   };
   return {isCurrent,checkpoint,priority:()=>{
-    try{const c=map.project(map.getCenter(),coords.z);return Math.hypot(coords.x+.5-c.x/256,coords.y+.5-c.y/256);}catch(_){return 0;}
+    try{
+      const c=map.project(map.getCenter(),coords.z);
+      const distance=Math.hypot(coords.x+.5-c.x/256,coords.y+.5-c.y/256);
+      // Read the requested level first; retained tiles can still finish.
+      return coords.z===gl._tileZoom?distance:10000+distance;
+    }catch(_){return 0;}
   }};
 }
 function rasterTileCacheGet(gl,cv,coords){
@@ -1538,7 +1569,12 @@ function orthoOpacidade(){
 }
 function orthoPreviewOpacity(tilesProntos){
   const I=S.img; if(!I||!I.overlay||typeof I.overlay.setOpacity!=='function') return;
-  I.overlay.setOpacity((I.visible===false||tilesProntos&&_orthoGrid)?0:orthoOpacidade());
+  let coberta=false;
+  if(tilesProntos&&_orthoGrid){
+    const atuais=Object.values(_orthoGrid._tiles||{}).filter(t=>t.current&&t.coords.z===_orthoGrid._tileZoom);
+    coberta=atuais.length>0&&atuais.every(t=>t.active&&t.el._orthoReadMode!=='pending');
+  }
+  I.overlay.setOpacity(I.visible===false||coberta?0:orthoOpacidade());
 }
 function orthoSetOpacity(v){
   window.GeoMineLayoutLive?.change();
@@ -1571,8 +1607,486 @@ function orthoTileFallbackStatus(gl){
   let loading=false;try{loading=!!gl.isLoading?.();}catch(_){}
   orthoPreviewOpacity(!loading&&!gl._fallbackHole);
 }
+// Receives a verified local File. Decode each native tile/strip once; all map
+// resolutions keep the original sample type, colour model and alpha values.
+function buildOrthoPyramidInWorker() {
+  const MiB = 1024 * 1024;
+  function writeAll(access, bytes, offset) {
+    let pos = 0;
+    while (pos < bytes.byteLength) {
+      const n = access.write(bytes.subarray(pos), {at: offset + pos});
+      if (!n) throw Error('A gravação da pirâmide foi interrompida.');
+      pos += n;
+    }
+  }
+
+  // A local strip can be just one scanline. Read neighbouring bytes together
+  // in this worker, without issuing thousands of provider reads on Android.
+  function openLocal(file) {
+    const reader=new FileReaderSync(), blockBytes=2*MiB, cache=new Map();
+    const slice=(start,end)=>reader.readAsArrayBuffer(file.slice(start,end));
+    function range({offset,length}) {
+      const end=Math.min(file.size,offset+length);
+      if (!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(length)||length<0||
+          length>32*MiB) throw Error('Intervalo inválido na ortofoto.');
+      if (end<=offset) return new ArrayBuffer(0);
+      if (end-offset>=blockBytes) return slice(offset,end);
+      const out=new Uint8Array(end-offset);
+      let pos=offset;
+      while(pos<end){
+        const id=Math.floor(pos/blockBytes), start=id*blockBytes;
+        let block=cache.get(id);
+        if(!block){
+          if(cache.size>=4)cache.delete(cache.keys().next().value);
+          block=new Uint8Array(slice(start,Math.min(file.size,start+blockBytes)));
+        }
+        cache.delete(id);cache.set(id,block);
+        const n=Math.min(end-pos,block.length-(pos-start));
+        if(n<=0)throw Error('Leitura incompleta da cópia local.');
+        out.set(block.subarray(pos-start,pos-start+n),pos-offset);pos+=n;
+      }
+      return out.buffer;
+    }
+    return GeoTIFF.GeoTIFF.fromSource({fileSize:file.size,fetch:async slices=>slices.map(range),
+      close:()=>cache.clear()},{cache:false});
+  }
+
+  // A private tiled TIFF. The directory chain and magic are committed last.
+  function header(levels, side, fd, bands, little) {
+    const tables = levels.map(level => {
+      const entries = [
+        [254,4,[1]], [256,4,[level.w]], [257,4,[level.h]],
+        [258,3,Array.from(fd.BitsPerSample).slice(0,bands)], [259,3,[8]],
+        [262,3,[fd.PhotometricInterpretation]], [277,3,[bands]], [284,3,[1]],
+        [322,4,[side]], [323,4,[side]], [324,4,level.offsets], [325,4,level.counts]
+      ];
+      if (fd.BitsPerSample[0]===8) entries.push([317,3,[2]]);
+      if (bands === 4) entries.push([338,3,[fd.ExtraSamples?.[0] || 0]]);
+      entries.push([339,3,Array.from({length: bands}, (_,i) => fd.SampleFormat?.[i] || 1)]);
+      return entries.sort((a,b)=>a[0]-b[0]);
+    });
+    const align = n => Math.ceil(n / 4) * 4;
+    const starts = [];
+    let length = 8;
+    for (const entries of tables) {
+      starts.push(length);
+      length = align(length + 2 + entries.length * 12 + 4);
+      for (const [,type,values] of entries) {
+        const size = values.length * (type === 3 ? 2 : 4);
+        if (size > 4) length = align(length + size);
+      }
+    }
+    const bytes = new Uint8Array(length), view = new DataView(bytes.buffer);
+    const u16 = (p,v) => view.setUint16(p,v,little);
+    const u32 = (p,v) => view.setUint32(p,v,little);
+    bytes[0] = bytes[1] = little ? 73 : 77;
+    u16(2,42); u32(4,starts[0]);
+    tables.forEach((entries,i) => {
+      const at = starts[i], next = at + 2 + entries.length * 12;
+      let extra = align(next + 4);
+      u16(at,entries.length); u32(next,starts[i+1] || 0);
+      entries.forEach(([tag,type,values],j) => {
+        const p = at + 2 + 12*j, stride = type === 3 ? 2 : 4, n = values.length * stride;
+        u16(p,tag); u16(p+2,type); u32(p+4,values.length);
+        const dest = n > 4 ? extra : p+8;
+        if (n > 4) { u32(p+8,extra); extra = align(extra+n); }
+        values.forEach((v,k) => (type === 3 ? u16 : u32)(dest+k*stride,v));
+      });
+    });
+    return bytes;
+  }
+
+  // Work in the source pixel grid. The final partial cell samples its own
+  // last pixel; it never borrows values from beyond the image footprint.
+  function scatter(level, block, sx, sy, sw, sh, meta, plane) {
+    const {w,h,tw,side,bytesPerBand,srcBands,bands,planar} = meta;
+    const factor = level.factor, half = factor/2;
+    const col0 = Math.max(0,Math.ceil((sx-half)/factor));
+    const row0 = Math.max(0,Math.ceil((sy-half)/factor));
+    const col1 = sx+sw === w ? level.w : Math.ceil((sx+sw-half)/factor);
+    const row1 = sy+sh === h ? level.h : Math.ceil((sy+sh-half)/factor);
+    const outStride = bands*bytesPerBand, stride = (planar ? 1 : srcBands)*bytesPerBand;
+    const copy = planar ? bytesPerBand : outStride, channel = planar ? plane*bytesPerBand : 0;
+    for (let row=row0; row<row1; row++) {
+      const tileY = Math.floor(row/side), srcRow = Math.min(h-1,row*factor+half)-sy;
+      for (let x=col0; x<col1;) {
+        const tileX = Math.floor(x/side), idx = tileY*level.nx+tileX;
+        let tile = level.active.get(idx);
+        if (!tile) { tile = new Uint8Array(side*side*outStride); level.active.set(idx,tile); }
+        const end = Math.min(col1,(tileX+1)*side);
+        let dest = ((row%side)*side+x%side)*outStride+channel;
+        for (; x<end; x++, dest+=outStride) {
+          const src = (srcRow*tw + Math.min(w-1,x*factor+half)-sx)*stride;
+          for (let b=0; b<copy; b++) tile[dest+b] = block[src+b];
+        }
+      }
+    }
+  }
+
+  async function build({file,handle,factors,capacity}) {
+    const tiff = await openLocal(file), image = await tiff.getImage(0);
+    let access;
+    try {
+      const fd = image.fileDirectory, w=image.getWidth(), h=image.getHeight();
+      const tw=image.getTileWidth(), th=image.getTileHeight(), srcBands=image.getSamplesPerPixel();
+      const bands=Math.min(4,srcBands), bits=Array.from(fd.BitsPerSample);
+      const planar=Number(fd.PlanarConfiguration||1)===2, bytesPerBand=bits[0]/8;
+      if (!bits.every(b=>b===bits[0]) || ![1,2,4,8].includes(bytesPerBand) || bands<3 ||
+          ![1,2].includes(Number(fd.PlanarConfiguration||1))) throw Error('Formato de bandas sem pirâmide local.');
+      const sourceBlockBytes=tw*Math.min(th,fd.TileOffsets?th:h)*bytesPerBand*(planar?1:srcBands);
+      if (!Number.isSafeInteger(sourceBlockBytes) || sourceBlockBytes>8*MiB) throw Error('Bloco maior que a memória disponível para a pirâmide.');
+      const counts=fd.TileByteCounts||fd.StripByteCounts;
+      if (!counts) throw Error('Tabela de blocos ausente.');
+      for (let i=0,n=typeof counts==='number'?1:counts.length;i<n;i++) {
+        const b=Number(typeof counts==='number'?counts:counts[i]);
+        if (!Number.isSafeInteger(b)||b<0||b>8*MiB) throw Error('Tamanho de bloco da ortofoto inválido.');
+      }
+      const nx=Math.ceil(w/tw), ny=Math.ceil(h/th), maxFactor=factors.at(-1);
+      let side=256, stripeWidth;
+      for (;;) {
+        // Stripes end on both native and output tile boundaries.
+        const period=side*maxFactor;
+        stripeWidth=period%tw===0 ? Math.min(w,period) : w;
+        const peak=factors.reduce((sum,f)=>sum+(Math.ceil(stripeWidth/(side*f))+1)*
+          (Math.ceil(Math.min(th,h)/(side*f))+1)*side*side*bands*bytesPerBand,0);
+        if (peak<=64*MiB) break;
+        if (side===32) throw Error('Faixas muito largas para preparar a pirâmide neste dispositivo.');
+        side/=2;
+      }
+      const meta={w,h,tw,side,bytesPerBand,srcBands,bands,planar};
+      const levels=factors.map(factor=>{
+        const lw=Math.ceil(w/factor), lh=Math.ceil(h/factor), cols=Math.ceil(lw/side);
+        const n=cols*Math.ceil(lh/side);
+        return {factor,w:lw,h:lh,nx:cols,offsets:new Uint32Array(n),counts:new Uint32Array(n),active:new Map()};
+      });
+      const decoder=await GeoTIFF.getDecoder(fd), little=image.littleEndian;
+      access=await handle.createSyncAccessHandle();
+      access.truncate(0);
+      let position=header(levels,side,fd,bands,little).length, processed=0, lastUpdate=0;
+      const writable=Math.min(capacity,0xffffffff);
+      if(position>=writable)throw new DOMException('Espaço insuficiente para a pirâmide local.','QuotaExceededError');
+      const perStripe=Math.ceil(stripeWidth/tw);
+      for (let start=0; start<nx; start+=perStripe) {
+        for (let by=0; by<ny; by++) {
+          const sy=by*th, sh=Math.min(th,h-sy);
+          for (let bx=start; bx<Math.min(nx,start+perStripe); bx++) {
+            const sx=bx*tw, sw=Math.min(tw,w-sx);
+            for (let p=0; p<(planar?bands:1); p++) {
+              const {data}=await image.getTileOrStrip(bx,by,p,decoder);
+              GeoMineLZWDecoder.validateTile(image,bx,by,p,data);
+              if (data.byteLength<((sh-1)*tw+sw)*bytesPerBand*(planar?1:srcBands)) throw Error('Bloco incompleto na ortofoto.');
+              const raw=new Uint8Array(data);
+              for(const level of levels)scatter(level,raw,sx,sy,sw,sh,meta,p);
+            }
+            processed++;
+          }
+          for (const level of levels) {
+            const end=sy+sh===h ? level.h : Math.ceil((sy+sh-level.factor/2)/level.factor);
+            for (const [idx,tile] of level.active) {
+              if(Math.min((Math.floor(idx/level.nx)+1)*side,level.h)>end)continue;
+              if(bytesPerBand===1){
+                const rowBytes=side*bands;
+                for(let row=0;row<side;row++){
+                  const start=row*rowBytes;
+                  for(let k=start+rowBytes-1;k>=start+bands;k--)tile[k]-=tile[k-bands];
+                }
+              }
+              const encoded=new Uint8Array(await new Response(new Blob([tile]).stream()
+                .pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+              if(position+encoded.length>writable)throw new DOMException('Espaço insuficiente para a pirâmide local.','QuotaExceededError');
+              writeAll(access,encoded,position);
+              level.offsets[idx]=position; level.counts[idx]=encoded.length; position+=encoded.length;
+              level.active.delete(idx);
+            }
+          }
+          if(performance.now()-lastUpdate>500) {
+            self.postMessage({fraction:processed/(nx*ny)}); lastUpdate=performance.now();
+          }
+        }
+      }
+      if(levels.some(l=>l.active.size||l.counts.some(n=>!n)))throw Error('Pirâmide local incompleta.');
+      const dir=header(levels,side,fd,bands,little);
+      writeAll(access,dir.subarray(8),8); access.flush();
+      writeAll(access,dir.subarray(0,8),0); access.flush();
+    } finally {
+      try { access?.close(); } finally { await tiff.close?.(); }
+    }
+  }
+  self.onmessage=async e=>{
+    try { await build(e.data); self.postMessage({done:true}); }
+    catch (err) { self.postMessage({error:err.message,name:err.name}); }
+  };
+}
+
+// Display overviews are private to the device, project, account and original
+// revision. Map and print rendering select a level at their own pixel density.
+const orthoLocalPyramid = (() => {
+  const states = new WeakMap();
+  const folderName = 'geomine-ortho-pyramids-v1';
+  const owner = () => window.GeoMineCloudProvider?.user?.uid || 'offline';
+  const generation = () => window.GeoMineSessionAutosave?.state?.generation;
+  const abort = () => new DOMException('A ortofoto mudou.', 'AbortError');
+
+  function status(image) {
+    const state = states.get(image);
+    return state?.valid() ? state.label : '';
+  }
+  function report(state, label) {
+    if (!state.valid() || state.label === label) return;
+    state.label = label;
+    for (const el of document.querySelectorAll('[data-ortho-pyramid-status]')) el.textContent = label;
+  }
+  function clearReader(state) {
+    state.levels = [];
+    const old = state.reader;
+    state.reader = null;
+    if (old) Promise.resolve(old.close()).catch(()=>{});
+  }
+  function check(state) {
+    if (!state.valid()) throw abort();
+    state.raw.checkAccess?.();
+  }
+  async function load(state, handle) {
+    let tiff;
+    try {
+      const file = await handle.getFile();
+      if (file.size < 8) return false;
+      const magic = new Uint8Array(await file.slice(0,4).arrayBuffer());
+      if (!(magic[0]===73 && magic[1]===73 && magic[2]===42 && magic[3]===0 ||
+            magic[0]===77 && magic[1]===77 && magic[2]===0 && magic[3]===42)) return false;
+      check(state);
+      tiff = await rasterImportOpen(file);
+      if (await tiff.getImageCount() !== state.factors.length) return false;
+      const levels = [];
+      for (const [index,factor] of state.factors.entries()) {
+        const im = await tiff.getImage(index), fd=im.fileDirectory;
+        if (im.getWidth()!==Math.ceil(state.image._W0/factor) || im.getHeight()!==Math.ceil(state.image._H0/factor) ||
+            im.getSamplesPerPixel()!==Math.min(4,state.original.getSamplesPerPixel()) ||
+            fd.PhotometricInterpretation!==state.original.fileDirectory.PhotometricInterpretation) return false;
+        const n=Math.ceil(im.getWidth()/im.getTileWidth())*Math.ceil(im.getHeight()/im.getTileHeight());
+        if (fd.TileByteCounts?.length!==n || fd.TileOffsets?.length!==n ||
+            fd.TileByteCounts.some((size,i)=>size<=0||fd.TileOffsets[i]<8||fd.TileOffsets[i]+size>file.size)) return false;
+        levels.push({im,fx:factor,fy:factor});
+      }
+      check(state);
+      state.stamp=[file.size,file.lastModified];
+      state.reader=tiff; state.levels=levels; tiff=null;
+      report(state,'Pronta · '+levels.length+' níveis');
+      return true;
+    } finally { if (tiff) await tiff.close(); }
+  }
+  async function existing(state) {
+    try { return await load(state,await state.dir.getFileHandle(state.name)); }
+    catch (e) { if (e.name==='AbortError') throw e; return false; }
+  }
+  async function generate(state, handle, capacity) {
+    const vendor=document.getElementById('geomine-geotiff-library').textContent;
+    const code=new Blob(['self.window=self;\n',vendor,'\n(',installGeoMineLZW.toString(),')();\n(',
+      installGeoMineSparseTIFF.toString(),')();\n(',buildOrthoPyramidInWorker.toString(),')();'],{type:'text/javascript'});
+    const url=URL.createObjectURL(code);
+    let worker;
+    try {
+      worker=new Worker(url);
+      await new Promise((resolve,reject)=>{
+        const stop=()=>reject(abort());
+        state.controller.signal.addEventListener('abort',stop,{once:true});
+        const finish=(fn,value)=>{state.controller.signal.removeEventListener('abort',stop);fn(value);};
+        worker.onerror=e=>finish(reject,Error(e.message||'Falha no preparo da pirâmide.'));
+        worker.onmessage=({data})=>{
+          try { check(state); } catch (e) { finish(reject,e); return; }
+          if (data.done) finish(resolve);
+          else if (data.error) finish(reject,new DOMException(data.error,data.name||'Error'));
+          else report(state,'Preparando · '+Math.min(99,Math.floor(data.fraction*100))+'%');
+        };
+        worker.postMessage({file:state.file,handle,factors:state.factors,capacity});
+      });
+    } finally { worker?.terminate(); URL.revokeObjectURL(url); }
+  }
+  async function build(state) {
+    await navigator.locks.request(folderName+':'+state.name,{signal:state.controller.signal},async()=>{
+      check(state);
+      if (await existing(state)) return;
+      const handle=await state.dir.getFileHandle(state.name,{create:true});
+      const [estimate,previous]=await Promise.all([navigator.storage.estimate(),handle.getFile()]);
+      const capacity=Math.floor(estimate.quota-estimate.usage)+previous.size-16*1024*1024;
+      if (!(capacity>0)) throw new DOMException('Espaço insuficiente.','QuotaExceededError');
+      check(state);
+      try {
+        report(state,'Preparando · 0%');
+        await generate(state,handle,capacity);
+        check(state);
+        if (!await load(state,handle)) throw Error('Pirâmide local incompleta.');
+      } catch (e) {
+        // Only our uncommitted derived file, under this revision's lock.
+        await state.dir.removeEntry(state.name).catch(()=>{});
+        throw e;
+      }
+    });
+    // Replace outstanding whole-resolution reads with the prepared levels.
+    // Keep the saved image visible through Leaflet's transition.
+    const grid=_orthoGrid;
+    if (state.valid() && grid?._orthoSourceCurrent?.() && grid.isLoading()) {
+      grid._readyTileCache?.clear(); grid._readyTileBytes=0;
+      orthoPreviewOpacity(false); grid.redraw();
+    }
+  }
+  function failed(state,error) {
+    if (!state.valid() || error.name==='AbortError') return;
+    report(state,error.name==='QuotaExceededError'?'Sem espaço · usando o original':'Indisponível · usando o original');
+    if (typeof cmdLog==='function') cmdLog('Pirâmide local da ortofoto: '+error.message,'warn');
+  }
+  function prepare(image) {
+    if (!image?._img0 || !geoMineAndroidRasterBrowser() || !navigator.storage?.getDirectory ||
+        !navigator.locks || !window.Worker || !window.CompressionStream || !crypto.subtle) return null;
+    const raw=image._sourceRaw, original=image._img0, native=image._tiff;
+    const prev=states.get(image);
+    if (prev?.valid()) return prev;
+    if (prev) { prev.controller.abort(); clearReader(prev); states.delete(image); }
+    const maxDim=Math.max(image._W0,image._H0);
+    if (!(maxDim>1024) || !raw || !native) return null;
+    const drive=raw.driveRef;
+    if (drive && !raw.local) return null;
+    let file;
+    try { file=drive?raw.localFile:raw; } catch (_) { return null; }
+    if (!(file instanceof Blob)) return null;
+    const project=S.projectId, user=owner(), gen=generation(), factors=[];
+    for (let f=2;;f*=2) { factors.push(f); if (Math.ceil(maxDim/f)<=512) break; }
+    const valid=()=>S.img===image && S.projectId===project && owner()===user && generation()===gen &&
+      image._sourceRaw===raw && image._img0===original && image._tiff===native;
+    const state={image,raw,original,file,factors,valid,controller:new AbortController(),levels:[],reader:null,label:''};
+    states.set(image,state);
+    state.lookup=(async()=>{
+      if (image._cog?.nOv!==0) {
+        const embedded=await GeoMineTileRuntime.overview(native,original,image._W0,image._H0,maxDim);
+        if (embedded.im!==original) return;
+      }
+      check(state);
+      report(state,'Verificando');
+      const revision=drive?[drive.id,drive.version]:[file.name||'',file.lastModified||0,await projectNativeFingerprint(file,state.controller.signal)];
+      const identity=JSON.stringify([user,project,revision,file.size,image._W0,image._H0]);
+      const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(identity)));
+      state.name=Array.from(hash,v=>v.toString(16).padStart(2,'0')).join('')+'.tif';
+      const origin=await navigator.storage.getDirectory();
+      state.dir=await origin.getDirectoryHandle(folderName,{create:true});
+      check(state);
+      if (await existing(state)) return;
+      report(state,'Aguardando preparo');
+      const guard=setInterval(()=>{
+        try { check(state); } catch (_) { state.controller.abort(); }
+      },350);
+      state.build=build(state).catch(e=>failed(state,e)).finally(()=>clearInterval(guard));
+    })().catch(e=>failed(state,e));
+    // A slow private filesystem or permission lookup cannot delay map tiles.
+    state.mapLookup=GeoMineRasterSource.wait(state.lookup,{timeoutMs:240}).catch(()=>{});
+    return state;
+  }
+  async function select(image,dpp) {
+    if (!(dpp>=2)) return null;
+    const state=prepare(image);
+    if (!state) return null;
+    await state.mapLookup; check(state);
+    for (let i=state.levels.length-1;i>=0;i--) if(state.levels[i].fx<=dpp) return {state,level:state.levels[i]};
+    return null;
+  }
+  // If private storage was evicted or a snapshot went stale, retry this very
+  // tile from the original. A new session will verify the sidecar again.
+  function invalidate(state,error) {
+    if (!state.reader) return;
+    const stamp=state.stamp;
+    clearReader(state); failed(state,error);
+    // A damaged sidecar must not prevent regeneration after reopening.
+    // Avoid removing a file already replaced by another tab.
+    navigator.locks.request(folderName+':'+state.name,{ifAvailable:true},async lock=>{
+      if (!lock||!state.valid()) return;
+      const file=await (await state.dir.getFileHandle(state.name)).getFile();
+      if (file.size===stamp[0]&&file.lastModified===stamp[1]) await state.dir.removeEntry(state.name);
+    }).catch(()=>{});
+  }
+  function renderKey(image) { const s=states.get(image); return s?.levels.length && s.valid()?'pyramid-v1':''; }
+  return {prepare,select,status,check,invalidate,renderKey};
+})();
+
+// Lossless tiles of verified Android Drive originals. The TIFF remains the
+// authority for analysis, export and every tile absent from this small cache.
+const orthoDeviceTiles=(()=>{
+  const bucket='geomine-ortho-viewport-v1',limit=64;
+  let opened=null,writes=Promise.resolve(),queued=0;
+  function storage(){
+    if(!opened)opened=caches.open(bucket).catch(error=>{opened=null;throw error;});
+    return opened;
+  }
+  function bind(image){
+    const file=image._sourceRaw,drive=file?.driveRef,uid=window.GeoMineCloudProvider?.user?.uid;
+    if(!geoMineAndroidRasterBrowser()||!uid||!drive?.id||!drive.version||!S.projectId||
+       !window.caches||!window.crypto?.subtle||typeof createImageBitmap!=='function')return null;
+    const project=S.projectId;
+    let lastStyle='',prefix;
+    function style(){
+      const nd=orthoSemDadoLimiares(),crs=orthoCRS(image);
+      const parts=[uid,project,drive.id,drive.version,file.size,crs,
+        typeof proj4==='function'?proj4.defs(crs):null,map.options.crs?.code,image.b,
+        image._W0,image._H0,image._hasA,image._ndVal,S.orthoDispFull,nd.on,nd.w,nd.b,
+        orthoMaskPreviewIdentity(image)];
+      const pyramid=orthoLocalPyramid.renderKey(image);
+      if(pyramid)parts.push(pyramid);
+      return JSON.stringify(parts);
+    }
+    return function ticket(coords,px){
+      const tag=style();
+      if(tag!==lastStyle){
+        lastStyle=tag;
+        prefix=crypto.subtle.digest('SHA-256',new TextEncoder().encode(tag)).then(digest=>
+          location.origin+'/.geomine/ortho/'+Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join(''));
+      }
+      const url=prefix.then(path=>[path,coords.z,coords.x,coords.y,px].join('/'));
+      const current=()=>S.img===image&&S.projectId===project&&window.GeoMineCloudProvider?.user?.uid===uid&&
+        image._sourceRaw===file&&style()===tag;
+      return {url,current,file,hit:false};
+    };
+  }
+  async function draw(ticket,canvas,job){
+    if(!ticket)return false;
+    let expired=false;
+    const read=async()=>{
+      const [cache,url]=await Promise.all([storage(),ticket.url]);
+      const response=await cache.match(url);
+      if(!response||expired||!job.isCurrent()||!ticket.current())return false;
+      const blob=await response.blob();
+      if(expired||blob.type!=='image/png'||blob.size>1200*1024)return false;
+      const image=await createImageBitmap(blob);
+      try{
+        if(expired||image.width!==canvas.width||image.height!==canvas.height||!job.isCurrent()||!ticket.current())return false;
+        ticket.file.checkAccess();canvas.getContext('2d').drawImage(image,0,0);
+        ticket.hit=true;return true;
+      }finally{image.close();}
+    };
+    // A slow device store must never hold a viewport waiting for a cache hit.
+    try{return await GeoMineRasterSource.wait(read(),{timeoutMs:250});}
+    catch(_){return false;}
+    finally{expired=true;}
+  }
+  function save(ticket,canvas){
+    if(!ticket||ticket.hit||queued>=24)return;
+    queued++;
+    writes=writes.then(async()=>{
+      if(!ticket.current())return;
+      ticket.file.checkAccess();
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+      if(!blob||blob.size>1200*1024||!ticket.current())return;
+      const [cache,url]=await Promise.all([storage(),ticket.url]);
+      if(!ticket.current())return;
+      await cache.put(url,new Response(blob,{headers:{'Content-Type':'image/png'}}));
+      const keys=await cache.keys();
+      for(let i=0;i<keys.length-limit;i++)await cache.delete(keys[i]);
+    }).catch(()=>{}).finally(()=>{queued--;});
+  }
+  return {bind,draw,save};
+})();
+
 function orthoTileReadComplete(gl,cv,coords,mode){
+  if(mode==='native')orthoDeviceTiles.save(cv._orthoDeviceTicket,cv);
   cv._orthoReadMode=mode;
+  if(mode==='native'&&S.img?._sourceRaw?.driveRef&&gl._orthoSourceCurrent?.())window.GeoMineOriginalSources?.cacheDriveAfterTile(S.img);
   const fallback=gl._orthoFallbackTiles||(gl._orthoFallbackTiles=new Set());
   if(mode==='native'||mode==='fora'){
     fallback.delete(cv);orthoTileRetryCancel(gl,cv);
@@ -1582,7 +2096,9 @@ function orthoTileReadComplete(gl,cv,coords,mode){
   orthoTileFallbackStatus(gl);
 }
 function orthoTileRetry(gl,cv,coords,px,job,error){
-  if(!job.isCurrent()||cv._orthoRetryTimer!=null||(cv._orthoRetryAttempts||0)>=2||
+  if(!job.isCurrent())return;
+  if(window.GeoMineDriveOriginals?.authRequired(error)){window.GeoMineDriveOriginals.offerReconnect(S.img);return;}
+  if(cv._orthoRetryTimer!=null||(cv._orthoRetryAttempts||0)>=2||
     error?.code==='RASTER_MEMORY_LIMIT'||error?.name==='RangeError')return;
   const attempt=cv._orthoRetryAttempts=(cv._orthoRetryAttempts||0)+1;
   const pending=gl._orthoRetryTiles||(gl._orthoRetryTiles=new Set());pending.add(cv);
@@ -1619,6 +2135,7 @@ function syncOrthoTiles(){
   // decodificadores de grandes faixas JPEG podem atrasar até o fingerprint
   // do File e o IndexedDB se competirem com essa etapa no thread principal.
   const quer = S.orthoHD && I && I._img0 && !I._nativeSourceHolds?.size && I.visible!==false && map;
+  if(quer)orthoLocalPyramid.prepare(I);
   if(quer && !_orthoGrid){
     if(!map.getPane('orthoHD')){ const pn=map.createPane('orthoHD'); pn.style.zIndex=350; }
     /* PIXELS NATIVOS NO RETINA (mesma opção "resolução original" do MDT): o
@@ -1631,7 +2148,17 @@ function syncOrthoTiles(){
     const sourceCurrent=()=>S.img===I&&S.projectId===sourceProject&&
       window.GeoMineSessionAutosave?.state?.generation===sourceGeneration&&I._img0===sourceImage&&
       I._tiff===sourceTiff&&I._sourceRaw===sourceRaw&&I.url===sourceURL&&I.b?.join(',')===sourceBounds&&!!S.orthoDispFull===sourceFull;
+    const deviceTicket=orthoDeviceTiles.bind(I);
     const Grid=L2.GridLayer.extend({
+      // 'load' precedes Leaflet's fade. Inspect coverage after it marks the
+      // newly drawn tiles active, once per frame for all tiles that finished.
+      _onOpaqueTile:function(){
+        if(this._previewFrame||this!==_orthoGrid)return;
+        this._previewFrame=requestAnimationFrame(()=>{
+          this._previewFrame=0;
+          if(this===_orthoGrid)orthoTileFallbackStatus(this);
+        });
+      },
       createTile:function(coords, done){
         const gl=this;
         const cv=document.createElement('canvas');
@@ -1642,7 +2169,13 @@ function syncOrthoTiles(){
         const finish=()=>rasterTileFinish(gl,cv,coords,done);
         if(rasterTileCacheGet(gl,cv,coords)){cv._orthoReadMode='native';setTimeout(finish,0);return cv;}
         cv._orthoReadMode='pending';
-        buildOrthoTile(cv, coords, px, false,job)
+        const ticket=cv._orthoDeviceTicket=deviceTicket?.(coords,px);
+        const render=async()=>{
+          await job.checkpoint();
+          return buildOrthoTile(cv,coords,px,false,job);
+        };
+        const result=ticket?orthoDeviceTiles.draw(ticket,cv,job).then(hit=>hit?'native':render()):Promise.resolve(render());
+        result
           .then(mode=>{if(job.isCurrent())orthoTileReadComplete(gl,cv,coords,mode);finish();})
           .catch(async err=>{
             if(!job.isCurrent()||err?.name==='AbortError'){finish();return;}
@@ -1652,9 +2185,9 @@ function syncOrthoTiles(){
             if(!job.isCurrent()){finish();return;}
             orthoTileReadComplete(gl,cv,coords,'fallback');
             gl._nativeError=String(err?.message||err);
-            if(!gl._nativeNotice){
+            if(!gl._nativeNotice&&!window.GeoMineDriveOriginals?.authRequired(err)){
               gl._nativeNotice=true;
-              const message=err?.code==='drive/authorization-needed'?'Reconecte o Google Drive pelo botão ↻ ao lado do nome do projeto.':
+              const message=
                 err?.code==='drive/original-changed'?err.message:'Original temporariamente indisponível. Prévia temporária; a resolução nativa continua selecionada.';
               toast(message);
             }
@@ -1701,8 +2234,23 @@ function syncOrthoTiles(){
 /* px = lado do canvas do tile (256, ou 512 com "resolução original" no retina);
    soPrevia = pintar SÓ da prévia em RAM (usado como fallback quando a leitura
    do TIFF falha — antes o tile ficava transparente e a ortofoto ganhava buracos). */
-async function buildOrthoTile(cv, coords, px, soPrevia,job){
-  const I=S.img;
+function layoutWarpSourceStep(xs,ys,n,pixels){
+  // Bound the shortest source distance per print pixel over each bilinear cell.
+  // Rotation, differing axis scales and curved projections can make the
+  // bounding box much wider than the actual pixel footprint.
+  let smallest=Infinity;
+  for(let row=0;row<n-1;row++)for(let col=0;col<n-1;col++){
+    const k=row*n+col,r=k+1,b=k+n,br=b+1;
+    const twistX=xs[br]-xs[b]-xs[r]+xs[k],twistY=ys[br]-ys[b]-ys[r]+ys[k];
+    const a=xs[r]-xs[k]+twistX/2,c=ys[r]-ys[k]+twistY/2;
+    const bX=xs[b]-xs[k]+twistX/2,d=ys[b]-ys[k]+twistY/2;
+    const shortest=Math.abs(Math.hypot(a+d,c-bX)-Math.hypot(a-d,c+bX))/2;
+    smallest=Math.min(smallest,shortest-Math.hypot(twistX,twistY)*Math.SQRT1_2);
+  }
+  return Math.max(0,smallest)*(n-1)/pixels;
+}
+async function buildOrthoTile(cv, coords, px, soPrevia,job,plot,originalOnly=false){
+  const I=plot?.source||S.img;
   px=px||cv.width||256;
   const esc=256/px;                                     // px do canvas -> px CSS do tile
   const [Wb,Sb,Eb,Nb]=I.b, W0=I._W0, H0=I._H0;
@@ -1712,9 +2260,12 @@ async function buildOrthoTile(cv, coords, px, soPrevia,job){
   const N=9, st=32, SX=new Float64Array(N*N), SY=new Float64Array(N*N);
   let mnx=Infinity,mny=Infinity,mxx=-Infinity,mxy=-Infinity;
   for(let j=0;j<N;j++)for(let i=0;i<N;i++){
-    const p=L2.point(coords.x*256+i*st, coords.y*256+j*st);
-    const ll=map.unproject(p, coords.z);
-    const c=fromWGS(crs, ll.lng, ll.lat);
+    let c;
+    if(plot)c=plot.point(i/(N-1),j/(N-1));
+    else{
+      const ll=map.unproject(L2.point(coords.x*256+i*st,coords.y*256+j*st),coords.z);
+      c=fromWGS(crs,ll.lng,ll.lat);
+    }
     const pxx=(c[0]-Wb)/gx, pyy=(Nb-c[1])/gy;
     SX[j*N+i]=pxx; SY[j*N+i]=pyy;
     if(pxx<mnx)mnx=pxx; if(pxx>mxx)mxx=pxx; if(pyy<mny)mny=pyy; if(pyy>mxy)mxy=pyy;
@@ -1734,7 +2285,7 @@ async function buildOrthoTile(cv, coords, px, soPrevia,job){
      mapa pesado no zoom de trabalho, com dezenas de tiles indo ao TIFF a cada
      pan para devolver o mesmo pixel da prévia. Só abaixo desse limiar o tile
      vai ao arquivo. (Antes esse atalho valia apenas para arquivo SEM pirâmide.) */
-  const usaPrevia = soPrevia || (!S.orthoDispFull && dpp >= fPrev*0.95);
+  const usaPrevia = soPrevia || (!plot && !S.orthoDispFull && dpp >= fPrev*0.95);
   if(usaPrevia && I._prevID===undefined){
     /* Todos os tiles da vista compartilham UMA decodificação da prévia.
        Um relink enquanto ela decodifica não pode devolver o bitmap antigo. */
@@ -1809,7 +2360,9 @@ async function buildOrthoTile(cv, coords, px, soPrevia,job){
   // --- pirâmide: a menor imagem que ainda atende esta densidade ---
   const runtime=globalThis.GeoMineTileRuntime;
   let im=I._img0, f=1;
-  if(runtime){const level=await runtime.overview(I._tiff,im,W0,H0,dpp);im=level.im;f=level.fx;}
+  const sourceStep=plot?.useDeviceLevels?layoutWarpSourceStep(SX,SY,N,px):dpp;
+  const local=(!plot||plot.useDeviceLevels)&&!originalOnly&&runtime?await orthoLocalPyramid.select(I,sourceStep):null;
+  if(runtime){const level=local?.level||await runtime.overview(I._tiff,im,W0,H0,sourceStep);im=level.im;f=level.fx;}
   else try{
     const n=await I._tiff.getImageCount();
     for(let k=1;k<n;k++){ const cand=await I._tiff.getImage(k);
@@ -1817,7 +2370,7 @@ async function buildOrthoTile(cv, coords, px, soPrevia,job){
       if(cf<=Math.max(1,dpp*1.4) && cf>f){ im=cand; f=cf; } }
   }catch(e){}
   // --- janela de leitura (nos pixels da imagem escolhida) ---
-  const fy=H0/im.getHeight(), M=2*f, My=2*fy;
+  const fy=local?.level.fy||H0/im.getHeight(), M=2*f, My=2*fy;
   const wx0=Math.max(0, Math.floor((mnx-M)/f)), wy0=Math.max(0, Math.floor((mny-My)/fy));
   const wx1=Math.min(im.getWidth(),  Math.ceil((mxx+M)/f));
   const wy1=Math.min(im.getHeight(), Math.ceil((mxy+My)/fy));
@@ -1829,7 +2382,16 @@ async function buildOrthoTile(cv, coords, px, soPrevia,job){
   let ras;
   const readOptions={samples:smp, window:[wx0,wy0,wx1,wy1],
     width:rw, height:rh, resampleMethod:S.orthoDispFull?'nearest':'bilinear'};
-  if(runtime)ras=await runtime.read(im,readOptions,job);
+  if(runtime){
+    try{ras=await runtime.read(im,readOptions,job);}
+    catch(error){
+      if(!local||error.name==='AbortError'||job?.isCurrent?.()===false)throw error;
+      orthoLocalPyramid.check(local.state);
+      orthoLocalPyramid.invalidate(local.state,error);
+      return buildOrthoTile(cv,coords,px,soPrevia,job,plot,true);
+    }
+    if(local)orthoLocalPyramid.check(local.state);
+  }
   else{await ioSlot();try{ras=await im.readRasters(readOptions);}finally{ioLibera();}}
   const R=ras[0],G=ras[1],B=ras[2],A=I._hasA?ras[3]:null;
   const is16=(R instanceof Uint16Array)||(R instanceof Int16Array), sc=is16?1/257:1;
@@ -1878,6 +2440,7 @@ async function buildOrthoTile(cv, coords, px, soPrevia,job){
       D[o]=r8; D[o+1]=g8; D[o+2]=b8; D[o+3]=al;
     }
   }
+  if(local)orthoLocalPyramid.check(local.state);
   ctx.putImageData(id,0,0);
   return 'native';
 }
@@ -2387,13 +2950,12 @@ function openRasProps(r){
         c.label=`${(+c.min).toFixed(1)} – ${(+c.max).toFixed(1)}${suf}`;
     });
   }
+  const isRunoff=window.GeoMineCZonal?.isC(r),summary=document.getElementById('rasCMedia');
+  summary.hidden=!isRunoff;
+  summary.innerHTML=isRunoff?GeoMineCZonal.rasterSummary(r,true):'';
   document.getElementById('rasRename').value=r.name;
   document.getElementById('rasName').textContent=r.name;
-  /* A célula vinha crua do GeoTIFF: "30.17760441784739 m" no cabeçalho. O
-     tamanho do pixel é informação de leitura, não de precisão. */
-  {const _c=+r.d.cs, _cy=+(r.d.csy||r.d.cs), _f=v=>(+v).toLocaleString('pt-BR',{maximumFractionDigits:2});
-   document.getElementById('rasMeta').textContent=r.d.nc+'×'+r.d.nr+' · '+
-     (Math.abs(_c-_cy)<1e-4? _f(_c)+' m' : _f(_c)+' × '+_f(_cy)+' m')+'/célula';}
+  document.getElementById('rasMeta').textContent='Grade do projeto: '+r.d.nc+' × '+r.d.nr+' células';
   document.getElementById('rasMode').value=r.style.mode;
   if(r.style.mode==='classes'){
     rasClassDraft=rasClassClone(r.style.classes);
@@ -2425,10 +2987,12 @@ function openRasProps(r){
   rasClassListRender();
   // reaproveita o cache de geometria (min/max já calculados) para não varrer
   // a grade de novo — em MDT grande, varrer duas vezes é o que travava
-  let st=r._st;
+  let st=isRunoff?GeoMineCZonal.gridInfo(r):r._st;
   if(!st){ const gi=(typeof rasterGeomInfo==='function')? rasterGeomInfo(r):null;
     st = (gi && isFinite(gi.zmin)) ? {mn:gi.zmin, mx:gi.zmax} : (r._st=rasterStats(r.d)); }
-  const un=rasUnidadeValor(r),rot=rasEhDeclividade(r)?'Declividade':(r.quantity==='aspect'?'Orientação':'Z');
+  const un=isRunoff?'':rasUnidadeValor(r),rot=isRunoff?'C':rasEhDeclividade(r)?'Declividade':(r.quantity==='aspect'?'Orientação':'Z');
+  const faixa=isRunoff?'<b>'+fmtNum(st.zmin,3)+'</b> – <b>'+fmtNum(st.zmax,3)+'</b>':
+    '<b>'+st.mn.toFixed(1)+'</b> – <b>'+st.mx.toFixed(1)+'</b>';
   const ehTIN=!!(r.tinPuro||(r.d&&r.d.tin));
   {
     const box=document.getElementById('rasTinFerr');
@@ -2460,17 +3024,8 @@ function openRasProps(r){
     }
   }
   const tinTag=ehTIN?`<b style="color:#7fe0a8">▲ Superfície TIN</b> · ${((r.d.tin.tri.length/3)|0).toLocaleString('pt-BR')} triângulos · ${r.d.tin.xs.length.toLocaleString('pt-BR')} vértices — <button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Superfície TIN" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>os cálculos amostram o triângulo exato; a grade abaixo é só a exibição 2D</span></button> · <button class="mini" id="btnTinExpObj" style="vertical-align:middle">⬇ Exportar OBJ</button><br>`:'';
-  /* Resolução junto da origem: quem lê a faixa de cotas precisa saber em que
-     pixel ela foi medida — 0,26 m e 30 m contam histórias diferentes sobre o
-     mesmo terreno. Célula não quadrada aparece como "a × b" (csy perdido já
-     deslocou MDT contra ortofoto antes) e grade reduzida é dita na hora. */
-  const native=r.d._full||r.d,linked=!!r.d._img0||!rasterPrecisaFonteTela(native),nw=r.d._W0||native.nc,nh=r.d._H0||native.nr,
-    _cs=r.d._bb?(r.d._bb[2]-r.d._bb[0])/nw:native.cs,_csy=r.d._bb?(r.d._bb[3]-r.d._bb[1])/nh:(native.csy||native.cs),
-    _n=v=>(+v).toLocaleString('pt-BR',{maximumFractionDigits:3}),
-    _cel=Math.abs(_cs-_csy)<1e-4?`${_n(_cs)} m`:`${_n(_cs)} × ${_n(_csy)} m`,
-    _resTxt=`<b>${nw}×${nh}</b> · <b>${_cel}</b>/célula`+(linked?' (nativa; sem suavização)':' <span style="color:var(--amber)">(prévia; arquivo original indisponível)</span>');
   document.getElementById('rasInfo').innerHTML=tinTag+
-    `${srcHTML(r.src,true)}<br>Resolução: ${_resTxt}<br>${rot}: <b>${st.mn.toFixed(1)}</b> – <b>${st.mx.toFixed(1)}</b>${un?' '+un:''} · X ${r.d.xll.toFixed(0)}–${(r.d.xll+r.d.nc*r.d.cs).toFixed(0)} · Y ${r.d.yll.toFixed(0)}–${(r.d.yll+r.d.nr*r.d.cs).toFixed(0)}`;
+    `${srcHTML(r.src,true)}<br>${rot}: ${faixa}${un?' '+un:''} · X ${r.d.xll.toFixed(0)}–${(r.d.xll+r.d.nc*r.d.cs).toFixed(0)} · Y ${r.d.yll.toFixed(0)}–${(r.d.yll+r.d.nr*(r.d.csy||r.d.cs)).toFixed(0)}`;
   { const b=document.querySelector('#rasInfo [data-open-src]');
     if(b)b.onclick=()=>abreLocalFonteRaster(r); }
   { const be=document.getElementById('btnTinExpObj');
@@ -2626,7 +3181,8 @@ function rasEscolherNativoAgora(r,options={}){
   const projeto=S.projectId,grade=r.d,geracao=window.GeoMineSessionAutosave?.state?.generation,
     conta=window.GeoMineCloudProvider?.user?.uid;
   const controller=new AbortController();
-  const mesmoProjeto=()=>S.projectId===projeto&&window.GeoMineSessionAutosave?.state?.generation===geracao&&
+  const escolha=r._nativeSourceChoice;
+  const mesmoProjeto=()=>r._nativeSourceChoice===escolha&&S.projectId===projeto&&window.GeoMineSessionAutosave?.state?.generation===geracao&&
     window.GeoMineCloudProvider?.user?.uid===conta&&(S.rasters||[]).includes(r);
   const vigente=()=>!controller.signal.aborted&&mesmoProjeto()&&r.d===grade&&(!options.isCurrent||options.isCurrent())&&
     (!job.loading||(S._rasterImportController===controller&&!S._loadCancel));
@@ -2645,7 +3201,7 @@ function rasEscolherNativoAgora(r,options={}){
     const sources=window.GeoMineOriginalSources,
       cacheFirst=!handle&&rasterNeedsStableLocalCopy();
     if(cacheFirst){
-      r._nativeCopyPending=true;
+      r._nativeCopyPending=controller;
       // If an earlier direct attempt left a tile layer alive, retire it before
       // the sequential provider copy starts. The saved preview stays visible.
       try{syncDemTiles(r);rasResInfo();rasSyncResolutionControls(r);}catch(_){}
@@ -2656,7 +3212,7 @@ function rasEscolherNativoAgora(r,options={}){
       if(S._rasterImportController&&S._rasterImportController!==controller)S._rasterImportController.abort();
       S._rasterImportController=controller;S._loadCancel=false;
       job.loading=true;
-      if(!await GeoMineImportHandoff.beforeRead({ownerId:'rasModal',message:'Conferindo o MDT original…',current:vigente})||!vigente())return false;
+      if(!await GeoMineImportHandoff.beforeRead({ownerId:'rasModal',preserveCommand:options.preserveCommand,message:'Conferindo o MDT original…',current:vigente})||!vigente())return false;
       const ok=await religaFonte(r,file,{isCurrent:vigente,signal:controller.signal});
       if(!ok||!mesmoProjeto())return false;
       committed=true;
@@ -2681,7 +3237,7 @@ function rasEscolherNativoAgora(r,options={}){
           }
         }
       }catch(e){console.warn('Local do MDT disponível apenas nesta sessão:',e);}
-      if(cacheFirst)delete r._nativeCopyPending;
+      if(r._nativeCopyPending===controller)delete r._nativeCopyPending;
       if(mesmoProjeto()){
         try{renderRaster(r,{sourceOnly:true});syncDemTiles(r);zApply();rasResInfo();rasSyncResolutionControls(r);}catch(e){console.warn('Ativação dos tiles nativos:',e);}
       }
@@ -2690,7 +3246,7 @@ function rasEscolherNativoAgora(r,options={}){
       if(e?.name!=='AbortError'&&mesmoProjeto())toast('Falha ao ler o GeoTIFF: '+(e?.message||e));
       return false;
     }finally{
-      if(cacheFirst&&r._nativeCopyPending){
+      if(r._nativeCopyPending===controller){
         delete r._nativeCopyPending;
         if(mesmoProjeto())try{renderRaster(r,{sourceOnly:true});syncDemTiles(r);rasResInfo();rasSyncResolutionControls(r);}catch(_){}
       }

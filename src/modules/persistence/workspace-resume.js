@@ -222,7 +222,7 @@ async function restore(){
   if(S.projectId!==p.project||gen()!==loaded||owner()!==o)return false;
   if(meta.dirty)root.GeoMineSessionAutosave?.markDirty('sessão retomada');
   try{sessionStorage.setItem(POINTER,JSON.stringify(meta));}catch(_){}
-  await root.GeoMineOriginalSources?.restoreAll();return true;
+  return true; // loadProject owns the background restoration of native sources.
  }catch(e){if(valid())toast('Não foi possível retomar a sessão: '+(e.message||e));return false;}
  finally{restoring=false;hideLoad();}
 }

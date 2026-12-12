@@ -26,11 +26,17 @@ function metadata(r){
   const take=o=>o?Object.fromEntries(keys.map(k=>[k,o[k]])):null;
   return JSON.stringify([take(r),take(r.d),take(r.d?._full),r.src?.sig,r.projectFile,r.projectSavePending,r.projectNativeSource]);
 }
-function geometryMatches(r,image,proven){
+function geometryMatches(r,image,proven,profile){
   const d=r.d,w=Number(image.getWidth()),h=Number(image.getHeight()),bb=image.getBoundingBox();
   if(!Number.isSafeInteger(w)||!Number.isSafeInteger(h)||w<=0||h<=0||!finite(bb)||!(bb[2]>bb[0])||!(bb[3]>bb[1]))return null;
-  const dims=[d.srcDims,[d._W0,d._H0],d._sig?.srcDims,d._sig?.dims,r.src?.sig?.srcDims,r.src?.sig?.dims].find(pair);
-  if(dims&&(dims[0]!==w||dims[1]!==h)||!dims&&!proven)return null;
+  const candidates=[d.srcDims,[d._W0,d._H0],d._sig?.srcDims,d._sig?.dims,r.src?.sig?.srcDims,r.src?.sig?.dims].filter(pair);
+  const dims=candidates[0],matches=v=>v[0]===w&&v[1]===h;
+  if(!dims&&!proven)return null;
+  if(dims&&!matches(dims)){
+    const legacy=profile&&proven&&d.fromProject&&w>=d.nc&&h>=d.nr&&
+      candidates.every(v=>matches(v)||v[0]===d.nc&&v[1]===d.nr);
+    if(!legacy)return null;
+  }
   const expected=finite(d._bb)?d._bb:[d.xll,d.yll,d.xll+d.nc*d.cs,d.yll+d.nr*(d.csy??d.cs)];
   if(!finite(expected))return null;
   // parseTIFF historically omitted csy differences <=0.1 mm per cell.
@@ -100,7 +106,7 @@ async function resolve(r,options={}){
   }
   const bindingCurrent=()=>!!r._projectNativeBinding&&typeof root.projectNativeRasterSourceCurrent==='function'&&root.projectNativeRasterSourceCurrent(r);
   function accept(image,proven){
-    check(true);const sourceCRS=geometryMatches(r,image,proven);if(!sourceCRS)return null;
+    check(true);const sourceCRS=geometryMatches(r,image,proven,options.profileOriginal);if(!sourceCRS)return null;
     retained=true;return Object.freeze({image,sourceCRS,isCurrent:leaseCurrent,close});
   }
   async function open(raw){

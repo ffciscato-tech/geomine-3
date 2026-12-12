@@ -21,13 +21,100 @@ const log=(message,type)=>{try{cmdLog(message,type);}catch(_){}} ,say=message=>{
 const megabytes=bytes=>(bytes/MiB).toLocaleString('pt-BR',{maximumFractionDigits:bytes<100*MiB?1:0})+' MB';
 let running=null,runningContext=null,cleaned=false;
 const choosingOrtho=new WeakMap();
+// Only the current image in this account and project can resume the operation.
+// The Google authorization request starts synchronously in the button's click.
+let pendingAccess=null;
+function authRequired(error){
+  return error?.code==='drive/authorization-needed'||error?.code==='drive-session';
+}
+function orthoContext(item){
+  const project=S.projectId,gen=generation(),uid=provider()?.user?.uid,choice=item._nativeSourceChoice;
+  return ()=>!!uid&&uid===provider()?.user?.uid&&S.projectId===project&&generation()===gen&&S.img===item&&item._nativeSourceChoice===choice;
+}
+function finishAccess(state,authorized){
+  if(pendingAccess!==state)return;
+  pendingAccess=null;
+  for(const settle of state.waiters)settle(authorized);
+  root.GeoMineProjectTabSession?.updateSourceButton?.();
+}
+function pendingReconnect(){
+  if(pendingAccess&&!pendingAccess.valid())finishAccess(pendingAccess,false);
+  return pendingAccess;
+}
+function offerReconnect(item,retry){
+  if(!item||S.img!==item||!provider()?.user?.uid)return null;
+  let state=pendingReconnect();
+  if(state)return state;
+  const current=orthoContext(item),raw=item._sourceRaw,request=item._nativeRelinkRequest||0;
+  state=pendingAccess={item,valid:()=>current()&&item._sourceRaw===raw&&(item._nativeRelinkRequest||0)===request,
+    retry:retry||(()=>restore({item,kind:'ortho'})),busy:false,waiters:new Set()};
+  root.GeoMineProjectTabSession?.updateSourceButton?.();
+  root.GeoMineMissingOriginals?.request({automatic:true});
+  log('A ortofoto aguarda autorização do Google Drive. Toque em Reconectar ao Drive para continuar.','avisa');
+  return state;
+}
+async function resumeAccess(state){
+  if(pendingReconnect()!==state)return false;
+  const paused=state.waiters.size>0;
+  finishAccess(state,true);
+  if(!paused)await state.retry();
+  return true;
+}
+async function reconnect(){
+  const state=pendingReconnect();if(!state||state.busy)return false;
+  state.busy=true;
+  try{await token(true);return await resumeAccess(state);}
+  catch(e){if(pendingReconnect()===state)say(e.message||'A autorização do Google Drive foi interrompida.');return false;}
+  finally{state.busy=false;}
+}
+function dismissReconnect(){
+  if(pendingAccess)finishAccess(pendingAccess,false);
+}
+function waitForAccess(item,signal){
+  const state=offerReconnect(item);
+  if(!state||signal.aborted)return Promise.reject(new DOMException('Leitura cancelada.','AbortError'));
+  return new Promise((resolve,reject)=>{
+    const settle=ok=>{
+      state.waiters.delete(settle);signal.removeEventListener('abort',abort);
+      if(ok)resolve();else reject(new DOMException('Leitura cancelada.','AbortError'));
+    };
+    const abort=()=>{settle(false);if(!state.waiters.size&&pendingAccess===state)finishAccess(state,false);};
+    state.waiters.add(settle);signal.addEventListener('abort',abort,{once:true});
+  });
+}
+async function accessChanged(){
+  const state=pendingReconnect();if(!state||state.busy)return;
+  try{await token(false);}catch(_){return;}
+  if(!state.busy)await resumeAccess(state);
+}
+root.addEventListener('geomine:drive-authorized',()=>{void accessChanged().catch(e=>log(e.message,'avisa'));});
+root.addEventListener('storage',e=>{
+  if(e.key==='geomine.drive.access.v2'&&e.newValue)void accessChanged().catch(e=>log(e.message,'avisa'));
+});
+async function recoverOrthoAccess(item,options,error,current){
+  const label=item.name||'Ortofoto',request=item._nativeRelinkRequest||0;
+  const owns=()=>current()&&S.img===item&&(item._nativeRelinkRequest||0)===request&&!options.signal?.aborted;
+  const stored=await root.GeoMineOriginalSources.deviceDriveOriginal(item,owns,error?.orthoSource||options.file);
+  if(!owns())return {status:'stale',label};
+  if(stored){
+    // Local recovery is bound to the saved revision. A newly selected Drive
+    // file or a revision already observed on the server must agree as well.
+    const verifyImage=item.originalSource||item.projectNativeSource?null:image=>!!legacyOrthoPreviewForImport(item,stored,image);
+    const ok=await ortoReligarTIFF(stored,{restoreNative:true,throwOnError:true,handoffRequest:request,isCurrent:owns,verifyImage,signal:options.signal});
+    if(ok&&current()&&item._sourceRaw===stored)return {status:'device',label,name:stored.name};
+    return {status:'stale',label};
+  }
+  offerReconnect(item,()=>restore({item,kind:'ortho',file:options.file,interactive:false}));
+  return {status:'drive-session',label};
+}
+
 
 function available(){return !!provider()?.driveAccess&&typeof fetch==='function';}
 async function token(interactive){return provider().driveAccess(!!interactive);}
 async function call(url,options={}){
   const access=await token(false);
   const response=await fetch(url,{headers:{Authorization:'Bearer '+access,...(options.headers||{})},signal:options.signal,cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
-  if(response.status===401){provider().clearDriveAccess?.();throw Object.assign(Error('A sessão do Google Drive expirou.'),{code:'drive-session'});}
+  if(response.status===401){provider().clearDriveAccess?.(access);throw Object.assign(Error('A sessão do Google Drive expirou.'),{code:'drive-session'});}
   if(response.status===403)throw Object.assign(Error('Esta conta não autorizou a leitura dos arquivos do Google Drive.'),{code:'drive-permission'});
   if(!response.ok)throw Error('O Google Drive respondeu HTTP '+response.status+'.');
   return response;
@@ -140,8 +227,8 @@ async function download(file,{signal,onProgress}={}){
   return handle.getFile();
 }
 /* O arquivo baixado passa pela MESMA conferência de quem escolhe à mão. */
-async function attach(item,kind,file){
-  if(kind==='raster')return typeof rasEscolherNativoAgora==='function'?!!(await rasEscolherNativoAgora(item,{file})):false;
+async function attach(item,kind,file,preserveCommand){
+  if(kind==='raster')return typeof rasEscolherNativoAgora==='function'?!!(await rasEscolherNativoAgora(item,{file,preserveCommand})):false;
   if(kind==='ortho'&&S.img===item&&typeof ortoReligarTIFF==='function'){
     const ok=!!(await ortoReligarTIFF(file));
     if(ok)try{await root.GeoMineOriginalSources?.rememberFile?.(item,'ortho',file);}catch(_){}
@@ -156,16 +243,15 @@ async function one(item,kind,options={}){
   const label=item.name||'original',project=S.projectId,gen=generation(),owner=provider()?.user?.uid,
     choice=item._nativeSourceChoice,request=item._nativeRelinkRequest||0,
     current=()=>S.projectId===project&&generation()===gen&&provider()?.user?.uid===owner&&
-      (kind==='ortho'?S.img===item&&item._nativeSourceChoice===choice:(S.rasters||[]).includes(item));
+      item._nativeSourceChoice===choice&&(kind==='ortho'?S.img===item:(S.rasters||[]).includes(item));
   const stream=kind==='ortho'&&geoMineAndroidRasterBrowser(),drive=root.GeoMineDriveProject;
   if(stream&&!options.file&&choosingOrtho.has(item))return {status:'pending',label};
   const descriptor=item.originalSource||item.projectNativeSource;
-  if(!names(item).length)return {status:'no-name',label};
+  if(!options.file&&!names(item).length)return {status:'no-name',label};
   let located=options.file?{status:'found',file:options.file}:null;
-  if(!located&&stream&&drive.isSource(descriptor?.drive)){
-    try{located={status:'found',file:await drive.metadata(descriptor.drive,options.signal)};}
-    catch(error){if(error.name==='AbortError'||error.code)throw error;}
-  }
+  const known=stream?await root.GeoMineOriginalSources.driveRefFor(item):null;
+  if(!current())return {status:'stale',label};
+  if(!located&&stream&&drive.isSource(known))located={status:'found',file:await drive.metadata(known,options.signal)};
   if(!located)located=await find(item,options.signal,!!options.interactive&&kind==='raster');
   if(!current())return {status:'stale',label};
   if(located.status!=='found')return {...located,label};
@@ -173,19 +259,35 @@ async function one(item,kind,options={}){
   if(stream){
     const ref={kind:'drive',id:file.id,resourceKey:file.resourceKey||''};
     const meta=file.version?{...file,...ref}:await drive.metadata(ref,options.signal);
-    const source=drive.rasterRanges(meta);
-    const bound=projectNativePreview(item,'ortho');
-    const expected=descriptor?.v===1&&!descriptor.invalidated&&descriptor.preview===bound&&descriptor.fingerprint?descriptor:null;
-    const matches=expected&&source.size===expected.size&&await projectNativeFingerprint(source,options.signal)===expected.fingerprint;
-    if(!current()||(item._nativeRelinkRequest||0)!==request||(!options.item&&item._img0))return {status:'stale',label};
-    if(!options.file&&descriptor&&!matches)return {status:'refused',label,name:file.name};
-    const keepPreview=!!matches||(!options.file&&!descriptor);
-    const ok=await ortoReligarTIFF(source,{restoreNative:keepPreview,isCurrent:current,signal:options.signal,
-      verifyImage:keepPreview&&!matches?image=>!!legacyOrthoPreviewForImport(item,source,image):null});
-    if(!ok||!current()||item._sourceRaw!==source)return {status:ok?'stale':'refused',label,name:file.name};
-    if(keepPreview)await root.GeoMineOriginalSources.rememberFile(item,'ortho',source);
-    if(!current()||item._sourceRaw!==source)return {status:'stale',label};
-    rememberFolder((file.parents||[])[0]);return {status:'linked',label,name:file.name};
+    try{
+      const source=await root.GeoMineOriginalSources.restoreDriveCache(drive.rasterRanges(meta),options.signal);
+      const revised=known?.id===meta.id&&!!known.version&&String(known.version)!==String(meta.version);
+      const bound=projectNativePreview(item,'ortho');
+      const expected=descriptor?.v===1&&!descriptor.invalidated&&descriptor.preview===bound&&descriptor.fingerprint?descriptor:null;
+      const matches=!revised&&expected&&source.size===expected.size&&await projectNativeFingerprint(source,options.signal)===expected.fingerprint;
+      if(!current()||(item._nativeRelinkRequest||0)!==request||((!options.item||options.automatic)&&item._img0))return {status:'stale',label};
+      if(!options.file&&descriptor&&!matches&&!revised)return {status:'refused',label,name:file.name};
+      const keepPreview=!revised&&(!!matches||(!options.file&&!descriptor));
+      const ownsChoice=()=>current()&&(item._nativeRelinkRequest||0)===request;
+      await root.GeoMineOriginalSources.prepareDriveCopy(item,source,ownsChoice,options.signal,true,sig=>waitForAccess(item,sig));
+      if(!ownsChoice())return {status:'stale',label};
+      const ok=await ortoReligarTIFF(source,{restoreNative:keepPreview,throwOnError:true,isCurrent:current,signal:options.signal,
+        verifyImage:revised?image=>{
+          const keys=image.getGeoKeys(),code=Number(keys.ProjectedCSTypeGeoKey||keys.GeographicTypeGeoKey),
+            crs=Number(String(item._crsFixo||item._sourceCRS||S.workCRS).replace(/^EPSG:/i,'')),
+            b=image.getBoundingBox(),px=Math.abs(b[2]-b[0])/image.getWidth(),py=Math.abs(b[3]-b[1])/image.getHeight();
+          return code===crs&&item.b.every((n,i)=>Math.abs(n-b[i])<=(i%2?py:px));
+        }:keepPreview&&!matches?image=>!!legacyOrthoPreviewForImport(item,source,image):null});
+      if(!ok||!current()||item._sourceRaw!==source)return {status:'stale',label};
+      if(keepPreview)await root.GeoMineOriginalSources.rememberFile(item,'ortho',source);
+      if(!current()||item._sourceRaw!==source)return {status:'stale',label};
+      rememberFolder((file.parents||[])[0]);return {status:'linked',label,name:file.name};
+    }catch(e){
+      if(!current())return {status:'stale',label};
+      if(e.code==='ortho/source-mismatch')return {status:'refused',label,name:file.name,message:e.message};
+      if(authRequired(e))e.orthoSource={id:meta.id,version:meta.version};
+      throw e;
+    }
   }
   if(!options.interactive&&!options.file&&Number(file.size)>AUTO_LIMIT)return {status:'large',label,name:file.name,size:Number(file.size)};
   log('Baixando do Google Drive: '+file.name+' ('+megabytes(Number(file.size)||0)+')…','etapa');
@@ -197,35 +299,62 @@ async function one(item,kind,options={}){
   try{root.GeoMineLoadProgress?.end();}catch(_){}
   if(!current())return {status:'stale',label};
   rememberFolder((file.parents||[])[0]);
-  const ok=await attach(item,kind,local);
+  const keepBox=!options.file&&!options.interactive&&document.querySelector('#ribbonPop.on #secBacia[data-work-mode]');
+  const ok=await attach(item,kind,local,options.preserveCommand||!!keepBox);
+  if(ok&&kind==='raster'&&item?.d)for(const L of S.layers){
+    if(L.tinSurface?.kind!=='bacia-rampa-v1'||String(L.tinSurface.rasterId)!==String(item.id))continue;
+    try{if(boxWorks.repair(L,item.d))drawLayer(L);}catch(e){console.warn('Concordância dos taludes:',e.message);}
+  }
   return {status:ok?'linked':'refused',label,name:file.name};
 }
 /* Procura, baixa e vincula todos os originais que faltam. interactive:true só
    quando a pessoa tocou num botão: aí pode abrir a autorização do Google. */
+const autoOrthoJobs=new WeakMap();
 function restore(options={}){
   const context=[S.projectId,generation(),provider()?.user?.uid],current=()=>S.projectId===context[0]&&generation()===context[1]&&provider()?.user?.uid===context[2];
-  const ownJob=options.item&&options.kind==='ortho'&&geoMineAndroidRasterBrowser();
+  const ownJob=options.item&&(options.file||options.kind==='ortho');
   if(!ownJob&&running&&context.every((v,i)=>v===runningContext[i]))return running;
   const job=(async()=>{
-    const rows=options.item?[{item:options.item,kind:options.kind}]:missing();
+    const rows=options.item?[{item:options.item,kind:options.kind}]:missing().filter(row=>row.item!==options.skipOrtho);
     if(geoMineAndroidRasterBrowser())rows.sort((a,b)=>Number(b.kind==='ortho')-Number(a.kind==='ortho'));
     if(!rows.length||!available())return {linked:0,rows:[]};
+    const escolhas=new Map(rows.map(({item})=>[item,item._nativeSourceChoice]));
+    const image=rows.find(r=>r.kind==='ortho')?.item;
+    const validImage=image&&orthoContext(image);
+    let accessError=null;
     try{await token(!!options.interactive);}
     catch(e){
       if(options.interactive)throw e;
-      return {linked:0,rows:[],needsSession:true};
+      if(!image||!geoMineAndroidRasterBrowser()||!authRequired(e))return {linked:0,rows:[],needsSession:true};
+      accessError=e;
     }
     const results=[];
     for(const {item,kind} of rows){
       if(!current())break;
-      try{results.push(await one(item,kind,options));}
+      if(kind==='raster'&&item._nativeSourceChoice!==escolhas.get(item))continue;
+      try{
+        if(accessError&&kind!=='ortho')continue;
+        const read=async()=>{
+          try{if(accessError)throw accessError;return await one(item,kind,options);}
+          catch(e){
+            if(kind==='ortho'&&geoMineAndroidRasterBrowser()&&authRequired(e)){
+              if(!validImage()||(!options.item||options.automatic)&&item._img0)return {status:'stale',label:item.name};
+              return recoverOrthoAccess(item,options,e,validImage);
+            }
+            throw e;
+          }
+        };
+        const shared=kind==='ortho'&&!options.file&&!options.interactive&&!options.signal;
+        results.push(await (shared?shareOrthoJob(autoOrthoJobs,item,read):read()));
+      }
       catch(e){
         try{root.GeoMineLoadProgress?.end();}catch(_){}
         if(e.code==='drive-session'||e.code==='drive-permission'){results.push({status:e.code,label:item.name,message:e.message});break;}
         results.push({status:'error',label:item.name,message:e.message||String(e)});
       }
     }
-    const linked=results.filter(r=>r.status==='linked');
+    if(!current())return {linked:0,rows:[]};
+    const linked=results.filter(r=>r.status==='linked'),device=results.filter(r=>r.status==='device');
     for(const r of results){
       if(r.status==='linked')continue;   // o aviso abaixo já registra
       if(r.status==='not-found')log('Original de “'+r.label+'” não encontrado no Google Drive pelo nome'+(options.interactive?'.':' gravado no projeto.'),'avisa');
@@ -235,7 +364,8 @@ function restore(options={}){
       else if(r.message)log('Original de “'+r.label+'”: '+r.message,'avisa');
     }
     if(linked.length)say(linked.length===1?'Original vinculado a partir do Google Drive: '+linked[0].name:linked.length+' originais vinculados a partir do Google Drive');
-    return {linked:linked.length,rows:results};
+    if(device.length)log('Ortofoto em resolução original a partir da cópia verificada neste aparelho.','ok');
+    return {linked:linked.length+device.length,rows:results,needsSession:results.some(r=>r.status==='drive-session')};
   })();
   if(ownJob)return job;
   runningContext=context;
@@ -243,13 +373,13 @@ function restore(options={}){
   const wrapped=running;return wrapped;
 }
 /* Escolha manual, já na pasta onde o último original foi encontrado. */
-async function choose(item,kind){
+async function choose(item,kind,options={}){
   if(!root.GeoMineDriveProject?.pick)throw Error('Seletor do Google Drive indisponível.');
   const project=S.projectId,gen=generation(),owner=provider()?.user?.uid;
-  const ticket=kind==='ortho'?(item._nativeSourceChoice=(item._nativeSourceChoice||0)+1):null;
+  const ticket=item._nativeSourceChoice=(item._nativeSourceChoice||0)+1;
   const current=()=>S.projectId===project&&generation()===gen&&provider()?.user?.uid===owner&&
-    (kind==='ortho'?S.img===item&&item._nativeSourceChoice===ticket:(S.rasters||[]).includes(item));
-  if(ticket!==null)choosingOrtho.set(item,ticket);
+    item._nativeSourceChoice===ticket&&(kind==='ortho'?S.img===item:(S.rasters||[]).includes(item));
+  if(kind==='ortho')choosingOrtho.set(item,ticket);
   try{
     // No iPad a janela do GeoMine lista só as pastas e os TIFF e guarda a última pasta visitada para os originais.
     const picked=await root.GeoMineDriveProject.pick({title:'Escolher o arquivo original',parent:lastFolder(),files:'tiff',memoryKey:'geomine.drive.navegacao.originais.v1'});
@@ -257,8 +387,8 @@ async function choose(item,kind){
     const checked=await root.GeoMineDriveProject.metadata(picked);
     if(!current())return {linked:0,rows:[]};
     const meta={...checked,modifiedTime:checked.lastModified?new Date(checked.lastModified).toISOString():''};
-    return await restore({item,kind,interactive:false,file:{...meta,resourceKey:meta.resourceKey||picked.resourceKey||''}});
-  }finally{if(ticket!==null&&choosingOrtho.get(item)===ticket)choosingOrtho.delete(item);}
+    return await restore({item,kind,preserveCommand:options.preserveCommand,interactive:false,file:{...meta,resourceKey:meta.resourceKey||picked.resourceKey||''}});
+  }finally{if(kind==='ortho'&&choosingOrtho.get(item)===ticket)choosingOrtho.delete(item);}
 }
 /* Ao abrir ou retomar um projeto, depois da procura no próprio aparelho. */
 function install(){
@@ -266,12 +396,19 @@ function install(){
   if(!sources||typeof sources.restoreAll!=='function'||sources.restoreAll._drive)return !!sources;
   const base=sources.restoreAll;
   sources.restoreAll=async function(){
-    const result=await base.apply(this,arguments);
-    setTimeout(()=>{restore({interactive:false}).catch(e=>log('Originais no Google Drive: '+(e.message||e),'avisa'));},600);
+    const project=S.projectId,gen=generation(),uid=provider()?.user?.uid;
+    const current=()=>S.projectId===project&&generation()===gen&&provider()?.user?.uid===uid;
+    let early=null;
+    const report=e=>{if(current()&&e?.name!=='AbortError')log('Originais no Google Drive: '+(e.message||e),'avisa');};
+    const result=await base.call(this,{onMissingOrtho(item){
+      if(!current()||S.img!==item)return;
+      early=item;void restore({item,kind:'ortho',automatic:true,interactive:false}).catch(report);
+    }});
+    if(current())setTimeout(()=>{if(current())void restore({interactive:false,skipOrtho:early}).catch(report);},600);
     return result;
   };
   sources.restoreAll._drive=true;return true;
 }
 if(!install())document.addEventListener('DOMContentLoaded',install,{once:true});
-root.GeoMineDriveOriginals={restore,choose,available,missing};
+root.GeoMineDriveOriginals={restore,choose,available,missing,pendingReconnect,reconnect,dismissReconnect,offerReconnect,authRequired};
 })(window);

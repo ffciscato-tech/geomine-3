@@ -183,7 +183,7 @@ const WMS_CATALOG=[
    nota:'Arrêtés préfectoraux (SDOM, AEX, autorizações ambientais) e DGTM.',verificado:'2026-10-26'}
 ];
 S.wms=S.wms||[];
-let WMS_LAST_PROVIDER='', WMS_CAP_LAYERS=[];
+let WMS_LAST_PROVIDER='', WMS_CAP_LAYERS=[], WMS_CAP_SOURCE='';
 const WMS_FILTRO={pais:'',tema:''};
 
 function wmsNorm(s){return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();}
@@ -291,6 +291,78 @@ function wmsDirect(el,name){
 function wmsText(el,name){
   const n=wmsDirect(el,name);return n?(n.textContent||'').trim():'';
 }
+function wmsValidExtent(b){
+  return Array.isArray(b)&&b.length===4&&b.every(Number.isFinite)&&
+    Math.abs(b[0])<=180.001&&Math.abs(b[2])<=180.001&&b[1]>=-90.001&&b[3]<=90.001&&b[1]<=b[3];
+}
+function wmsLayerExtent(layer,version){
+  const coord=s=>s!=null&&String(s).trim()!==''?Number(s):NaN;
+  for(let n=layer;n?.localName==='Layer';n=n.parentElement){
+    const geo=wmsDirect(n,'EX_GeographicBoundingBox');
+    if(geo){
+      const b=['westBoundLongitude','southBoundLatitude','eastBoundLongitude','northBoundLatitude'].map(k=>coord(wmsText(geo,k)));
+      if(wmsValidExtent(b))return b;
+    }
+    const wgs=wmsDirect(n,'WGS84BoundingBox');
+    if(wgs){
+      const b=[...wmsText(wgs,'LowerCorner').split(/\s+/),...wmsText(wgs,'UpperCorner').split(/\s+/)].map(coord);
+      if(wmsValidExtent(b))return b;
+    }
+    for(const box of Array.from(n.children)){
+      const crs=box.getAttribute('CRS')||box.getAttribute('SRS')||'';
+      if(box.localName!=='LatLonBoundingBox'&&!(box.localName==='BoundingBox'&&/^(CRS:84|EPSG:4326)$/i.test(crs)))continue;
+      let b=['minx','miny','maxx','maxy'].map(k=>coord(box.getAttribute(k)));
+      if(box.localName==='BoundingBox'&&/^1\.3/.test(version)&&crs.toUpperCase()==='EPSG:4326')b=[b[1],b[0],b[3],b[2]];
+      if(wmsValidExtent(b))return b;
+    }
+  }
+  return null;
+}
+const wmsExtentRequests=new Map();
+let wmsZoomRequest=0;
+function wmsCombinedExtent(catalog,names){
+  const ids=names.split(',').map(s=>s.trim()),items=ids.map(id=>catalog.find(l=>l.name===id)?.extent);
+  if(!items.length||items.some(b=>!wmsValidExtent(b)))return null;
+  if(items.length===1)return items[0];
+  return [Math.min(...items.map(b=>b[0])),Math.min(...items.map(b=>b[1])),
+    Math.max(...items.map(b=>b[2])),Math.max(...items.map(b=>b[3]))];
+}
+function wmsExtentCatalog(w){
+  const wmts=w.protocol==='WMTS',url=new URL(wmsCapabilitiesUrl(w.url,w.version));
+  if(wmts){url.searchParams.set('SERVICE','WMTS');url.searchParams.set('VERSION','1.0.0');}
+  const href=wmts&&/\.xml$/i.test(new URL(w.url).pathname)?w.url:url.href;
+  if(wmsExtentRequests.has(href))return wmsExtentRequests.get(href);
+  const pending=(async()=>{
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),45000);
+    try{
+      const response=await fetch(href,{signal:controller.signal});
+      if(!response.ok)throw Error('HTTP '+response.status);
+      const body=await response.text();
+      if(!wmts)return wmsParseCapabilities(body);
+      const doc=new DOMParser().parseFromString(body,'text/xml');
+      return Array.from(doc.getElementsByTagNameNS('*','Layer')).map(layer=>({
+        name:wmsText(layer,'Identifier'),extent:wmsLayerExtent(layer,'1.0.0')}));
+    }finally{clearTimeout(timer);}
+  })().catch(err=>{wmsExtentRequests.delete(href);throw err;});
+  wmsExtentRequests.set(href,pending);return pending;
+}
+async function wmsZoomLayer(w){
+  const request=++wmsZoomRequest;
+  const atual=()=>request===wmsZoomRequest&&(S.wms||[]).includes(w)&&treeNodeActive({t:'W',o:w});
+  try{
+    if(!wmsValidExtent(w.extent)){
+      const local=w.protocol!=='WMTS'&&WMS_CAP_SOURCE===w.url?wmsCombinedExtent(WMS_CAP_LAYERS,w.layers):null;
+      if(!local)toast('Consultando a extensão de '+w.name+'…');
+      w.extent=local||wmsCombinedExtent(await wmsExtentCatalog(w),w.layers);
+    }
+    if(!atual())return;
+    if(!wmsValidExtent(w.extent)){toast('O servidor não informou a extensão de '+w.name+'.');return;}
+    const [west,south,east,north]=w.extent;
+    const bounds=L2.latLngBounds([south,west],[north,east<west?east+360:east]);
+    if(S._view==='cava2')zoomArvoreNaCava(bounds);else safeFit(bounds);
+  }catch(erro){if(atual())toast('Não foi possível consultar a extensão de '+w.name+'.');}
+}
+
 function wmsParseCapabilities(txt){
   const xml=new DOMParser().parseFromString(txt,'text/xml');
   const pe=xml.querySelector('parsererror'); if(pe)throw new Error('Resposta XML inválida');
@@ -298,7 +370,7 @@ function wmsParseCapabilities(txt){
   const out=[],seen=new Set();
   all.forEach(el=>{
     const name=wmsText(el,'Name'); if(!name||seen.has(name))return;seen.add(name);
-    out.push({name,title:wmsText(el,'Title')||name,abstract:wmsText(el,'Abstract')});
+    out.push({name,title:wmsText(el,'Title')||name,abstract:wmsText(el,'Abstract'),extent:wmsLayerExtent(el,xml.documentElement.getAttribute('version'))});
   });
   return out;
 }
@@ -315,7 +387,7 @@ async function wmsConnect(){
       if(!r.ok)throw new Error(`HTTP ${r.status}`);
       const layers=wmsParseCapabilities(await r.text());
       if(!layers.length)throw new Error('O servidor não informou camadas publicáveis');
-      WMS_CAP_LAYERS=layers;document.getElementById('wmsVersion').value=version;
+      WMS_CAP_LAYERS=layers;WMS_CAP_SOURCE=wmsBaseUrl(base);document.getElementById('wmsVersion').value=version;
       document.getElementById('wmsCapabilities').style.display='';
       wmsLayerRender('');
       wmsStatus(`Conectado: ${layers.length} camada(s) disponível(is) · WMS ${version}.`,'ok');
@@ -350,6 +422,7 @@ function wmsCreateLayer(meta,doRefresh=true){
     name:meta.name||meta.layers||'Camada WMS',provider:meta.provider||'',url:wmsBaseUrl(meta.url),
     layers:meta.layers,version:meta.version||'1.3.0',opacity:Number(meta.opacity??0.85),
     visible:meta.visible!==false,attribution:meta.attribution||meta.provider||'WMS',llayer:null};
+  o.extent=wmsValidExtent(meta.extent)?meta.extent:(WMS_CAP_SOURCE===o.url?wmsCombinedExtent(WMS_CAP_LAYERS,o.layers):null);
   o.llayer=L2.tileLayer.wms(o.url,{layers:o.layers,styles:'',format:'image/png',transparent:true,
     version:o.version,opacity:o.opacity,attribution:o.attribution,maxZoom:24,uppercase:true});
   o.llayer.on('tileerror',()=>{if(!o._warned){o._warned=true;wmsStatus(`O servidor não entregou algumas imagens de “${o.name}”. Verifique camada, CRS e disponibilidade.`,'err');}});
@@ -374,36 +447,88 @@ function wmsAddSelected(){
 function wmsApplyOrder(){
   (S.wms||[]).forEach((w,i)=>{if(w.llayer&&w.llayer.setZIndex)w.llayer.setZIndex(120+i);});
 }
-function wmsDelete(w){
+function wmsDelete(w,doRefresh=true){
+  const idx=(S.wms||[]).indexOf(w);if(idx<0)return;
   if(w.llayer)map.removeLayer(w.llayer);
-  S.wms=S.wms.filter(x=>x!==w);refreshUI();
+  undoPush({t:'wms',w,idx,project:S.projectId});
+  S.wms.splice(idx,1);
+  if(S.selWms===w)S.selWms=null;
+  S._layerMulti.delete(nodeKey('W',w.id));
+  if(doRefresh)refreshUI();
+  window.GeoMineWorkspaceResume?.request();
 }
 function wmsEdit(w){
-  const n=prompt('Nome da camada WMS:',w.name);if(n===null)return;
+  if(!S.wms?.includes(w))return;
+  const n=prompt('Nome da camada '+(w.protocol||'WMS')+':',w.name);if(n===null)return;
   const op=prompt('Opacidade (0 a 1):',String(w.opacity));
   w.name=n.trim()||w.name;
   if(op!==null&&!isNaN(Number(op))){w.opacity=Math.max(0,Math.min(1,Number(op)));w.llayer.setOpacity(w.opacity);}
   refreshUI();
 }
-function wmsRenderRows(){
-  const list=document.getElementById('layerList');if(!list)return;
+function wmsRenderProperties(d,w){
+  const protocol=w.protocol||'WMS';
+  const version=protocol==='WMTS'?'1.0.0':w.version;
+  d.innerHTML='<label class="field">Propriedades — camada '+esc(protocol)+'</label>'+
+    ppCardHTML('Camada','<b>'+esc(w.name)+'</b>'+
+      ppMetricLine('Visibilidade',w.visible?'visível':'oculta')+
+      ppMetricLine('Opacidade',fmtNum(w.opacity*100,0)+' %')+
+      '<button type="button" class="tbtn" data-wms-edit>Nome e opacidade</button> '+
+      '<button type="button" class="tbtn" data-wms-remove>Excluir camada</button>')+
+    ppCardHTML('Serviço de mapas',
+      (w.provider?ppMetricLine('Fonte',esc(w.provider)):'')+
+      ppMetricLine('Camada no servidor',esc(w.layers))+
+      ppMetricLine('Protocolo',esc(protocol+(version?' '+version:'')))+
+      ppMetricLine('Servidor',esc(w.url)));
+  d.querySelector('[data-wms-edit]').onclick=()=>wmsEdit(w);
+  d.querySelector('[data-wms-remove]').onclick=()=>wmsDelete(w);
+}
+function wmsRenderRows(rows){
   const q=wmsNorm(S._layerQuery||'');
-  (S.wms||[]).forEach(w=>{
-    if(q&&!wmsNorm(w.name+' '+w.provider+' '+w.layers).includes(q))return;
-    const el=document.createElement('div');el.className='layer';
-    el.innerHTML=`<span class="drag" title="Camada remota WMS">⠿</span>
-      <span class="eye ${w.visible?'on':''}" title="Visibilidade">${w.visible?'◉':'○'}</span>
-      <span class="wmsGlobe">◎</span><span class="nm">${esc(w.name)}</span>
-      <span class="cnt">${w.protocol==='WMTS'?'WMTS':'WMS'}</span><span class="lcfg" title="Nome e opacidade" style="cursor:pointer;padding:0 5px;opacity:.65">⚙</span>
-      <span class="gdel wdel" title="Remover">✕</span>`;
-    el.querySelector('.eye').onclick=e=>{e.stopPropagation();w.visible=!w.visible;
-      if(w.visible)w.llayer.addTo(map);else map.removeLayer(w.llayer);wmsApplyOrder();refreshUI();};
-    el.querySelector('.lcfg').onclick=e=>{e.stopPropagation();wmsEdit(w);};
+  for(const w of S.wms){
+    if(q&&!wmsNorm(w.name+' '+w.provider+' '+w.layers).includes(q))continue;
+    const node={t:'W',id:w.id,o:w},key=nodeKey(node.t,node.id);
+    const el=document.createElement('div');
+    el.className='layer tree-column-row'+(treeNodeActive(node)?' active':'')+
+      (S._layerMulti.has(key)?' multi-selected':'');
+    el.dataset.wmsId=w.id;
+    el.title='Um clique: selecionar · Dois cliques: propriedades · Três cliques: zoom';
+    el.style.touchAction='manipulation';
+    el.innerHTML=`<span class="tree-label"><span class="drag">⠿</span>${layerMultiHTML(key,false)}
+      <button type="button" class="eye ${w.visible?'on':''}" title="${w.visible?'Ocultar camada':'Mostrar camada'}">${w.visible?'◉':'○'}</button>
+      <span class="wmsGlobe">◎</span><span class="nm">${esc(w.name)}</span></span>
+      <span class="cnt">${w.protocol==='WMTS'?'WMTS':'WMS'}</span>
+      <span class="tree-row-actions">${TREE_ACTIONS_BUTTON}
+      <span class="gdel wdel" title="Excluir camada">✕</span></span>`;
+    el.querySelector('.eye').onclick=e=>{
+      e.stopPropagation();if(!S.wms.includes(w))return;
+      w.visible=!w.visible;
+      if(w.visible)w.llayer.addTo(map);else map.removeLayer(w.llayer);
+      wmsApplyOrder();refreshUI();
+    };
     el.querySelector('.wdel').onclick=e=>{e.stopPropagation();wmsDelete(w);};
-    el.ondblclick=()=>wmsEdit(w);list.appendChild(el);
-  });
-  const no=document.getElementById('noLayers');
-  if(no&&(S.wms||[]).length)no.style.display='none';
+    const acoes={
+      props:()=>{
+        if(S.selWms!==w||!S.wms.includes(w))return;
+        if(!acadOn()){wmsEdit(w);return;}
+        if(document.body.classList.contains('prop-dock-collapsed'))document.getElementById('propDockToggle').click();
+        if(window.matchMedia('(max-width:650px)').matches)document.getElementById('right').classList.remove('open');
+        document.getElementById('propDock').scrollTop=0;
+      },
+      zoom:()=>wmsZoomLayer(w)
+    };
+    el.onclick=e=>{
+      if(!S.wms.includes(w)||layerMultiHandle(key,e)||!treeSelectNode(node,el))return;
+      treeClicks(key,e,acoes);
+    };
+    el.ondblclick=e=>{
+      if(S._layerMultiOn||!S.wms.includes(w)||e.target.closest(TREE_ROW_CONTROL))return;
+      e.preventDefault();e.stopPropagation();treeDblClick(key,acoes);
+    };
+    bindTreeSecondary(el,key,node,(anchor,e)=>treeMenuRowActions(el,anchor,e,'camada',
+      ()=>S.wms.includes(w),acoes.zoom));
+    bindDrag(el,'wms',String(w.id));
+    rows.appendChild(el);
+  }
 }
 
 /* ============================================================================
@@ -610,11 +735,9 @@ function anmAbrePainel(anchor){
 }
 window.anmAbrePainel=anmAbrePainel;
 
-/* Acrescenta WMS à árvore sem alterar a renderização consolidada das demais camadas. */
 const refreshUIBaseWMS=refreshUI;
 refreshUI=function(){
   refreshUIBaseWMS();
-  wmsRenderRows();
   // Projetos de cava vinculados acompanham a geometria da linha-guia. O
   // debounce evita regenerar dezenas de vezes durante um único arraste.
   if(typeof cavaLiveSync==='function') cavaLiveSync();
@@ -632,4 +755,3 @@ document.getElementById('btnWmsAdd').onclick=wmsAddSelected;
 document.getElementById('btnAnmImport').onclick=anmImportarTela;
 wmsFiltrosRender();
 wmsCatalogRender('');
-wmsRenderRows();

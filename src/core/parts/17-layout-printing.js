@@ -442,7 +442,7 @@ function layoutFeaturePlotted(L,f,b){
   if(!f?.geom||!featureVisible(L,f))return false;
   const st=featureStyle(L,f)||{},opacity=Number(st.opacity??1);
   if(opacity<=0)return false;
-  const stroke=Number(st.weight??2)>0,filled=L.gtype==='polygon'&&st.hatch!=='none'&&((st.hatch&&st.hatch!=='solid')||Number(st.fill??.35)>0);
+  const stroke=Number(st.weight??layerStrokeWeight(L))>0,filled=L.gtype==='polygon'&&st.hatch!=='none'&&((st.hatch&&st.hatch!=='solid')||Number(st.fill??.35)>0);
   const labels=typeof labelAtivo==='function'&&labelAtivo(L);
   // A linked hatch can be the only visible part of a transparent polygon or
   // closed polyline. Its actual segments must qualify it for the Layout too.
@@ -496,7 +496,7 @@ function layoutPlotCandidates(bounds,model=window.GeoMineLayoutLive?.model()){
       if(!d?.z?.length){catalog.keys.add(key);continue;}
       const col0=Math.max(0,Math.floor((bounds[0]-b[0])/(b[2]-b[0])*d.nc)),col1=Math.min(d.nc-1,Math.floor((bounds[2]-b[0])/(b[2]-b[0])*d.nc));
       const row0=Math.max(0,Math.floor((b[3]-bounds[3])/(b[3]-b[1])*d.nr)),row1=Math.min(d.nr-1,Math.floor((b[3]-bounds[1])/(b[3]-b[1])*d.nr));
-      const classified=classes.length&&['cn','slopeclass','classes'].includes(s.mode);
+      const classified=classes.length&&['cn','slopeclass','classes'].includes(s.mode),findCN=s.mode==='cn'?cCoverClassFinder(classes):null;
       const nodata=[d.noData,d.nodata,d._nd,o.noData].filter(v=>v!=null).map(Number);
       let found=false;
       cells:for(let row=row0;row<=row1;row++)for(let col=col0;col<=col1;col++){
@@ -508,7 +508,7 @@ function layoutPlotCandidates(bounds,model=window.GeoMineLayoutLive?.model()){
         }
         if(!classified){found=true;break cells;}
         let i;
-        if(s.mode==='cn'){i=0;for(let j=1;j<classes.length;j++)if(Math.abs(z-classes[j].value)<Math.abs(z-classes[i].value))i=j;}
+        if(findCN)i=findCN(d,row*d.nc+col);
         else if(s.mode==='slopeclass'){i=classes.findIndex(c=>c.value===Math.round(z));if(i<0)i=0;}
         else i=rasterClassRangeFind(classes,z)?.index??-1;
         if(i>=0&&classes[i].vis!==false){found=true;catalog.classKeys.add(legendClassKey(n,'class',classes[i],i));}
@@ -556,7 +556,8 @@ function legendClassKey(n,mode,c,i){
   c=c||{};
   const has=v=>v!==undefined&&v!==null;
   let identity;
-  if(mode==='cat'&&has(c.value))identity=['value',String(c.value)];
+  if(mode==='class'&&c.coverId)identity=['cover',c.coverId,String(c.value)];
+  else if(mode==='cat'&&has(c.value))identity=['value',String(c.value)];
   else if(has(c.min)||has(c.max))identity=['range',has(c.min)?String(c.min):null,has(c.max)?String(c.max):null];
   else if(has(c.value))identity=['value',String(c.value)];
   else if(String(c.label||'').trim())identity=['label',String(c.label).trim(),i];
@@ -722,12 +723,12 @@ function legendItems(catalog=layoutLegendCatalog(),model=window.GeoMineLayoutLiv
           color:c.color, stroke:(c.stroke||(kind==='pt'?sy.stroke:c.color)||c.color),
           kind, hatch:c.hatch??sy.hatch, hatchScale:c.hatchScale??sy.hatchScale??1, hatchWeight:c.hatchWeight??sy.hatchWeight??1, hatchAngle:c.hatchAngle??sy.hatchAngle??0, fill:c.fill??sy.fill, dash:c.dash??sy.dash, indent:ind+1,
           shape:(c.shape||(pcfg&&pcfg.shape)), symbolParams:c.symbolParams||(pcfg&&pcfg.symbolParams)||null,
-          weight:c.weight??sy.weight,arrowEnd:c.arrowEnd??sy.arrowEnd,arrowSize:c.arrowSize??sy.arrowSize,...samples?.get(c)});
+          weight:c.weight??layerStrokeWeight(L),arrowEnd:c.arrowEnd??sy.arrowEnd,arrowSize:c.arrowSize??sy.arrowSize,...samples?.get(c)});
       });
     } else {
       items.push({label:L.name, color:sy.color, stroke:(sy.stroke||sy.color),
         kind, hatch:sy.hatch, hatchScale:sy.hatchScale??1, hatchWeight:sy.hatchWeight??1, hatchAngle:sy.hatchAngle??0, fill:sy.fill, dash:sy.dash, indent:ind,
-        shape:(pcfg&&pcfg.shape), symbolParams:(pcfg&&pcfg.symbolParams)||null, weight:sy.weight,arrowEnd:sy.arrowEnd,arrowSize:sy.arrowSize,...samples?.get(null)});
+        shape:(pcfg&&pcfg.shape), symbolParams:(pcfg&&pcfg.symbolParams)||null, weight:layerStrokeWeight(L),arrowEnd:sy.arrowEnd,arrowSize:sy.arrowSize,...samples?.get(null)});
     }
   });
   /* WMS não faz parte da pilha vetorial/raster local, mas é uma camada
@@ -789,9 +790,100 @@ function layoutOrthoWarpInfo(I,crs){
     bounds:[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)],
     ll:[[south,west],[north,east]]};
 }
-function layoutOrthoBoundsWork(I,crs){
-  const w=layoutOrthoWarpInfo(I,crs);
-  return w?w.bounds:(I&&I.b);
+const layoutOrthoViews=new WeakMap();
+function layoutNativeFootprint(image,crs){
+  const b=image.b,sourceCRS=orthoCRS(image);
+  if(sourceCRS===crs)return b;
+  const transform=proj4(sourceCRS,crs),points=[];
+  for(let i=0;i<=8;i++){
+    const x=b[0]+(b[2]-b[0])*i/8,y=b[1]+(b[3]-b[1])*i/8;
+    points.push(transform.forward([x,b[1]]),transform.forward([x,b[3]]),
+      transform.forward([b[0],y]),transform.forward([b[2],y]));
+  }
+  if(points.some(p=>!p.every(Number.isFinite)))throw Error('Não foi possível projetar a ortofoto no sistema de coordenadas da prancha.');
+  return [Math.min(...points.map(p=>p[0])),Math.min(...points.map(p=>p[1])),
+    Math.max(...points.map(p=>p[0])),Math.max(...points.map(p=>p[1]))];
+}
+function layoutOrthoBoundsWork(image,crs){
+  if(!image?.b)return null;
+  return layoutOrthoWarpInfo(image,crs)?.bounds||layoutNativeFootprint(image,crs);
+}
+function layoutHasOriginal(image){
+  return !!(image&&(image.originalSource||image.projectNativeSource||image.projectFile||
+    [image.src?.file,image.srcName,image.name].some(name=>/\.tiff?$/i.test(name||''))));
+}
+async function layoutEmbeddedAtScale(image,crs,density){
+  // Older projects sometimes embed enough pixels for the entire printed footprint.
+  if(image.originalSource||image.projectNativeSource||image.projectFile)return false;
+  const src=image._workPreviewURL&&orthoCRS(image)===crs?image._workPreviewURL:image.url;
+  if(!src)return false;
+  const bitmap=new Image();
+  try{await new Promise((ok,fail)=>{bitmap.onload=ok;bitmap.onerror=fail;bitmap.src=src;});}
+  catch(_){return false;}
+  const b=layoutOrthoBoundsWork(image,crs);
+  return bitmap.naturalWidth>=(b[2]-b[0])*density&&bitmap.naturalHeight>=(b[3]-b[1])*density;
+}
+async function layoutRestoreOriginal(image,origin){
+  const valid=()=>S.img===image&&(!origin||origin.active());
+  const sources=window.GeoMineOriginalSources;
+  const driveBound=geoMineAndroidRasterBrowser()&&await sources?.driveRefFor(image);
+  if(!image._img0&&valid()&&(!driveBound||navigator.onLine===false))await projectRestoreNativeOrtho();
+  if(!image._img0&&valid()){
+    const result=await window.GeoMineDriveOriginals?.restore({item:image,kind:'ortho',automatic:true,interactive:false});
+    if(!image._img0&&valid()){
+      const detail=result?.needsSession?'Toque em Reconectar ao Drive para continuar.':
+        'Confira o original nas propriedades da ortofoto e repita a operação.';
+      throw Error('GeoTIFF de “'+(image.name||'Ortofoto')+'” indisponível. '+detail);
+    }
+  }
+}
+async function layoutOrthoParts(image,crs,win,density,current){
+  const check=()=>{if(!current())throw new DOMException('A fonte ou a prancha mudou.','AbortError');};
+  const b=layoutNativeFootprint(image,crs);
+  const clip=[Math.max(b[0],win[0]),Math.max(b[1],win[1]),Math.min(b[2],win[2]),Math.min(b[3],win[3])];
+  if(clip[0]>=clip[2]||clip[1]>=clip[3])return [];
+  const parts=[],useDeviceLevels=geoMineAndroidRasterBrowser();
+  if(orthoCRS(image)===crs){
+    // Align adjacent pieces to original pixel edges. A3/A4 output keeps the
+    // requested density while each decoded canvas stays within the mobile budget.
+    const gx=(b[2]-b[0])/image._W0,gy=(b[3]-b[1])/image._H0;
+    const left=Math.max(0,Math.floor((clip[0]-b[0])/gx)),right=Math.min(image._W0,Math.ceil((clip[2]-b[0])/gx));
+    const top=Math.max(0,Math.floor((b[3]-clip[3])/gy)),bottom=Math.min(image._H0,Math.ceil((b[3]-clip[1])/gy));
+    const W=right-left,H=bottom-top,pw=Math.max(1,Math.min(W,Math.ceil(W*gx*density))),ph=Math.max(1,Math.min(H,Math.ceil(H*gy*density)));
+    const split=pw*ph>3.8e6||Math.max(pw,ph)>4096;
+    const cols=split?Math.ceil(pw/1536):1,rows=split?Math.ceil(ph/1024):1;
+    for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
+      check();
+      const x=left+Math.round(col*W/cols),y=top+Math.round(row*H/rows),
+        endX=left+Math.round((col+1)*W/cols),endY=top+Math.round((row+1)*H/rows);
+      const width=Math.round((col+1)*pw/cols)-Math.round(col*pw/cols),
+        height=Math.round((row+1)*ph/rows)-Math.round(row*ph/rows);
+      const piece=await orthoWindow(clip,width,{source:image,pixelWindow:[x,y,endX,endY],pxH:height,isCurrent:current,useDeviceLevels});
+      check();
+      if(!piece)throw Error('Não foi possível ler o recorte da ortofoto original.');
+      parts.push(piece);
+    }
+    return parts;
+  }
+  // The map and the Layout share the same native RGB, transparency and CRS warp.
+  const toSource=proj4(crs,orthoCRS(image)),size=512,
+    width=Math.max(1,Math.ceil((clip[2]-clip[0])*density)),height=Math.max(1,Math.ceil((clip[3]-clip[1])*density)),
+    dx=(clip[2]-clip[0])/width,dy=(clip[3]-clip[1])/height;
+  const canvas=document.createElement('canvas');canvas.width=canvas.height=size;
+  for(let row=0;row<height;row+=size)for(let col=0;col<width;col+=size){
+    check();
+    const w=Math.min(size,width-col),h=Math.min(size,height-row),x=clip[0]+col*dx,y=clip[3]-row*dy;
+    const point=(u,v)=>toSource.forward([x+size*dx*u,y-size*dy*v]);
+    const mode=await buildOrthoTile(canvas,null,size,false,{isCurrent:current,priority:0},{source:image,point,useDeviceLevels});
+    check();if(mode==='fora')continue;
+    let part=canvas;
+    if(w!==size||h!==size){
+      part=document.createElement('canvas');part.width=w;part.height=h;
+      part.getContext('2d').drawImage(canvas,0,0,w,h,0,0,w,h);
+    }
+    parts.push({dataURL:part.toDataURL('image/png'),bb:[x,y-h*dy,x+w*dx,y],px:w,py:h});
+  }
+  return parts;
 }
 
 function layoutScaleBarGeometry(barMM,barFS,BH,barLabels,unit,scaleLabel){
@@ -840,7 +932,7 @@ async function buildLayout(options){
     exporting=options.exporting===true||!!S._exporting;
   const current=()=>S.projectId===projectId&&S.img===source&&(!source||(source._img0===sourceImage&&source.url===sourceURL))&&
     (output?output.origin.active():S._loRenderId===renderId&&(S._loRenderEpoch||0)===epoch&&layoutPresentationSignature()===presentation);
-  let orthoDpi=0,orthoRequestDpi=0,orthoNative=false,orthoPx=null;
+  let orthoDpi=0,orthoRequestDpi=0,orthoNative=false,orthoPx=null,refineOrtho=null;
   if(!output&&typeof loBlobInvalida==='function')loBlobInvalida();
   /* modo PROPOSTA: não é uma planta — desenha as páginas A4 da proposta
      comercial e sai. O mapa dela é capturado à parte, pelo modo Figura. */
@@ -1213,11 +1305,25 @@ async function buildLayout(options){
     }
     return id;
   }
+  function plotStrokeWidth(weight,scale){
+    const n=Number(weight);
+    return Number.isFinite(n)&&n>0?Math.max(.04,n*.3*scale):0;
+  }
+  function legendLineSample(it,x,y,length,maxArrow){
+    const width=Number(plotStrokeWidth(it.weight??1,symFS).toFixed(2));
+    const color=it.stroke||it.color,dash=width&&it.dash?escalaDash(it.dash,width):'';
+    let sample=`<line x1="${x.toFixed(2)}" y1="${y.toFixed(2)}" x2="${(x+length).toFixed(2)}" y2="${y.toFixed(2)}" stroke="${esc(color)}" stroke-width="${width}"${dash?` stroke-dasharray="${dash}"`:''}/>`;
+    if(window.GeoMineLineArrows&&width>0){
+      const arrow={...it,arrowSize:Math.min(maxArrow,(+it.arrowSize||3))};
+      sample+=GeoMineLineArrows.svg([x,y],[x+length,y],arrow,color,width,symFS);
+    }
+    return sample;
+  }
   function legendPolygonSample(it,x,y,sw,sh,nominalWidth){
     const hid=layoutHatch(it.hatch,it.color,it.hatchScale,it.hatchWeight,it.hatchAngle);
     const fill=it.hatch==='none'||legendPolyHollow(it)?'none':hid?`url(#${hid})`:it.color;
     const opacity=fill==='none'?0:it.hatch&&it.hatch!=='solid'?1:0.7;
-    const width=Number(it.weight??1)>0?Number(nominalWidth.toFixed(2)):0;
+    const width=Number((it.weight==null?nominalWidth:plotStrokeWidth(it.weight,symFS)).toFixed(2));
     const dash=width&&it.dash?escalaDash(it.dash,width):'';
     return `<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${sw.toFixed(2)}" height="${sh.toFixed(2)}" fill="${fill}" fill-opacity="${opacity}" `+
       `stroke="${width?(it.stroke||it.color):'none'}" stroke-width="${width}"${dash?` stroke-dasharray="${dash}"`:''}/>`;
@@ -1280,8 +1386,7 @@ async function buildLayout(options){
          0,15 mm usada antes ressuscitava a borda no Layout. Valores entre
          zero e um continuam válidos e recebem apenas um mínimo visual de
          0,04 mm para sobreviver à rasterização da prévia/PDF. */
-      const peso=Number(st.weight),w=Number.isFinite(peso)&&peso>0?
-        Math.max(.04,peso*.3*mapSym):0;
+      const w=plotStrokeWidth(st.weight,mapSym);
       if(L.gtype==='point'){
         if(window.GeoMineGeology?.boreholePlan)
           s+=GeoMineGeology.boreholePlan.svg(L,f,st,(x,y)=>{
@@ -1440,37 +1545,74 @@ async function buildLayout(options){
         op=Math.max(0, Math.min(1, v));
       }
       const win=[x0, y1-mapH/mmPerM, x0+mapW/mmPerM, y1];
+      if(op<=0)continue;
       const dpiAlvo=layoutDpiTarget(exporting,options.dpi);
-      const alvoPx=Math.round((mapW/25.4)*dpiAlvo*1.15);
-      let hi=null;
-      /* Janela nativa usa o CRS da imagem; quando diferente, o fallback já
-         reprojetado conserva alinhamento em vez de esticar bounds errados. */
-      const sourceCRS=typeof orthoCRS==='function'?orthoCRS(ob):crs;
-      try{
-        if(exporting&&sourceCRS===crs){
-          const read=()=>orthoWindow(win,alvoPx,{source,isCurrent:current});
-          hi=output?await output.asset('ortho',[source,sourceImage,sourceURL,source.b.join(','),source._ndVal,
-            epoch,crs,alvoPx,...win,!!S.orthoDispFull,gcb('imgND',true),gvn('imgNDw',250),gvn('imgNDb',4)],read):await read();
+      const drawParts=parts=>parts.map(part=>{
+        const [west,south,east,north]=part.bb;
+        return '<image href="'+part.dataURL+'" x="'+sx(west).toFixed(6)+'" y="'+sy(north).toFixed(6)+
+          '" width="'+((east-west)*mmPerM).toFixed(6)+'" height="'+((north-south)*mmPerM).toFixed(6)+
+          '" opacity="'+op+'" preserveAspectRatio="none"'+(S.orthoDispFull?' style="image-rendering:pixelated"':'')+'/>';
+      }).join('');
+      const key=[sourceImage,sourceURL,source?.b?.join(','),source?._ndVal,epoch,crs,mmPerM,...win,
+        !!S.orthoDispFull,gcb('imgND',true),gvn('imgNDw',250),gvn('imgNDb',4)];
+      if(exporting){
+        try{
+          if(!sourceImage&&layoutHasOriginal(source)){
+            if(output)showLoad('Preparando a ortofoto original para o Layout…');
+            try{await layoutRestoreOriginal(source,output?.origin);}
+            catch(error){
+              if(!current())return false;
+              if(!await layoutEmbeddedAtScale(source,crs,mmPerM*dpiAlvo/25.4))throw error;
+            }
+          }
+          if(!current())return false;
+          if(sourceImage){
+            const density=mmPerM*dpiAlvo/25.4;
+            const read=()=>layoutOrthoParts(source,crs,win,density,current);
+            const parts=output?await output.asset('ortho',[source,...key,dpiAlvo],read):await read();
+            if(!current())return false;
+            orthoNative=true;orthoRequestDpi=dpiAlvo;
+            if(!parts.length)continue;
+            orthoDpi=parts[0].px/((parts[0].bb[2]-parts[0].bb[0])*mmPerM/25.4);
+            orthoPx=Math.round(mapW*orthoDpi/25.4);
+            svg+='<g data-layout-role="ortho">'+drawParts(parts)+'</g>';
+            plotCatalog.keys.add(nodeKey(nd.t,nd.id));continue;
+          }
+        }catch(error){
+          if(!current())return false;
+          throw error;
         }
       }
-      catch(e){if(e?.name!=='AbortError')console.warn('ortofoto:',e.message);}
-      if(!current())return false;
-      if(hi){
-        url=hi.dataURL;bb=hi.bb;orthoPx=hi.px;orthoNative=true;
-        orthoDpi=hi.px/Math.max(.0001,(hi.bb[2]-hi.bb[0])*mmPerM/25.4);orthoRequestDpi=dpiAlvo;
-      }
-      else  {
-        /* Projetos legados migrados mantêm a prévia UTM original separada da
-           cópia Web Mercator usada pelo Mapa 2D. Ela é a fonte exata para a
-           prancha; projetos modernos sem essa cópia continuam no fallback
-           compatível que desfaz a rotação da prévia WM. */
-        if(ob._workPreviewURL){url=ob._workPreviewURL;bb=ob.b;orthoWarp=null;}
-        else{
-          url=ob.url;
-          orthoWarp=layoutOrthoWarpInfo(ob,crs);
-          bb=orthoWarp?orthoWarp.bounds:ob.b;
+      // The small saved image paints immediately. Once the source is ready,
+      // replace only this sheet's image in the existing layer order.
+      if(!exporting&&sourceImage){
+        const viewDpi=Math.min(dpiAlvo,25.4*1800/Math.max(mapW,mapH));
+        const viewKey=[...key,viewDpi],cached=layoutOrthoViews.get(source);
+        if(cached&&cached.key.every((v,i)=>Object.is(v,viewKey[i]))){
+          svg+='<g data-layout-role="ortho">'+drawParts(cached.parts)+'</g>';
+          orthoNative=true;orthoRequestDpi=viewDpi;orthoDpi=cached.dpi;orthoPx=cached.px;
+          plotCatalog.keys.add(nodeKey(nd.t,nd.id));continue;
         }
-        orthoPx=null;
+        refineOrtho=async wrap=>{
+          await new Promise(resolve=>setTimeout(resolve,180));
+          if(layoutPendingFrame)await layoutPendingFrame.promise.catch(()=>{});
+          const active=()=>current()&&document.getElementById('layout')?.style.display!=='none';
+          if(!active())return;
+          const parts=await layoutOrthoParts(source,crs,win,mmPerM*viewDpi/25.4,active);
+          if(!active()||!parts.length)return;
+          const group=wrap.querySelector('[data-layout-role="ortho"]');if(!group)return;
+          const markup=drawParts(parts),dpi=parts[0].px/((parts[0].bb[2]-parts[0].bb[0])*mmPerM/25.4);
+          const px=Math.round(mapW*dpi/25.4);
+          layoutOrthoViews.set(source,{key:viewKey,parts,dpi,px});
+          group.innerHTML=markup;
+          S._lastSVG=S._lastSVG.replace(/<g data-layout-role="ortho">[\s\S]*?<\/g>/,()=>'<g data-layout-role="ortho">'+markup+'</g>');
+          S._lastLayoutNative=true;S._lastOrthoDpi=dpi;S._lastOrthoRequestDpi=viewDpi;S._orthoPx=px;
+        };
+      }
+      if(ob._workPreviewURL&&orthoCRS(ob)===crs){url=ob._workPreviewURL;bb=ob.b;}
+      else{
+        url=ob.url;orthoWarp=layoutOrthoWarpInfo(ob,crs);
+        bb=orthoWarp?orthoWarp.bounds:layoutOrthoBoundsWork(ob,crs);
       }
     }
     else if(nd.t==='R'){
@@ -1495,6 +1637,7 @@ async function buildLayout(options){
     } else continue;
     if(!url||!bb||op<=0)continue;
     plotCatalog.keys.add(nodeKey(nd.t,nd.id));
+    if(nd.t==='I')svg+='<g data-layout-role="ortho">';
     if(orthoWarp){
       const nw=[sx(orthoWarp.nw[0]),sy(orthoWarp.nw[1])];
       const ne=[sx(orthoWarp.ne[0]),sy(orthoWarp.ne[1])];
@@ -1507,6 +1650,7 @@ async function buildLayout(options){
       const ix=sx(bb[0]), iy=sy(bb[3]), iw=(bb[2]-bb[0])*mmPerM, ih=(bb[3]-bb[1])*mmPerM;
       svg+=`<image href="${url}" x="${ix.toFixed(2)}" y="${iy.toFixed(2)}" width="${iw.toFixed(2)}" height="${ih.toFixed(2)}" opacity="${op}" preserveAspectRatio="none"${nd.t==='I'&&S.orthoDispFull?' style="image-rendering:pixelated"':''}/>`;
     }
+    if(nd.t==='I')svg+='</g>';
   }
 
   svg+='<g data-geomine-map-labels="true">'+svgRotulos+'</g>';
@@ -1691,8 +1835,7 @@ async function buildLayout(options){
           } else if(it.kind==='poly'){
             svg+=legendPolygonSample(it,ix,cy-sh/2,sw,sh,0.35*symFS);
           } else if(it.kind==='line'){
-            svg+=`<line x1="${ix.toFixed(2)}" y1="${cy.toFixed(2)}" x2="${(ix+sw).toFixed(2)}" y2="${cy.toFixed(2)}" stroke="${esc(it.stroke||it.color)}" stroke-width="${(0.8*symFS).toFixed(2)}" ${it.dash?`stroke-dasharray="${escalaDash(it.dash,0.8*symFS)}"`:''}/>`;
-            if(window.GeoMineLineArrows)svg+=GeoMineLineArrows.svg([ix,cy],[ix+sw,cy],{...it,arrowSize:Math.min(3,(+it.arrowSize||3))},it.stroke||it.color,.4*symFS,symFS);
+            svg+=legendLineSample(it,ix,cy,sw,3);
           } else {
             const shp=it.shape&&PT_SYMS[it.shape]? it.shape:'circle';
             if(shp==='circle')
@@ -1912,8 +2055,7 @@ async function buildLayout(options){
           } else if(it.kind==='poly'){
             svg+=legendPolygonSample(it,ix,yy-sh2*0.82,sw2,sh2,0.3*symFS);
           } else if(it.kind==='line'){
-            svg+=`<line x1="${ix.toFixed(2)}" y1="${(yy-0.8).toFixed(2)}" x2="${(ix+sw2).toFixed(2)}" y2="${(yy-0.8).toFixed(2)}" stroke="${esc(it.stroke||it.color)}" stroke-width="${(0.55*symFS).toFixed(2)}" ${it.dash?`stroke-dasharray="${escalaDash(it.dash,0.55*symFS)}"`:''}/>`;
-            if(window.GeoMineLineArrows)svg+=GeoMineLineArrows.svg([ix,yy-.8],[ix+sw2,yy-.8],{...it,arrowSize:Math.min(2.2,(+it.arrowSize||3))},it.stroke||it.color,.3*symFS,symFS);
+            svg+=legendLineSample(it,ix,yy-.8,sw2,2.2);
           } else {
             const shp=it.shape&&PT_SYMS[it.shape]? it.shape:'circle';
             if(shp==='circle')
@@ -1996,6 +2138,9 @@ async function buildLayout(options){
   S._lastSVGRevision=(S._lastSVGRevision||0)+1;
   plotCatalog.revision=S._lastSVGRevision;S._loPlotCatalog=plotCatalog;
   window.GeoMineLayoutLive?.rendered();
+  if(refineOrtho)void refineOrtho(wrap).catch(error=>{
+    if(current()&&error.name!=='AbortError')console.warn('Ortofoto na prancha:',error.message);
+  });
   /* Fundo incompleto na tela: a folha foi desenhada e o aviso fica no painel
      do fundo (e num toast, uma vez por mensagem). */
   const baseAviso=baseCapture&&baseCapture.aviso||'';
@@ -2187,7 +2332,6 @@ async function layoutExportFrame(dpi=300,origin=layoutExportOrigin()){
         if(frame===false)continue;
         if(!frame?.svg)throw new Error('A prancha está vazia.');
         if(frame.basemapWarning)toast(frame.basemapWarning);
-        if(frame.orthoPreview)toast('A ortofoto desta saída usa a prévia disponível; religue o original para obter mais detalhe.');
         return {...frame,origin};
       }
     })();
@@ -2225,13 +2369,15 @@ async function rasterizeLayout(dpi=300,frame){ // Promise<canvas>
   const {svg,paper:P}=frame;
   return new Promise((res,rej)=>{
     const scaleFactor=dpi/25.4;  // px por mm
-    const img=new Image(); const svgBlob=new Blob([svg],{type:'image/svg+xml;charset=utf-8'});
+    const width=Math.round(P.PW*scaleFactor),height=Math.round(P.PH*scaleFactor);
+    const rasterSVG=svg.replace(/<svg\b[^>]*>/,tag=>tag.replace(/\bwidth="[^"]*"/,'width="'+width+'"').replace(/\bheight="[^"]*"/,'height="'+height+'"'));
+    const img=new Image(); const svgBlob=new Blob([rasterSVG],{type:'image/svg+xml;charset=utf-8'});
     const url=URL.createObjectURL(svgBlob);
     img.onload=()=>{
       try{
         frame.origin.check();
         const cv=document.createElement('canvas');
-        cv.width=Math.round(P.PW*scaleFactor); cv.height=Math.round(P.PH*scaleFactor);
+        cv.width=width;cv.height=height;
         const ctx=cv.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,cv.width,cv.height);
         ctx.drawImage(img,0,0,cv.width,cv.height);res(cv);
       }catch(error){rej(error);}
@@ -2538,7 +2684,7 @@ let _loBlob=null, _loBlobKey=null, _loHTML=null, _loPixels='', _loPDF=null;
 function loBlobKey(){
   const P=S._loPaper||{};
   return ['png-300dpi-physical-v4',S.projectId,window.GeoMineSessionAutosave?.state?.generation,
-    layoutGridInputsSignature(),layoutPresentationSignature(),S._loRenderId||0,S._lastSVGRevision||0,S._loRenderEpoch||0,P.PW||0,P.PH||0,S._lastOrthoDpi||0,!!S.orthoDispFull].join('|');
+    layoutGridInputsSignature(),layoutPresentationSignature(),S._loRenderId||0,S._lastSVGRevision||0,S._loRenderEpoch||0,P.PW||0,P.PH||0,!!S.orthoDispFull].join('|');
 }
 function loBlobInvalida(){ _loBlob=null; _loBlobKey=null; _loHTML=null; _loPixels=''; _loPDF=null; }
 
@@ -2580,12 +2726,21 @@ async function copyLayoutIMG(){
      caminho antigo a primeira gravação era sempre recusada e era preciso
      tocar em Copiar de novo. Nos outros navegadores segue o blob pronto, que
      é o que o Google Docs consegue colar. */
-  if(webkitMovel&&navigator.clipboard&&window.ClipboardItem){
+  if((webkitMovel||geoMineAndroidRasterBrowser())&&navigator.clipboard&&window.ClipboardItem){
     const pronto=prepara();
     pronto.catch(()=>{});   // o erro é tratado abaixo; evita rejeição solta
     let gravou=false;
-    try{ await navigator.clipboard.write([new ClipboardItem({'image/png':pronto})]); gravou=true; }catch(_){}
+    try{
+      const formats={'image/png':pronto};
+      if(!webkitMovel&&ClipboardItem.supports?.('text/html')){
+        const rich=pronto.then(()=>html);rich.catch(()=>{});formats['text/html']=rich;
+      }
+      await navigator.clipboard.write([new ClipboardItem(formats)]);gravou=true;
+    }catch(_){}
     try{ await pronto; }catch(e){ toast(e?.name==='AbortError'?e.message:'Falha: '+(e?.message||e)); return; }
+    if(!gravou&&!webkitMovel&&origin.active()){
+      try{await writeLayoutClipboard(blob,html);gravou=true;}catch(_){}
+    }
     if(origin.active())toast(gravou?`Layout copiado · 300 dpi · ${pixels} — cole no documento`:'Imagem pronta — toque em Copiar novamente para colar');
     return;
   }
@@ -3070,7 +3225,7 @@ document.getElementById('btnPlaceImg').onclick=()=>{
   const bounds=[[sw[1],sw[0]],[ne[1],ne[0]]];
   if(S.img)registraOrtoParaDrape(S.img);
   if(S.img&&S.img.overlay) map.removeLayer(S.img.overlay);
-  const ov=L2.imageOverlay(S.imgPending,bounds,{opacity:0.85}).addTo(map);
+  const ov=L2.imageOverlay(S.imgPending,bounds,{pane:panelDaCamada('ortofoto'),opacity:orthoOpacidade()}).addTo(map);
   S.img={url:S.imgPending, overlay:ov, b:[W,Sv,E,N], name:(S.imgName||'imagem de fundo'), visible:true};
   refreshUI();
   safeFit(bounds); toast('Imagem posicionada');
@@ -3153,6 +3308,19 @@ function orthoTemOriginal(I){
   const raw=I&&I._sourceRaw;
   return !!raw && (!!raw.driveRef&&typeof raw.originalFile==='function'||(typeof Blob!=='undefined'&&raw instanceof Blob)||raw instanceof ArrayBuffer||ArrayBuffer.isView(raw));
 }
+function orthoDownloadStatus(name,value){
+  if(value.loaded===value.total)return 'Conferindo a ortofoto no tablet…';
+  const mb=(n,digits=0)=>GeoMineNumberFormat.format(n/1e6,digits);
+  const rate=value.bytesPerSecond>0?' · '+mb(value.bytesPerSecond,1)+' MB/s':'';
+  return (value.fromDrive?'Baixando ':'Gravando ')+(name||'a ortofoto')+' · '+Math.floor(100*value.loaded/value.total)+'% ('+
+    mb(value.loaded)+' de '+mb(value.total)+' MB)'+rate;
+}
+function orthoDriveStorageLabel(I){
+  if(I._sourceRaw.local)return 'Original do Google Drive disponível neste aparelho.';
+  const copy=window.GeoMineOriginalSources?.persistence(I,'ortho');
+  if(copy?.state==='saving'&&copy.total)return esc(orthoDownloadStatus(I.name,copy));
+  return 'Original vinculado ao Google Drive.'+(copy?.state==='drive'?' '+esc(copy.reason):'');
+}
 function imgModalSyncExtras(){
   const g=id=>document.getElementById(id), I=S.img; if(!I) return;
   const temArq=!!(I._img0&&I._tiff), larg=(I.b&&(I.b[2]-I.b[0]))||0;
@@ -3187,7 +3355,7 @@ function imgModalSyncExtras(){
       st.innerHTML=`<span style="color:var(--ok)">✓ Salva</span> em <b>${esc(I.projectFile)}</b><br><span class="hint">Última gravação: ${esc(dt)}</span>`;
       if(sb) sb.textContent='↻ Salvar novamente na pasta de trabalho';
     }else{
-      st.innerHTML= I._sourceRaw?.driveRef?'Original vinculado ao Google Drive.':temRaw
+      st.innerHTML= I._sourceRaw?.driveRef?orthoDriveStorageLabel(I):temRaw
         ? '<span style="color:var(--amber)"><b>Somente na memória desta sessão.</b></span> Ainda não existe cópia do GeoTIFF desta ortofoto na pasta de trabalho.'
         : '<span style="color:var(--amber)"><b>Somente a prévia.</b></span> <button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Original da ortofoto" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>Religue o GeoTIFF original para poder gravá-lo na pasta de trabalho.</span></button>';
       if(sb) sb.textContent='💾 Salvar GeoTIFF da ortofoto na pasta de trabalho';
@@ -3207,8 +3375,8 @@ function imgSecStatusSync(){
   const temArq=!!(I._img0&&I._tiff), crs=I._crsFixo||S.workCRS;
   gmpStatus('imSecResSt', temArq?(S.orthoHD?'Original ativo':'Original disponível'):'Só a prévia',
     temArq?(S.orthoHD?'ok':''):'warn');
-  gmpStatus('imSecPastaSt', I.projectFile?'salva':(I._sourceRaw?.driveRef?'no Google Drive':orthoTemOriginal(I)?'só na memória':'só a prévia'),
-    I.projectFile?'ok':'warn');
+  gmpStatus('imSecPastaSt', I.projectFile?'salva':(I._sourceRaw?.driveRef?(I._sourceRaw.local?'neste aparelho':'no Google Drive'):orthoTemOriginal(I)?'só na memória':'só a prévia'),
+    I.projectFile||I._sourceRaw?.local?'ok':'warn');
   gmpStatus('imSecCantosSt', CRS_LABELS[crs]||crs);
 }
 (function bindImgModal(){
@@ -3386,7 +3554,8 @@ function imgResInfoSync(){
   if(temArq){
     el.innerHTML=`Arquivo: <b>${I._W0}×${I._H0}</b> px · ${cm(larg/I._W0*100)}<br>`+
       `Prévia da tela: ${I._w||'—'}×${I._h||'—'} px · ${prev}`+
-      (I._cog&&I._cog.nOv? ` · pirâmide de ${I._cog.nOv} nível(is)`:' · sem pirâmide (tiles mais lentos)');
+      (I._cog&&I._cog.nOv? ` · pirâmide de ${I._cog.nOv} nível(is)`:(geoMineAndroidRasterBrowser()&&Math.max(I._W0,I._H0)>1024?
+        ' · pirâmide no aparelho: <span data-ortho-pyramid-status>'+esc(orthoLocalPyramid.status(I)||'Aguardando original')+'</span>':' · sem pirâmide'));
     if(cb){
       cb.disabled=false; cb.checked=!!S.orthoHD;
       const lb=cb.closest('label'); if(lb) lb.title='';

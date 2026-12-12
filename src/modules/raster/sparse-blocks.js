@@ -3,7 +3,7 @@
    Hook anterior ao cache limitado: atende importação, tiles e Layout,
    inclusive leituras nativas diretas. Não captura erros de blocos reais.
    Referência: https://gdal.org/en/stable/drivers/raster/gtiff.html#sparse-files */
-(function(){
+function installGeoMineSparseTIFF(){
 'use strict';
 if(window.GeoMineSparseTIFF)return;
 const proto=window.GeoTIFF?.GeoTIFFImage?.prototype;
@@ -48,4 +48,5 @@ proto.getTileOrStrip=async function(x,y,sample,pool,signal){
   return blank(this,x,y,sample)||original.call(this,x,y,sample,pool,signal);
 };
 window.GeoMineSparseTIFF={version:1,stats:()=>({blocks})};
-})();
+}
+installGeoMineSparseTIFF();

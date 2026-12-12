@@ -64,16 +64,21 @@ async function pick(options={}){
     picker.setVisible(true);
   });
 }
-async function request(source,query,signal,extraHeaders){
+async function request(source,query,signal,extraHeaders,priority='auto'){
   if(!isSource(source))throw Error('Vínculo do projeto com o Drive inválido.');
   const provider=drive(),token=await provider.driveAccess(false);
   const url=new URL('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(source.id));
   url.search=new URLSearchParams({...query,supportsAllDrives:'true'});
   const headers={Authorization:'Bearer '+token,...(extraHeaders||{})};
   if(source.resourceKey && /^[\w-]+$/.test(source.resourceKey))headers['X-Goog-Drive-Resource-Keys']=source.id+'/'+source.resourceKey;
-  const response=await fetch(url,{headers,signal,cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
-  if(response.status===401){provider.clearDriveAccess();throw Object.assign(Error('A autorização do Google Drive expirou.'),{code:'drive/authorization-needed'});}
-  if(!response.ok)throw Error(response.status===404?'O arquivo vinculado não está disponível para esta conta no Drive.':'O Google Drive não pôde ler o arquivo (HTTP '+response.status+').');
+  const response=await fetch(url,{headers,signal,priority,cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
+  if(response.status===401){provider.clearDriveAccess(token);throw Object.assign(Error('A autorização do Google Drive expirou.'),{code:'drive/authorization-needed'});}
+  if(!response.ok){
+    const retry=response.headers.get('Retry-After'),seconds=retry==null?NaN:Number(retry);
+    const retryAfterMs=Number.isFinite(seconds)?Math.max(0,seconds*1000):Math.max(0,(Date.parse(retry)||0)-Date.now());
+    throw Object.assign(Error(response.status===404?'O arquivo vinculado não está disponível para esta conta no Drive.':'O Google Drive não pôde ler o arquivo (HTTP '+response.status+').'),
+      {retryable:response.status===429||response.status===408||response.status>=500,retryAfterMs});
+  }
   return response;
 }
 async function metadata(source,signal){
@@ -165,7 +170,7 @@ async function listFolder(parent,driveId,signal){
   if(driveId&&DRIVE_ID.test(driveId)){query.corpora='drive';query.driveId=driveId;}
   const url=new URL('https://www.googleapis.com/drive/v3/files');url.search=new URLSearchParams(query);
   const response=await fetch(url,{headers:{Authorization:'Bearer '+token},signal,cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
-  if(response.status===401){provider.clearDriveAccess();throw Error('Toque em ↻ ao lado do nome do projeto para reconectar ao Drive.');}
+  if(response.status===401){provider.clearDriveAccess(token);throw Object.assign(Error('Toque em ↻ ao lado do nome do projeto para reconectar ao Drive.'),{code:'drive/authorization-needed'});}
   if(!response.ok)throw Error('O Google Drive não listou a pasta do projeto (HTTP '+response.status+').');
   return (await response.json()).files||[];
 }
@@ -221,10 +226,105 @@ function rasterRanges(source){
   if(!owner||!isSource(source)||!version||!Number.isSafeInteger(size)||size<1)throw Error('Original do Drive sem identificação de tamanho ou versão.');
   const driveRef=Object.freeze({kind:'drive',id:source.id,resourceKey:source.resourceKey||'',version});
   const account=()=>{if(root.GeoMineCloudProvider?.user?.uid!==owner)throw abort();};
-  let etag='',stale=false;
+  let etag='',stale=false,local=null;
   function changed(){stale=true;return Object.assign(Error('A ortofoto mudou no Google Drive. Reabra o projeto para ler a versão atual.'),{code:'drive/original-changed'});}
   function checkAccess(){account();if(stale)throw changed();}
-  async function readRange(start,end,signal){
+  function rangeTag(response,start,end){
+    const range=response.headers.get('Content-Range'),length=response.headers.get('Content-Length'),tag=response.headers.get('ETag');
+    const full=start===0&&end===size;
+    if((response.status!==206&&!(response.status===200&&full))||
+      (range&&range.toLowerCase()!=='bytes '+start+'-'+(end-1)+'/'+size)||
+      (length!==null&&Number(length)!==end-start))throw Error('O Google Drive não devolveu o intervalo solicitado da ortofoto.');
+    if(etag&&tag&&etag!==tag)throw changed();
+    return tag;
+  }
+  async function confirmRange(tag,signal){
+    // If CORS hides the entity tag, authenticate the Drive revision separately.
+    if(!etag||!tag||tag.startsWith('W/')){
+      await verifyRevision(signal);
+      if(etag&&tag&&etag!==tag)throw changed();
+      if(tag&&!tag.startsWith('W/'))etag=tag;
+    }
+    checked(signal);
+  }
+  function retryDelay(ms,signal){
+    return new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>{signal?.removeEventListener('abort',stop);resolve();},ms);
+      function stop(){clearTimeout(timer);reject(abort());}
+      if(signal?.aborted)stop();
+      else signal?.addEventListener('abort',stop,{once:true});
+    });
+  }
+  async function copyToDevice(write,signal,resumeAccess){
+    // A single HTTP response feeds bounded writes. Only the prefix accepted by
+    // the writer can be reused if the transport breaks. The file stays private
+    // and unpublished until its fingerprint and Drive revision pass verification.
+    const blockSize=2*1024*1024;
+    let saved=0;
+    for(let attempt=0;;attempt++){
+      checked(signal);
+      const controller=new AbortController(),cancel=()=>controller.abort(),start=saved;
+      let reader,complete=false,stalled=false,writing=false,writeError=null,delay=0,needsAccess=false;
+      let buffer=new Uint8Array(Math.min(blockSize,size-saved)),used=0,lastActivity=performance.now();
+      const watchdog=setInterval(()=>{
+        if(!writing&&performance.now()-lastActivity>45000){stalled=true;cancel();}
+      },2000);
+      signal?.addEventListener('abort',cancel,{once:true});
+      const flush=async()=>{
+        checked(controller.signal);
+        const count=used;
+        writing=true;
+        try{await write(buffer.buffer,saved);}
+        catch(error){writeError=error;throw error;}
+        finally{writing=false;lastActivity=performance.now();}
+        saved+=count;used=0;
+        // Worker-backed writers may transfer and detach the supplied buffer.
+        const next=Math.min(blockSize,size-saved);
+        if(next&&buffer.byteLength!==next)buffer=new Uint8Array(next);
+      };
+      try{
+        const response=await request(driveRef,{alt:'media'},controller.signal,{Range:'bytes='+start+'-'+(size-1)},'high');
+        const tag=rangeTag(response,start,size);
+        reader=response.body?.getReader();
+        if(!reader)throw Error('O navegador não abriu o fluxo da ortofoto.');
+        lastActivity=performance.now();
+        for(;;){
+          const part=await reader.read();
+          checked(controller.signal);
+          if(part.done)break;
+          if(!part.value.byteLength)continue;
+          lastActivity=performance.now();
+          if(part.value.byteLength>size-saved-used)throw Error('O Drive devolveu bytes além do tamanho da ortofoto.');
+          let pos=0;
+          while(pos<part.value.length){
+            const n=Math.min(buffer.byteLength-used,part.value.length-pos);
+            buffer.set(part.value.subarray(pos,pos+n),used);used+=n;pos+=n;
+            if(used===buffer.byteLength&&saved+used<size)await flush();
+          }
+        }
+        if(saved+used!==size)throw Object.assign(Error('O download da ortofoto foi interrompido.'),{retryable:true});
+        await confirmRange(tag,controller.signal);
+        await flush();
+        checked(controller.signal);complete=true;return;
+      }catch(error){
+        checked(signal);
+        if(writeError)throw writeError;
+        const failure=stalled?Object.assign(Error('O Drive deixou de enviar a ortofoto.'),{retryable:true}):error;
+        if(saved>0&&resumeAccess&&root.GeoMineDriveOriginals?.authRequired(failure))needsAccess=true;
+        else{
+          if(attempt>=2||!(failure.retryable||failure.name==='TypeError'))throw failure;
+          delay=Math.max(300*(attempt+1),failure.retryAfterMs||0);
+        }
+      }finally{
+        clearInterval(watchdog);signal?.removeEventListener('abort',cancel);
+        if(!complete){cancel();if(reader)try{await reader.cancel();}catch(_){}}
+        reader?.releaseLock();
+      }
+      if(needsAccess){await resumeAccess(signal);attempt--;}
+      else await retryDelay(delay,signal);
+    }
+  }
+  async function remoteRange(start,end,signal,priority){
     checkAccess();
     if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<=start||end>size||end-start>4*1048576)throw RangeError('Intervalo da ortofoto inválido.');
     if(signal?.aborted)throw abort();
@@ -233,14 +333,8 @@ function rasterRanges(source){
     const timer=setTimeout(()=>{expired=true;cancel();},45000);
     signal?.addEventListener('abort',cancel,{once:true});
     try{
-      const r=await request(driveRef,{alt:'media'},controller.signal,{Range:'bytes='+start+'-'+(end-1)});
-      const range=r.headers.get('Content-Range'),length=r.headers.get('Content-Length'),tag=r.headers.get('ETag');
-      // Some browsers expose only the CORS-safelisted response headers. A 200
-      // for a partial request is never consumed, even when Content-Length is hidden.
-      if((r.status!==206&&!(r.status===200&&start===0&&end===size))||
-        (range&&range.toLowerCase()!=='bytes '+start+'-'+(end-1)+'/'+size)||(length!==null&&Number(length)!==count))
-        throw Error('O Google Drive não devolveu o intervalo solicitado da ortofoto.');
-      if(etag&&tag&&etag!==tag)throw changed();
+      const r=await request(driveRef,{alt:'media'},controller.signal,{Range:'bytes='+start+'-'+(end-1)},priority);
+      const tag=rangeTag(r,start,end);
       reader=r.body?.getReader();
       if(!reader)throw Error('O navegador não abriu o trecho da ortofoto.');
       const bytes=new Uint8Array(count);let pos=0;
@@ -250,29 +344,76 @@ function rasterRanges(source){
         bytes.set(part.value,pos);pos+=part.value.byteLength;
       }
       if(pos!==count)throw Error('Leitura incompleta da ortofoto no Google Drive.');
-      // Pin the first strong entity tag to the selected Drive version. If CORS
-      // hides it, authenticate the version after each read instead.
-      if(!etag||!tag||tag.startsWith('W/')){
-        const checked=await metadata(driveRef,controller.signal);
-        if(checked.version!==version||checked.size!==size||(etag&&tag&&etag!==tag))throw changed();
-        if(tag&&!tag.startsWith('W/'))etag=tag;
-      }
-      account();if(stale)throw changed();if(controller.signal.aborted)throw abort();
+      await confirmRange(tag,controller.signal);
       complete=true;return bytes.buffer;
-    }catch(error){if(expired)throw Error('O Google Drive demorou a responder à leitura da ortofoto.');throw error;}
+    }catch(error){if(expired)throw Object.assign(Error('O Google Drive demorou a responder à leitura da ortofoto.'),{retryable:true});throw error;}
     finally{
       clearTimeout(timer);signal?.removeEventListener('abort',cancel);
       if(!complete){cancel();if(reader)try{await reader.cancel();}catch(_){}}
       if(reader)reader.releaseLock();
     }
   }
-  async function originalFile(signal){
+  function checked(signal){checkAccess();if(signal?.aborted)throw abort();}
+  function useLocal(file){
     checkAccess();
+    if(file?.size!==size||typeof file.slice!=='function')throw Error('A cópia local da ortofoto está incompleta.');
+    local=file;
+    if(S.img?._sourceRaw?.driveRef===driveRef)queueMicrotask(()=>orthoLocalPyramid.prepare(S.img));
+  }
+  async function verifyRevision(signal){
+    checked(signal);
+    const meta=await metadata(driveRef,signal);checked(signal);
+    if(meta.version!==version||meta.size!==size)throw changed();
+  }
+  async function readRange(start,end,signal){
+    checked(signal);
+    if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<=start||end>size||end-start>4*1048576)throw RangeError('Intervalo da ortofoto inválido.');
+    const saved=local;
+    if(saved)try{
+      const part=await root.GeoMineRasterSource.read(saved.slice(start,end),{signal,timeoutMs:45000});
+      checked(signal);
+      if(part.byteLength===end-start)return part;
+      throw Object.assign(Error('A cópia local está incompleta.'),{name:'NotReadableError'});
+    }catch(e){
+      checked(signal);
+      if(!['NotFoundError','NotReadableError','TimeoutError'].includes(e?.name))throw e;
+      if(local===saved)local=null;
+    }
+    return remoteRange(start,end,signal,'high');
+  }
+  async function readBackground(start,end,signal,foreground=false){
+    const grid=()=>typeof _orthoGrid!=='undefined'&&S.img?._sourceRaw?.driveRef?.id===driveRef.id?_orthoGrid:null;
+    for(let failures=0;;){
+      checked(signal);
+      while(!foreground&&(root.GeoMineRasterImport?.stats().pendingBlocks||grid()?.isLoading?.()||grid()?._orthoRetryTiles?.size)){
+        await new Promise(resolve=>setTimeout(resolve,100));checked(signal);
+      }
+      const activeGrid=foreground?null:grid(),part=new AbortController(),pause=()=>part.abort();
+      // A pan or zoom needs bandwidth immediately, even halfway through a
+      // low-priority copy chunk. Resume from its last complete chunk.
+      activeGrid?.on('loading',pause);
+      signal?.addEventListener('abort',pause,{once:true});
+      try{return await remoteRange(start,end,part.signal,foreground?'high':'low');}
+      catch(e){
+        checked(signal);
+        if(part.signal.aborted)continue;
+        if(++failures>2||!(e.retryable||e.name==='TypeError'))throw e;
+        await retryDelay(Math.max(300*failures,e.retryAfterMs||0),signal);
+      }finally{activeGrid?.off('loading',pause);signal?.removeEventListener('abort',pause);}
+    }
+  }
+  async function originalFile(signal){
+    checked(signal);
+    if(local){
+      // Validate that the OPFS snapshot can still be opened for export.
+      await readRange(0,1,signal);checked(signal);
+      if(local)return local;
+    }
     const result=await read({...driveRef,size},signal);account();
     if(result.source.version!==version||result.file.size!==size)throw changed();
     return result.file;
   }
-  return Object.freeze({driveRef,checkAccess,name:source.name,size,lastModified:source.lastModified||Date.parse(source.modifiedTime)||0,readRange,originalFile});
+  return Object.freeze({driveRef,checkAccess,name:source.name,size,lastModified:source.lastModified||Date.parse(source.modifiedTime)||0,readRange,readBackground,copyToDevice,verifyRevision,useLocal,get local(){return !!local;},get localFile(){checkAccess();return local;},originalFile});
 }
 root.GeoMineDriveProject={pick,isSource,metadata,read,readText,rasterRanges,latest,find,rememberFolder,lastFolder};
 })(window);

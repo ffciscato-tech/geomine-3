@@ -18,7 +18,7 @@ function capture(){
  const c=map.getCenter(),f=S.selFeat,r=S.selRaster;
  return {version:1,map:{center:[c.lat,c.lng],zoom:map.getZoom(),base:S.getBase?.()||S._base},
   view:views.has(S._view)?S._view:'map',ribbon:typeof RIB_CAT_ATUAL==='string'?RIB_CAT_ATUAL:null,
-  activeLayerId:S.activeId??null,activeRaster:r===S.img&&r?{type:'image'}:r?{type:'raster',id:r.id}:null,
+  activeLayerId:S.activeId??null,activeWmsId:S.selWms?.id??null,activeRaster:r===S.img&&r?{type:'image'}:r?{type:'raster',id:r.id}:null,
   selection:f&&f.layer&&f.layer.features[f.idx]?{layerId:f.layer.id,index:f.idx,partIdx:f.partIdx??null}:null,
   panels:{propertiesCollapsed:document.body.classList.contains('prop-dock-collapsed'),sideOpen:el('side')?.classList.contains('open'),
    attributes:el('attrPanel')?.classList.contains('open'),commands:el('cmdBox')?.style.display!=='none',commandHeight:CMD.hFix||null,commandSize:CMD.alt||'auto'},
@@ -36,7 +36,8 @@ function prepare(d){
  if(typeof ED!=='undefined'){ED.sel=null;ED.pend=null;}
  if(typeof clearVertices==='function')clearVertices();
  if(typeof setTool==='function')setTool('select');
- S.activeId=null;S.selRaster=null;
+ S.activeId=null;S.selRaster=null;S.selWms=null;S._solSel=null;
+ S._layerMulti?.clear();S._layerMultiOn=false;
  if(S._view!=='map')switchView('map');
  if(typeof MINA3D_AUTO!=='undefined'){clearTimeout(MINA3D_AUTO.timer);MINA3D_AUTO.last='';MINA3D_AUTO.lastSurf='';}
 }
@@ -45,6 +46,7 @@ function restore(d){
  const token=generation;
  S.activeId=S.layers.find(l=>l.id===q.activeLayerId)?.id??null;
  S.selRaster=q.activeRaster?.type==='image'?S.img:(S.rasters||[]).find(r=>r.id===q.activeRaster?.id)||null;
+ S.selWms=S.activeId==null&&!S.selRaster?(S.wms||[]).find(w=>w.id===q.activeWmsId)||null:null;
  const f=q.selection,L=S.layers.find(l=>l.id===f?.layerId);
  S.selFeat=L&&Number.isInteger(f?.index)&&L.features[f.index]?{layer:L,layerId:L.id,idx:f.index,partIdx:Number.isInteger(f.partIdx)?f.partIdx:undefined}:null;
  const p=q.panels||{},button=el('propDockToggle');

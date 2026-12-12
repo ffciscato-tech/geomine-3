@@ -48,7 +48,7 @@ function projectData(options){
     projectFileName:S.auto?.name||S.currentProjectName||null,
     workCRS:S.workCRS,
     screen:window.GeoMineProjectScreen?.capture()||null,
-    projectMeta:S.projectMeta||null,
+    projectMeta:cProjectReferenceMeta(S.projectMeta),
     gisPresentation:window.GeoMinePresentation?.snapshot()||null,
     appearance:window.GeoMineProjectProperties?.snapshot()||null,
     environmentalLicenses:window.GeoMineLicenses?.snapshot()??{version:1,licenses:[]},
@@ -155,7 +155,7 @@ function projectData(options){
     stack:(mapa2D&&Array.isArray(mapa2D.stack)?mapa2D.stack:(S.stack||[])).slice(),
     wms:(S.wms||[]).map(w=>({id:w.id,name:w.name,provider:w.provider||'',url:w.url,
       layers:w.layers,version:w.version||'1.3.0',opacity:w.opacity??0.85,protocol:w.protocol||'WMS',wmts:w.wmts||null,
-      visible:w.visible!==false,attribution:w.attribution||'',clipLayerId:w.clipLayerId||null})),
+      visible:w.visible!==false,attribution:w.attribution||'',clipLayerId:w.clipLayerId||null,extent:w.extent||null})),
     plates:(S.plates||[]).map(pl=>({id:pl.id, _collabId:pl._collabId||null,
       _blastingBatchId:pl._blastingBatchId??null,
       name:pl.name, f:{...pl.f}, c:pl.c?{...pl.c}:null, mapSymbols:layoutSymbolConfig(pl.mapSymbols),
@@ -170,7 +170,7 @@ function projectData(options){
         source=typeof projectNativeRasterGradeToSave==='function'?projectNativeRasterGradeToSave(r):r.d,
         // Calculated geostatistical grids have no external TIFF to recover
         // later. Persist every authored cell at its selected resolution.
-        g=['geostatistics','cava2-clipped','cava2-clipped-terrain','cava2-terrain-reference'].includes(r.src?.kind)?source:gradeParaSalvar(source);
+        g=(source?._coverDetail||window.GeoMineCZonal?.isC(r))?source:['geostatistics','cava2-clipped','cava2-clipped-terrain','cava2-terrain-reference'].includes(r.src?.kind)?source:gradeParaSalvar(source);
       /* Se a grade Original foi editada sem alterar a prévia de tela, estas
          células precisam sobreviver mesmo quando a cópia TIFF não pode ser
          gravada. Um simples cache Original não muda a grade portátil. */
@@ -212,8 +212,9 @@ function projectData(options){
          resampled:g.resampled??null, srcDims:g.srcDims||r.d.srcDims||null, ovr:r.d.ovr??null,
          previewMethod:g.previewMethod||r.d.previewMethod||null,
          crs:g.crs||r.d.crs||null,srcCRS:g.srcCRS||r.d.srcCRS||null,
+         ...(profGradeIntegral(r,g)?{profileNativeGrid:true}:{}),
          native: (g.native!==undefined ? !!g.native : !!r.d.native),
-         z:f32ToB64(g.z instanceof Float32Array ? g.z : Float32Array.from(g.z))
+         z:f32ToB64(window.GeoMineCZonal?.isC(r)?GeoMineCZonal.valuesForSave(g,r):g.z instanceof Float32Array?g.z:Float32Array.from(g.z))
        }))(g)
     });}),
     /* sólidos: propriedades e geometria em coordenadas reais (antes só viviam na sessão) */
@@ -240,11 +241,11 @@ function projectData(options){
         ?projectNativeForSave(S.img,'ortho'):(S.img.projectNativeSource||null),
       projectSavePending:!!S.img.projectSavePending,
       srcCRS:S.img._crsFixo||null,orthoHD:!!S.orthoHD,orthoDispFull:!!S.orthoDispFull}:null,
-    hidro:{ anaStation:S.hidro.anaStation||null,cnProduct:document.getElementById('hCnProduct')?.value||'cn',cSettings:cCoverageSettings(),cZoneRasterId:document.getElementById('hCZoneRaster')?.value||null,cZoneLayerId:document.getElementById('hCZoneLayer')?.value||null,cnGroup:document.getElementById('hCnGrupoOrto')?.value||'C',cnOrthoId:S.hidro.cnOrthoId||null,cnRasterId:S._cnRaster?.id??null,cRasterId:S._runoffRaster?.id??null,inundRasterId:S.hidro.inundRasterId||null, sourceRasterId:S.hidro.sourceRasterId??null,
+    hidro:{ boxRainIDF:S.hidro.boxRainIDF||null,boxRainTR:Number(document.getElementById('rT')?.value)||S.hidro.boxRainTR||null,anaStation:S.hidro.anaStation||null,serieStation:S.hidro.serieStation||null,cnProduct:document.getElementById('hCnProduct')?.value||'cn',cSettings:cCoverageSettings(),cSourceAlternatives:{...cAlternatives},cClient:cClientSnapshot(),cZoneRasterId:document.getElementById('hCZoneRaster')?.value||null,cZoneLayerId:document.getElementById('hCZoneLayer')?.value||null,cnGroup:document.getElementById('hCnGrupoOrto')?.value||'C',cnOrthoId:S.hidro.cnOrthoId||null,cnRasterId:S._cnRaster?.id??null,cRasterId:S._runoffRaster?.id??null,inundRasterId:S.hidro.inundRasterId||null, sourceRasterId:S.hidro.sourceRasterId??null,
       rainUpstreamOnly:document.getElementById('hLamUpstreamOnly')?.checked!==false,
       inundDestination:S.hidro.inundDestination||null,inundDissolve:S.hidro.inundDissolve===true,inundBarrierId:S.hidro.inundBarrierId||null,serie:S.hidro.serie||null,
       idf:S.hidro.idf?{K:S.hidro.idf.K,a:S.hidro.idf.a,b:S.hidro.idf.b,c:S.hidro.idf.c,
-        Ts:S.hidro.idf.Ts||[],r2:S.hidro.idf.r2??null,rows:[]}:null }
+        source:S.hidro.idf.source,min:S.hidro.idf.min,max:S.hidro.idf.max,trMin:S.hidro.idf.trMin,trMax:S.hidro.idf.trMax,met:S.hidro.idf.met,durs:S.hidro.idf.durs,Ts:S.hidro.idf.Ts||[],r2:S.hidro.idf.r2??null,rows:[]}:null }
   };
   // The bounded pre-import recovery writer owns its progress overlay and
   // checks project/generation/edit-version between chunks. It can borrow
@@ -673,7 +674,9 @@ function loadProject(d){
   window.GeoMineProjectScreen?.prepare(d);
   window.GeoMineNativeFlood?.resetProject();
   if(typeof hShadeOff==='function')hShadeOff(true);
-  S.hidro=S.hidro||{};S.hidro.serie=null;S.hidro.anaStation=d.hidro?.anaStation||null;if(document.getElementById('hEst'))document.getElementById('hEst').value=S.hidro.anaStation?.code||'';S.hidro.idf=null;S.hidro.inundRasterId=null;S.hidro.sourceRasterId=null;S.hidro.inundDestination=null;S.hidro.inundDissolve=false;S.hidro.inundBarrierId=null;S.hidro.cnOrthoId=null;S._cnRaster=null;S._runoffRaster=null;
+  cancelarConsultaANA();
+  document.getElementById('hSerieOut').textContent='Nenhuma série carregada.';
+  S.hidro=S.hidro||{};S.hidro.boxRainIDF=d.hidro?.boxRainIDF||null;S.hidro.boxRainTR=d.hidro?.boxRainTR??null;if(document.getElementById('rT'))document.getElementById('rT').value=d.hidro?.boxRainTR??document.getElementById('rT').defaultValue;S.hidro.diario=null;S.hidro.serie=null;window.GeoMineANAStation?.clearSelection();S.hidro.serieStation=d.hidro?.serieStation||null;S.hidro.anaStation=d.hidro?.anaStation||null;if(document.getElementById('hEst'))document.getElementById('hEst').value=S.hidro.anaStation?.code||'';S.hidro.idf=null;S.hidro.inundRasterId=null;S.hidro.sourceRasterId=null;S.hidro.inundDestination=null;S.hidro.inundDissolve=false;S.hidro.inundBarrierId=null;S.hidro.cnOrthoId=null;S._cnRaster=null;S._runoffRaster=null;
   if(document.getElementById('hCnProduct'))document.getElementById('hCnProduct').value='cn';
   cCoverageRestore(null);S.hidro.cZoneRasterId=d.hidro?.cZoneRasterId||null;S.hidro.cZoneLayerId=d.hidro?.cZoneLayerId||null;
   if(document.getElementById('hCnGrupoOrto'))document.getElementById('hCnGrupoOrto').value='C';
@@ -735,10 +738,8 @@ function loadProject(d){
   S.researchRequest=d.researchRequest&&typeof d.researchRequest==='object'?layoutClone(d.researchRequest):null;
   if(window.GeoMineTitleblockLogo)window.GeoMineTitleblockLogo.restore(d);
   setOpenProjectName(d.projectFileName||S.projectMeta?.name||'Projeto aberto');
-  const defSym=c=>({mode:'single',color:c,stroke:c,hatch:'solid',hatchScale:1,weight:2,fill:0.35,dash:'',
-    field:'',classes:[],cats:[],ramp:'amber'});
   (d.layers||[]).forEach(o=>{
-    const col=o.color||(o.sym&&o.sym.color)||'#f5a524';
+    const col=o.color||(o.sym&&o.sym.color)||'#f5a524',weight=layerStrokeWeight(o);
     const L={id:(o.id??uid++), _collabId:o._collabId||null,
       name:o.name||'camada', gtype:o.gtype||'polygon',
       crs:(o.crs && CRS_DEFS[o.crs])?o.crs:S.workCRS,
@@ -754,8 +755,8 @@ function loadProject(d){
          individuais; deduplicação permanece exclusiva de linhas/polígonos. */
       lbl:{...defaultLabelCfg(), ...(o.lbl||{}), ...(o.gtype==='point'?{unique:false}:{})},
       groupId:o.groupId??null, clsOpen:!!o.clsOpen,
-      color:col, weight:o.weight??2, fill:o.fill??0.35, src:o.src||null,
-      sym:Object.assign(defSym(col), o.sym||{}),
+      color:col, weight:o.weight??weight, fill:o.fill??0.35, src:o.src||null,
+      sym:{...defSym(col,weight),...o.sym,weight},
       fields:o.fields||[{name:'FID',type:'N',length:9,decimal:0}],
       features:(o.features||[]).filter(f=>f&&f.geom), attrFilter:o.attrFilter||null,
       attrFilterRules:Array.isArray(o.attrFilterRules)?layoutClone(o.attrFilterRules):null,
@@ -824,6 +825,7 @@ function loadProject(d){
     if(o.d.ovr!=null) g.ovr=o.d.ovr;
     if(o.d.previewMethod) g.previewMethod=o.d.previewMethod;
     if(o.d.native) g.native=true;
+    if(o.d.profileNativeGrid===true) g.profileNativeGrid=true;
     if(o.sig) g._sig=o.sig;                               // assinatura de conteúdo p/ religar o TIFF pleno
     const r={id:(o.rid??rid++), _collabId:o._collabId||null,
       name:o.name||'MDE', d:g, visible:o.visible!==false, treeEyeOff:!!o.treeEyeOff, src:o.src||null,
@@ -853,6 +855,9 @@ function loadProject(d){
       _tinAutoClip:typeof o.tinAutoClip==='boolean'?o.tinAutoClip:undefined,
       _exactClipRings:Array.isArray(o.exactClipRings)?o.exactClipRings:null,
       _v3:o.v3?{...o.v3}:null};
+    if(window.GeoMineCZonal?.isC(r)){
+      for(const field of ['noData','nodata','_nd'])if(o.d[field]!=null||o[field]!=null)g[field]=o.d[field]??o[field];
+    }
     if(r._runoffOrto&&r.runoffMeta?.method==='rational-coverage')S._runoffRaster=r;
     if(r._runoffOrto&&r.runoffMeta?.method==='SCS-CN')r.name=r.name.replace(/^C \(SCS-CN\)/,'C equivalente (SCS-CN)');
     if((r._cnOrto&&r.cnMeta)||(r._runoffOrto&&r.runoffMeta)){
@@ -861,6 +866,7 @@ function loadProject(d){
         const exact=m.classes?.find(c=>Math.abs((r._runoffOrto?c.c:c.cn)-v)<1e-6&&c.broad);
         cl[k]=exact?exact.broad:(Math.abs(v-m.veg)<=Math.abs(v-m.ant)&&Math.abs(v-m.veg)<=Math.abs(v-m.rock))?3:
           (Math.abs(v-m.ant)<=Math.abs(v-m.rock)?2:1);}
+      if(m.coverDetailCodes){const detail=cnCoverUnpack(m.coverDetailCodes,g.z.length,m.coverDetailCodes.encoding==='8bit'?8:4);if(detail)g._coverDetail=detail;}
       g._cnClass=cl;if(r._cnOrto)S._cnRaster=r;
     }
     /* Superfície TIN salva: reanexa a triangulação exata (coords relativas
@@ -975,6 +981,34 @@ function loadProject(d){
   if(repTopo.linhas)console.info('CCMGIS — reparo topológico aplicado',repTopo);
   /* sólidos gravados (e os do projeto anterior saem, mesmo sem a chave) */
   try{ if(typeof solDoArquivo==='function')solDoArquivo(d.solidos,d.cava2?.designs||[]); }catch(e){ console.warn('sólidos do projeto',e); }
+  if(d.img && d.img.url && d.img.b){
+    const b=d.img.b;
+    // a url salva é a imagem JÁ warpada para Mercator; posiciona pelos cantos WGS84
+    // guardados (d.img.llb). Sem eles (projeto antigo), cai no toWGS(UTM) — que pode
+    // deslocar; nesse caso o usuário recarrega o .tif para refazer o warp certo.
+    let ll = (d.img.llb && d.img.warpWM) ? d.img.llb : null;
+    const crsOrto=d.img.srcCRS||S.workCRS;             // CRS de origem fixado, se houver
+    if(!ll){ const sw=toWGS(crsOrto,b[0],b[1]), ne=toWGS(crsOrto,b[2],b[3]); ll=[[sw[1],sw[0]],[ne[1],ne[0]]]; }
+    const previewURL=d.img.url;
+    const ov=L2.imageOverlay(previewURL,ll,{pane:panelDaCamada('ortofoto'),opacity:orthoOpacidade()}).addTo(map);
+    ov.bringToBack&&ov.bringToBack();
+    S.img={url:d.img.url, overlay:ov, b, name:d.img.name||'ortofoto', src:d.img.src||null,_ortoId:d.img.orthoId||null,
+           _llbounds:(d.img.llb||null), _warpWM:!!d.img.warpWM,
+           _crsFixo:d.img.srcCRS||null, _sourceCRS:crsOrto,
+           projectFile:d.img.projectFile||null, projectSavedAt:d.img.projectSavedAt||null,
+           originalSource:d.img.originalSource||null,
+           projectNativeSource:d.img.projectNativeSource||null,
+           projectSavePending:!!d.img.projectSavePending,
+           groupId:d.img.groupId??null, visible:d.img.visible!==false};
+    if(typeof orthoMaskRestore==='function')orthoMaskRestore(S.img,d.img.mask||null);
+    if(S.img.visible===false) map.removeLayer(ov);
+    /* Arquivo anterior à separação das grades: a URL é uma prévia no CRS de
+       trabalho. Reprojeta de forma assíncrona somente a cópia do Mapa 2D; a
+       prévia UTM fica disponível ao Layout durante esta sessão de migração. */
+    if(!S.img._warpWM&&!S.img._llbounds&&S.workCRS!=='EPSG:3857'&&
+       typeof orthoMigrateLegacyPreview==='function')
+      orthoMigrateLegacyPreview(S.img,S.workCRS).catch(e=>console.warn('migração da ortofoto:',e));
+  }
   /* A ordem de desenho vive em S.stack, com chaves 'L:id'/'R:id'. Projetos
      antigos não gravavam o id das camadas, então essas chaves ficavam órfãs:
      o stackSync as descartava e reinseria tudo com unshift, invertendo a
@@ -1074,38 +1108,11 @@ function loadProject(d){
     window.GeoMineLayoutLive?.sync();
     ['loLegFS','loBarFS','loBarSc','loSym','loLegColGap','loMapSym','loDash','loDashGap','loTxt','loFigW','loFigH'].forEach(id=>{const e=document.getElementById(id);if(e)e.dispatchEvent(new Event('input'));});
   }
-  if(d.img && d.img.url && d.img.b){
-    const b=d.img.b;
-    // a url salva é a imagem JÁ warpada para Mercator; posiciona pelos cantos WGS84
-    // guardados (d.img.llb). Sem eles (projeto antigo), cai no toWGS(UTM) — que pode
-    // deslocar; nesse caso o usuário recarrega o .tif para refazer o warp certo.
-    let ll = (d.img.llb && d.img.warpWM) ? d.img.llb : null;
-    const crsOrto=d.img.srcCRS||S.workCRS;             // CRS de origem fixado, se houver
-    if(!ll){ const sw=toWGS(crsOrto,b[0],b[1]), ne=toWGS(crsOrto,b[2],b[3]); ll=[[sw[1],sw[0]],[ne[1],ne[0]]]; }
-    const previewURL=d.img.url;
-    const ov=L2.imageOverlay(previewURL, ll, {opacity:0.85}).addTo(map);
-    ov.bringToBack&&ov.bringToBack();
-    S.img={url:d.img.url, overlay:ov, b, name:d.img.name||'ortofoto', src:d.img.src||null,_ortoId:d.img.orthoId||null,
-           _llbounds:(d.img.llb||null), _warpWM:!!d.img.warpWM,
-           _crsFixo:d.img.srcCRS||null, _sourceCRS:crsOrto,
-           projectFile:d.img.projectFile||null, projectSavedAt:d.img.projectSavedAt||null,
-           originalSource:d.img.originalSource||null,
-           projectNativeSource:d.img.projectNativeSource||null,
-           projectSavePending:!!d.img.projectSavePending,
-           groupId:d.img.groupId??null, visible:d.img.visible!==false};
-    if(typeof orthoMaskRestore==='function')orthoMaskRestore(S.img,d.img.mask||null);
-    if(S.img.visible===false) map.removeLayer(ov);
-    /* Arquivo anterior à separação das grades: a URL é uma prévia no CRS de
-       trabalho. Reprojeta de forma assíncrona somente a cópia do Mapa 2D; a
-       prévia UTM fica disponível ao Layout durante esta sessão de migração. */
-    if(!S.img._warpWM&&!S.img._llbounds&&S.workCRS!=='EPSG:3857'&&
-       typeof orthoMigrateLegacyPreview==='function')
-      orthoMigrateLegacyPreview(S.img,S.workCRS).catch(e=>console.warn('migração da ortofoto:',e));
-  }
   if(d.hidro){
     S.hidro.cnOrthoId=d.hidro.cnOrthoId||null;
     if(document.getElementById('hCnProduct'))document.getElementById('hCnProduct').value=d.hidro.cnProduct==='c'?'c':'cn';
-    cCoverageRestore(d.hidro.cSettings||null);
+    const ref=d.projectMeta?.runoffReference,portable=ref?.version===1&&!Object.hasOwn(d.hidro,'cClient');
+    cCoverageRestore(portable?ref.settings:d.hidro.cSettings,portable?ref.alternatives:d.hidro.cSourceAlternatives,portable?ref.client:d.hidro.cClient);
     if(document.getElementById('hCnGrupoOrto')&&['A','B','C','D'].includes(d.hidro.cnGroup))document.getElementById('hCnGrupoOrto').value=d.hidro.cnGroup;
     S._cnRaster=S.rasters.find(r=>r._cnOrto&&String(r.id)===String(d.hidro.cnRasterId))||S._cnRaster;
     S._runoffRaster=S.rasters.find(r=>r._runoffOrto&&r.runoffMeta?.method==='rational-coverage'&&String(r.id)===String(d.hidro.cRasterId))||S._runoffRaster;
@@ -1116,6 +1123,7 @@ function loadProject(d){
     if(Array.isArray(d.hidro.serie)&&d.hidro.serie.length) setSerie(d.hidro.serie);
     if(d.hidro.idf) S.hidro.idf=d.hidro.idf;
   }
+  GeoMineBoxRain.restoreIDF(d);
   (d.wms||[]).forEach(w=>{ try{ wmsCreateLayer(w,false); }catch(e){ console.warn('WMS:',e); } });
   /* Caixa de retenção já desenhada no arquivo volta a ser a caixa corrente:
      rampa, extravasor, MDT recortado e memorial nascem habilitados, sem
@@ -1156,8 +1164,11 @@ function loadProject(d){
   if(d.img){S.orthoHD=true;S.orthoDispFull=true;}
   const nativeProject=S.projectId,nativeGeneration=window.GeoMineSessionAutosave?.state?.generation;
   const nativeCurrent=()=>S.projectId===nativeProject&&window.GeoMineSessionAutosave?.state?.generation===nativeGeneration;
-  const nativeRestoration=window.GeoMineOriginalSources?GeoMineOriginalSources.restoreAll():
-    projectRestoreNativeRasters().then(async q=>({restored:q.restored+(await projectRestoreNativeOrtho()).restored}));
+  const nativeRestoration=GeoMineProjectOpening.afterPaint().then(()=>{
+    if(!nativeCurrent())return {stale:true,restored:0};
+    return window.GeoMineOriginalSources?GeoMineOriginalSources.restoreAll():
+      projectRestoreNativeRasters().then(async q=>({restored:q.restored+(await projectRestoreNativeOrtho()).restored}));
+  });
   S._originalsRestoring=nativeRestoration;
   nativeRestoration.then(o=>{
     if(!nativeCurrent())return;
@@ -1495,7 +1506,7 @@ bindProfPanel(); bindGeoPanel(); bindEstPanel(); bindCotPanel(); bind3DPanel(); 
     box.id='stDashGal';
     sd0.insertAdjacentElement('afterend', box);
     const cor=()=>(document.getElementById('stStroke')||{}).value||'#111111';
-    const esp=()=>+((document.getElementById('stWeight')||{}).value)||2;
+    const esp=()=>document.getElementById('stWeight').valueAsNumber;
     box.innerHTML=dsGaleriaHTML(sd0.value||'', cor(), esp());
     const gal=box.querySelector('.dsgal');
     dsBindGaleria(gal, sd0, cor, esp);

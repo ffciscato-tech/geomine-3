@@ -2262,7 +2262,7 @@ function solVolCompleto(v){
   const cheio=solFmt(v)+' m³';
   return Math.abs(v)>=1e3?solVolCurto(v)+' ('+cheio+')':cheio;
 }
-/* Propriedades do sólido — mesmo gesto das outras camadas: clicou, viu. */
+/* Propriedades do sólido na árvore de camadas. */
 function solProps(sol){
   const live=(sol.origem==='cubagem'&&(S._cub||S._relDom))||(null),d=sol.dom||(live&&live.dom),
     vol=sol.volume!=null?sol.volume:(live&&live.vol!=null?live.vol:null),
@@ -2401,13 +2401,26 @@ function solLinhaNaArvore(list,it,di){
     treeSetDisplayVisibility(it.n,!treeNodeShown(it.n));refreshUI(); };
   el.querySelector('.ldel').onclick=e=>{ e.stopPropagation();
     solApaga(sol,true); };
-  const renomeia=()=>{if(S._layerMultiOn)return;const n=prompt('Renomear sólido:',sol.nome);if(n){sol.nome=n;refreshUI();}};
-  const chave='solido:'+sol.id, acoes={single:()=>{if(treeNodeActive(it.n)&&S.solidos.includes(sol))solProps(sol);},props:renomeia,zoom:()=>zoomArvoreNaCava(solPlano2D(sol)?.bounds)};
-  el.querySelector('.nm').ondblclick=e=>{
-    e.stopPropagation();
-    if(S._view==='cava2')treeDblClick(chave,acoes);else renomeia();
+  const acoes={
+    props:()=>{if(treeNodeActive(it.n)&&S.solidos.includes(sol))solProps(sol);},
+    zoom:()=>{
+      const bounds=solPlano2D(sol)?.bounds;
+      if(S._view==='cava2')zoomArvoreNaCava(bounds);
+      else if(bounds?.isValid())safeFit(bounds);
+      else toast('Sem extensão no mapa para aproximar');
+    }
   };
-  el.onclick=e=>{if(e.target.closest('.drag'))return;if(layerMultiHandle(key,e)||!treeSelectNode(it.n,el))return;if(S._view==='cava2')treeClicks(chave,e,acoes);else solProps(sol);};
+  el.title='Um clique: selecionar · Dois cliques: propriedades · Três cliques: zoom';
+  el.onclick=e=>{
+    if(layerMultiHandle(key,e)||!treeSelectNode(it.n,el))return;
+    treeClicks(key,e,acoes);
+  };
+  el.ondblclick=e=>{
+    if(S._layerMultiOn||e.target.closest(TREE_ROW_CONTROL))return;
+    e.preventDefault();e.stopPropagation();treeDblClick(key,acoes);
+  };
+  bindTreeSecondary(el,key,it.n,(anchor,e)=>treeMenuRowActions(el,anchor,e,'sólido',
+    ()=>S.solidos.includes(sol),acoes.zoom));
   bindDrag(el,'node',key);
   list.appendChild(el);
 }

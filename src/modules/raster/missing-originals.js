@@ -25,7 +25,9 @@ function storageProgress(item,kind,value){
  }
  storageOwner={item,kind,project:S.projectId,gen:generation(),account:root.GeoMineCloudProvider?.user?.uid};
  const percent=value.total>0?Math.min(100,Math.floor(100*value.loaded/value.total)):0;
- storageNotice.textContent='Guardando '+(item.name||'original')+' neste aparelho para reabrir automaticamente: '+percent+'%';
+ if(geoMineAndroidRasterBrowser()&&kind==='ortho'&&!item._img0){
+  storageNotice.textContent=orthoDownloadStatus(item.name,value);
+ }else storageNotice.textContent='Guardando '+(item.name||'original')+' neste aparelho · '+percent+'%';
 }
 function needsOrtho(I){
  if(!I?.url||(I._img0&&I._tiff))return false;
@@ -56,10 +58,14 @@ async function pickOrtho(I){
 }
 function render(){
  if(!current()){close();return;}
- const rows=missing();if(!rows.length){close();return;}
- if(notice){notice.querySelector('[data-missing-notice]').textContent=
+ const rows=missing(),auth=root.GeoMineDriveOriginals?.pendingReconnect();if(!rows.length&&!auth){close();return;}
+ if(notice){const drive=notice.querySelector('[data-missing-drive]');
+  if(drive&&!drive.dataset.working){drive.disabled=!!auth?.busy;drive.textContent=auth?(auth.busy?'Autorizando…':'Reconectar ao Drive'):'Buscar no Google Drive';}
+  notice.querySelector('[data-missing-notice]').textContent=auth?'Autorize o Google Drive para abrir “'+(auth.item.name||'Ortofoto')+'” em resolução original.': 
   rows.length===1?'Projeto aberto com a prévia salva. Um original ainda não está disponível neste aparelho.':
   'Projeto aberto com as prévias salvas. '+rows.length+' originais ainda não estão disponíveis neste aparelho.';return;}
+ const authButton=dialog.querySelector('[data-ortho-auth]');
+ authButton.hidden=!auth;authButton.style.display=auth?'':'none';authButton.disabled=!!auth?.busy;
  const list=dialog.querySelector('[data-missing-list]');list.replaceChildren();
  for(const {item,kind} of rows){
   const row=document.createElement('div');row.className='hout';row.style.margin='8px 0';
@@ -79,28 +85,33 @@ function render(){
  }
 }
 function request(options={}){
- close();if(!missing().length)return false;context={project:S.projectId,gen:generation()};
+ if(options.automatic&&current()){render();return true;}
+ close();if(!missing().length&&!root.GeoMineDriveOriginals?.pendingReconnect())return false;context={project:S.projectId,gen:generation()};
  if(options.automatic){
   notice=document.createElement('div');notice.id='gmMissingOriginalsNotice';notice.setAttribute('role','status');
-  notice.style.cssText='position:fixed;bottom:44px;left:50%;transform:translateX(-50%);z-index:1200;display:flex;align-items:center;gap:8px;width:min(700px,94vw);box-sizing:border-box;padding:9px 12px;border:1px solid var(--line,#888);border-radius:8px;background:var(--panel,#fff);color:var(--ink,#222);box-shadow:0 2px 10px #0003;font-size:12px;';
+  notice.style.cssText='position:fixed;bottom:44px;left:50%;transform:translateX(-50%);z-index:2450;display:flex;flex-wrap:wrap;align-items:center;gap:8px;width:min(700px,94vw);box-sizing:border-box;padding:9px 12px;border:1px solid var(--line,#888);border-radius:8px;background:var(--panel,#fff);color:var(--ink,#222);box-shadow:0 2px 10px #0003;font-size:12px;';
   notice.innerHTML='<span data-missing-notice style="flex:1"></span><button class="tbtn" type="button" data-missing-drive style="display:none">Buscar no Google Drive</button><button class="tbtn" type="button" data-missing-open>Localizar originais</button><button class="tbtn" type="button" data-missing-close aria-label="Fechar aviso dos originais">×</button>';
   document.body.appendChild(notice);
   notice.querySelector('[data-missing-open]').onclick=()=>{if(current())request();};
   // Procura pelo nome no Google Drive, baixa e vincula, sem a pessoa abrir pastas.
   { const drive=notice.querySelector('[data-missing-drive]'),api=root.GeoMineDriveOriginals;
     if(drive&&api?.available()){drive.style.display='';drive.onclick=async()=>{
-      if(!current())return;drive.disabled=true;drive.textContent='Buscando no Drive…';
+      if(!current())return;
+      if(api.pendingReconnect()){await api.reconnect();if(current())render();return;}
+      drive.disabled=true;drive.dataset.working='1';drive.textContent='Buscando no Drive…';
       try{const result=await api.restore({interactive:true});
-        if(!result.linked)toast('Nenhum original foi vinculado pelo Google Drive. Veja o motivo na caixa de comandos ou use Localizar originais.');}
+        if(!result.linked&&!result.needsSession)toast('Nenhum original foi vinculado pelo Google Drive. Veja o motivo na caixa de comandos ou use Localizar originais.');}
       catch(e){if(e?.name!=='AbortError')toast('Google Drive: '+(e?.message||e));}
-      finally{if(drive.isConnected){drive.disabled=false;drive.textContent='Buscar no Google Drive';}}
+      finally{if(drive.isConnected){delete drive.dataset.working;drive.disabled=false;render();}}
     };} }
-  notice.querySelector('[data-missing-close]').onclick=close;
+  notice.querySelector('[data-missing-close]').onclick=()=>{root.GeoMineDriveOriginals?.dismissReconnect();close();};
   render();timer=setInterval(()=>{if(!current())close();else render();},500);return true;
  }
  dialog=document.createElement('div');dialog.className='modal-bg on';dialog.id='gmMissingOriginals';dialog.setAttribute('role','dialog');dialog.setAttribute('aria-label','Localizar arquivos TIFF originais');
- dialog.innerHTML='<div class="modal" style="width:min(560px,94vw);max-height:88vh"><div class="modal-h"><b>Localizar TIFFs originais</b></div><div class="modal-b"><p>O projeto foi aberto com as prévias salvas. Localize cada TIFF original abaixo para usar a resolução nativa.</p><button type="button" class="tbtn" data-missing-folder>Localizar pasta dos originais</button><div class="hint" data-missing-status></div><div data-missing-list></div><button class="tbtn" data-missing-close>Continuar com as prévias</button></div></div>';
- document.body.appendChild(dialog);dialog.querySelector('[data-missing-close]').onclick=close;
+ dialog.innerHTML='<div class="modal" style="width:min(560px,94vw);max-height:88vh"><div class="modal-h"><b>Localizar TIFFs originais</b></div><div class="modal-b"><p>O projeto foi aberto com as prévias salvas. Localize cada TIFF original abaixo para usar a resolução nativa.</p><button type="button" class="tbtn" data-missing-folder>Localizar pasta dos originais</button><div class="hint" data-missing-status></div><button class="tbtn primary" type="button" data-ortho-auth hidden>Reconectar ao Drive</button><div data-missing-list></div><button class="tbtn" data-missing-close>Continuar com as prévias</button></div></div>';
+ document.body.appendChild(dialog);
+ dialog.querySelector('[data-ortho-auth]').onclick=async()=>{await root.GeoMineDriveOriginals?.reconnect();if(current())render();};
+ dialog.querySelector('[data-missing-close]').onclick=()=>{root.GeoMineDriveOriginals?.dismissReconnect();close();};
  const folder=dialog.querySelector('[data-missing-folder]');folder.hidden=typeof root.GeoMineOriginalSources?.chooseFolder!=='function'||typeof root.showDirectoryPicker!=='function'||(typeof fsApiOK==='function'&&!fsApiOK());folder.style.display=folder.hidden?'none':'';
  folder.onclick=async()=>{
   if(!current()||folder.hidden||typeof root.GeoMineOriginalSources?.chooseFolder!=='function')return;
@@ -115,6 +126,8 @@ function request(options={}){
  };
  render();timer=setInterval(()=>{
   if(!current()){close();return;}
+  const authButton=dialog?.querySelector('[data-ortho-auth]'),auth=root.GeoMineDriveOriginals?.pendingReconnect();
+  if(authButton){authButton.style.display=auth?'':'none';authButton.hidden=!auth;authButton.disabled=!!auth?.busy;}
   const sources=root.GeoMineOriginalSources;
   if(typeof sources?.persistence!=='function')return;
   const pending=[...(S.rasters||[]).map(item=>({item,kind:'raster'})),...(S.img?[{item:S.img,kind:'ortho'}]:[])]

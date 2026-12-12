@@ -25,27 +25,65 @@ function open(L,idx){
   const initial=B.getStyle(L,idx),draft=clone(initial),project=S.projectId,generation=window.GeoMineSessionAutosave?.state.generation;
   const initialStamp=JSON.stringify(initial),point=L.gtype==='point',poly=L.gtype==='polygon',line=L.gtype==='line';
   const bg=document.createElement('div');bg.id='featureStyleModal';bg.className='modal-bg on';dialog=bg;
-  bg.innerHTML='<div class="modal" role="dialog" aria-modal="true" aria-labelledby="featureStyleTitle" style="width:min(460px,95vw)">'+
-   '<div class="modal-h"><b id="featureStyleTitle">Estilo da feição</b><div style="flex:1"></div><button class="tbtn" data-close>Fechar</button></div><form class="modal-b">'+
-   '<div data-name style="margin-bottom:10px;color:var(--ink-dim);font-size:12px"></div>'+
-   '<div class="row2"><label class="field">'+(poly?'Preenchimento':'Cor')+'<input data-color type="color"></label>'+
-    (!line?'<label class="field">Contorno<input data-stroke type="color"></label>':'')+'</div>'+
-   '<div class="row2"><label class="field">Espessura (px)<input data-weight type="number" min="0" max="50" step="0.1" required></label>'+
-    (poly?'<label class="field">Opacidade (%)<input data-fill type="number" min="0" max="100" step="1" required></label>':'')+'</div>'+
-   (poly?'<label class="field">Hachura<select data-hatch></select></label><div data-spacing class="gm-style-stack" style="margin-top:6px"><div><label class="field">Espaçamento da hachura</label><input data-hatch-scale type="number" min="0.25" max="8" step="0.25" required></div><div><label class="field">Espessura do traço da hachura</label><input data-hatch-weight type="number" min="0.25" max="8" step="0.25" required></div><div><label class="field">Direção da hachura</label><input data-hatch-angle type="number" min="0" max="180" step="1" required></div></div>':'')+
-   (!point?'<label class="field">Estilo da linha<select data-dash></select></label>':'')+
-   (line?'<div class="row2"><label class="field">Seta<select data-arrow><option value="none">Sem seta</option><option value="open">Aberta</option><option value="filled">Preenchida</option></select></label><label class="field">Tamanho da seta (mm)<input data-arrow-size type="number" min="0.5" max="20" step="0.5" required></label></div>':'')+
-   (point?'<div class="row2"><label class="field">Símbolo<select data-shape></select></label><label class="field">Tamanho (px)<input data-size type="number" min="6" max="96" step="1" required></label></div><div class="row2"><label class="field" data-rotation>Rotação (°)<input data-rot type="number" step="1" required></label><label class="field" data-dip-row>Mergulho (°)<input data-dip type="number" min="0" max="90" step="1"></label></div>':'')+
-   '<div data-preview aria-label="Prévia do estilo" style="height:74px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:6px;margin:12px 0;background:var(--panel2)"></div>'+
-   '<div data-error role="alert" style="font-size:12px;color:var(--red,#e05252);margin-bottom:8px"></div>'+
-   '<div style="display:flex;justify-content:flex-end;gap:8px"><button class="tbtn" type="button" data-cancel>Cancelar</button><button class="tbtn" type="submit" data-apply style="background:var(--amber);color:#1a1206;font-weight:600">Aplicar à feição</button></div></form></div>';
+  const dashField='<label class="field fs-field">Estilo da linha<select data-dash></select></label>';
+  bg.innerHTML=`<div class="modal" role="dialog" aria-modal="true" aria-labelledby="featureStyleTitle" style="width:min(460px,95vw)">
+    <div class="modal-h">
+      <div class="fs-title"><b id="featureStyleTitle">Estilo da feição</b><span class="hint" data-name></span></div>
+      <button type="button" class="tbtn" data-close>Fechar</button>
+    </div>
+    <form id="featureStyleForm" class="modal-b">
+      <div class="fs-pair">
+        <label class="field fs-color">${poly?'Preenchimento':'Cor'}<input data-color type="color"></label>
+        ${line?dashField:'<label class="field fs-color">Contorno<input data-stroke type="color"></label>'}
+      </div>
+      <div class="fs-measure">
+        <label for="featureStyleWeight" class="field">Espessura (px)</label>
+        <input id="featureStyleWeight" data-weight type="number" min="0" max="50" step="0.1" required>
+      </div>
+      ${poly?`<div class="fs-measure">
+        <label for="featureStyleOpacity" class="field">Opacidade (%)</label>
+        <input data-fill type="number" min="0" max="100" step="1" required>
+      </div>
+      <div class="fs-pair">
+        <div class="fs-field"><label for="featureStyleHatch" class="field">Hachura</label><select id="featureStyleHatch" data-hatch></select></div>
+        ${dashField}
+      </div>
+      <div data-spacing>
+        <div class="fs-measure"><label for="featureStyleSpacing" class="field">Espaçamento da hachura</label>
+          <input id="featureStyleSpacing" data-hatch-scale type="number" min="0.25" max="8" step="0.25" required></div>
+        <div class="fs-measure"><label for="featureStyleHatchWeight" class="field">Espessura do traço da hachura</label>
+          <input id="featureStyleHatchWeight" data-hatch-weight type="number" min="0.25" max="8" step="0.25" required></div>
+        <div class="fs-measure"><label for="featureStyleAngle" class="field">Direção da hachura</label>
+          <input id="featureStyleAngle" data-hatch-angle type="number" min="0" max="180" step="1" required></div>
+      </div>`:''}
+      ${line?`<div class="fs-pair">
+        <label class="field fs-field">Seta<select data-arrow><option value="none">Sem seta</option><option value="open">Aberta</option><option value="filled">Preenchida</option></select></label>
+        <label class="field fs-field">Tamanho da seta (mm)<input data-arrow-size type="number" min="0.5" max="20" step="0.5" required></label>
+      </div>`:''}
+      ${point?`<div class="fs-pair">
+        <label class="field fs-field">Símbolo<select data-shape></select></label>
+        <label class="field fs-field">Tamanho (px)<input data-size type="number" min="6" max="96" step="1" required></label>
+        <label class="field fs-field" data-rotation>Rotação (°)<input data-rot type="number" step="1" required></label>
+        <label class="field fs-field" data-dip-row>Mergulho (°)<input data-dip type="number" min="0" max="90" step="1"></label>
+      </div>`:''}
+    </form>
+    <div class="fs-footer">
+      <div data-error role="alert"></div>
+      <div data-preview role="img" aria-label="Prévia do estilo"></div>
+      <div class="fs-actions">
+        <button type="button" class="tbtn" data-cancel>Cancelar</button>
+        <button type="submit" form="featureStyleForm" class="tbtn gm-card-primary" data-apply>Aplicar à feição</button>
+      </div>
+    </div>
+  </div>`;
   document.body.append(bg);
   const $=selector=>bg.querySelector(selector),set=(selector,value)=>{const el=$(selector);if(el)el.value=value;};
   $('[data-name]').textContent=L.name+' · feição '+(idx+1);
   const s=draft.style;
   set('[data-color]',hex(line?s.stroke:s.color));set('[data-stroke]',hex(s.stroke));
-  set('[data-weight]',Number.isFinite(+s.weight)?+s.weight:2);set('[data-fill]',Math.round((s.fill??0.35)*100));
+  set('[data-weight]',s.weight??layerStrokeWeight(L));set('[data-fill]',Math.round((s.fill??0.35)*100));
   GeoMineStyleSliders.enhance(bg);
+  if(poly)$('[data-fill]').parentElement.querySelector('input[type=range]').id='featureStyleOpacity';
   if(poly){$('[data-hatch]').innerHTML=hatchOptionsHTML(s.hatch);set('[data-hatch-scale]',s.hatchScale??1);set('[data-hatch-weight]',hatchWeightOf(s.hatchWeight));set('[data-hatch-angle]',hatchAngleOf(s.hatchAngle));GeoMineStyleSliders.enhance(bg);}
   if(!point){
    const dash=$('[data-dash]');
@@ -90,7 +128,8 @@ function open(L,idx){
     drawing='<path d="M24 37H216" stroke="'+s.stroke+'" stroke-width="'+safeWeight+'" stroke-dasharray="'+dash+'"/>';
     if(s.arrowEnd!=='none')drawing+='<path d="m200 26 16 11-16 11" fill="'+(s.arrowEnd==='filled'?s.stroke:'none')+'" stroke="'+s.stroke+'" stroke-width="'+Math.max(1,safeWeight)+'"/>';
    }
-   $('[data-preview]').innerHTML='<svg viewBox="0 0 240 74" width="240" height="74" aria-hidden="true">'+drawing+'</svg>';
+   const frame=poly?'60 4 120 64':'16 17 210 40';
+   $('[data-preview]').innerHTML='<svg viewBox="'+frame+'" width="100%" height="100%" aria-hidden="true">'+drawing+'</svg>';
   }
   bg.querySelectorAll('input,select').forEach(el=>{el.addEventListener('input',preview);el.addEventListener('change',preview);});
   $('[data-close]').onclick=$('[data-cancel]').onclick=()=>{if(dialog===bg)close();};

@@ -356,25 +356,26 @@
     if(!q.every(Number.isFinite))throw new Error('CRS do raster incompatível com a seção.');
     return q;
   }
-  async function perfilRasterNA(s,r,atual,grade){
+  async function perfilRasterNA(s,r,atual,aprovadas){
     if(!rasterNAValido(r,true))throw new Error('Escolha um GeoTIFF de uma banda com cotas do nível d’água em metros.');
     if(!s.linha||s.linha.length!==2)throw new Error('O perfil do raster requer uma seção traçada no mapa.');
     const crs=s.crs||S.workCRS,x0=s.terreno[0][0],x1=s.terreno.at(-1)[0],W=x1-x0;
     if(!(W>0))throw new Error('A seção não possui um eixo válido.');
-    const eixo=[pontoNaLinha(s,x0),pontoNaLinha(s,x1)],janela=eixo.map(p=>converteNA(p,crs,S.workCRS));
-    const g=grade||await gridBruto(r,'obter o perfil do nível d’água',[janela]);
+    const eixo=[pontoNaLinha(s,x0),pontoNaLinha(s,x1)];
+    let passo;
+    const {plano,series}=await profComFontes([r],{current:atual,aprovadas},([fonte])=>{
+      // O NA usa meio pixel para interpolação bilinear, sempre sobre a fonte escolhida.
+      passo=fonte.resolution/2;
+      if(!(passo>0)||!Number.isFinite(passo))throw new Error('Resolução do raster inválida.');
+      if(Math.ceil(W/passo)>49000)throw new Error('O perfil excede 49.000 estações. Use um trecho menor.');
+      const P=root.GeoMineLongitudinalComparison.sample({points:eixo,step:passo,exactStep:true,workCRS:crs});
+      P.pts=P.pts.map(p=>converteNA(p,crs,S.workCRS));return P;
+    },'bilinear');
     confereNA(atual);
-    if(!g)throw new Error('A grade do nível d’água não está disponível.');
-    const rc=g.crs||r.d.crs||r.crs||r.d.srcCRS||S.workCRS;
-    const meio=[(eixo[0][0]+eixo[1][0])/2,(eixo[0][1]+eixo[1][1])/2],q=converteNA(meio,crs,rc),c=converteNA(q,rc,crs),
-      dx=converteNA([q[0]+g.cs,q[1]],rc,crs),dy=converteNA([q[0],q[1]+(g.csy||g.cs)],rc,crs),
-      cel=Math.min(Math.hypot(dx[0]-c[0],dx[1]-c[1]),Math.hypot(dy[0]-c[0],dy[1]-c[1])),passo=cel/2;
-    if(!(passo>0)||!Number.isFinite(passo))throw new Error('Resolução do raster inválida.');
-    if(Math.ceil(W/passo)>49000)throw new Error('O perfil excede 49.000 estações. Use um trecho menor ou um raster de NA de resolução compatível.');
-    const P=amostra(eixo,[r],[g],passo,crs),z=P?.series[0]?.z;
-    if(!z||z.length<2||z.some(v=>!Number.isFinite(v)))throw new Error('O raster de NA não cobre toda a seção ou contém células sem dados. O NA anterior foi mantido.');
-    return {linha:P.dist.map((x,i)=>[x0+x,z[i]]),fonte:{id:r.id,nome:r.name,crs:rc,crsSecao:crs,passo,metodo:'bilinear',unidade:'m',
-      resolucao:[g.cs,g.csy||g.cs],gradeTrabalho:g===r.d&&(g.resampled>1||g.native===false),eixo:eixo.map(p=>p.slice()),obtidoEm:new Date().toISOString()}};
+    const z=series[0].z,info=series[0].gridSource;
+    if(z.length<2||z.some(v=>!Number.isFinite(v)))throw new Error('O raster de NA não cobre toda a seção ou contém células sem dados. O NA anterior foi mantido.');
+    return {linha:plano.dist.map((x,i)=>[x0+x,z[i]]),fonte:{id:r.id,nome:r.name,crs:info.crs,crsSecao:crs,passo,metodo:'bilinear',unidade:'m',
+      resolucao:[info.cs,info.csy],gradeTrabalho:info.kind==='resampled',eixo:eixo.map(p=>p.slice()),obtidoEm:new Date().toISOString()}};
   }
   function aplicaPerfilNA(s,P){
     const a=GM.agua(s);a.modo='linha';a.origem='raster';a.linha=P.linha;a.fonteRaster=P.fonte;
@@ -1253,16 +1254,17 @@
     p.ocupado=true; renderTudo();
     try{
       const L=Math.hypot(p.linha[1][0]-p.linha[0][0],p.linha[1][1]-p.linha[0][1]);
-      const R=usados.filter(f=>f.tipo==='raster'), grades=[];
-      for(const f of R){
-        let g=null;
-        try{ g=await gridBruto(f.r,'cortar a seção geotécnica',[p.linha]); }catch(e){ console.warn('GEOMEC: grade nativa indisponível para '+f.nome,e); }
-        if(pendente!==p) return;
-        grades.push(g||f.r.d);
+      const R=usados.filter(f=>f.tipo==='raster'),aprovadas=new Map();
+      let passo=Math.max(.25,L/2000),prof=null;
+      if(R.length){
+        const result=await profComFontes(R.map(f=>f.r),{current:atual,aprovadas},fontes=>{
+          passo=Math.min(...fontes.map(f=>f.resolution));
+          if(!(passo>0&&Number.isFinite(passo)))throw Error('Resolução da fonte inválida para o perfil.');
+          return root.GeoMineLongitudinalComparison.sample({points:p.linha,step:passo,exactStep:true,workCRS:S.workCRS});
+        },'bilinear');
+        prof=result.plano;prof.series=result.series;
       }
-      const cs=R.length?Math.min(...grades.map(g=>+g.cs>0?+g.cs:1)):Math.max(.25,L/2000), passo=Math.max(.25,cs,L/6000);
-      const prof=R.length?amostra(p.linha,R.map(f=>f.r),grades,passo):null;
-      if(R.length&&!prof) throw new Error('a linha não pôde ser amostrada');
+      confereNA(atual);
       /* estações: as do MDT (ou passo regular) mais cada cruzamento das linhas com cota, para as
          quebras de crista e pé do projeto entrarem exatas */
       const V=usados.filter(f=>f.tipo==='vetor'), PV=new Map(V.map(f=>[f.id,GM.perfilVetorial(p.linha,partesDe(f))]));
@@ -1284,13 +1286,14 @@
       const s=nova=GM.novaSecaoMapa(p.linha,S.workCRS,dist,perfis,{tipoProjeto:proj?p.tipo:undefined, pontasDentro});
       if(p.na){
         const r=superficies().find(r=>'r:'+r.id===p.na);if(!r)throw new Error('O raster do nível d’água não está mais disponível.');
-        const i=R.findIndex(f=>f.r===r),P=await perfilRasterNA(s,r,atual,i>=0?grades[i]:null);confereNA(atual);aplicaPerfilNA(s,P);
+        const P=await perfilRasterNA(s,r,atual,aprovadas);confereNA(atual);aplicaPerfilNA(s,P);
       }
-      s.passo=+((prof&&prof.effectiveStep)||passo).toFixed(3);
+      s.passo=passo;
+      if(prof)s.fontesRaster=prof.series.map(sr=>({id:sr.sourceKey,nome:sr.name,...sr.gridSource}));
       /* sem superfície de contato: a linha na distância informada, abaixo da topografia */
       const hdist=num(p.distContato,NaN); if(hdist>0) try{ GM.novaCamadaProfundidade(s,hdist,'natural'); }catch(e){ console.warn('GEOMEC: contato por distância',e); }
       pendente=null; sujoProjeto();
-      const reduzidas=R.filter((f,i)=>grades[i]===f.r.d&&(f.r.d.resampled>1||f.r.d.native===false)).map(f=>f.nome);
+      const reduzidas=(s.fontesRaster||[]).filter(f=>f.kind==='resampled').map(f=>f.nome);
       if(reduzidas.length) aviso('Sem o arquivo original de '+reduzidas.join(', ')+': usada a grade de trabalho nessas superfícies.');
       else if(s.avisoProjeto) aviso(s.avisoProjeto);
       else if(s.ignorados&&s.ignorados.length) aviso('Sem efeito nesta seção (não passam abaixo do terreno): '+s.ignorados.join(', '));

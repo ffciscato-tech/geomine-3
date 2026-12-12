@@ -698,9 +698,8 @@ function showProps(){
   if(window.matchMedia('(max-width:720px)').matches) document.getElementById('right').classList.add('open');
 }
 function showFeatureProperties(){
-  // Recolher é uma preferência explícita: consultar pelo botão direito não
-  // reabre o painel. O menu da feição continua disponível no próprio mapa.
-  if(document.body.classList.contains('prop-dock-collapsed')){if(typeof propRefresh==='function')propRefresh();return;}
+  // O clique secundário é um pedido explícito para revelar a seleção.
+  if(document.body.classList.contains('prop-dock-collapsed'))document.getElementById('propDockToggle')?.click();
   showProps();
   /* Botão direito é uma solicitação explícita de propriedades. No iPad em
      “site para computador” a largura pode ficar entre 721 e 900 px: nessa
@@ -712,7 +711,8 @@ function showFeatureProperties(){
   const right=document.getElementById('right'),box=document.getElementById('propBox'),
     touch=Number(navigator.maxTouchPoints)>0||window.matchMedia?.('(pointer:coarse)').matches,
     drawer=window.matchMedia?.('(max-width:900px)').matches;
-  if(right&&(touch||drawer))right.classList.add('open');
+  if(right&&drawer&&document.body.classList.contains('alagis3'))right.classList.remove('open');
+  else if(right&&(touch||drawer))right.classList.add('open');
   requestAnimationFrame(()=>{
     try{if(box&&box.style.display!=='none')box.scrollIntoView({block:'nearest',inline:'nearest'});}catch(_){ }
   });
@@ -867,7 +867,7 @@ const DASH_OPTS=[
    O viewBox é largo (160) para o padrão se repetir várias vezes — num trecho
    curto "Tracejada longa" e "Eixo" ficariam idênticos. */
 function dsAmostraSVG(dash, cor, esp){
-  const w=Math.max(1, Math.min(5, +esp||2));
+  const value=Number(esp??1),w=Number.isFinite(value)?Math.max(0,Math.min(5,value)):1;
   return `<svg viewBox="0 0 160 16" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">`+
     `<line x1="2" y1="8" x2="158" y2="8" stroke="${cor}" stroke-width="${w}" `+
     `stroke-linecap="butt" vector-effect="non-scaling-stroke"`+
@@ -993,6 +993,7 @@ function lpPointSizeSync(L){
 }
 function clsEditor(idx, item, label, count, layer){
   const s=layer.sym; const isPoly=layer.gtype==='polygon'; const isPt=layer.gtype==='point';
+  const weight=item.weight??layerStrokeWeight(layer);
   const hSel=hatchOptionsHTML(item.hatch??s.hatch);
   const dSel=DASH_OPTS.map(([v,l])=>`<option value="${v}" ${(item.dash??s.dash)===v?'selected':''}>${l}</option>`).join('');
   const eye=count!=null?`<span class="eye ceye ${item.vis!==false?'on':''}" data-ci="${idx}">${item.vis!==false?'◉':'○'}</span>`:'';
@@ -1002,13 +1003,13 @@ function clsEditor(idx, item, label, count, layer){
   const shp=isPt? (item.shape||pcfg.shape||'circle'):'';
   const pparams=isPt?(item.symbolParams||pcfg.symbolParams||null):null;
   const prev=isPt? ptSVG({shape:shp, size:26, rot:0, dip:(PT_SYMS[shp]&&PT_SYMS[shp].dip)?'32':null,params:pparams,
-      def:PT_SYMS[shp]||PT_SYMS.circle}, item.color, item.stroke||item.color, item.weight??s.weight):'';
+      def:PT_SYMS[shp]||PT_SYMS.circle}, item.color, item.stroke||item.color, weight):'';
   return `<div class="cls" data-i="${idx}">
     <div class="cls-h"><span class="chev2">▶</span>${eye}${isPt?
       `<span class="sw" style="background:#fff;display:flex;align-items:center;justify-content:center">${
-        ptSVG({shape:shp,size:12,rot:0,dip:null,params:pparams,def:PT_SYMS[shp]||PT_SYMS.circle}, item.color, item.stroke||item.color, item.weight??s.weight)}</span>`
+        ptSVG({shape:shp,size:12,rot:0,dip:null,params:pparams,def:PT_SYMS[shp]||PT_SYMS.circle}, item.color, item.stroke||item.color, weight)}</span>`
       :(layer.gtype==='line'
-        ? `<span class="sw" style="background:#fff;display:flex;align-items:center;justify-content:center"><svg width="18" height="10" viewBox="0 0 18 10"><line x1="1" y1="8" x2="17" y2="2" stroke="${item.stroke||item.color}" stroke-width="${Math.min(4,item.weight??s.weight??2)}" ${(item.dash??s.dash)?`stroke-dasharray="${item.dash??s.dash}"`:''} stroke-linecap="round"/>${window.GeoMineLineArrows?GeoMineLineArrows.svg([1,8],[17,2],{...GeoMineLineArrows.style(item,s),arrowSize:4},item.stroke||item.color,Math.min(1.3,item.weight??s.weight??2)):''}</svg></span>`
+        ? `<span class="sw" style="background:#fff;display:flex;align-items:center;justify-content:center"><svg width="18" height="10" viewBox="0 0 18 10"><line x1="1" y1="8" x2="17" y2="2" stroke="${item.stroke||item.color}" stroke-width="${Math.min(4,weight)}" ${(item.dash??s.dash)?`stroke-dasharray="${item.dash??s.dash}"`:''} stroke-linecap="round"/>${window.GeoMineLineArrows?GeoMineLineArrows.svg([1,8],[17,2],{...GeoMineLineArrows.style(item,s),arrowSize:4},item.stroke||item.color,Math.min(1.3,weight)):''}</svg></span>`
         : ((item.hatch??s.hatch)==='none'
             ? `<span class="sw" style="background:#fff;position:relative;overflow:hidden"><svg width="100%" height="100%" viewBox="0 0 10 10" preserveAspectRatio="none" style="position:absolute;inset:0"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="${item.stroke||item.color}" stroke-width="1"/><line x1="0" y1="10" x2="10" y2="0" stroke="#e05252" stroke-width="1.2"/></svg></span>`
             : `<span class="sw" style="background:${item.color}"></span>`))}
@@ -1019,14 +1020,14 @@ function clsEditor(idx, item, label, count, layer){
         <span class="ce-prev" style="display:flex;align-items:center;justify-content:center;background:#fff;border:1px solid var(--line);border-radius:6px;min-width:38px;min-height:38px">${prev}</span>
       </div>
       <select class="ce-shape" style="display:none">${shSel}</select>
-      ${ptGaleriaHTML(shp, item.color, item.stroke||item.color, item.weight??s.weight)}
+      ${ptGaleriaHTML(shp, item.color, item.stroke||item.color, weight)}
       ${ptParamEditorHTML(shp,pparams)}
       <div class="row2">
         <div>${s.mode!=='single'?`<label class="field" style="display:flex;align-items:center;gap:7px;cursor:pointer"><input type="checkbox" class="ce-size-own" ${ownSize?'checked':''} style="width:auto;accent-color:var(--amber)"> Tamanho próprio</label>`:'<label class="field">Tamanho (px)</label>'}<input type="number" class="ce-size" value="${ownSize?ptSizePx(item.size,pcfg.size):ptSizePx(pcfg.size,14)}" min="6" max="96" step="1" ${s.mode!=='single'&&!ownSize?'disabled':''}>${s.mode!=='single'?`<div class="hint" style="margin-top:3px"><button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Tamanho herdado" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>Desmarcado: usa ${ptSizePx(pcfg.size,14)} px da camada.</span></button></div>`:''}</div>
-        <div><label class="field">Espessura</label><input type="number" class="ce-weight" value="${item.weight??s.weight}" min="0" step="0.1"></div>
+        <div><label class="field">Espessura</label><input type="number" class="ce-weight" value="${weight}" min="0" step="0.1"></div>
       </div>`:''}
       ${isPt?'':`<div class="gm-style-stack">
-        <div><label class="field">Espessura</label><input type="number" class="ce-weight" value="${item.weight??s.weight}" min="0" step="0.1"></div>
+        <div><label class="field">Espessura</label><input type="number" class="ce-weight" value="${weight}" min="0" step="0.1"></div>
         ${isPoly?`<div><label class="field">Opacidade do preenchimento</label><input type="number" class="ce-fill" value="${item.fill??s.fill}" min="0" max="1" step="0.01"></div>`:''}
       </div>`}
       <div class="row2 ce-cores">
@@ -1044,7 +1045,7 @@ function clsEditor(idx, item, label, count, layer){
       </div>`:''}
       ${isPt?'':`<label class="field">Estilo de linha</label>
       <select class="ce-dash" style="display:none">${dSel}</select>
-      ${dsGaleriaHTML(item.dash??s.dash, item.stroke||item.color, item.weight??s.weight)}`}
+      ${dsGaleriaHTML(item.dash??s.dash, item.stroke||item.color, weight)}`}
       ${layer.gtype==='line'&&s.mode!=='single'?`<div class="row2">
         <div><label class="field">Seta desta categoria</label><select class="ce-arrow-end">
           <option value="inherit" ${item.arrowEnd==null?'selected':''}>Usar padrão da camada</option>
@@ -1149,7 +1150,7 @@ function lpBindPtPreview(root){
     const dgal=el.querySelector('.dsgal'), dsel=el.querySelector('.ce-dash');
     if(dgal && dsel){
       const cor=()=>(el.querySelector('.ce-stroke')||el.querySelector('.ce-color')||{}).value||'#111111';
-      const esp=()=>+((el.querySelector('.ce-weight')||{}).value)||2;
+      const esp=()=>el.querySelector('.ce-weight')?.valueAsNumber;
       dsBindGaleria(dgal, dsel, cor, esp);
       let tD=null;
       ['.ce-stroke','.ce-color','.ce-weight'].forEach(q=>{
@@ -2250,6 +2251,12 @@ function doUndo(){
       refreshUI();bmRefreshSolidSelect();window.GeoMineWorkspaceResume?.request();
     }
     toast('Sólido restaurado: '+a.sol.nome);
+  } else if(a.t==='wms'){
+    if(a.project!==S.projectId||(S.wms||[]).some(w=>w.id===a.w.id))return;
+    S.wms.splice(Math.min(a.idx,S.wms.length),0,a.w);
+    if(a.w.visible)a.w.llayer.addTo(map);
+    wmsApplyOrder();refreshUI();window.GeoMineWorkspaceResume?.request();
+    toast('Camada restaurada: '+a.w.name);
   } else if(a.t==='image'){
     S.img=a.img;
     if(a.img&&a.img.overlay&&a.img.visible!==false)try{a.img.overlay.addTo(map);}catch(e){}

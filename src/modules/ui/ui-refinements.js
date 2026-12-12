@@ -531,7 +531,7 @@ async function fromDrive(){
    const source=await drive.metadata(sources[i],controller.signal);
    if(!current())return false;
    if(geoMineAndroidRasterBrowser()&&/\.tiff?$/i.test(source.name)){
-    files.push(drive.rasterRanges(source));continue;
+    files.push(await root.GeoMineOriginalSources.restoreDriveCache(drive.rasterRanges(source),controller.signal));continue;
    }
    showLoad('Baixando '+source.name+' ('+(i+1)+' de '+sources.length+')…');
    const result=await drive.read(source,controller.signal);

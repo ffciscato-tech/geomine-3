@@ -457,10 +457,11 @@ function projectNativeContext(item,kind){
   const project=S.projectId,gen=window.GeoMineSessionAutosave?.state?.generation,
     source=kind==='ortho'?item._sourceRaw:item._projectSourceRaw,
     data=kind==='ortho'?item.url:item.d,preview=projectNativePreview(item,kind);
-  return ()=>S.projectId===project&&window.GeoMineSessionAutosave?.state?.generation===gen&&
+  return (verifyGrid=true)=>S.projectId===project&&window.GeoMineSessionAutosave?.state?.generation===gen&&
     (kind==='ortho'?S.img===item:(S.rasters||[]).includes(item))&&
     (kind==='ortho'?item._sourceRaw:item._projectSourceRaw)===source&&
-    (kind==='ortho'?(item.url===data||typeof orthoMaskPreviewIdentity==='function'&&orthoMaskPreviewIdentity(item)===preview):item.d===data)&&projectNativePreview(item,kind)===preview;
+    (kind==='ortho'?(item.url===data||typeof orthoMaskPreviewIdentity==='function'&&orthoMaskPreviewIdentity(item)===preview):item.d===data)&&
+    (!verifyGrid||projectNativePreview(item,kind)===preview);
 }
 const driveRasterFingerprints=new WeakMap();
 async function projectNativeFingerprint(file,signal){
@@ -658,7 +659,9 @@ async function projectAttachNativeRaster(r,file,options={}){
     if(!bb||bb.length!==4||bb.some(v=>!Number.isFinite(v))||!(bb[2]>bb[0]&&bb[3]>bb[1])||
        !Number.isSafeInteger(W)||W<=0||!Number.isSafeInteger(H)||H<=0||im.getSamplesPerPixel()!==1)
       throw Error('GeoTIFF nativo inválido para esta superfície.');
-    const g={...previous,_tiff:tiff,_img0:im,_W0:W,_H0:H,_bb:Array.from(bb),_nd:im.getGDALNoData()};
+    const g={...previous,srcDims:[W,H],_tiff:tiff,_img0:im,_W0:W,_H0:H,_bb:Array.from(bb),_nd:im.getGDALNoData()};
+    if(g.nc!==W||g.nr!==H)g.native=false;
+    if(g._full&&(g._full.nc!==W||g._full.nr!==H))g._full=null;
     // Keep the integer import factor when it still describes this preview.
     // Legacy mean/overview verification must remain repeatable if persisting
     // the new source descriptor fails after this otherwise successful attach.
@@ -689,6 +692,7 @@ async function projectAttachNativeRaster(r,file,options={}){
     delete r._semFonte;delete r._avisouReduzida;
     committed=true;
     if(wasDem)S.hidro.dem=g;
+    if(rasCur===r)window.GeoMineNativeRasterPanel?.refresh(r);
     // A second attachment (used after the iPad finishes copying the selected
     // cloud file to OPFS) must retire the former provider source. Otherwise
     // old tile jobs keep a stale File alive and can continue falling back to
@@ -703,7 +707,7 @@ async function projectAttachNativeRaster(r,file,options={}){
     return true;
   }finally{if(!committed)await projectCloseNativeRasterSource(tiff);}
 }
-async function projectRestoreNativeRaster(r){
+async function projectRestoreNativeRaster(r,background=false){
   if(!r||!r.d||r.tinPuro)return false;
   if(projectRasterReady(r))return true;
   const pending=projectRasterRestores.get(r);
@@ -711,7 +715,10 @@ async function projectRestoreNativeRaster(r){
   const raw=r._projectSourceRaw instanceof Blob&&projectNativeRasterSourceCurrent(r)?r._projectSourceRaw:null;
   const unchanged=projectNativeContext(r,'raster'),descriptor=r.projectNativeSource,
     originalDescriptor=r.originalSource,identity=projectNativeRasterIdentity(r);
-  const current=()=>unchanged()&&r.projectNativeSource===descriptor&&r.originalSource===originalDescriptor&&projectNativeRasterIdentity(r)===identity;
+  const account=window.GeoMineCloudProvider?.user?.uid;
+  const current=()=>unchanged(false)&&window.GeoMineCloudProvider?.user?.uid===account&&r.projectNativeSource===descriptor&&r.originalSource===originalDescriptor&&projectNativeRasterIdentity(r)===identity;
+  // Directory permissions and file handles may take time to respond.
+  const lookup=p=>background&&window.GeoMineRasterSource?GeoMineRasterSource.wait(p,{timeoutMs:15000}):p;
   const path=String(r.projectFile),match=/^(?:GEOMINE|ALAGIS)\/rasters\/([^/\\]+\.tiff?)$/i.exec(path);   /* a mesma regra de PROJECT_RASTER_PATH, escrita aqui porque a função é testada isolada */
   if(!raw&&!match&&!window.GeoMineOriginalSources)return false;
   const job={current};
@@ -725,13 +732,13 @@ async function projectRestoreNativeRaster(r){
       }
       if(!f){
         if(!match||!projectNativeRestoreAllowed(r,'raster'))return false;
-        const ds=await projectDirs(false,true);
+        const ds=await lookup(projectDirs(false,true));
         if(!ds||!current()||r.projectNativeSource!==descriptor)return false;
-        const h=await ds.rasters.getFileHandle(match[1]);f=await (window.GeoMineRasterSource?.wait?GeoMineRasterSource.wait(h.getFile(),{timeoutMs:15000}):h.getFile());
+        const h=await lookup(ds.rasters.getFileHandle(match[1]));f=await (window.GeoMineRasterSource?.wait?GeoMineRasterSource.wait(h.getFile(),{timeoutMs:15000}):h.getFile());
         const checking=projectNativeMatches(f,descriptor);
         if(!await (window.GeoMineRasterSource?.wait?GeoMineRasterSource.wait(checking,{timeoutMs:15000}):checking))return false;
       }
-      if(!current()||r.projectNativeSource!==descriptor)return false;
+      if(!current()||!unchanged())return false;
       return await projectAttachNativeRaster(r,f,{descriptor,original,
         isCurrent:()=>current()&&r.projectNativeSource===descriptor});
     }catch(e){if(e?.name!=='AbortError')console.warn('Raster nativo não restaurado:',r.name,e);return false;}
@@ -741,28 +748,32 @@ async function projectRestoreNativeRaster(r){
   return job.promise;
 }
 async function projectRestoreNativeRasters(){
-  const todos=(S.rasters||[]).filter(r=>r&&!r.tinPuro),
-    contexts=new Map(todos.map(r=>[r,projectNativeContext(r,'raster')]));
+  const todos=(S.rasters||[]).filter(r=>r&&!r.tinPuro&&!projectRasterReady(r))
+    .sort((a,b)=>Number(b.visible!==false)-Number(a.visible!==false));
+  const contexts=new Map(todos.map(r=>[r,projectNativeContext(r,'raster')]));
   let restored=0,missing=0;
-  try{
-    for(const r of todos){
-      if(!contexts.get(r)())continue;
-      if(projectRasterReady(r))continue;
-      if(r.projectFile||window.GeoMineOriginalSources){
-        showLoad('Restaurando raster nativo: '+r.name+'…');
-        if(await projectRestoreNativeRaster(r)){restored++;continue;}
+  for(const r of todos){
+    if(!contexts.get(r)()||projectRasterReady(r))continue;
+    if(r.projectFile||window.GeoMineOriginalSources){
+      // Move on to the next layer when this source is slow. Its verified read
+      // may still attach later if the original project and layer are current.
+      const native=projectRestoreNativeRaster(r,true);
+      try{
+        if(await (window.GeoMineRasterSource?GeoMineRasterSource.wait(native,{timeoutMs:15000}):native)){restored++;continue;}
+      }catch(e){
+        if(e?.name!=='TimeoutError')throw e;
+        if(contexts.get(r)(false)){
+          missing++;
+          if(typeof cmdLog==='function')cmdLog('A fonte de “'+r.name+'” demorou a responder. A prévia salva continua disponível.','avisa');
+        }
+        continue;
       }
-      if(!contexts.get(r)()||projectRasterReady(r))continue;
-      // Ausência de permissão/arquivo é um estado da sessão, não uma escolha
-      // de resolução. Preserve as opções salvas para quando a fonte voltar.
-      missing++;
-      // The saved preview is already mounted. A missing original cannot improve
-      // it, and rendering hidden rasters defeats deferred project opening.
-      try{if(r.visible!==false&&!r.overlay)renderRaster(r);}catch(e){}
-      if(r.projectFile)projectNativeRestoreNotice(r,'MDT');
     }
-  }finally{try{hideLoad();}catch(e){}}
-  if(restored||missing)refreshUI();
+    if(!contexts.get(r)()||projectRasterReady(r))continue;
+    missing++;
+    try{if(r.visible!==false&&!r.overlay)renderRaster(r);}catch(e){}
+    if(r.projectFile)projectNativeRestoreNotice(r,'MDT');
+  }
   return {restored,missing};
 }
 /* ORTOFOTO NA PASTA DE TRABALHO — espelho do que o MDT já faz.
@@ -819,10 +830,33 @@ async function projectAutoSaveOrtho(askPermission,queued=false){
 }
 /* Ao abrir o .ccmgis: se a ortofoto tem cópia na pasta de trabalho, religa
    sozinha (mesma regra dos rasters nativos). Sem permissão da pasta, fica a prévia. */
-async function projectRestoreNativeOrtho(){
+const localOrthoJobs=new WeakMap();
+function shareOrthoJob(jobs,image,run){
+  if(!image)return run();
+  const existing=jobs.get(image);
+  if(existing?.current())return existing.promise;
+  const project=S.projectId,session=window.GeoMineSessionAutosave?.state,owner=window.GeoMineCloudProvider?.user?.uid,
+    generation=session?.generation,choice=image._nativeSourceChoice;
+  const current=()=>S.img===image&&S.projectId===project&&window.GeoMineSessionAutosave?.state?.generation===generation&&
+    window.GeoMineCloudProvider?.user?.uid===owner&&image._nativeSourceChoice===choice;
+  const job={current};
+  job.promise=(async()=>run())().finally(()=>{if(jobs.get(image)===job)jobs.delete(image);});
+  jobs.set(image,job);return job.promise;
+}
+function projectRestoreNativeOrtho(){
+  return shareOrthoJob(localOrthoJobs,S.img,projectRestoreNativeOrthoOwned);
+}
+async function projectRestoreNativeOrthoOwned(){
   const I=S.img;
   if(!I||!I.url||(I._img0&&I._tiff)||window.GeoMineOriginalSources&&!GeoMineOriginalSources.needsOrtho(I))return {restored:0,missing:0};
   const current=projectNativeContext(I,'ortho'),descriptor=I.projectNativeSource;
+  if(geoMineAndroidRasterBrowser()&&navigator.onLine===false){
+    const stored=await window.GeoMineOriginalSources?.deviceDriveOriginal(I,current);
+    if(stored&&current()){
+      const ok=await ortoReligarTIFF(stored,{restoreNative:true,isCurrent:current});
+      if(ok&&S.img===I&&I._sourceRaw===stored)return {restored:1,missing:0};
+    }
+  }
   const nome=String(I.projectFile).split('/').pop();
   try{
     if(window.GeoMineOriginalSources){

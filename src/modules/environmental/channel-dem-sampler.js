@@ -61,13 +61,13 @@
       if(resolution&&(!(resolution[0]>0)||!(resolution[1]<0)))throw new Error('MDT invertido não suportado. Reprojete o TIFF para uma grade norte-acima.');
     }
   }
-  function projection(workCRS,rasterCRS){
+  function projection(workCRS,rasterCRS,profile=false){
     if(!workCRS||!rasterCRS)throw new Error('Defina o CRS do MDT e um CRS UTM em metros para o projeto.');
     if(typeof root.proj4!=='function')throw new Error('Conversor de coordenadas indisponível.');
     let work,forward,reverse;
     try{
       work=root.proj4(workCRS).oProj;
-      if(!work||work.projName!=='utm'||(work.to_meter!=null&&Math.abs(work.to_meter-1)>1e-12)||
+      if(!work||(!profile&&work.projName!=='utm')||work.projName==='longlat'||(work.to_meter!=null&&Math.abs(work.to_meter-1)>1e-12)||
         (work.units&&work.units!=='m'&&work.units!=='meter'&&work.units!=='metre'))throw new Error('utm');
       // Construct both converters now: unknown definitions must fail explicitly.
       forward=root.proj4(workCRS,rasterCRS);reverse=root.proj4(rasterCRS,workCRS);
@@ -99,7 +99,8 @@
     if(signal?.aborted)throw aborted();
     if(typeof isCurrent==='function'&&!isCurrent())throw aborted('A fonte do MDT mudou.');
     if(!d)throw new Error('Selecione uma camada raster de MDT.');
-    if(!isElevation(r))throw new Error('Esta camada contém declividade, orientação ou outro índice, não cotas de terreno. Selecione um MDT com altitudes em metros.');
+    const profile=options.profileOriginal===true;
+    if(!profile&&!isElevation(r))throw new Error('Esta camada contém declividade, orientação ou outro índice, não cotas de terreno. Selecione um MDT com altitudes em metros.');
     const original=d._img0,baseShape=shape(d),f=d._full,fs=fullGrid(f);
     let grid=d,g=fullGrid(d),image=null;
     // A full cache must be demonstrably at native dimensions, not merely larger
@@ -109,8 +110,8 @@
       fullProven=fs&&!(f.resampled>1)&&baseShape&&sameBounds(fs,baseShape)&&
         (f.native===true||fs.nc===Number(dims[0])&&fs.nr===Number(dims[1]))&&
         (!cache||cache.full!==f||!original||cache.sourceImage===original);
-    if(fullProven){grid=f;g=fs;}
-    else if(!g||d.resampled>1||(original&&Number(dims[0])>0&&Number(dims[1])>0&&
+    if(!profile&&fullProven){grid=f;g=fs;}
+    else if(profile||!g||d.resampled>1||(original&&Number(dims[0])>0&&Number(dims[1])>0&&
       (g.nc!==Number(dims[0])||g.nr!==Number(dims[1])))||(d.fromProject&&d.native!==true&&
       !(g.nc===Number(dims[0])&&g.nr===Number(dims[1])))){
       if(!original)recovered=await root.GeoMineChannelNativeSource?.resolve(r,options);
@@ -145,9 +146,9 @@
     }
     const float32=image?Number(first(fd.SampleFormat))===3&&Number(first(fd.BitsPerSample))===32:grid.z instanceof Float32Array;
     if(!g)throw new Error('Grade do MDT inválida.');
-    const crs=recovered?.sourceCRS||grid.crs||d.crs||r.crs||grid.srcCRS||d.srcCRS||r.srcCRS||
+    const crs=(profile?(d.crs||r.crs||workCRS):null)||recovered?.sourceCRS||grid.crs||d.crs||r.crs||grid.srcCRS||d.srcCRS||r.srcCRS||
         (!image&&!original&&generatedInWorkCRS(r)?workCRS:null),
-      proj=projection(workCRS,crs),resolution=metricResolution(g,proj.toWork),
+      proj=projection(workCRS,crs,profile),resolution=metricResolution(g,proj.toWork),
       clip=r._exactClipRings||grid.clip||grid.tin?.clip||d.clip||d.tin?.clip||null,
       nodata=[grid,d,r].flatMap(v=>[v.noData,v.nodata,v._nd]).map(number).filter(Number.isFinite);
     if(image&&typeof image.getGDALNoData==='function'){
@@ -159,7 +160,7 @@
       unchangedGrid=snapshot(grid,['z','nc','nr','cs','csy','xll','yll','crs','srcCRS','_nd','noData','nodata','clip','tin']),
       controller=new AbortController(),pages=new Map(),pending=new Map();
     let closed=false,bytes=0,tail=Promise.resolve();
-    const current=()=>!closed&&!signal?.aborted&&!controller.signal.aborted&&(!recovered||recovered.isCurrent(false))&&isElevation(r)&&unchangedRaster()&&unchangedBase()&&unchangedGrid()&&
+    const current=()=>!closed&&!signal?.aborted&&!controller.signal.aborted&&(!recovered||recovered.isCurrent(false))&&(profile||isElevation(r))&&unchangedRaster()&&unchangedBase()&&unchangedGrid()&&
       (typeof isCurrent!=='function'||isCurrent());
     function check(){if(!current())throw aborted('Leitura cancelada: o MDT ou o contexto mudou.');}
     function close(){if(closed)return;closed=true;controller.abort();pages.clear();pending.clear();bytes=0;signal?.removeEventListener('abort',close);recovered?.close();}

@@ -177,6 +177,49 @@ function actTool(t){
   }
   setTool(t); return true;
 }
+const servidorSolosIBGE='https://geoservicos.ibge.gov.br/geoserver/ows';
+// Nomes de polígonos publicados no catálogo CREN do IBGE, consultado em 10/12/2026.
+const folhasSolosIBGE=new Set('SA23 SA24 SB23 SB24 SB25 SC23 SD22 SD23 SD24 SE22 SE23 SE24 SF21 SF23 SF24 SG22 SG23 SH21 SH22 SI22'.split(' '));
+
+function atualizaFolhaSolos(){
+  if(RIB.sec?.id!=='secGeoSolos')return;
+  const centro=map.getCenter().wrap(),latitude=centro.lat,longitude=centro.lng;
+  const info=document.getElementById('geoSoloIndice'),arquivo=document.getElementById('geoSoloArquivoFolha');
+  arquivo.hidden=true;arquivo.removeAttribute('href');
+  if(latitude < -34 || latitude > 6 || longitude < -74 || longitude > -32){
+    info.textContent='Enquadre a área de estudo no Brasil para identificar a folha.';return;
+  }
+  const faixa=Math.floor(Math.abs(latitude)/4),fuso=Math.floor((longitude+180)/6)+1;
+  const faixaNome=(latitude<0?'S':'N')+String.fromCharCode(65+faixa);
+  const nome=faixaNome+'.'+fuso,codigo=faixaNome+fuso;
+  const oeste=-180+(fuso-1)*6,norte=latitude<0?-4*faixa:4*(faixa+1);
+  const coluna=Math.min(3,Math.floor((longitude-oeste)/1.5)),linha=Math.min(3,Math.floor(norte-latitude));
+  const quadrante500='VXYZ'[2*Math.floor(linha/2)+Math.floor(coluna/2)];
+  const quadrante250='ABCD'[2*(linha%2)+coluna%2];
+  info.textContent='Centro da vista · folha '+nome+' · carta 1:250.000 '+nome+'-'+quadrante500+'-'+quadrante250+'.';
+  if(folhasSolosIBGE.has(codigo)){
+    const url=new URL(servidorSolosIBGE);
+    url.search=new URLSearchParams({service:'WFS',version:'1.0.0',request:'GetFeature',typeName:'CREN:Pedologia'+codigo,outputFormat:'shape-zip'});
+    arquivo.href=url.href;arquivo.download='Pedologia'+codigo+'.zip';
+    arquivo.textContent='Baixar folha '+nome+' (Shapefile)';arquivo.hidden=false;
+  }
+}
+
+function abreSolosDoBrasil(btn){
+  const sec=document.getElementById('secGeoSolos');
+  ribbonOpen(sec,btn,'Solos do Brasil');
+  atualizaFolhaSolos();
+  map.on('moveend',atualizaFolhaSolos);
+  document.getElementById('geoMostrarSolos').onclick=()=>{
+    const id='BDIA:pedo_area',existente=(S.wms||[]).find(w=>w.layers===id&&w.url===servidorSolosIBGE);
+    if(existente){
+      existente.visible=true;existente.llayer.addTo(map);wmsApplyOrder();refreshUI();
+      toast('Base Contínua de Pedologia do Brasil visível');return;
+    }
+    wmsCreateLayer({url:servidorSolosIBGE,layers:id,name:'Base Contínua de Pedologia do Brasil',provider:'IBGE',version:'1.3.0'});
+  };
+}
+
 function abrePerfilTopografia(btn,id,titulo){
   /* Perfil pertence à Topografia: abre o painel real sobre o mapa, sem trocar
      para a vista/categoria Geotecnia. */
@@ -690,6 +733,8 @@ const CATS=[
     G('Curvas',[['curvas-mestre','Curvas Principais'],['curvas-intermediarias','Curvas Secundárias'],['curvas-depressao','Curvas Depressão'],['editar-curvas','Editar Curvas']]),
   ]);
   set('geologia',[
+    {label:'Pedologia',it:[{ic:'org_ibge',nome:'Solos',aliases:['Pedologia do IBGE','Baixar solos do Brasil'],
+      act:abreSolosDoBrasil}]},
     G('Campo',[['mapeamento-campo','Adotar Camada'],['ficha-campo','Ficha Geológica']]),
     G('Mapeamento',[['litologia','Litologia'],['contato-geologico','Contato Geológico'],['falha','Falha'],['dobra','Traço Axial de Dobra'],['acamamento','Acamamento']]),
     G('Estruturas',[['xistosidade','Xistosidade'],['fratura','Fratura'],['veio','Veio'],['dique','Dique'],['zona-cisalhamento','Zona de Cisalhamento']]),
@@ -721,7 +766,7 @@ const CATS=[
     /* Taludes, bermas e chegada da rampa são etapas internas de “Gerar
        Caixa”. Não aparecem como comandos independentes para evitar dois
        fluxos diferentes produzindo a mesma obra. */
-    G('Caixa de retenção',[['caixa-retencao','Gerar Caixa'],['relatorio-geotecnico','Memorial da Caixa']]),
+    G('Caixa de retenção',[['caixa-retencao','Gerar Caixa'],['caixa-extravasores','Extravasores'],['caixa-rampa','Rampa de limpeza'],['relatorio-geotecnico','Memorial da Caixa'],['chuva-critica-caixa','Chuva crítica da caixa']]),
   ]);
   set('geotecnia',[
     /* Ordem pedida em 22/11/2026: primeiro a seção, depois a estabilidade e o nível d’água
@@ -1309,7 +1354,11 @@ const CATS=[
     RIB_CAT_ATUAL=categoria;
     const sec=document.getElementById('secBacia');
     if(!sec){ toast('Painel de projeto de taludes indisponível'); return; }
-    ribbonOpen(sec,btn,foco==='rampa'?'Rampa de acesso':'Caixa de retenção');
+    const mode=categoria==='hidrologia'&&['caixa','rampa','extravasores'].includes(foco)?foco:'';
+    if(RIB.sec===sec&&sec.dataset.workMode!==mode)ribbonClose();
+    ribbonOpen(sec,btn,mode==='rampa'?'Rampa de limpeza':mode==='extravasores'?'Extravasores':foco==='rampa'?'Rampa de acesso':'Caixa de retenção');
+    if(mode)boxWorks.open(mode);
+    if(mode==='rampa'||mode==='extravasores'){document.getElementById('ribbonPop').scrollTop=0;return;}
     sec.classList.remove('collapsed');
     const r=topoRaster();
     window.GeoMineBoxSelection?.open();
@@ -1690,7 +1739,10 @@ const CATS=[
   /* A rampa indicada por um ponto de chegada pertence exclusivamente ao
      projeto da caixa de retenção, dentro de Hidrologia. */
   comando('hidrologia','caixa-retencao',btn=>topoAbreBacia(btn,'caixa','hidrologia'));
+  comando('hidrologia','caixa-extravasores',btn=>topoAbreBacia(btn,'extravasores','hidrologia'));
+  comando('hidrologia','caixa-rampa',btn=>topoAbreBacia(btn,'rampa','hidrologia'));
   comando('hidrologia','relatorio-geotecnico',btn=>baciaMemorialEscolher(btn));
+  comando('hidrologia','chuva-critica-caixa',()=>window.GeoMineBoxRain.open());
   comando('hidrologia','taludes-hidricos',btn=>topoAbreBacia(btn,'talude','hidrologia'));
   comando('hidrologia','rampa-hidrica',btn=>{
     RIB_CAT_ATUAL='hidrologia';
@@ -1884,6 +1936,7 @@ const CATS=[
 /* SVGs enviados pelo usuário entram aqui: RIB_SVG['mdt']='<svg…>'.
    Enquanto vazio, usa-se o glifo interno por nome. */
 const RIB_SVG={
+  "chuva-critica-caixa":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 40 40\" fill=\"none\"><path d=\"M3 19l6 14h24l4-13\" stroke=\"#244b68\" stroke-width=\"2.5\" stroke-linejoin=\"round\"/><path d=\"M6 25h13l5-6 4 6h8\" stroke=\"#1995ad\" stroke-width=\"2.4\" stroke-linejoin=\"round\"/><circle cx=\"13\" cy=\"12\" r=\"7.5\" fill=\"#fff0c4\" stroke=\"#975a16\" stroke-width=\"2\"/><path d=\"M13 7.5V12l3.3 2\" stroke=\"#61441d\" stroke-width=\"2\" stroke-linecap=\"round\"/><path d=\"m27 6-2 4m7-3-2 4m6-2-2 4\" stroke=\"#287ca1\" stroke-width=\"2\" stroke-linecap=\"round\"/></svg>",
   abrir: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none"><defs><linearGradient id="iabrir_blue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#55B8FF"/><stop offset="1" stop-color="#1565C0"/></linearGradient><linearGradient id="iabrir_blue2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#DDF2FF"/><stop offset="1" stop-color="#7EC8FF"/></linearGradient><linearGradient id="iabrir_gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFD86B"/><stop offset="1" stop-color="#F39C12"/></linearGradient><linearGradient id="iabrir_gray" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F8FBFD"/><stop offset="1" stop-color="#A9BBC8"/></linearGradient><linearGradient id="iabrir_green" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#A7F06A"/><stop offset="1" stop-color="#2E9B32"/></linearGradient><filter id="iabrir_shadow" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="1.1" stdDeviation="0.8" flood-color="#0B2740" flood-opacity=".28"/></filter></defs><g stroke="#173B57" stroke-linecap="round" stroke-linejoin="round" filter="url(#iabrir_shadow)"><path d="M4.5 10h9l2 2H27v12.5H4.5z" fill="url(#iabrir_gold)" stroke-width="1.5"/><path d="M4.5 13.5h22.5l-2.7 12H2.8z" fill="url(#iabrir_blue)" stroke-width="1.5"/><path d="M7 16.5h15" stroke="#D9F1FF" stroke-width="1.1"/></g></svg>',
   afloramento: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none"><defs><linearGradient id="iafloramento_brown" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#D9B39A"/><stop offset="1" stop-color="#8D4F35"/></linearGradient><linearGradient id="iafloramento_sand" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE0A3"/><stop offset="1" stop-color="#C98A2B"/></linearGradient><linearGradient id="iafloramento_red" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF9E9E"/><stop offset="1" stop-color="#C83E3E"/></linearGradient><linearGradient id="iafloramento_orange" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFD47A"/><stop offset="1" stop-color="#F57C00"/></linearGradient><linearGradient id="iafloramento_blue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#74C9FF"/><stop offset="1" stop-color="#1565C0"/></linearGradient><linearGradient id="iafloramento_gray" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F7FAFC"/><stop offset="1" stop-color="#AFBEC8"/></linearGradient><filter id="iafloramento_shadow" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="1" stdDeviation=".85" flood-color="#173B57" flood-opacity=".24"/></filter></defs><g stroke="#173B57" stroke-linecap="round" stroke-linejoin="round" filter="url(#iafloramento_shadow)"><path d="M5 24 9 14l5 2 4-8 4 5 5 11z" fill="url(#iafloramento_brown)" stroke-width="1.4"/><path d="M10 17 18 12M13 21 22 15" stroke="#F1D2BC" stroke-width="1.1"/></g></svg>',
   amostra: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none"><defs><linearGradient id="iamostra_brown" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#D9B39A"/><stop offset="1" stop-color="#8D4F35"/></linearGradient><linearGradient id="iamostra_sand" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE0A3"/><stop offset="1" stop-color="#C98A2B"/></linearGradient><linearGradient id="iamostra_red" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF9E9E"/><stop offset="1" stop-color="#C83E3E"/></linearGradient><linearGradient id="iamostra_orange" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFD47A"/><stop offset="1" stop-color="#F57C00"/></linearGradient><linearGradient id="iamostra_blue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#74C9FF"/><stop offset="1" stop-color="#1565C0"/></linearGradient><linearGradient id="iamostra_gray" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F7FAFC"/><stop offset="1" stop-color="#AFBEC8"/></linearGradient><filter id="iamostra_shadow" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="1" stdDeviation=".85" flood-color="#173B57" flood-opacity=".24"/></filter></defs><g stroke="#173B57" stroke-linecap="round" stroke-linejoin="round" filter="url(#iamostra_shadow)"><circle cx="16" cy="14" r="6" fill="url(#iamostra_blue)" stroke-width="1.4"/><path d="M16 20v7M12 27h8" stroke-width="1.3"/><circle cx="16" cy="14" r="2" fill="white" stroke-width="1"/></g></svg>',
@@ -2652,6 +2705,36 @@ RIB_PNG['corte-final-cava']=RIB_PNG['frente-lavra'];
 RIB_PNG['preencher-depressoes']=RIB_PNG['acumulacao-fluxo'];
 RIB_PNG['sombreado-hidrologico']=RIB_PNG['declividade-hidrica'];
 RIB_PNG['caixa-retencao']=RIB_PNG['bacia-hidrografica'];
+const RIB_HYDRO_SVG=Object.create(null);
+/* Keep the blue highlights and steel-blue outline of the existing water/basin icon. */
+{
+  const hydroIcon=(id,art)=>'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><defs>'+
+    '<linearGradient id="'+id+'Water" x2=".8" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#d6f4ff"/><stop offset=".48" stop-color="#78bee9"/><stop offset="1" stop-color="#3778b2"/></linearGradient>'+
+    '<linearGradient id="'+id+'Bank" x2=".25" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#edf4f7"/><stop offset=".55" stop-color="#abc4d5"/><stop offset="1" stop-color="#6c90a9"/></linearGradient></defs>'+
+    '<g stroke="#345d7a" stroke-width="1.65">'+art.replaceAll('@water','url(#'+id+'Water)').replaceAll('@bank','url(#'+id+'Bank)')+'</g></svg>';
+  /* Blue fills and dark edges match the neighbouring hydraulic works. */
+  RIB_HYDRO_SVG.cn=hydroIcon('gmRunoff',
+    '<path d="m4 21 17-9 21 8-17 12z" fill="@bank"/><path d="m4 21 21 11v6L4 27z" fill="#8eb7cc"/><path d="m25 32 17-12v7L25 38z" fill="#719cbb"/>'+
+    '<path d="m6 21 9-5 9 4-9 5z" fill="#d2e7ec"/><path d="m17 15 5-3 17 7-6 4z" fill="@water"/><path d="m17 26 8-5 7 3-7 5z" fill="#a4ccdc"/>'+
+    '<path d="M27 8c0 6 5 8 12 8m-4-4 5 4-5 4" fill="none" stroke="#296a99" stroke-width="2.8"/>');
+  RIB_HYDRO_SVG['bacia-hidrografica']=hydroIcon('gmCatchment',
+    '<path d="m5 21 4-11 10-2 7 3 7-3 8 8-2 10-7 4-5 9-7-6-11-4z" fill="@bank"/>'+
+    '<path d="m11 16 7 4 5 6 4 10m5-22-5 7-4 5m-6-14 1 8m13 3-7 5" fill="none" stroke="#367fae" stroke-width="2.6"/>'+
+    '<circle cx="27" cy="36" r="3.1" fill="#e6f7ff" stroke="#275b82" stroke-width="2"/>');
+  RIB_HYDRO_SVG['preencher-depressoes']=hydroIcon('gmDepression',
+    '<path d="m4 20 8-7 7 11h8l8-11 8 6v15H4z" fill="@bank"/>'+
+    '<path d="M15 18h17l-5 7h-8z" fill="@water" stroke="#377da6"/>'+
+    '<path d="M23 5v11m-4-4 4 4 4-4" stroke="#326e9c" stroke-width="2.7"/>'+
+    '<path d="m7 29 5-2 7 3 12-1 8-4" stroke="#f0f7fb" stroke-width="1.4"/>');
+  RIB_HYDRO_SVG['serie-historica']=hydroIcon('gmRainSeries',
+    '<path d="M5 32V11m0 24h37" stroke="#486d84" stroke-width="2"/>'+
+    '<path d="M10 32V22h5v10zm10 0V17h5v15zm10 0V12h5v20z" fill="@water"/>'+
+    '<path d="M16 13c-3 .2-5-1.2-5-3.5s2-4 4.5-3.6a5 5 0 0 1 9.2 1.3c2.6-.1 4.5 1.3 4.5 3.3 0 1.5-1.3 2.5-3.4 2.5z" fill="#dfedf5"/>');
+
+  RIB_SVG['caixa-extravasores']=hydroIcon('gmSoleira','<path d="m4 19 19-9 19 8-19 10z" fill="@bank"/><path d="m4 19 19 9v11L4 31zm19 9 19-10v11L23 40z" fill="@bank"/><path d="m9 19 14-6 13 5-14 7z" fill="@water"/><path d="m26 23 7-3v6l7 6-7 4-7-7z" fill="@water"/><path d="m28 24 3-1v4l5 5" stroke="#e2f6ff" stroke-width="1.2"/><path d="M31 39q3-2 5-1t7-1" stroke="#4d98c4"/>');
+  RIB_SVG['caixa-rampa']=hydroIcon('gmRampa','<path d="m4 19 19-9 19 8-19 10z" fill="@bank"/><path d="m4 19 19 9v11L4 31zm19 9 19-10v11L23 40z" fill="@bank"/><path d="m9 19 14-6 13 5-14 7z" fill="@water"/><path d="m16 20 6-3 16 12-6 4z" fill="#e2d2a7"/><path d="m21 22 4-2m0 5 4-2m0 5 4-2" stroke="#786a50" stroke-width="1.4"/><path d="m16 19 15 13" stroke="#f9f3da" stroke-width="1.1"/>');
+}
+
 RIB_PNG['taludes-hidricos']=RIB_PNG['declividade-hidrica'];
 RIB_PNG['rampa-hidrica']=RIB_PNG['rede-drenagem'];
 RIB_PNG['cn']=RIB_PNG['bacia-hidrografica'];
@@ -2684,6 +2767,7 @@ Object.assign(RIB_SVG,{
 });
 /* ALAGIS_PNG_SPRITE_END */
 function ribIcon(cmd){
+  if(RIB_CAT_ATUAL==='hidrologia'&&RIB_HYDRO_SVG[cmd.ic])return '<span class="ric-lib">'+RIB_HYDRO_SVG[cmd.ic]+'</span>';
   const cadIcon=window.GeoMineCADIcons?.icon(cmd.commandId);
   if(cadIcon)return '<span class="ric-lib">'+cadIcon+'</span>';
   if(RIB_CAT_ATUAL==='inicio' && cmd.ic && typeof RIB_PROJECT_PNG!=='undefined' && RIB_PROJECT_PNG[cmd.ic]){
@@ -2941,6 +3025,7 @@ function ribbonBuild(){
       if(RIB_DRAG_ID || Date.now()-RIB_DRAG_T<350) return;
       // sair de uma aba contextual do editor a descarta (ela é temporária)
       if(ED && ED._ctx && c.id!=='ed_ctx'){ try{ edFechaCtx(); }catch(e){} }
+      clearTimeout(RIB_COMMAND_CAT_TIMER);RIB_COMMAND_CAT=null;
       RIB_CAT_ATUAL=c.id;
       S._origemFaixaMineracao=c.id==='mineracao' && S._view==='cava2'
         ?{projeto:S.projectId,aba:solAbaCavaAtual(),camada:S.activeId,raster:S.selRaster?.id}:null;
@@ -3106,6 +3191,15 @@ function ribbonOpen(sec,btn,tit,persistent=true){
   const x=document.getElementById('ribX'); if(x) x.onclick=ribbonClose;
 }
 function ribbonClose(){
+  if(RIB.sec?.id==='secBacia'){
+    if(S.tool==='bacia'&&BACIA.params?.comandosIndependentes)document.getElementById('bcExtCancelarPos')?.click();
+    if(BACIA_EXT?.alignment&&S.tool==='baciaExt'){BACIA_EXT=null;setTool('select');}
+    if(BACIA_RAMPA?.independent&&S.tool==='baciaRampa'){
+      baciaRollbackRelocacao();if(BACIA.ultima)delete BACIA.ultima._rampaTransaction;BACIA_RAMPA=null;setTool('select');
+    }
+    delete RIB.sec.dataset.workMode;
+    document.querySelector('#bcCardResults .gm-card-step').textContent='6';
+  }
   if(['sidePerfis','secPrLinha','secPrSuperficies','secPrResultado'].includes(RIB.sec?.id))profEncerraPrevia();
   const pop=document.getElementById('ribbonPop'); if(!pop) return;
   if(RIB.sec && RIB.ph && RIB.ph.parentNode){
@@ -3299,6 +3393,7 @@ function attrFilterClear(L){delete L.attrFilter;drawLayer(L);refreshUI();toast('
    dele usa uma amostragem regular (mantém a razão 3D/2D representativa). */
 function rasterGeomInfo(r){
   if(!r) return null;
+  if(window.GeoMineCZonal?.isC(r))return GeoMineCZonal.gridInfo(r);
   if(r._geomInfo && r._geomInfoKey===(r.d&&r.d.z&&r.d.z.length)) return r._geomInfo;
   const d=r.d||r; if(!d||!d.z||!d.nc){ return null; }
   const nc=d.nc, nr=d.nr, csx=d.cs, csy=(d.csy||d.cs);
@@ -3334,22 +3429,48 @@ function rasterGeomInfo(r){
   r._geomInfo=info; r._geomInfoKey=z.length;
   return info;
 }
+/* A grade desenhada, os metadados do projeto e o cabeçalho do GeoTIFF
+   podem descrever resoluções diferentes. O cabeçalho tem precedência. */
+function rasterGradeDaFonte(d){
+  const crs=d.crs||d.srcCRS||S.workCRS;
+  if(d._img0&&d._W0>0&&d._H0>0&&d._bb?.length===4){
+    const [oeste,sul,leste,norte]=d._bb;
+    let escala;
+    try{escala=d._img0.getResolution?.();}catch(_){}
+    return {cs:Math.abs(escala?.[0])||(leste-oeste)/d._W0,csy:Math.abs(escala?.[1])||(norte-sul)/d._H0,
+      crs:d.srcCRS||crs,origem:'tiff'};
+  }
+  if(d._full)return {cs:d._full.cs,csy:d._full.csy||d._full.cs,crs:d._full.crs||crs,origem:'memoria'};
+  const dims=d.srcDims;
+  if(Array.isArray(dims)&&dims.length===2&&dims.every(n=>Number.isSafeInteger(n)&&n>0)&&
+     (dims[0]!==d.nc||dims[1]!==d.nr))
+    return {cs:d.cs*d.nc/dims[0],csy:(d.csy||d.cs)*d.nr/dims[1],crs,origem:'registro'};
+  return null;
+}
+function rasterMedidaDaCelula(x,y,crs){
+  if(!(x>0&&y>0&&Number.isFinite(x)&&Number.isFinite(y)))return 'indisponível';
+  const proj=crs&&proj4.defs(crs);
+  const unidade=proj?.projName==='longlat'||proj?.units==='degrees'?'°':(proj?.units||'m');
+  const numero=v=>v.toLocaleString('pt-BR',{maximumSignificantDigits:5});
+  const a=numero(x),b=numero(y);
+  return (a===b?a:a+' × '+b)+' '+unidade+'/célula';
+}
+
 function ppRasterHTML(r){
+  if(window.GeoMineCZonal?.isC(r))return GeoMineCZonal.rasterProperties(r);
   const g=rasterGeomInfo(r);
   const partes={grid:'',area:'',cotas:''};let parte='grid';
   const li=(k,v)=>{ partes[parte]+='<div style="display:flex;justify-content:space-between;gap:8px;padding:1px 0">'+
     '<span style="color:var(--ink-dim)">'+k+'</span><b style="font-family:var(--mono);font-size:11px">'+v+'</b></div>'; };
   if(g && g.nVal){
-    const d=r.d,dims=d.srcDims||(d._W0&&d._H0?[d._W0,d._H0]:null);
-    /* A grade em memória pode ser a PRÉVIA reduzida que desenha o mapa. A
-       resolução dela não é a do TIFF: o rótulo diz qual é qual, para ninguém
-       tomar a célula da prévia pela resolução nativa do levantamento. */
-    const semDimensoes=!dims&&typeof rasterPrecisaFonteTela==='function'&&rasterPrecisaFonteTela(d)&&!d._full,
-      previa=dims?.length===2?(dims[0]!==g.nc||dims[1]!==g.nr):semDimensoes;
-    if(dims?.length===2){li('Resolução nativa',fmtNum(g.nc*g.csx/dims[0],4)+' × '+fmtNum(g.nr*g.csy/dims[1],4)+' m');li('Fonte nativa',projectRasterReady(r)?'disponível':'localizar TIFF');}
-    else if(semDimensoes){li('Resolução nativa','a do TIFF original');li('Fonte nativa','localizar TIFF');}
-    li(previa?'Grade da prévia (mapa)':'Grade', g.nc+' × '+g.nr);
-    li(previa?'Resolução da prévia (não nativa)':'Resolução', fmtNum(g.csx,3)+(Math.abs(g.csx-g.csy)>1e-6?' × '+fmtNum(g.csy,3):'')+' m');
+    const d=r.d,fonte=rasterGradeDaFonte(d),crs=d.crs||d.srcCRS||S.workCRS;
+    li('Grade do projeto',g.nc+' × '+g.nr);
+    li('Resolução da grade do projeto',rasterMedidaDaCelula(g.csx,g.csy,crs));
+    if(!r.tinPuro){
+      li(fonte?.origem==='registro'?'Original informado no projeto':fonte?.origem==='memoria'?'Grade integral em memória':'Resolução do original',fonte?rasterMedidaDaCelula(fonte.cs,fonte.csy,fonte.crs):'a conferir no GeoTIFF');
+      if(fonte?.origem==='tiff')li('Fonte do original','GeoTIFF vinculado');
+      if(window.GeoMineRasterSourceUI)partes.grid+=GeoMineRasterSourceUI.nameHTML(r,'raster','Selecionar arquivo original');
+    }
     li('Células c/ dado', g.nVal.toLocaleString('pt-BR'));
     parte='area';
     li('Área 2D', fmtNum(g.area2D,2)+' m²');
@@ -3401,6 +3522,8 @@ function ppImageHTML(I){
     const nativeError=typeof _orthoGrid!=='undefined'&&_orthoGrid?._nativeError;
     li('Tiles do original', !temArq?'localizar TIFF':nativeError?'prévia temporária · localizar original':S.orthoHD?'ativos'+(S.orthoDispFull?' · resolução original':''):'desligados (prévia)');
     li('Pirâmide (COG)', I._cog?(I._cog.nOv?I._cog.nOv+' nível(is)':'nenhuma'):'—');
+    if(temArq && geoMineAndroidRasterBrowser() && !I._cog?.nOv && Math.max(W0,H0)>1024)
+      li('Pirâmide no aparelho','<span data-ortho-pyramid-status>'+esc(orthoLocalPyramid.status(I)||'Aguardando original')+'</span>');
     parte='fonte';li('Arquivo', window.GeoMineRasterSourceUI?.nameHTML(I,'ortho',I.src?.file||I.name)||esc(I.src?.file||'—'));
     li('Pasta de trabalho', I.projectFile?esc(String(I.projectFile)):'<span style="opacity:.6">não gravada</span>');
   } else partes.grid='<div class="hint">Ortofoto sem extensão válida.</div>';
@@ -3415,6 +3538,13 @@ function ppImageHTML(I){
 function propRefresh(){
   const d=document.getElementById('propDockContent')||document.getElementById('propDock');if(!d||!acadOn())return;
   window.GeoMineBoxSelection?.sync();
+  if(!S.activeId)window.GeoMineCZonal?.leavePolygon();
+  if(S.selWms){
+    if(S.activeId==null&&!S.selRaster&&S._solSel==null&&S.wms?.includes(S.selWms)){
+      wmsRenderProperties(d,S.selWms);return;
+    }
+    S.selWms=null;
+  }
   if(S.selRaster&&(S.rasters||[]).includes(S.selRaster)&&!S.activeId){d.innerHTML=ppRasterHTML(S.selRaster);return;}
   if(S.selRaster&&S.img&&S.selRaster===S.img&&!S.activeId){d.innerHTML=ppImageHTML(S.img);return;}
   const L=(typeof activeLayer==='function')?activeLayer():null;
@@ -3440,11 +3570,11 @@ function propRefresh(){
       ppMetricLine('CRS da camada',esc(String(L.crs)))+
       ppMetricLine('Visibilidade',vis)+
       ppMetricLine('Bloqueio',L.locked?'bloqueada':'desbloqueada')+
-    '</div></section>'+ppCardStart('Aparência e filtro')+
+    '</div></section>'+(window.GeoMineCZonal?.polygonProperties(L)||'')+ppCardStart('Aparência e filtro')+
     '<div style="font-size:11.5px;line-height:1.5">'+
       ppMetricLine('Classificação',esc(cls))+
       ppMetricLine('Cor principal','<span style="display:inline-block;width:10px;height:10px;border:1px solid #6f8190;background:'+esc(cor)+';vertical-align:-1px;margin-right:4px"></span>'+esc(cor))+
-      ppMetricLine('Espessura',fmtNum(L.weight??s.weight??2,GeoMineNumberFormat.decimals(L))+' px')+
+      ppMetricLine('Espessura',fmtNum(layerStrokeWeight(L),GeoMineNumberFormat.decimals(L))+' px')+
       (L.gtype==='polygon'?ppMetricLine('Preenchimento',fill+'%'):'')+
       ppMetricLine('Rótulo',esc(rot))+
       ppMetricLine('Filtro',temFlt?esc(q.field+' · '+nFlt+' de '+L.features.length):'sem filtro')+
@@ -3475,7 +3605,7 @@ function propRefresh(){
   const aplica=(fechado,persistir=true)=>{
     const estavaFechado=document.body.classList.contains('prop-dock-collapsed');
     fechado=!!fechado;document.body.classList.toggle('prop-dock-collapsed',fechado);
-    if(estavaFechado&&!fechado&&document.querySelector('#propDock [data-prof-ficha]'))propRefresh();
+    if(estavaFechado&&!fechado&&document.querySelector('#propDock [data-prof-ficha],#propDock [data-c-polygon]'))propRefresh();
     b.textContent=fechado?'‹':'›';b.title=fechado?'Mostrar propriedades':'Recolher propriedades';
     b.setAttribute('aria-label',b.title);b.setAttribute('aria-expanded',String(!fechado));
     if(persistir)try{localStorage.setItem(KEY,fechado?'1':'0');}catch(e){}

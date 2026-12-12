@@ -43,7 +43,7 @@ function desenhaVisRealCamada(L){
   const st0=f=>{ const c=(typeof classOf==='function'&&classOf(L,f))||{};
     const sy=L.sym||{};
     return {color:c.color||sy.stroke||sy.color||L.color||'#e08a1e',
-            weight:(c.weight!=null?c.weight:(sy.weight!=null?sy.weight:(L.weight!=null?L.weight:2))),
+            weight:c.weight??layerStrokeWeight(L),
             dash:(c.dash!=null?c.dash:sy.dash)||null}; };
   (L.features||[]).forEach((f,idx)=>{
     if(typeof attrFilterMatch==='function'&&!attrFilterMatch(L,f)) return;

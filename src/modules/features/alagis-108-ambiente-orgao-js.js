@@ -60,7 +60,7 @@
         ['CNARH','Usuários, usos e interferências hídricas','https://www.gov.br/ana/pt-br/assuntos/regulacao-e-fiscalizacao/cadastro-nacional-de-usuarios-recursos-hidricos-cnarh'],
         ['Sistemas ANA','Monitoramento, reservatórios e regulação','https://www.gov.br/ana/pt-br/assuntos/aplicativos-sistemas/acesso-aos-sistemas']]},
     ibge:{nome:'IBGE',ic:'org_ibge',sigla:'Instituto Brasileiro de Geografia e Estatística',
-      temas:['Malhas territoriais','Cartografia','Setores censitários','Geociências','Toponímia'],
+      temas:['Malhas territoriais','Cartografia','Setores censitários','Geociências','Toponímia','Pedologia'],
       links:[
         ['Downloads de geociências','Cartas, mapas, malhas e bases públicas','https://www.ibge.gov.br/geociencias/downloads-geociencias.html'],
         ['Malhas territoriais','Estados, municípios, distritos e setores','https://www.ibge.gov.br/geociencias/organizacao-do-territorio/malhas-territoriais.html'],

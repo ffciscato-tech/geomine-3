@@ -54,5 +54,13 @@ function ensure(n){
   try{if(n.t==='L')drawLayer(n.o);else if(n.t==='R')renderRaster(n.o);}
   catch(e){n.o._projectDrawDeferred=true;throw e;}
 }
-window.GeoMineProjectOpening={restore,ensure,begin};
+function afterPaint(){
+  return new Promise(resolve=>{
+    let frame,task;
+    const finish=()=>{clearTimeout(fallback);clearTimeout(task);if(frame!=null)cancelAnimationFrame(frame);resolve();};
+    const fallback=setTimeout(finish,120);
+    if(typeof requestAnimationFrame==='function')frame=requestAnimationFrame(()=>{task=setTimeout(finish,0);});
+  });
+}
+window.GeoMineProjectOpening={restore,ensure,begin,afterPaint};
 })();

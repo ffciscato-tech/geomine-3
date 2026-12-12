@@ -14,9 +14,9 @@ function painted(){
   first=requestAnimationFrame(()=>{second=requestAnimationFrame(finish);});
  });
 }
-async function beforeRead({ownerId,message='Lendo arquivo…',current=()=>true}={}){
+async function beforeRead({ownerId,preserveCommand=false,message='Lendo arquivo…',current=()=>true}={}){
  const project=S.projectId,generation=window.GeoMineSessionAutosave?.state?.generation;
- if(mobile()){
+ if(mobile()&&!preserveCommand){
   if(typeof ribbonClose==='function')ribbonClose();
   if(ownerId)document.getElementById(ownerId)?.classList.remove('on');
   if(S._view!=='map'&&typeof switchView==='function')switchView('map');

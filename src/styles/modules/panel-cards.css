@@ -1,4 +1,91 @@
 
+#secBacia #bcWorkTarget { display:none; }
+#secBacia[data-work-mode="caixa"] :is(#bcCardRamp,#bcCardOutlet),
+#secBacia[data-work-mode="rampa"] :is(#bcCardTerrain,#bcCardShape,#bcCardBerms,#bcCardOutlet,#bcCardResults),
+#secBacia[data-work-mode="extravasores"] :is(#bcCardTerrain,#bcCardShape,#bcCardBerms,#bcCardRamp,#bcCardResults) { display:none; }
+#secBacia:is([data-work-mode="rampa"],[data-work-mode="extravasores"]) #bcWorkTarget {display:grid;gap:.4em}
+#secBacia:is([data-work-mode="rampa"],[data-work-mode="extravasores"]) :is(#bcCardRamp,#bcCardOutlet) .gm-card-step {display:none}
+#secBacia .bc-work-result {display:block;white-space:pre-line;padding:.5em .7em;border-left:3px solid var(--blue);margin-block:.5em;background:var(--panel2);overflow-wrap:anywhere}
+#secBacia [hidden] {display:none!important}
+
+#featureStyleModal .modal {
+  --fs-gap: max(4px, var(--gm-project-groupGap, 6px));
+  --fs-pad: max(8px, calc(2 * var(--gm-project-padding, 4px)));
+  --fs-control: max(28px, var(--gm-project-row, 30px), 1.8em);
+  container-type: inline-size;
+}
+#featureStyleModal .modal-h {
+  gap: var(--fs-pad);
+  padding: var(--fs-gap) var(--fs-pad);
+}
+#featureStyleModal .fs-title { flex: 1; min-width: 0; line-height: 1.2; }
+#featureStyleModal [data-name] {
+  display: block; margin: 2px 0 0; color: var(--ink-dim); overflow-wrap: anywhere;
+}
+#featureStyleModal .modal-b {
+  display: grid; align-content: start; gap: var(--fs-gap);
+  padding: var(--fs-pad); min-height: 0; overflow: auto; overscroll-behavior: contain;
+}
+#featureStyleModal label.field { margin: 0; line-height: 1.2; letter-spacing: normal; }
+#featureStyleModal .fs-pair {
+  display: grid; align-items: end; gap: var(--fs-gap) var(--fs-pad);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr));
+}
+#featureStyleModal .fs-field { display: grid; gap: 2px; min-width: 0; }
+#featureStyleModal .fs-color {
+  display: flex; align-items: center;
+  gap: var(--fs-gap); min-width: 0; min-height: var(--fs-control);
+}
+#featureStyleModal input[type=color] {
+  flex: none; order: -1; width: 2.5em; min-width: 32px; height: var(--fs-control); padding: 2px;
+}
+#featureStyleModal .fs-measure {
+  display: grid; align-items: center; grid-template-columns: minmax(0,.83fr) minmax(0,1.55fr);
+  gap: 2px var(--fs-pad);
+}
+#featureStyleModal [data-spacing] { display: grid; gap: var(--fs-gap); }
+#featureStyleModal .fs-field select, #featureStyleModal .fs-field input[type=number],
+#featureStyleModal .alagis-litho-trigger {
+  box-sizing: border-box; min-width: 0; width: 100%;
+  min-height: var(--fs-control); padding-block: .12em;
+}
+#featureStyleModal .alagis-litho-trigger {
+  grid-template-columns: 1.45em minmax(0,1fr) auto; gap: .35em;
+  background: var(--panel2); color: var(--ink); border-color: var(--line);
+}
+#featureStyleModal .fs-field select {
+  appearance: none; -webkit-appearance: none; padding-inline-end: 1.55em;
+  background-color: var(--panel2); color: var(--ink); border-color: var(--line);
+  background-image: linear-gradient(45deg,transparent 50%,currentColor 50%), linear-gradient(135deg,currentColor 50%,transparent 50%);
+  background-position: right .75em center, right .45em center; background-size: .30em .30em; background-repeat: no-repeat;
+}
+#featureStyleModal .alagis-litho-trigger-arrow { color: var(--ink-dim); }
+#featureStyleModal .alagis-litho-trigger .alagis-litho-swatch { width: 1.45em; height: 1.2em; }
+#featureStyleModal .gm-style-slider { gap: .3em; }
+#featureStyleModal .gm-style-slider input[type=range] { min-width: 0; height: var(--fs-control); }
+#featureStyleModal .gm-style-slider .gm-style-number { flex-basis: 3.1em; width: 3.1em; }
+#featureStyleModal .fs-footer {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--fs-gap);
+  padding: var(--fs-gap) var(--fs-pad); border-top: 1px solid var(--line);
+}
+#featureStyleModal [data-preview] {
+  flex: 1 1 5em; display: grid; place-items: center; min-width: 0;
+  grid-template: minmax(0,1fr) / minmax(0,1fr);
+  height: max(38px, 2.4em); padding: 2px .35em; box-sizing: border-box;
+  border: 1px solid var(--line); border-radius: 5px; background: var(--panel2);
+}
+#featureStyleModal [data-preview] svg { display: block; max-width: 100%; max-height: 100%; }
+#featureStyleModal [data-error] { flex-basis: 100%; color: var(--red,#e05252); overflow-wrap: anywhere; }
+#featureStyleModal [data-error]:empty { display: none; }
+#featureStyleModal .fs-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; gap: var(--fs-gap); }
+#featureStyleModal .tbtn { justify-content: center; min-height: var(--fs-control); padding: .18em .6em; }
+@media (any-pointer: coarse) {
+  #featureStyleModal .modal { --fs-control: max(32px, var(--gm-project-row, 30px), 1.8em); }
+}
+@container (max-width: 18em) {
+  #featureStyleModal .fs-measure { grid-template-columns: minmax(0,1fr); }
+}
+
 /* Um rótulo acima da linha de controles e a ajuda abaixo dela. */
 .gm-card-field-action {
   margin-block-start: var(--gm-project-groupGap, 6px);

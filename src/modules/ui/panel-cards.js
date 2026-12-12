@@ -247,7 +247,7 @@ function propertyCards(modal){
 function enhance(panel){
  if(!panel?.isConnected)return;
  // Painéis com cards escritos à mão no template: só a numeração é comum.
- if(panel.id==='secBacia'||panel.id==='secHydraulicStairs'||panel.id==='secCivil')return;
+ if(panel.id==='featureStyleModal'||panel.id==='secBacia'||panel.id==='secHydraulicStairs'||panel.id==='secCivil')return;
  if(panel.matches('.modal-bg')){
   if(panel.querySelector('.gmp')){propertyCards(panel);return;}
   const body=panel.querySelector('.modal-b')||panel.querySelector(':scope>.modal');
@@ -260,7 +260,7 @@ function enhance(panel){
 }
 function featureCards(menu){
  if(done.has(menu))return;done.add(menu);
- const groups=[['Editar',['vertex','continue','mover','girar']],['Consultar e estilizar',['attr','styleedit','stylebrush','styleclear','zoom']],['Organizar',['clipcopy','clippaste','copy','move','del']]];
+ const groups=[['Editar',['vertex','continue','mover','girar']],['Consultar e estilizar',['attr','cmean','styleedit','stylebrush','styleclear','zoom']],['Organizar',['clipcopy','clippaste','copy','move','del']]];
  groups.forEach(([title,actions],i)=>{
   const buttons=actions.map(a=>menu.querySelector('.fm-it[data-act="'+a+'"]')).filter(Boolean);if(!buttons.length)return;
   const card=menu.ownerDocument.createElement('div');card.className='gm-feature-card';card.setAttribute('role','group');card.setAttribute('aria-label',title);

@@ -12,7 +12,7 @@
    Load synchronously after vendor/geotiff.min.js and before raster consumers.
    Workers are not enabled by this module (their private registry is separate).
  */
-(function(){
+function installGeoMineLZW(){
 'use strict';
 if(window.GeoMineLZWDecoder)return;
 const library=window.GeoTIFF;
@@ -145,4 +145,5 @@ function validateTile(image,x,y,sample,data){
 // Public registration is synchronous, even though decoder construction is async.
 library.addDecoder(5,()=>RasterLZWDecoder);
 window.GeoMineLZWDecoder={version:1,Decoder:RasterLZWDecoder,decodeBlock:decodeLZW,validateTile};
-})();
+}
+installGeoMineLZW();

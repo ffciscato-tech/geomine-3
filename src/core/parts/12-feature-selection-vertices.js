@@ -71,7 +71,6 @@ function pickFeature(L, idx, latlng, op){
     try{baciaAtualizaBotaoMDT();}catch(e){}
   refreshUI();if(op.properties===true)showFeatureProperties();
   try{ if(typeof laminaAcaoUI==='function') laminaAcaoUI(); }catch(e){}
-  try{ if(typeof drenTalvezMostra==='function') drenTalvezMostra(L, L.features[idx]); }catch(e){}
   if(S.tool==='vertex'){ showVertices(); return; }
   highlightSel();
   if(latlng&&op.properties===true)openFeatMenu(L,idx,latlng);
@@ -224,6 +223,7 @@ function openFeatMenu(L, idx, latlng){
     (window.GeoMineDragMove?item('mover','✥',naSelecao&&copiar.length>1?'Mover seleção':parte?'Mover somente esta parte':'Mover'):'')+
     (window.GeoMineMouseRotation?item('girar','⟳',naSelecao&&copiar.length>1?'Girar seleção':parte?'Girar somente esta parte':'Girar'):'')+
     item('attr','📋',attrCount>1?'Atributos da seleção ('+attrCount+')':'Atributos da feição')+
+    (L.gtype==='polygon'&&window.GeoMineCZonal&&S.rasters.some(GeoMineCZonal.isC)?item('cmean','Σ','C médio do polígono'):'')+
     (window.GeoMineFeatureStyleEditor?item('styleedit',GeoMineFeatureStyleEditor.icon,'Estilo da feição'):'')+
     (window.GeoMineFeatureStyleBrush?item('stylebrush',GeoMineFeatureStyleBrush.icon,'Pincel de estilo')+
       (GeoMineFeatureStyleBrush.has(L,f)?item('styleclear','↶','Usar estilo da camada'):''):'')+
@@ -246,6 +246,7 @@ function openFeatMenu(L, idx, latlng){
     if(S.projectId!==menuProject||!S.layers.includes(L)||currentIdx<0){toast('A feição não está mais disponível.');return;}
     openAttr(currentIdx,{layer:L,feature:f,featureOnly:true,selection:attrTargets});
   });
+  acao('cmean',()=>{closeFeatMenu();if(S.projectId===menuProject)window.GeoMineCZonal?.openPolygon(L,f);});
   acao('styleedit',()=>{closeFeatMenu();window.GeoMineFeatureStyleEditor.open(L,idx);});
   acao('stylebrush',()=>{closeFeatMenu();window.GeoMineFeatureStyleBrush.start(L,idx);});
   acao('styleclear',()=>{

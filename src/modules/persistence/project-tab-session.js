@@ -157,9 +157,10 @@ function updateSourceButton(){
     place.after(button);
   }
   const linked=window.GeoMineDriveProject.isSource(record.source);
-  const label=linked?'Abrir a versão mais recente deste projeto no Google Drive':'Vincular este projeto ao Google Drive';
+  const auth=window.GeoMineDriveOriginals?.pendingReconnect();
+  const label=auth?'Reconectar ao Drive e continuar a leitura da ortofoto':linked?'Abrir a versão mais recente deste projeto no Google Drive':'Vincular este projeto ao Google Drive';
   button.title=label;button.setAttribute('aria-label',label);
-  button.onclick=()=>linked?reopen():openDrive(true);
+  button.onclick=()=>window.GeoMineDriveOriginals?.pendingReconnect()?window.GeoMineDriveOriginals.reconnect():linked?reopen():openDrive(true);
 }
 async function openDrive(bindCurrent=false){
   const token=++operation,owner=account,gen=generation(),version=session?.state?.version;
@@ -387,7 +388,7 @@ document.addEventListener('change',event=>{if(event.target?.id==='projIn')inputF
 window.addEventListener('geomine:cloud-ready',event=>accountChanged(event.detail?.user?.uid||uid()));
 window.addEventListener('geomine:cloud-disconnected',()=>accountChanged(null));
 function boot(){published=('GeoMineCloudProvider' in window)||!!document.getElementById('gmPortao');if(!published||uid())void initialize(uid());}
-window.GeoMineProjectTabSession={ready,state,reopen,open,openDrive,forget,remember,bindingFor,showResumeIssue,startIn,pickerStartIn,captureWorkspace,rememberFolder};
+window.GeoMineProjectTabSession={ready,state,reopen,open,openDrive,forget,remember,bindingFor,updateSourceButton,showResumeIssue,startIn,pickerStartIn,captureWorkspace,rememberFolder};
 window.addEventListener('beforeunload',captureWorkspace);
 window.addEventListener('pagehide',captureWorkspace);
 if(typeof window.projectHandleStore==='function'){

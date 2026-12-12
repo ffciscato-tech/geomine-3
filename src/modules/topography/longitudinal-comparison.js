@@ -21,10 +21,12 @@
   function lowerBound(values,target){
     let lo=0,hi=values.length;while(lo<hi){const mid=(lo+hi)>>>1;if(values[mid]<target)lo=mid+1;else hi=mid;}return lo;
   }
-  function stations(met,native,step){
+  function stations(met,native,step,exact=false,max=50000){
+    if(exact&&Math.ceil(met.total/step)>max)
+      throw Error('Este eixo excede '+max.toLocaleString('pt-BR')+' intervalos no passo solicitado. Escolha um passo maior ou divida a linha para manter o espaçamento nativo.');
     const fixed=[...new Set([0,met.total,...met.dist,...native.filter(s=>Number.isFinite(s)&&s>=0&&s<=met.total)])].sort((a,b)=>a-b),
-      requested=Number.isFinite(step)&&step>0?step:1,increment=Math.max(requested,met.total/49999),
-      count=Math.min(49999,Math.ceil(met.total/increment)),all=fixed.slice(),epsilon=Math.max(1e-9,met.total*1e-12);
+      requested=Number.isFinite(step)&&step>0?step:1,increment=exact?requested:Math.max(requested,met.total/49999),
+      count=exact?Math.ceil(met.total/increment):Math.min(49999,Math.ceil(met.total/increment)),all=fixed.slice(),epsilon=Math.max(1e-9,met.total*1e-12);
     for(let i=1;i<count;i++){
       const s=i*increment;if(!(s<met.total))break;
       const index=lowerBound(fixed,s);
@@ -123,7 +125,7 @@
   }
   function sample(options={}){
     const points=Array.from(sequence(options.points)),met=metrics(points);if(!met)return null;
-    const vector=options.vectorProfile||{},native=Array.from(sequence(vector.dist)),sampling=stations(met,native,options.step),dist=sampling.dist,
+    const vector=options.vectorProfile||{},native=Array.from(sequence(vector.dist)),sampling=stations(met,native,options.step,options.exactStep,options.maxStations),dist=sampling.dist,
       pts=axisPoints(points,met,dist),method=options.method==='near'?'near':'bilinear',settings={...options,method},
       rasters=Array.from(sequence(options.rasters)).filter(Boolean),series=rasters.map((raster,index)=>{
         const read=rasterSampler(raster,settings),id=raster.id==null?String(index):String(raster.id);

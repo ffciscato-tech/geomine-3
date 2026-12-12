@@ -19,9 +19,10 @@ permanentes.
   oficial toda correção ou melhoria que ele pedir, depois de testada, avisando
   o que foi publicado. Antes de publicar, confirme que o site ainda corresponde
   ao `publishedSha256` de `CURRENT_RELEASE.json`; se não corresponder, pare e
-  avise. Use `tools/publicar_firebase.py --live` e depois
-  `tools/registrar_publicacao.py`. Mudanças que o usuário não pediu continuam
-  exigindo confirmação.
+  avise. Use `tools/publicar_pagina.py --live` (troca só a página e conserva os
+  outros arquivos do site; `publicar_firebase.py --live` apagaria os que não
+  estão em `public/`) e depois `tools/registrar_publicacao.py`. Mudanças que o
+  usuário não pediu continuam exigindo confirmação.
 - **Projeto alterado a pedido:** preserve o `projectId`, grave o arquivo novo na
   mesma pasta do Drive e entregue também pelo banco do GeoMine com
   `tools/enviar_atualizacao_projeto.py --live` (ver "Entrega pelo banco do

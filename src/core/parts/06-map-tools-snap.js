@@ -274,27 +274,31 @@ function bindRightSelect(){
   const editing=t=>!!(t?.isContentEditable||t?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])'));
   let st=null,last=null;
   const now=()=>typeof performance==='object'&&typeof performance.now==='function'?performance.now():Date.now();
-  const repeated=(x,y)=>!!last&&now()-last.at<700&&Math.hypot(x-last.x,y-last.y)<=12;
-  const mark=(x,y)=>{last={x,y,at:now()};};
+  const view=()=>{const c=map.getCenter();return [map.getZoom(),c.lat,c.lng].join('/');};
+  const repeated=(x,y,e)=>{
+    if(!last||last.events.has(e.type)||last.project!==S.projectId||last.view!==view()||
+       now()-last.at>=700||Math.hypot(x-last.x,y-last.y)>12)return false;
+    last.events.add(e.type);return true;
+  };
   /* Chrome/Safari no iPad com mouse ou trackpad podem emitir apenas
      contextmenu (button 0) e omitir o pointerup secundário. Centralizar a
      ação aqui dá ao iPad exatamente o mesmo resultado do botão direito no
      Windows: selecionar a feição e revelar Propriedades. */
   const secondaryAt=e=>{
     const x=Number(e.clientX)||0,y=Number(e.clientY)||0;
-    if(repeated(x,y))return true;
+    if(repeated(x,y,e))return true;
+    const mark=(x,y)=>{last={x,y,at:now(),events:new Set([e.type]),view:view(),project:S.projectId};};
     // No mapa, o clique direito confirma o comando sem inserir outro ponto.
     if(['line','poly'].includes(S.tool)){
       mark(x,y);prepareDrawingCommand();return true;
     }
     // Snapshot before Enter: a command may finish by switching to select.
     // That same gesture must never also open a feature's properties.
-    const commandActive=!['select','pan'].includes(S.tool)||
+    const commandActive=!['select','pan','vertex'].includes(S.tool)||
       (typeof cmdEmAndamento==='function'&&cmdEmAndamento())||
       typeof S._pickPonto==='function'||typeof S._pickLimite==='function'||typeof S._pickCadHatch==='function'||typeof S._pickCavaFreeze==='function'||
       (typeof ED!=='undefined'&&(ED.pend||ED.drag));
-    const confirmed=!el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true}));
-    if(confirmed||commandActive){mark(x,y);return true;}
+    if(commandActive){el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true}));mark(x,y);return true;}
     const r=el.getBoundingClientRect(),ll=map.containerPointToLatLng([x-r.left,y-r.top]);
     const hit=profDonoDaMarca(e)||window.GeoMineDimensions?.componentOwner?.(e)||feicaoSobPonto(ll,S.touch?Math.round(SNAP_PX*1.6):SNAP_PX);
     if(hit){
@@ -307,14 +311,20 @@ function bindRightSelect(){
   };
   el.addEventListener('pointerdown',e=>{
     if(e.button!==2||editing(e.target))return;
-    st={id:e.pointerId,x:e.clientX,y:e.clientY};
+    last=null;st={id:e.pointerId,x:e.clientX,y:e.clientY};
     e.preventDefault();e.stopPropagation();
   },true);
   el.addEventListener('pointerup',e=>{
-    if(!st||e.pointerId!==st.id)return;
-    const q=st;st=null;
-    if(Math.hypot(e.clientX-q.x,e.clientY-q.y)<=8)secondaryAt(e);
+    if(e.button!==2||editing(e.target)||st&&e.pointerId!==st.id)return;
+    const start=st;st=null;
+    if(!start||Math.hypot(e.clientX-start.x,e.clientY-start.y)<=8)secondaryAt(e);
+    else last={x:e.clientX,y:e.clientY,at:now(),events:new Set([e.type]),view:view(),project:S.projectId};
     e.preventDefault();e.stopPropagation();
+  },true);
+  el.addEventListener('mouseup',e=>{
+    if(e.button!==2||editing(e.target))return;
+    if(!st||Math.hypot(e.clientX-st.x,e.clientY-st.y)<=8)secondaryAt(e);
+    st=null;e.preventDefault();e.stopPropagation();
   },true);
   el.addEventListener('pointercancel',()=>{st=null;},true);
   el.addEventListener('contextmenu',e=>{
@@ -329,7 +339,7 @@ function bindRightSelect(){
       if(hit&&typeof pickFeature==='function')pickFeature(hit.L,hit.idx,ll,{partIdx:hit.ringIndex,originalEvent:e});
       return;
     }
-    secondaryAt(e);
+    st=null;secondaryAt(e);
   },true);
   return true;
 }
@@ -448,6 +458,7 @@ function setTool(t){
   }
   if(t!=='baciaRampa'&&typeof BACIA_RAMPA!=='undefined'&&BACIA_RAMPA)
     baciaDesarmaEstado(t);
+  if(['baciaExt','bacia','baciaRampa'].includes(t)||document.body.classList.contains('br-placing'))rainPlacementHint(t);
   // se estávamos desenhando drenagem e há traçado válido, SALVA antes de trocar
   // (evita perder a feição ao clicar num raster / mudar de ferramenta)
   if(!S._drenFinalizando && S.tool==='dren' && t!=='dren' && S._drenBuf && S._drenBuf.length>=2){

@@ -154,6 +154,21 @@ def main() -> None:
 
     hosting = Hosting(emitir_token(carregar_chave(args.credencial)))
 
+    if args.live:
+        # O site tem arquivos que não nascem deste repositório (ícones, dados da ANA…). Uma versão
+        # montada só com public/ os apagaria: nesse caso a publicação é pela cópia da versão no ar.
+        no_ar = hosting.chamar("GET", f"{API}/{site}/channels/live")["release"]["version"]["name"]
+        do_site = {
+            item["path"]
+            for item in hosting.chamar("GET", f"{API}/{no_ar}/files?pageSize=1000&status=ACTIVE").get("files", [])
+        }
+        perdidos = sorted(rota for rota in do_site - set(hashes) if not rota.startswith("/__/"))
+        if perdidos:
+            raise SystemExit(
+                "PAROU: o site tem arquivos que não estão em public/ e seriam apagados: " + ", ".join(perdidos)
+                + "\nUse tools/publicar_pagina.py --live, que troca só a página e conserva os demais arquivos."
+            )
+
     versao = hosting.chamar("POST", f"{API}/{site}/versions", {"config": config})["name"]
     print(f"Versão criada: {versao}")
     populado = hosting.chamar("POST", f"{API}/{versao}:populateFiles", {"files": hashes})

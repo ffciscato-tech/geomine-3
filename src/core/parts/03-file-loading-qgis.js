@@ -331,7 +331,7 @@ function hideLoad(outcome){
   const px=document.getElementById('cmdStatusPct'); if(px&&!projectActive) px.textContent='';
   document.getElementById('loading').classList.remove('on');
   progEnd(); _loadBase=null;
-  if(typeof cmdLog==='function') cmdLog(outcome==='error'?'■ importação encerrada com falha':outcome==='cancel'?'■ cancelado':'■ concluído',outcome==='error'?'erro':outcome==='cancel'?'avisa':'ok');
+  if(outcome!=='awaiting-drive'&&typeof cmdLog==='function') cmdLog(outcome==='error'?'■ importação encerrada com falha':outcome==='cancel'?'■ cancelado':'■ concluído',outcome==='error'?'erro':outcome==='cancel'?'avisa':'ok');
 }
 /* --------------------------------------------------------------------------
    PROGRESSO COM TEMPO RESTANTE
@@ -674,6 +674,10 @@ async function handleFiles(fileList,options={}){
           let _t=header,target,relinked=false;
           try{
           if(options.elevationOnly&&rgb)throw Error('Escolha um GeoTIFF de elevação para o perfil.');
+          if(rgb&&f.driveRef&&geoMineAndroidRasterBrowser()){
+            await window.GeoMineOriginalSources.prepareDriveCopy(null,f,ownerCurrent,control.signal);
+            if(!ownerCurrent()){controller.abort();break;}
+          }
           if(previousPreview){
             // The saved preview is already on screen. Reattach the matching
             // original by headers, without decoding every TIFF strip again.

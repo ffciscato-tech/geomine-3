@@ -124,6 +124,16 @@
 .cava2-rampa-dialog footer button[type=submit]{background:var(--amber,#f2a322);color:#241808;border-color:transparent;font-weight:600}
 </style>
 
+<style id="box-rain-css">
+.br-placing #ribbonPop:has(#secBacia){visibility:hidden;pointer-events:none}.br-modal{z-index:3990!important}.br-panel{width:min(780px,96vw)!important;max-height:94vh;display:flex;flex-direction:column}
+.br-panel .modal-h{display:flex;justify-content:space-between;align-items:center;flex-shrink:0}.br-scroll{overflow:auto;min-height:0;overscroll-behavior:contain}
+.br-panel input[readonly]{opacity:.75}#bcExtHeightRow[hidden],#bcExtTailRow[hidden]{display:none!important}.br-panel label{display:grid;gap:.2em;color:var(--ink-dim)}.br-panel :is(input,select,textarea,button){font:inherit;max-width:100%;min-width:0}
+.br-panel details,.br-panel fieldset,.br-panel #brResults section{border:1px solid var(--line);border-radius:6px;margin:.6em 0;padding:.6em}.br-panel summary{font-weight:650;cursor:pointer}
+.br-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:.5em .8em;align-items:end;margin:.4em 0}.br-wide,.br-fields label:has(textarea){grid-column:1/-1}
+.br-table table{border-collapse:collapse;width:100%}.br-table th,.br-table td{text-align:left;font:inherit;padding:.35em;border-bottom:1px solid var(--line)}.br-table td{font-weight:600}
+.br-panel canvas{display:block;width:100%;height:auto;margin:.6em 0}.br-panel p{margin:.45em 0}.br-actions{display:flex;gap:.6em;flex-wrap:wrap}.br-panel button{cursor:pointer}.br-panel h4{margin:.6em 0}
+</style>
+
 </head>
 <body class="alagis3 acad">
 <div id="app">
@@ -464,6 +474,10 @@
       <div class="sec collapsed" id="secBacia">
         <h3>Bacia de retenção / contenção <span class="chev">▾</span></h3>
         <div class="body">
+          <section class="gm-work-card" id="bcWorkTarget">
+            <label class="field">Caixa de retenção<select id="bcWorkBox"></select></label>
+            <label class="field">Terreno de referência<select id="bcWorkMDT"></select></label>
+          </section>
           <section class="gm-work-card" id="bcCardTerrain">
           <div class="gm-card-heading"><span class="gm-card-step">1</span><b>Terreno</b><details class="gm-card-info"><summary aria-label="Sobre o terreno">ⓘ</summary><p>O MDT fornece as cotas da boca, do fundo e do encontro dos taludes com o terreno. O fundo fica abaixo da menor cota da boca pela profundidade informada.</p></details></div>
           <label class="field" for="bcMDT">MDT de trabalho</label><select id="bcMDT"></select>
@@ -530,6 +544,7 @@
           <div>
             <label class="field" style="display:flex;align-items:center;gap:6px">
               <input type="checkbox" id="bcRampaOn" checked style="width:auto;accent-color:var(--amber)"> Rampa de acesso p/ limpeza</label>
+            <label class="field">Traçado<select id="bcRampMethod"><option value="map">Indicar no mapa</option><option value="guide">Seguir linha-guia</option></select></label><label class="field" id="bcRampGuideRow" hidden>Linha-guia · saída do fundo<select id="bcRampGuide"></select></label>
             <div class="grid2" style="margin-top:4px">
               <div><label class="field">Largura (m)</label><input type="number" id="bcRampaW" value="4" step="0.5" min="1"></div>
               <div><label class="field">Declividade (%)</label><input type="number" id="bcRampaI" value="15" step="1" min="1"></div>
@@ -539,7 +554,7 @@
           </div>
           <button class="tbtn gm-card-primary" id="btnBaciaRampa" title="Toque na borda do fundo para gerar a rampa" style="width:100%;justify-content:center;margin-top:6px;display:none">Gerar rampa — indicar chegada</button>
           <button class="tbtn" id="btnBaciaRelocar" title="Remove a rampa atual e permite escolher uma nova chegada sem recriar a caixa" style="width:100%;justify-content:center;margin-top:6px;display:none">Relocar rampa</button>
-          <button class="tbtn" id="btnBaciaLimparRampa" title="Remove somente a rampa e restaura integralmente a caixa original" style="width:100%;justify-content:center;margin-top:6px;display:none">Limpar rampa</button>
+          <button class="tbtn" id="btnBaciaLimparRampa" title="Remove somente a rampa e restaura integralmente a caixa original" style="width:100%;justify-content:center;margin-top:6px;display:none">Limpar rampa</button><output id="bcRampResult" class="bc-work-result" aria-live="polite" hidden></output><button type="button" id="bcRampLocate" class="mini" hidden>Ver término no mapa</button>
           </section>
           <section class="gm-work-card" id="bcCardOutlet">
           <div class="gm-card-heading"><span class="gm-card-step">5</span><b>Saída d’água</b><details class="gm-card-info"><summary aria-label="Sobre a saída">ⓘ</summary><p>Informe a vazão e a carga hidráulica, dimensione a saída e posicione-a na borda da caixa. O azimute vazio orienta a saída perpendicularmente à borda.</p></details></div>
@@ -547,10 +562,11 @@
             <label class="field" style="display:flex;align-items:center;gap:6px">
               <input type="checkbox" id="bcExtOn" checked style="width:auto;accent-color:var(--amber)">
               Dimensionar saída / extravasor</label>
+            <label class="field">Traçado<select id="bcOutMethod"><option value="map">Indicar no mapa</option><option value="guide">Seguir linha-guia</option></select></label><label class="field" id="bcOutGuideRow" hidden>Linha-guia · saída pela borda<select id="bcOutGuide"></select></label>
             <label class="field">Solução hidráulica</label>
             <select id="bcExtTipo">
               <option value="ret">Vertedor retangular de emergência</option>
-              <option value="tubo">Tubo circular de saída (orifício)</option>
+              <option value="tubo">Tubo circular de saída (orifício)</option><option value="orifRet">Orifício retangular</option>
             </select>
             <div class="grid2" style="margin-top:5px">
               <div><label class="field">Vazão de projeto Q (m³/s)</label>
@@ -564,17 +580,28 @@
               <div><label class="field">Borda livre (m)</label>
                 <input type="number" id="bcExtBL" value="0.5" step="0.05" min="0"></div>
             </div>
+            <label class="field">Término do extravasor<select id="bcOutFinish"><option value="mdt">Até encontrar o MDT</option><option value="length">Comprimento informado</option></select></label>
             <div class="grid2">
-              <div><label class="field">Comprimento do extravasor (m)</label>
+              <label class="field">Largura de escavação (m)<input type="number" step="any" min="0.01" id="bcOutTrench" placeholder="Largura ou Ø da abertura"></label>
+              <label class="field">Talude da escavação (H:1V)<input type="number" step="any" min="0" id="bcOutSide" value="0" title="0 para paredes verticais"></label>
+            </div><div class="grid2">
+              <div><label class="field">Comprimento informado (m)</label>
                 <input type="number" id="bcExtComp" value="6" step="0.5" min="0.5"></div>
               <div><label class="field">Caimento longitudinal (%)</label>
                 <input type="number" id="bcExtI" value="2" step="0.1" min="0"></div>
             </div>
             <label class="field" title="Deixe vazio para orientar o extravasor perpendicularmente à borda da bacia">Azimute (°; vazio = perpendicular à borda)</label>
             <input type="number" id="bcExtAz" placeholder="automático" step="1">
+            <label class="field" id="bcExtHeightRow" hidden>Altura do orifício retangular (m)<input type="number" id="bcExtAltura" min="0.001" step="any"></label><div class="grid2">
+              <label class="field">Largura ou Ø adotado (m)<input type="number" id="bcExtAdotado" step="any" min="0.001" placeholder="Calculado por Q e H"></label>
+              <label class="field">Cota da soleira (m)<input type="number" id="bcExtCota" step="any" placeholder="Calculada"></label>
+            </div><label class="field">Jusante da abertura<select id="bcExtJusante"><option value="">Escolher condição</option><option value="free">Descarga livre</option><option value="fixed">Nível de jusante fixo</option></select></label>
+            <label class="field" id="bcExtTailRow" hidden>Cota de jusante (m)<input id="bcExtTail" type="number" step="any"></label>
             <button class="mini gm-card-primary" id="btnBaciaExt" style="width:100%;justify-content:center">Dimensionar extravasor</button>
             <button class="mini" id="btnBaciaExtDesenhar" title="Toque a borda da bacia para posicionar o extravasor com as dimensões calculadas" style="width:100%;justify-content:center;margin-top:5px" disabled>✎ Posicionar e desenhar extravasor</button>
-            <div class="hout" id="bcExtOut" style="margin-top:5px">Informe Q e H para dimensionar.</div>
+            <label class="field">Posição do extravasor<select id="bcExtAlvo" aria-label="Abertura a posicionar"></select></label>
+            <button class="mini" id="bcExtMover" style="width:100%" disabled>Posicionar ou mover a abertura escolhida</button>
+            <output id="bcOutResult" class="bc-work-result" aria-live="polite" hidden></output><button type="button" id="bcOutLocate" class="mini" hidden>Ver término no mapa</button><div class="hout" id="bcExtOut" style="margin-top:5px">Informe Q e H para dimensionar.</div>
           </div>
           </section>
           <section class="gm-work-card" id="bcCardResults">
@@ -893,7 +920,12 @@
                 <input type="text" id="hEst" placeholder="ex.: 01243009">
                 <button class="tbtn gm-card-primary" id="btnANA" style="flex:1;justify-content:center">Buscar na ANA</button>
               </div>
-            </div>            <div class="row2" style="margin-top:8px">
+            </div>
+            <div class="hout" id="hANASelecionada" hidden>
+              <strong id="hANASelecionadaNome"></strong><div id="hANASelecionadaLocal"></div>
+              <a class="mini" id="hANASelecionadaSHP" hidden download>Baixar Shapefile da estação (.zip)</a>
+            </div>
+            <div class="row2" style="margin-top:8px">
               <label class="tbtn" for="hCSV" style="flex:1;justify-content:center">Carregar CSV Hidroweb</label>
               <input type="file" id="hCSV" style="display:none">
               <button class="tbtn" id="btnPaste" style="flex:1;justify-content:center">Colar máximas anuais</button>
@@ -916,6 +948,7 @@
                 </select>
               </div>
             </div>
+            <div class="hout" id="hANAConsulta" role="status" aria-live="polite" hidden></div>
             <div class="hout" id="hSerieOut">Nenhuma série carregada.</div>
           </div>
 
@@ -1061,21 +1094,9 @@
               pela declividade. Revise a classificação antes de usar no dimensionamento.
               A análise usa a prévia georreferenciada, em uma grade limitada para este aparelho.
               Cada execução cria uma camada independente, com a ortofoto de origem identificada.
-              Para C, os coeficientes são automáticos: estimativa rural por componentes da
-              <a href="https://www.txdot.gov/manuals/des/hyd/chapter-4--hydrology/section-12--rational-method.html" target="_blank" rel="noopener">referência TxDOT, tabelas 4-10 e 4-11</a>.
-              C = relevo + infiltração + cobertura + armazenamento. Adota os limites superiores;
-              pavimentos: C = 0,95. O MDT fornece a declividade; a chuva só entra na vazão.
-              As descrições de solo e os grupos SUCS seguem o
-              <a href="https://www.gov.br/dnit/pt-br/assuntos/planejamento-e-pesquisa/ipr/coletanea-de-manuais/vigentes/719_manual_de_pavimentacao.pdf" target="_blank" rel="noopener">DNIT, Manual de Pavimentação, tabela 8</a>.
-              Você indica o solo; a ortofoto não determina granulometria nem plasticidade.
-              A associação hidráulica é uma hipótese preliminar do GeoMine: granulares limpos
-              bem drenados; siltes, argilas e orgânicos com infiltração lenta; rocha e superfície
-              compactada com infiltração desprezível. O solo arenoargiloso anterior passa à
-              hipótese lenta nas novas análises. Os resultados já salvos permanecem intactos.
-              Armazenamento desprezível é a hipótese inicial conservadora, ajustável abaixo.
-              A aplicação por célula adapta o método por segmentos; não é uma calibração local.
-              A referência trata de pequenas bacias, aproximadamente até 80 ha, sem retenção
-              significativa; retenções e grandes bacias exigem método apropriado no dimensionamento.
+              No Método Racional, C relaciona a intensidade da chuva à vazão de pico.
+              Escolha a fonte de C e o enquadramento das superfícies no segundo cartão.
+              O projeto guarda a escolha e as referências de cada camada gerada.
               C médio = soma de C × área válida / soma das áreas válidas dentro do polígono.
               Trechos sem C ou fora da ortofoto não entram na média; área utilizada e
               percentual de cobertura acompanham o resultado. Ajustes manuais são opcionais.
@@ -1083,13 +1104,28 @@
             <label class="field" for="hCnProduct">Gerar</label>
             <select id="hCnProduct"><option value="cn">CN — Curve Number</option><option value="c">C — deflúvio (Racional)</option></select>
             <div id="hCnCInputs" hidden>
+              <label class="field" for="hCClient">Cliente do projeto</label>
+              <input id="hCClient" list="hCClients" maxlength="100" placeholder="Selecione ou digite o cliente" autocomplete="off"><datalist id="hCClients"></datalist>
+              <label class="field" for="hCSource">Fonte dos coeficientes C</label>
+              <select id="hCSource"></select>
+              <div class="row" style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px"><button type="button" class="mini" id="hCClientUse">Usar padrão do cliente</button><button type="button" class="mini" id="hCClientSave">Salvar padrão do cliente</button></div>
+              <div id="hCClientStatus" class="hint" aria-live="polite"></div>
+              <div id="hCCustom" hidden><label class="field" for="hCSourceName">Publicação ou referência</label><input id="hCSourceName" maxlength="220">
+                <label class="field" for="hCSourceUrl">Link da fonte (opcional)</label><input id="hCSourceUrl" type="url" maxlength="2000"></div>
+              <div class="hint" style="margin-top:6px"><a id="hCReferenciaDNIT" href="https://www.gov.br/dnit/pt-br/assuntos/planejamento-e-pesquisa/ipr/coletanea-de-manuais/vigentes/724_manual_drenagem_rodovias.pdf#page=224" target="_blank" rel="noopener noreferrer">DNIT · Manual de Drenagem de Rodovias · Tabela 39, p. 220</a></div>
+              <details id="hCSourceTable" hidden><summary>Classes e coeficientes da fonte</summary><div style="overflow:auto"><table><thead><tr><th>Superfície</th><th>C</th><th>Código</th></tr></thead><tbody id="hCSourceRows"></tbody></table></div></details>
               <label class="field" for="hCSoil" style="margin-top:7px">Tipo de solo — mecânica dos solos</label>
               <select id="hCSoil"><option value="">Indique o solo</option></select>
               <label class="field" for="hCSlope" style="margin-top:7px">Declividade sem MDT / sem dado</label>
               <select id="hCSlope"><option value="">Usar somente o MDT</option><option value="flat">0 a 5%</option><option value="rolling">Acima de 5 a 10%</option><option value="steep">Acima de 10 a 30%</option><option value="mountain">Acima de 30%</option></select>
+              <label class="field" style="display:flex;align-items:center;gap:6px;margin-top:7px"><input type="checkbox" id="hCUseFootprints" style="width:auto;margin:0" checked>Usar superfícies cadastradas</label>
+              <div class="hint" id="hCSurveyHint">Use o atributo Material para registrar concreto ou asfalto. Para qualquer superfície da Tabela 39, informe seu nome em DNIT39 no polígono. Um valor em C_LOCAL especifica o coeficiente desse trecho.</div>
               <details id="hCCoefficients"><summary>Ajustes de C (opcionais)</summary>
-                <label class="field" for="hCStorage">Armazenamento superficial</label>
+                <div class="hint" id="hCAdjustHint">Escolha a cobertura e a superfície correspondente. O C sugerido é a média da faixa do DNIT. A declividade entra no cálculo complementar das superfícies sem correspondência identificada.</div>
+                <label class="field" for="hCStorage">Armazenamento superficial · método complementar</label>
                 <select id="hCStorage"><option value="negligible">Desprezível — conservador</option><option value="defined">Drenagem definida, sem lagoas</option><option value="normal">Depressões e armazenamento moderado</option><option value="much">Armazenamento elevado</option></select>
+                <label class="field" for="hCCoverEdit">Cobertura a ajustar</label>
+                <select id="hCCoverEdit"></select>
                 <div class="c-cover-list"><div class="c-cover-row"><label for="hCRef_vd">Vegetação densa</label><select id="hCRef_vd" aria-label="Referência de Vegetação densa"><option value="auto" selected>Automático</option><option value="manual">Ajuste manual</option></select><input id="hCValue_vd" type="number" min="0" max="1" step="0.01" inputmode="decimal" aria-label="C de Vegetação densa"></div><div class="c-cover-row"><label for="hCRef_vm">Vegetação média</label><select id="hCRef_vm" aria-label="Referência de Vegetação média"><option value="auto" selected>Automático</option><option value="manual">Ajuste manual</option></select><input id="hCValue_vm" type="number" min="0" max="1" step="0.01" inputmode="decimal" aria-label="C de Vegetação média"></div><div class="c-cover-row"><label for="hCRef_vr">Vegetação rala</label><select id="hCRef_vr" aria-label="Referência de Vegetação rala"><option value="auto" selected>Automático</option><option value="manual">Ajuste manual</option></select><input id="hCValue_vr" type="number" min="0" max="1" step="0.01" inputmode="decimal" aria-label="C de Vegetação rala"></div><div class="c-cover-row"><label for="hCRef_solo">Solo exposto</label><select id="hCRef_solo" aria-label="Referência de Solo exposto"><option value="auto" selected>Automático</option><option value="manual">Ajuste manual</option></select><input id="hCValue_solo" type="number" min="0" max="1" step="0.01" inputmode="decimal" aria-label="C de Solo exposto"></div><div class="c-cover-row"><label for="hCRef_rocha">Rocha exposta</label><select id="hCRef_rocha" aria-label="Referência de Rocha exposta"><option value="auto" selected>Automático</option><option value="manual">Ajuste manual</option></select><input id="hCValue_rocha" type="number" min="0" max="1" step="0.01" inputmode="decimal" aria-label="C de Rocha exposta"></div><div class="c-cover-row"><label for="hCRef_compact">Solo compactado / antropizado</label><select id="hCRef_compact" aria-label="Referência de Solo compactado / antropizado"><option value="auto" selected>Automático</option><option value="manual">Ajuste manual</option></select><input id="hCValue_compact" type="number" min="0" max="1" step="0.01" inputmode="decimal" aria-label="C de Solo compactado / antropizado"></div><div class="c-cover-row"><label for="hCRef_imperv">Superfície impermeável</label><select id="hCRef_imperv" aria-label="Referência de Superfície impermeável"><option value="auto" selected>Automático</option><option value="manual">Ajuste manual</option></select><input id="hCValue_imperv" type="number" min="0" max="1" step="0.01" inputmode="decimal" aria-label="C de Superfície impermeável"></div></div>
               </details>
             </div>
@@ -1116,10 +1152,13 @@
             <div class="hint" id="hCnLimiteOut" style="margin-top:4px">Selecione o polígono no mapa.</div>
             <button type="button" class="tbtn gm-card-primary" id="btnCnOrto" style="width:100%;justify-content:center;margin-top:7px">Gerar CN</button>
             <div class="hout" id="hCnOrtoOut" role="status" style="margin-top:6px">Nenhum CN gerado.</div>
-            <details id="hCZoneSection" hidden style="margin-top:8px"><summary>C médio por áreas de contribuição</summary>
+            <details id="hCZoneSection" hidden style="margin-top:8px"><summary>C médio por polígono</summary>
               <label class="field" for="hCZoneRaster" style="margin-top:7px">Camada C</label>
               <select id="hCZoneRaster" data-explicit-source="true"><option value="">Gere primeiro a camada C</option></select>
-              <label class="field" for="hCZoneLayer" style="margin-top:7px">Camada de polígonos</label>
+              <div id="hCSelectedTarget" class="hint" style="margin-top:6px">Selecione um polígono no mapa.</div>
+              <button type="button" class="tbtn gm-card-primary" id="btnCZoneFeature" style="width:100%;justify-content:center;margin-top:4px">C médio do polígono</button>
+              <div id="hCSelectedOut" class="hout" role="status" hidden></div>
+              <label class="field" for="hCZoneLayer" style="margin-top:7px">Camada para calcular todas as feições</label>
               <select id="hCZoneLayer" data-explicit-source="true"><option value="">Escolha a camada de áreas</option></select>
               <button type="button" class="tbtn gm-card-primary" id="btnCZones" style="width:100%;justify-content:center;margin-top:7px">Gerar C médio por área</button>
               <button type="button" class="mini" id="btnCZonesCancel" hidden>Cancelar cálculo</button>
@@ -1392,10 +1431,10 @@
             <div id="btnDrenDim" style="display:none;margin-top:8px">
               <div class="row2">
                 <div><label class="field">Q de projeto (m³/s)</label><input type="number" id="drenQ" value="0.15" step="0.01"></div>
-                <div><label class="field">Declividade S₀ (%)</label><input type="number" id="drenS0" placeholder="do terreno" step="0.1"></div>
+                <div><label class="field" for="drenS0">Declividade de fundo (%)</label><input type="text" inputmode="decimal" id="drenS0" placeholder="Ex.: 1,0" aria-describedby="drenFundoAjuda"></div>
               </div>
               <button class="tbtn gm-card-primary" id="btnDrenDimBtn" style="width:100%;justify-content:center;margin-top:6px">📐 Dimensionar seção (Manning)</button>
-              <div class="hint" style="font-size:11px;margin-top:3px">Usa a declividade lida do terreno como declividade de fundo (deixe S₀ vazio) e o n de Manning do revestimento.</div>
+              <div class="hint" id="drenFundoAjuda" style="font-size:11px;margin-top:3px">Informe a queda de projeto no sentido do escoamento. A declividade de fundo é constante ao longo deste trecho. As cotas do MDT servem de referência.</div>
             </div>
             <button class="mini gm-card-primary" id="btnDrenRecalc" style="width:100%;margin-top:8px">↻ Recalcular geometria pelo MDT</button>
             <button class="mini" id="btnDrenLimpa" style="width:100%;margin-top:6px">🧹 Limpar vértices redundantes</button>
@@ -1488,6 +1527,19 @@
           <div class="hint" id="mdeInfo">—</div>
           <button class="tbtn" id="mdeBaixar" type="button" style="width:100%;justify-content:center;margin-top:8px;background:var(--amber);color:#1a1206;font-weight:600">⭳ Baixar o MDE da área</button>
           <div class="hout" id="mdeOut" style="margin-top:6px">Enquadre a área e escolha a fonte.</div>
+        </div>
+        <div class="hsec" id="secGeoSolos" style="display:none">
+          <section class="gm-work-card gm-panel-card">
+            <div class="gm-card-heading"><span class="gm-card-step"></span><b>Solos da área do mapa</b></div>
+            <p id="geoSoloIndice" class="gm-soil-meta"></p>
+            <button class="tbtn gm-soil-map" type="button" id="geoMostrarSolos">Mostrar solos no mapa</button>
+            <a id="geoSoloArquivoFolha" class="tbtn gm-soil-file" hidden type="application/zip" download></a>
+          </section>
+          <section class="gm-work-card gm-panel-card">
+            <div class="gm-card-heading"><span class="gm-card-step"></span><b>Base nacional do IBGE</b></div>
+            <p class="gm-soil-meta">Unidades de solo do Brasil · 1:250.000 · edição 2026<br>Shapefile em ZIP · 502 MB</p>
+            <a class="tbtn gm-soil-file" href="https://geoftp.ibge.gov.br/informacoes_ambientais/pedologia/vetores/escala_250_mil/versao_2026/pedo_area.zip" download="pedo_area.zip" type="application/zip">Baixar solos do Brasil</a>
+          </section>
         </div>
         <div class="hsec" id="secSGB">
           <h2>Vetores do SGB <span class="tag">WFS</span></h2>
@@ -2775,7 +2827,11 @@
         body.alagis3 #propDock [data-prof-decor] .pr-decor-aplicar{width:100%;background:var(--amber);color:#1a1206;font-weight:600}
         #propDock .pr-decor-status:empty{display:none}
         #profFotoOriginal{box-sizing:border-box;width:min(760px,92vw);max-height:90vh;padding:0;background:var(--panel);color:var(--ink);font:inherit;font-size:var(--gm-project-font,1em);border:1px solid var(--line);border-radius:8px}
-        #profFotoOriginal::backdrop{background:#0008}
+        #profFotoOriginal::backdrop,.pr-grade-dialog::backdrop{background:#0008}
+        .pr-grade-dialog{box-sizing:border-box;width:min(375px,92vw);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:var(--gm-project-pad,12px);font:inherit}
+        .pr-grade-dialog .pr-acoes{grid-template-columns:1fr}
+        .pr-grade-dialog [data-perfil-original]{background:var(--amber);color:#1a1206;font-weight:600}
+        #prGradeProgresso:empty{display:none}
         #profFotoOriginal button{margin-inline-start:auto}
         #profFotoOriginal .hint{margin:0 0 var(--gm-project-groupGap,6px)}
         #profFotoOriginal img{display:block;width:100%;height:auto;-webkit-touch-callout:default!important;-webkit-user-select:auto!important;user-select:auto!important}
@@ -2840,8 +2896,8 @@
             <button type="button" class="mini" id="btnPrClear" title="Limpar perfil e traçado">Limpar</button>
           </div>
           <div class="hint" data-gm-help="Nome do perfil" style="margin-top:4px">Dois pontos (reta): as pontas são <b>A</b> e <b>a</b>. Com três ou mais vértices, cada quebra recebe a sua letra em sequência — <b>A, B, C, D, E</b> — na planta, no gráfico e no DXF. Se o nome tiver mais de uma palavra, ele vira o título e as letras partem da inicial.</div>
-          <label class="field" id="prStepLabel">Passo de amostragem (m) — vazio = célula</label>
-          <input type="number" id="prStep" value="" step="1" min="0.5">
+          <label class="field" id="prStepLabel">Passo de amostragem (m) — automático pela célula</label>
+          <input type="number" id="prStep" value="" step="any" min="0" placeholder="Automático" autocomplete="off">
           <div id="prRasterSampling">
           <label class="field">Amostragem</label>
           <select id="prMethod">
@@ -2850,15 +2906,11 @@
           </select>
           <div class="hint" data-gm-help="Amostragem">Use “vizinho mais próximo” para ver a cota <b>bruta</b> do MDS, sem
             interpolação: se o perfil continuar liso, a suavização está no próprio MDS, não aqui.</div>
-          <label class="field" style="display:flex;align-items:center;gap:6px;margin-top:8px">
-            <input type="checkbox" id="prNativo" checked style="width:auto;accent-color:var(--amber)">
-            Usar a grade <b>nativa</b> da superfície</label>
-          <div class="hint" data-gm-help="Grade nativa">Marcado (recomendado): o perfil é traçado na resolução original do MDS,
-            relendo o GeoTIFF se necessário. Desmarcado: usa a grade de trabalho carregada (mais leve,
-            porém suavizada se a superfície foi reamostrada).</div>
+          <div class="hint">O perfil usa a resolução nativa de cada MDT. Se o original estiver indisponível, você pode escolher o arquivo ou usar a grade reamostrada neste perfil.</div>
           </div>
           <label class="field" for="prVE">Exagero vertical (×)</label>
           <input type="text" id="prVE" inputmode="decimal" value="2" required>
+          <div id="prGradeProgresso" class="hint" role="status"></div>
           <button class="tbtn gm-card-primary" id="btnPrRun" style="width:100%;justify-content:center;margin-top:8px;background:var(--amber);color:#1a1206;font-weight:600">Gerar perfil</button>
         </div>
         <div class="hsec" id="secPrResultado">
@@ -3421,7 +3473,7 @@ DWG precisa ser convertido para DXF antes (formato fechado da Autodesk).</div>
             </div>
           </div>
           <div class="row2">
-            <div><label class="field">Espess. linha</label><input type="number" id="stWeight" value="2" min="0" step="0.1"></div>
+            <div><label class="field">Espess. linha</label><input type="number" id="stWeight" value="1" min="0" step="0.1"></div>
             <div><label class="field">Opacid. preench.</label><input type="number" id="stFill" value="0.35" min="0" max="1" step="0.05"></div>
           </div>
           <label class="field">Estilo de linha</label>
@@ -3640,6 +3692,12 @@ DWG precisa ser convertido para DXF antes (formato fechado da Autodesk).</div>
         <input type="text" id="rasRename" maxlength="60">
         <button class="tbtn" id="rasRenameBtn">Renomear</button>
       </div>
+      <div id="rasCMedia" hidden></div>
+      <div id="rasFonteOriginal">
+        <button type="button" class="tbtn" id="rasNativeReconnect" aria-haspopup="dialog">Selecionar arquivo original</button>
+        <div class="hint" id="rasResolucaoProjeto"></div>
+        <div class="hint" id="rasResolucaoOriginal" aria-live="polite"></div>
+      </div>
       <div class="gmp-leitura" id="rasLeitura" hidden>
         <span class="tag" id="rasMeta"></span>
         <div class="lp-info" id="rasInfo"></div>
@@ -3649,7 +3707,6 @@ DWG precisa ser convertido para DXF antes (formato fechado da Autodesk).</div>
       <!-- Só aparece quando o arquivo original não está acessível (raster-panel-tabs.js). -->
       <div class="gmp-aviso" id="rasNativeAviso" hidden>
         <span id="rasNativeStatus"></span>
-        <button class="tbtn" id="rasNativeReconnect">Localizar arquivo original</button>
       </div>
       <div class="gmp-tabs" id="rasAbas" role="group" aria-label="Seção">
         <button type="button" class="tbtn on" data-aba="est" aria-pressed="true">Estilo</button>
@@ -4806,10 +4863,76 @@ function reference(){
 function distance(a,b){const rad=Math.PI/180,lat=(b.lat-a.lat)*rad,lon=(b.lon-a.lon)*rad,
  h=Math.sin(lat/2)**2+Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin(lon/2)**2;
  return 6371.0088*2*Math.asin(Math.sqrt(Math.max(0,Math.min(1,h))));}
+const selectedBox=$('hANASelecionada'),nameLine=$('hANASelecionadaNome'),placeLine=$('hANASelecionadaLocal'),link=$('hANASelecionadaSHP');
+let selection=null,downloadOwner=null,downloadGeneration=null;
+const offered=new Set();
+
+function stationFromRow(row){
+ return {code:row[0],name:row[1],lat:row[2],lon:row[3],municipality:row[4],state:row[5],operating:row[6]};
+}
+function knownStation(station,code){
+ return station?.code===code&&!!station.name&&Number.isFinite(station.lat)&&Math.abs(station.lat)<=90&&
+  Number.isFinite(station.lon)&&Math.abs(station.lon)<=180;
+}
+async function stationZip(station){
+ const base='Estacao_ANA_'+station.code+'_'+station.name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9]+/g,'_').replace(/^_+|_+$/g,'');
+ const props={CODIGO:station.code,NOME:station.name,MUNICIPIO:station.municipality,ESTADO:station.state,LATITUDE:station.lat,LONGITUDE:station.lon};
+ const fields=Object.keys(props).map(name=>typeof props[name]==='number'?{name,type:'N',length:16,decimal:9}:{name,type:'C',length:name==='CODIGO'?8:100});
+ const {shp,shx}=writeSHP('point',[{geom:[[station.lon,station.lat]],props}]);
+ const zip=new JSZip();zip.file(base+'.shp',shp);zip.file(base+'.shx',shx);
+ zip.file(base+'.dbf',writeDBF(fields,[props]));zip.file(base+'.prj',prjText('EPSG:4326'));zip.file(base+'.cpg',dbfCpgText());
+ return {file:base+'.zip',blob:await zip.generateAsync({type:'blob'})};
+}
+function clearSelection(){
+ if(selection?.url){const oldURL=selection.url;setTimeout(()=>URL.revokeObjectURL(oldURL),60000);}
+ selection=null;link.hidden=true;link.removeAttribute('href');selectedBox.hidden=true;
+ nameLine.textContent='';placeLine.textContent='';
+}
+function select(auto=false){
+ const raw=$('hEst').value.trim(),code=/^\d{1,8}$/.test(raw)?codigoANA(raw):'';
+ const project=S.projectId,gen=generation();
+ if(project!==downloadOwner||gen!==downloadGeneration){offered.clear();downloadOwner=project;downloadGeneration=gen;}
+ if(!code){clearSelection();return Promise.resolve(null);}
+ if(selection?.code!==code||selection.project!==project||selection.gen!==gen){
+  clearSelection();
+  const job={code,project,gen};selection=job;
+  const current=()=>selection===job&&S.projectId===project&&generation()===gen&&codigoANA($('hEst').value)===code;
+  selectedBox.hidden=false;nameLine.textContent='Estação ANA '+code;placeLine.textContent='Consultando o cadastro…';
+  job.promise=(async()=>{
+   let station,available=true;
+   try{const data=await loadCatalog(),row=data.stations.find(r=>r[0]===code);if(row)station=stationFromRow(row);}
+   catch(_){available=false;station=[S.hidro.anaStation,S.hidro.serieStation].find(s=>knownStation(s,code));}
+   if(!current())return null;
+   if(!station){
+    placeLine.textContent=available?'Código sem localização no cadastro pluviométrico da ANA.':'Cadastro da ANA indisponível. Tente buscar a estação novamente.';
+    job.retryable=!available;return null;
+   }
+   job.station=station;
+   nameLine.textContent=station.name+' · ANA '+code;
+   const latlon=[station.lat,station.lon].map(n=>n.toLocaleString('pt-BR',{maximumFractionDigits:8})).join(' / ');
+   placeLine.textContent=[station.municipality,station.state,latlon+' (lat./long.)'].filter(Boolean).join(' · ');
+   S.hidro.anaStation={...S.hidro.anaStation,...station};
+   try{
+    const archive=await stationZip(station);if(!current())return null;
+    job.url=URL.createObjectURL(archive.blob);link.href=job.url;link.download=archive.file;link.hidden=false;
+   }catch(_){if(current()){job.retryable=true;placeLine.append(' · Falha ao preparar o Shapefile. Busque a estação novamente.');}}
+   return station;
+  })();
+ }
+ const job=selection;
+ if(job.retryable&&auto){clearSelection();return select(true);}
+ return job.promise.then(station=>{
+  if(selection!==job||project!==S.projectId||gen!==generation())return null;
+  if(station&&auto&&job.url&&!offered.has(code)&&section.isConnected&&section.getClientRects().length){offered.add(code);link.click();}
+  return station;
+ });
+}
+link.addEventListener('click',()=>{if(selection)offered.add(selection.code);});
+
 function nearest(point,rows){let found=null;for(const r of rows){const km=distance(point,{lat:r[2],lon:r[3]});if(!found||km<found.distanceKm||km===found.distanceKm&&r[0]<found.code)found={code:r[0],name:r[1],lat:r[2],lon:r[3],municipality:r[4],state:r[5],operating:r[6],distanceKm:km};}return found;}
 async function loadCatalog(){
  if(catalog)return catalog;if(loading)return loading;
- loading=(async()=>{const response=await fetch('/ana-pluviometricas.json?v=20261130',{cache:'force-cache'});if(!response.ok)throw Error('Cadastro da ANA indisponível.');const data=await response.json();
+ loading=(async()=>{const response=await fetch('/ana-pluviometricas.json?v=a665cc4ca6f4');if(!response.ok)throw Error('Cadastro da ANA indisponível.');const data=await response.json();
   if(data.version!==1||data.filter!=='TipoEstacaoCodigo=2'||!Array.isArray(data.stations)||!data.stations.length||data.stations.length>100000)throw Error('Cadastro da ANA inválido.');
   for(const r of data.stations)if(!Array.isArray(r)||!/^\d{8}$/.test(r[0])||typeof r[1]!=='string'||!Number.isFinite(r[2])||!Number.isFinite(r[3])||Math.abs(r[2])>90||Math.abs(r[3])>180)throw Error('Estação ANA inválida no cadastro.');
   catalog=data;return data;
@@ -4818,7 +4941,7 @@ async function loadCatalog(){
 async function open(force=false){
  const token=++serial,project=S.projectId,gen=generation(),point=reference(),input=$('hEst'),before=input.value,existing=S.hidro?.anaStation;
  const current=()=>token===serial&&project===S.projectId&&gen===generation()&&section.parentElement?.id==='ribbonPop';
- if(!point){status.textContent='Abra um projeto com uma área georreferenciada para localizar a estação mais próxima.';return false;}
+ if(!point){void select(!!input.value);status.textContent='Abra um projeto com uma área georreferenciada para localizar a estação mais próxima.';return false;}
  status.textContent='Localizando a estação pluviométrica mais próxima…';
  try{
   const data=await loadCatalog();if(!current())return false;
@@ -4826,18 +4949,19 @@ async function open(force=false){
   const manual=existing?.manual&&existing.code;
   const unchanged=input.value===before;
   const apply=unchanged&&(force||!manual);
-  if(apply){input.value=station.code;S.hidro.anaStation={...station,manual:false,reference:point,catalogDate:data.fetchedAt,source:data.source};root.GeoMineSessionAutosave?.markDirty?.('estação ANA mais próxima');}
+  if(apply){if(input.value!==station.code)cancelarConsultaANA();input.value=station.code;S.hidro.anaStation={...station,manual:false,reference:point,catalogDate:data.fetchedAt,source:data.source};root.GeoMineSessionAutosave?.markDirty?.('estação ANA mais próxima');}
+  void select(apply || !!manual);
   const place=[station.municipality,station.state].filter(Boolean).join(' · ');
   status.textContent=station.code+' — '+station.name+(place?'\n'+place:'')+'\n'+station.distanceKm.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+' km do '+point.label+
    (apply?'\nCódigo preenchido automaticamente.':'\nSeu código foi mantido. Use o botão abaixo para selecionar esta estação.')+
    (S.hidro.serie?.length?'\nA série já carregada foi mantida.':'')+'\nCadastro ANA consultado em '+new Date(data.fetchedAt).toLocaleDateString('pt-BR')+'.';
   again.title='Usar a estação '+station.code;return station;
- }catch(e){if(current())status.textContent='Não foi possível localizar a estação. Tente novamente ou informe o código manualmente.';return false;}
+ }catch(e){if(current()){void select(!!input.value);status.textContent='Não foi possível localizar a estação. Tente novamente ou informe o código manualmente.';}return false;}
 }
 again.onclick=()=>void open(true);
-$('hEst').addEventListener('input',()=>{const code=$('hEst').value.trim().replace(/\D/g,'');S.hidro.anaStation=code?{code,manual:true}:null;root.GeoMineSessionAutosave?.markDirty?.('código da estação ANA');});
+$('hEst').addEventListener('input',()=>{const code=$('hEst').value.trim().replace(/\D/g,'');S.hidro.anaStation=code?{code,manual:true}:null;clearSelection();if(/^\d{7,8}$/.test($('hEst').value.trim()))void select();root.GeoMineSessionAutosave?.markDirty?.('código da estação ANA');});
 status.textContent='A estação mais próxima será localizada ao abrir este painel.';
-root.GeoMineANAStation={open,reference,nearest,distance,loadCatalog};
+root.GeoMineANAStation={open,reference,nearest,distance,loadCatalog,select,clearSelection};
 })(window);
 
 </script>

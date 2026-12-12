@@ -1,9 +1,17 @@
 /* ---------- Modelo de camada ---------- */
+function layerStrokeWeight(layer){
+  return layer.sym?.weight??layer.weight??(layer.gtype==='point'?2:1);
+}
+function defSym(color,weight=1){
+  return {mode:'single',color,stroke:color,hatch:'solid',hatchScale:1,weight,fill:0.35,dash:'',
+    field:'',classes:[],cats:[],ramp:'amber'};
+}
 function addLayer(o){
   const palette=['#f5a524','#37c0aa','#e05252','#7aa2f7','#bb9af7','#9ece6a','#e0af68'];
   const col=o.color||palette[S.layers.length%palette.length];
+  const weight=o.gtype==='line'&&Number.isFinite(o.initialLineWeight)?o.initialLineWeight:layerStrokeWeight(o);
   const L={id:uid++, name:o.name, gtype:o.gtype, features:o.features, fields:o.fields, crs:o.crs,
-    color:col, weight:2, fill:0.35, visible:o.visible!==false,
+    color:col, weight, fill:0.35, visible:o.visible!==false,
     labelField:o.labelField||'', labelFields:Array.isArray(o.labelFields)?o.labelFields.slice():null,
     llayer:null, groupId:o.groupId??null,
     /* Em pontos, cada feição representa uma observação. Portanto textos
@@ -11,11 +19,7 @@ function addLayer(o){
        também migra estilos antigos que haviam herdado unique:true. */
     lbl:Object.assign(defaultLabelCfg(), o.lbl||{}, o.gtype==='point'?{unique:false}:{}),
     src:o.src||S._srcNow||null,          // arquivo de origem
-    sym:{mode:'single', color:col, stroke:col, hatch:'solid', hatchScale:1, weight:2, fill:0.35, dash:'',
-         field:'', classes:[], cats:[], ramp:'amber'}};
-  if(L.gtype==='line' && Number.isFinite(o.initialLineWeight)){
-    L.weight=o.initialLineWeight; L.sym.weight=o.initialLineWeight;
-  }
+    sym:defSym(col,weight)};
   /* Camada geográfica CONVERTE para o UTM de trabalho na entrada: shapefile
      oficial vem em SIRGAS geográfica, e mantê-la em graus deixava coordenada,
      tabela e exportação fora do padrão do projeto. A conversão é física — a
@@ -226,11 +230,11 @@ function polygonFillVisible(st){
   return st.hatch!=='none'&&(+st.fill>0||!!(st.hatch&&st.hatch!=='solid'&&PATTERN_TPL[st.hatch]));
 }
 function baseFeatureStyle(L,f){
-  const s=L.sym;
+  const s=L.sym,weight=layerStrokeWeight(L);
   const mix=(c)=>({color:c.color, stroke:c.stroke||c.color, hatch:c.hatch??s.hatch,
     hatchScale:c.hatchScale??s.hatchScale??1,
     hatchWeight:c.hatchWeight??s.hatchWeight??1,hatchAngle:c.hatchAngle??s.hatchAngle??0,
-    weight:c.weight??s.weight, fill:c.fill??s.fill, dash:c.dash??s.dash,
+    weight:c.weight??weight, fill:c.fill??s.fill, dash:c.dash??s.dash,
     arrowEnd:c.arrowEnd??s.arrowEnd??'none',arrowSize:c.arrowSize??s.arrowSize??3});
   /* Numa superfície final de bacia, o contorno é apenas o limite único de
      recorte. Preenchê-lo novamente sobre pista/taludes/caixa escurece tudo e
@@ -241,9 +245,9 @@ function baseFeatureStyle(L,f){
     const c=classOf(L,f);
     if(c) return mix(c);
     if((s.mode==='grad'&&s.classes.length)||(s.mode==='cat'&&s.cats.length))
-      return {color:'#666',stroke:'#666',hatch:'none',weight:s.weight,fill:s.fill,dash:s.dash,arrowEnd:s.arrowEnd??'none',arrowSize:s.arrowSize??3};
+      return {color:'#666',stroke:'#666',hatch:'none',weight,fill:s.fill,dash:s.dash,arrowEnd:s.arrowEnd??'none',arrowSize:s.arrowSize??3};
   }
-  return {color:s.color,stroke:s.stroke,hatch:s.hatch,hatchScale:s.hatchScale??1,hatchWeight:s.hatchWeight??1,hatchAngle:s.hatchAngle??0,weight:s.weight,fill:s.fill,dash:s.dash,arrowEnd:s.arrowEnd??'none',arrowSize:s.arrowSize??3};
+  return {color:s.color,stroke:s.stroke,hatch:s.hatch,hatchScale:s.hatchScale??1,hatchWeight:s.hatchWeight??1,hatchAngle:s.hatchAngle??0,weight,fill:s.fill,dash:s.dash,arrowEnd:s.arrowEnd??'none',arrowSize:s.arrowSize??3};
 }
 /* ---------- Biblioteca de padrões (básicos + litologias geológicas) ---------- */
 const SVGNS='http://www.w3.org/2000/svg';
@@ -1538,7 +1542,7 @@ function swatchHTML(L, item, featureStyles){
   }
   if(L.gtype==='line'){
     const it={...(item||L.sym),...featureStyles?.get(item||null)};
-    const co=it.stroke||it.color, wt=Math.min(4, it.weight??L.sym.weight??2);
+    const co=it.stroke||it.color, wt=Math.min(4, it.weight??layerStrokeWeight(L));
     const dash=(it.dash??L.sym.dash)||'';
     return `<span class="swatch" style="background:#fff;display:flex;align-items:center;justify-content:center">`+
       `<svg width="12" height="12" viewBox="0 0 12 12">`+
@@ -1550,7 +1554,7 @@ function swatchHTML(L, item, featureStyles){
   const style={color:it.color,stroke:it.stroke||it.color||L.sym.stroke,hatch:it.hatch??L.sym.hatch,
     fill:it.fill??L.sym.fill,weight:it.weight??L.sym.weight,dash:it.dash??L.sym.dash,...featureStyles?.get(item||null)};
   const background=swatchCSS(style,style.color);
-  const weight=Number(style.weight??2),dash=dashValues(style.dash).join(' ');
+  const weight=Number(style.weight??layerStrokeWeight(L)),dash=dashValues(style.dash).join(' ');
   if(weight<=0)return `<span class="swatch" style="${background};border:0"></span>`;
   if(!dash)return `<span class="swatch" style="${background}"></span>`;
   const width=Math.min(3,Math.max(0.5,weight)),inset=width/2,size=20-width;
@@ -1966,6 +1970,7 @@ function drawLayer(L,options){
       L._cnvR=L2.canvas({pane:paneNome, padding:0.3});
     R={renderer:L._cnvR, pane:paneNome};
   } else R={pane:paneNome};
+  if(L.tinSurface?.kind==='bacia-rampa-v1')R.smoothFactor=0;
   const labelUnicas=(!big&&labelAtivo(L))?labelUniqueSet(L):null;
   if(big && L.gtype!=='line' && labelAtivo(L) && !L._bigWarn){ L._bigWarn=1;
     toast(`"${L.name}": ${L.features.length.toLocaleString('pt-BR')} feições — modo desempenho (canvas, sem rótulos/padrões SVG)`); }

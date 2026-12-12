@@ -79,7 +79,6 @@ async function apply(head){
     await new Promise(r=>setTimeout(r,0));
     // Não é um arquivo salvo pela pessoa: fica marcado até ela usar Salvar.
     root.GeoMineSessionAutosave?.markDirty?.('atualização do projeto recebida');
-    try{await root.GeoMineOriginalSources?.restoreAll?.();}catch(_){}
     const texto='Projeto atualizado'+(head.note?': '+head.note:'')+' (enviado em '+when(head.at)+').';
     try{cmdLog(texto,'ok');}catch(_){}
     toast(texto);return true;

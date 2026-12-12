@@ -71,7 +71,7 @@
       "slot": "asset-007",
       "kind": "script",
       "path": "vendor/geotiff.min.js",
-      "open_tag": "<script>",
+      "open_tag": "<script id=\"geomine-geotiff-library\">",
       "close_tag": "</script>",
       "sha256": "5164a27663c11e36b64670f8894ddea22e0d13b4c0fde3afeb7ed171ee4454ac",
       "lines": 7

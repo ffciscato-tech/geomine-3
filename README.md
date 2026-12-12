@@ -3,14 +3,14 @@
 Código-fonte do GeoMine, o GIS web da CCM publicado em https://geomine-3.web.app/
 (projeto Firebase `geomine-3`).
 
-A raiz deste repositório corresponde à versão publicada em 08/12/2026 às 08h25
+A raiz deste repositório corresponde à versão publicada em 12/12/2026 às 19h52
 (horário de Brasília), e a montagem feita a partir daqui reproduz o site byte a
 byte:
 
 | Arquivo gerado | SHA-256 |
 |---|---|
-| `dist/GeoMine.html` | `149be0aa4a151e98b8e25ed462c45fe5349764fcad92ec1ca4f5cce47fb848d6` |
-| `public/index.html` | `91c4abf85d8581ecf15628b43d66c5954f955a761268e0d6de48fba348133aef` |
+| `dist/GeoMine.html` | `ff7d97e6f8d20c2dccfdb279c66722d2c005e110c782076ba6f3ead8e94810d4` |
+| `public/index.html` | `b245aac01b6e3f3ae28fe2cb07050bc7ab06d5f762d08d4d018850f3c07fc73c` |
 
 Os mesmos valores estão em `CURRENT_RELEASE.json` (`distSha256` e
 `publishedSha256`), junto com o histórico de publicações e validações.
@@ -26,6 +26,11 @@ apresentação" feito aqui e os testes correspondentes) **não está nesta
 árvore** — continua só no histórico do git. A versão de fora tem os seus
 próprios ajustes da aba Cava e o seu próprio "Publicar apresentação". A página publicada por fora embute o motor da aba Cava no
 modo `script` (só `</script` é escapado); `src/module-order.json` acompanha.
+Em 12/12/2026 às 19h52 foi publicado daqui um pacote de atualização feito por
+fora ("Hidrologia · fonte dos coeficientes C por cliente e projeto"), e o código
+da página publicada foi trazido para cá do mesmo jeito (608 trechos em 49
+arquivos sobre a árvore de 08/12; a marca de abertura do bloco `asset-007`
+ganhou `id="geomine-geotiff-library"` no manifesto).
 Os textos abaixo descrevem a base de 01/12: onde a versão de fora mudou o
 comportamento, vale o código.
 
@@ -50,26 +55,41 @@ sha256sum dist/GeoMine.html public/index.html
 ## Publicar
 
 ```bash
-python3 -I -X utf8 tools/publicar_firebase.py --canal previa   # canal de prévia temporário
-python3 -I -X utf8 tools/publicar_firebase.py --live           # site no ar
+python3 -I -X utf8 tools/publicar_pagina.py --previa          # cria a versão e põe numa prévia; não mexe no site
+python3 -I -X utf8 tools/publicar_pagina.py --live --mensagem "O que mudou"   # site no ar
+python3 -I -X utf8 tools/publicar_pagina.py --pacote PASTA --live   # pacote feito por fora (revisao.json + index.html)
 ```
 
-`tools/publicar_firebase.py` publica a pasta `public/` pela API do Firebase
-Hosting, sem o Firebase CLI, e confere os hashes dos arquivos depois de
-publicar. A credencial é a chave JSON de uma conta de serviço do projeto,
-informada por `--credencial`, por `GOOGLE_APPLICATION_CREDENTIALS` ou por
-`FIREBASE_SERVICE_ACCOUNT`. A chave padrão do projeto (`firebase-adminsdk`)
-funciona com este script; com o Firebase CLI ela é recusada por falta de uma
-permissão de consulta de serviços.
+**Publica-se só a página.** O site tem arquivos que não nascem deste
+repositório — ícones, `ana-pluviometricas.json`, `ana-chuvas-*.zip` (em
+12/12/2026 eram 20 arquivos no site contra 8 em `public/`). Por isso
+`tools/publicar_pagina.py` cria a versão nova como **cópia da que está no ar**
+e troca apenas o `/index.html`, conferindo antes e depois: a página no ar tem
+de ser a de partida (`publishedSha256` de `CURRENT_RELEASE.json`, ou a base
+registrada no pacote), os demais arquivos e a configuração do Hosting têm de
+ficar idênticos, e a página pública tem de passar a ser a nova. Se alguém
+publicou no meio do caminho, para sem ativar nada. É o mesmo procedimento do
+programa que vem nos pacotes de atualização feitos por fora
+(`geomine-publicar.zip`, pensado para o Google Cloud Shell).
 
-O workflow `.github/workflows/firebase-hosting.yml` monta e publica
-automaticamente a cada push na branch `main`, e gera um canal de prévia em
-pull requests. Ele precisa do segredo `FIREBASE_SERVICE_ACCOUNT_GEOMINE_3`
-cadastrado no repositório; sem ele, só a montagem roda.
+`tools/publicar_firebase.py` monta uma versão **só com a pasta `public/`**:
+serve para canais de prévia (`--canal`) e, com `--live`, **recusa-se a
+publicar** enquanto o site tiver arquivos que `public/` não tem — publicaria
+um site sem eles. O workflow `.github/workflows/firebase-hosting.yml` (push na
+branch `main`, segredo `FIREBASE_SERVICE_ACCOUNT_GEOMINE_3`) usa essa mesma
+montagem e tem o mesmo risco: não o religue sem trocar o passo de publicação.
+
+A credencial é a chave JSON de uma conta de serviço do projeto, informada por
+`--credencial`, por `GOOGLE_APPLICATION_CREDENTIALS` ou por
+`FIREBASE_SERVICE_ACCOUNT` (conteúdo do JSON; é o jeito que sobrevive à troca
+da máquina da sessão). A chave padrão do projeto (`firebase-adminsdk`)
+funciona com estes scripts; com o Firebase CLI ela é recusada por falta de uma
+permissão de consulta de serviços. A chave nunca entra no repositório.
 
 Antes de publicar, confirme que o site no ar ainda corresponde ao
 `publishedSha256` de `CURRENT_RELEASE.json`. Se não corresponder, alguém
-publicou de outro lugar e este repositório está desatualizado.
+publicou de outro lugar e este repositório está desatualizado: traga a página
+do ar com `tools/sincronizar_do_site.py` antes de mexer.
 
 ## Requisitos permanentes
 

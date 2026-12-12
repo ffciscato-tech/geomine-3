@@ -54,7 +54,7 @@
     </div>
     <p class="sub">CCM Engenharia · contas @ccmeng.net</p>
 
-    <div id="gmCarregando" class="msg">Carregando…</div>
+    <div id="gmCarregando" class="msg" role="status">Carregando…</div>
 
     <div id="gmEntrada" style="display:none">
       <label for="gmEmail">E-mail</label>
@@ -76,12 +76,16 @@
         Entrar com Google
       </button>
 
+      <div id="gmGoogleAlternativo" hidden>
+        <a class="bt" href="https://geomine-3.firebaseapp.com/?gm_entrada=google">Entrar pelo endereço alternativo do GeoMine</a>
+        <p class="rodape">Os projetos salvos no navegador ficam vinculados ao endereço usado para salvá-los.</p>
+      </div>
       <div class="links">
         <button id="gmBtCriar">Criar conta</button>
         <button id="gmBtEsqueci">Esqueci a senha</button>
       </div>
 
-      <div class="msg" id="gmAviso"></div>
+      <div class="msg" id="gmAviso" role="status" aria-live="polite"></div>
       <div class="conta"><span>Conta: <b id="gmConta">—</b></span></div>
     </div>
 
@@ -182,6 +186,7 @@ function criaGeoMineCloudProvider(firebaseApp, auth){
   function guardaDrive(q){
     driveSession=q;
     for(const store of driveStores)try{store().setItem(DRIVE_KEY,JSON.stringify(q));}catch(_){}
+    window.dispatchEvent(new Event('geomine:drive-authorized'));
   }
   /* AUTORIZAÇÃO DO DRIVE NO iPAD
      A janela do Google abre em outra guia e, enquanto ela está na frente, o
@@ -220,7 +225,12 @@ function criaGeoMineCloudProvider(firebaseApp, auth){
     capabilities:{drive:true,projectUpdates:true},
     get user(){ return perfil(); },
     get drivePickerConfig(){return {appId:firebaseConfig.messagingSenderId,key:firebaseConfig.pickerBrowserKey};},
-    clearDriveAccess(){driveSession=null;for(const store of driveStores)try{store().removeItem(DRIVE_KEY);}catch(_){}},
+    clearDriveAccess(rejected){
+      if(!rejected||driveSession?.token===rejected)driveSession=null;
+      for(const store of driveStores)try{
+        if(!rejected||JSON.parse(store().getItem(DRIVE_KEY)||'null')?.token===rejected)store().removeItem(DRIVE_KEY);
+      }catch(_){}
+    },
     /* options.write: gravação no Drive (Salvar e Salvar Como do projeto).
        Por escolha do usuário (14/11/2026) usa a permissão ampla do Drive, para
        o Salvar gravar em cima do arquivo original mesmo quando o projeto foi
@@ -394,17 +404,102 @@ try{
   /* Enter no campo de senha entra, como em qualquer formulário. */
   el('gmSenha').onkeydown = e => { if(e.key === 'Enter') el('gmBtEntrar').click(); };
 
-  el('gmBtGoogle').onclick = () => tenta(async () => {
-    try{ await signInWithPopup(auth, provider); }
-    catch(e){
-      /* Em boa parte dos navegadores de tablet o popup é bloqueado; nesses
-         casos a autenticação segue por redirecionamento. */
-      if(e && /popup/i.test(e.code || '')){ await signInWithRedirect(auth, provider); return; }
-      throw e;
+  const marcadorGoogle='geomine.login.google.iniciado.v1';
+  const alternativa=el('gmGoogleAlternativo');
+  const origemPrincipal=location.origin==='https://geomine-3.web.app';
+  const endereco=new URL(location.href);
+  const iniciarNoDominioDeLogin=location.origin==='https://geomine-3.firebaseapp.com'&&endereco.searchParams.get('gm_entrada')==='google';
+  if(iniciarNoDominioDeLogin){
+    endereco.searchParams.delete('gm_entrada');
+    history.replaceState(history.state,'',endereco.href);
+  }
+
+  // Só uma tentativa iniciada nesta aba pode apresentar a recuperação ao voltar.
+  // A identidade e a sessão continuam sendo verificadas pelo próprio Firebase.
+  function consumirTentativaGoogle(){
+    try{
+      const inicio=Number(sessionStorage.getItem(marcadorGoogle));
+      sessionStorage.removeItem(marcadorGoogle);
+      const idade=Date.now()-inicio;
+      return inicio>0&&idade>=0&&idade<60*60*1000;
+    }catch(_){return false;}
+  }
+  const voltandoDoGoogle=consumirTentativaGoogle();
+  let abrindoGoogle=false;
+  function respostaGoogleIncompleta(texto){
+    el('gmCarregando').style.display='none';
+    el('gmEntrada').style.display='';
+    el('gmBtGoogle').style.display=origemPrincipal?'none':'';
+    alternativa.hidden=!origemPrincipal;
+    aviso(texto,'erro');
+  }
+  function erroDeEntradaGoogle(erro){
+    const codigo=erro?.code;
+    if(codigo==='auth/web-storage-unsupported'||codigo==='auth/missing-initial-state'){
+      respostaGoogleIncompleta('O navegador não conseguiu recuperar a sessão de entrada do Google.');
+    }else if(codigo==='auth/redirect-cancelled-by-user'||codigo==='auth/user-cancelled'){
+      aviso('Entrada cancelada. Você pode tentar novamente.');
+    }else{
+      aviso(codigo==='auth/invalid-credential'?'O Google não confirmou a credencial. Tente entrar novamente.':mensagem(erro),'erro');
+    }
+  }
+  async function abrirGoogle(){
+    if(abrindoGoogle||auth.currentUser)return;
+    abrindoGoogle=true;trava(true);
+    aviso('Abrindo o Google nesta aba…');
+    const esperaPelaSaida=setTimeout(()=>{
+      if(!auth.currentUser&&abrindoGoogle&&origemPrincipal){
+        respostaGoogleIncompleta('O Google está demorando a abrir. Você pode continuar pelo endereço alternativo.');
+        trava(false);
+      }
+    },8000);
+    try{
+      try{sessionStorage.setItem(marcadorGoogle,String(Date.now()));}catch(_){}
+      await signInWithRedirect(auth,provider);
+    }catch(erro){
+      consumirTentativaGoogle();erroDeEntradaGoogle(erro);
+      abrindoGoogle=false;trava(false);
+    }finally{clearTimeout(esperaPelaSaida);}
+  }
+  // O DeX pode se identificar como Linux de desktop, inclusive com mouse e teclado.
+  // Nos aparelhos Apple e desktops Windows que já usavam a janela do Google, mantenha a sessão na origem do projeto.
+  const plataforma=navigator.userAgentData?.platform||navigator.platform||'';
+  const janelaHabitual=origemPrincipal&&!/Android|SamsungBrowser/i.test(navigator.userAgent)&&
+    (/Mac|iPad|iPhone|iPod|iOS/i.test(plataforma)||(/Win/i.test(plataforma)&&!navigator.maxTouchPoints));
+  el('gmBtGoogle').onclick=janelaHabitual?()=>tenta(async()=>{
+    try{await signInWithPopup(auth,provider);}
+    catch(erro){
+      if(erro?.code!=='auth/popup-blocked')throw erro;
+      await abrirGoogle();
+    }
+  }):abrirGoogle;
+  window.addEventListener('pageshow',evento=>{
+    // Voltar pelo histórico pode restaurar este documento, inclusive seus botões desabilitados.
+    if(evento.persisted&&abrindoGoogle){
+      consumirTentativaGoogle();abrindoGoogle=false;trava(false);
+      if(!auth.currentUser)aviso('A entrada com o Google foi interrompida. Você pode tentar novamente.');
     }
   });
-
-  getRedirectResult(auth).catch(e => aviso(mensagem(e), 'erro'));
+  let esperaPeloRetorno;
+  if(voltandoDoGoogle){
+    el('gmCarregando').textContent='Confirmando sua entrada com o Google…';
+    esperaPeloRetorno=setTimeout(()=>{
+      if(auth.currentUser||abrindoGoogle)return;
+      respostaGoogleIncompleta('A confirmação do Google está demorando. Você pode tentar novamente.');
+    },8000);
+  }
+  getRedirectResult(auth).then(resultado=>{
+    clearTimeout(esperaPeloRetorno);
+    if(resultado?.user||auth.currentUser||abrindoGoogle)return;
+    if(voltandoDoGoogle){
+      respostaGoogleIncompleta('A entrada voltou sem uma sessão confirmada. Você pode tentar novamente.');
+    }else if(iniciarNoDominioDeLogin){
+      void abrirGoogle();
+    }
+  }).catch(erro=>{
+    clearTimeout(esperaPeloRetorno);
+    if(!abrindoGoogle)erroDeEntradaGoogle(erro);
+  });
 
   let saindo = false;
   let provedorNuvem = null;

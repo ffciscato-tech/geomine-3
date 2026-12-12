@@ -559,12 +559,6 @@ window.infoLocalizaNativo=async function(id){
   infoFecha();
   if(await rasEscolherNativoAgora(r)){ infoNativoFecha(r); toast('MDT original vinculado — clique de novo no ponto para ler a cota nativa'); }
 };
-/* se o usuário clicou numa feição de drenagem, atualiza o painel */
-function drenTalvezMostra(L, f){
-  if(!L || L.gtype!=='line') return;
-  const eh = L._dren || (f && f.props && f.props.TIPO && Object.values(DREN_TIPOS).some(t=>t.nome===f.props.TIPO));
-  if(eh && typeof drenPainelInfo==='function') drenPainelInfo(L, f);
-}
 function wmsCamadasVisiveis(){
   return (S.wms||[]).filter(w=>{
     if(!w || w.protocol==='WMTS' || w.visible===false || !w.llayer) return false;
@@ -711,9 +705,8 @@ async function infoClick(latlng){
       tela();
     }else{
       if(c.r&&(c.r._cnOrto||c.r._runoffOrto)){
-        const cl=((c.r.style&&c.r.style.classes)||[]).reduce((a,x)=>
-          (!a||Math.abs(I.zi-x.value)<Math.abs(I.zi-a.value))?x:a,null);
-        li(c.r._runoffOrto?'C de deflúvio':'CN',n(I.zi,c.r._runoffOrto?3:0),'var(--amber)');
+        const cs=c.r.style?.classes||[],d=c.r.d,cl=cs[cCoverClassFinder(cs)(d,I.lin*d.nc+I.col)];
+        li(c.r._runoffOrto?'C de deflúvio':'CN',n(I.zc,c.r._runoffOrto?3:0),'var(--amber)');
         if(cl)li('Classe',esc(cl.label||''));
       }else if(rasEhDeclividade(c.r)){
         const un=rasUnidadeValor(c.r);

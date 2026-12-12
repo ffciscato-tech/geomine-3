@@ -35,14 +35,16 @@
     ['OH','OH — Solo orgânico de alto limite de liquidez','SUCS · orgânicos','slow'],
     ['PT','PT — Turfa / solo altamente orgânico','SUCS · orgânicos','slow']
   ].map(([id,label,group,infiltration])=>Object.freeze({id,label,group,infiltration}));
-  const profile='txdot-rural-upper-v1';
+  const profile='dnit-ipr724-t39-mean-v2',previousDnitId='dnit-ipr724-t39-v1',legacyId='txdot-rural-upper-v1';
   const ranges={relief:[[.08,.14],[.14,.20],[.20,.28],[.28,.35]],
     infiltration:{rapid:[.04,.06],normal:[.06,.08],slow:[.08,.12],negligible:[.12,.16]},
     vegetation:{vd:[.04,.06],vm:[.06,.08],vr:[.08,.12],solo:[.12,.16],rocha:[.12,.16],compact:[.12,.16]},
     storage:{much:[.04,.06],normal:[.06,.08],defined:[.08,.10],negligible:[.10,.12]},
     impervious:[.85,.95]};
   const assumptions=[
-    'Estimativa preliminar conservadora; limites superiores das tabelas 4-10 e 4-11 do TxDOT.',
+    'DNIT, Manual de Drenagem de Rodovias, 2ª edição, 2006, IPR 724, Tabela 39, página 220. As faixas são do manual. O GeoMine adota a média aritmética dos extremos quando o projeto não especifica outro valor na faixa.',
+    'Solos descobertos com infiltração lenta ou normal presumida pelo solo informado são associados às faixas de baixa ou moderada permeabilidade. O uso do solo e o material do piso podem ser informados em Ajustes de C.',
+    'Superfícies sem correspondência identificada no DNIT usam a referência complementar TxDOT, tabelas 4-10 e 4-11. O cadastro de telhados não se enquadra na Tabela 39.',
     'Associação de descrições/SUCS à infiltração é uma hipótese do GeoMine: solos granulares limpos bem drenados; finos e orgânicos com infiltração lenta. Não é ensaio de permeabilidade nem grupo hidrológico A–D.',
     'Rocha exposta e solo compactado: infiltração desprezível presumida. Fraturas, compactação e drenagem não são medidas pela cor da ortofoto.',
     'Cobertura vegetal estimada por RGB: densa, média e rala correspondem às condições boa, intermediária e pobre da referência.',
@@ -50,7 +52,7 @@
     'Aplicação espacial por célula adapta o método rural por segmentos. Dimensionamento pelo Método Racional se limita a pequenas bacias sem armazenamento significativo; C não representa um volume de chuva pelo SCS-CN.'
   ];
   function soil(id){return soils.find(s=>s.id===id)||null;}
-  function calculate(key,slope,settings){
+  function calculateComponents(key,slope,settings){
     if(!Object.hasOwn(ranges.vegetation,key)&&key!=='imperv')throw Error('Cobertura não reconhecida: '+key);
     const override=settings.covers?.[key];
     if(override?.reference==='manual'&&Number.isFinite(override.value)&&override.value>=0&&override.value<=1)
@@ -70,7 +72,50 @@
     const value=Number(Object.values(components).reduce((a,b)=>a+b,0).toFixed(6));
     return {value,reference:'TxDOT 4-11 · adaptação GeoMine',slopeBand:band,components,infiltration,storage};
   }
-  root.GeoMineRationalProfile=Object.freeze({id:profile,reference,soilReference,soils,ranges,assumptions,soil,calculate});
+  // DNIT, IPR 724, 2ª edição, tabela 39, página impressa 220 (224 do PDF).
+  const dnitReference='https://www.gov.br/dnit/pt-br/assuntos/planejamento-e-pesquisa/ipr/coletanea-de-manuais/vigentes/724_manual_drenagem_rodovias.pdf#page=224';
+  const materials={
+    concrete:{label:'Revestimento de concreto de cimento portland',min:.70,max:.90,covers:['imperv']},
+    bituminous:{label:'Revestimento betuminoso',min:.80,max:.95,covers:['imperv']},
+    primary:{label:'Revestimento primário',min:.40,max:.60,covers:['compact','solo']},
+    low:{label:'Solos sem revestimento com baixa permeabilidade',min:.40,max:.65,covers:['solo','compact']},
+    moderate:{label:'Solos sem revestimento com permeabilidade moderada',min:.10,max:.30,covers:['solo','compact']},
+    grassSlope:{label:'Taludes gramados',min:.50,max:.70,covers:['vd','vm','vr']},
+    meadow:{label:'Prados e campinas',min:.10,max:.40,covers:['vd','vm','vr']},
+    forest:{label:'Áreas florestais',min:.10,max:.25,covers:['vd','vm','vr']},
+    highCrop:{label:'Terrenos cultivados em zonas altas',min:.15,max:.40,covers:['vd','vm','vr','solo']},
+    valleyCrop:{label:'Terrenos cultivados em vales',min:.10,max:.30,covers:['vd','vm','vr','solo']}
+  };
+  function midpoint(row){return Number(((row.min+row.max)/2).toFixed(3));}
+  function rangeLabel(m){
+    return m.min.toFixed(2).replace('.',',')+' a '+m.max.toFixed(2).replace('.',',');
+  }
+  function calculate(key,slope,settings,surveyed){
+    const choice=settings.covers?.[key];
+    if(choice?.reference==='manual')return calculateComponents(key,slope,settings);
+    const selected=choice?.reference!=='auto'?choice?.reference:null;
+    if(selected&&(!Object.hasOwn(materials,selected)||!materials[selected].covers.includes(key)))
+      throw Error('Confira a superfície escolhida para esta cobertura.');
+    // A surveyed roof is a distinct use. A surveyed pavement supplies its own material.
+    let material=selected;
+    if(surveyed==='roof')return calculateComponents(key,slope,settings);
+    if(Object.hasOwn(materials,surveyed))material=surveyed;
+    if(!material&&key==='solo'){
+      const infiltration=soil(settings.soil)?.infiltration;
+      if(infiltration==='slow')material='low';
+      if(infiltration==='normal')material='moderate';
+    }
+    if(!material)return calculateComponents(key,slope,settings);
+    const row=materials[material],userValue=material===selected?choice.value:null;
+    const old=settings.profile===previousDnitId;
+    const value=userValue??(old?row.max:midpoint(row));
+    if(!Number.isFinite(value)||value<row.min||value>row.max)
+      throw Error('Para '+row.label+', informe C entre '+rangeLabel(row)+' ou deixe o campo vazio para usar a sugestão da faixa.');
+    return {value,reference:'DNIT · Tabela 39',dnitMaterial:material,dnitRange:[row.min,row.max],
+      criterion:userValue!=null?'project':old?'upper':'mean',slopeBand:null,components:null};
+  }
+
+  root.GeoMineRationalProfile=Object.freeze({id:profile,previousDnitId,legacyId,midpoint,reference:dnitReference,componentsReference:reference,soilReference,soils,ranges,materials,assumptions,soil,rangeLabel,calculate,calculateComponents});
 })(typeof window!=='undefined'?window:globalThis);
 /* ============================================================================
    MÓDULO HIDRO — série ANA, IDF (Gumbel+CETESB), MDE D8, dimensionamento
@@ -78,9 +123,10 @@
 S.hidro={serie:null, idf:null, dem:null, diario:null};
 
 /* ---------- Série histórica ---------- */
-function setSerie(years){
+function setSerie(years,diario,station){
   years=years.filter(r=>isFinite(r.p)&&r.p>0).sort((a,b)=>a.y-b.y);
   if(years.length<8){ toast('Série curta demais ('+years.length+' anos) — mínimo 8'); return false; }
+  if(diario!==undefined){S.hidro.diario=diario;S.hidro.serieStation=station||null;}
   S.hidro.serie=years;
   const ps=years.map(r=>r.p);
   const mean=ps.reduce((a,b)=>a+b,0)/ps.length;
@@ -112,61 +158,218 @@ function setSerie(years){
       rem.slice(0,6).map(x=>`${x.p.toFixed(1)} mm em ${String(x.D).padStart(2,'0')}/${String(x.M).padStart(2,'0')}/${x.Y}`).join('; ')+
       (rem.length>6?'…':'')+'</span>';
   }
-  document.getElementById('hSerieOut').innerHTML=html;
+  const output=document.getElementById('hSerieOut');
+  output.innerHTML=html;
+  if(S.hidro.serieStation?.code){
+    const line=document.createElement('b'),s=S.hidro.serieStation;
+    line.textContent=[s.name,'ANA '+s.code].filter(Boolean).join(' · ');
+    output.prepend(line,document.createElement('br'));
+  }
   return true;
 }
-async function fetchANA(){
-  const cod=document.getElementById('hEst').value.trim().replace(/\D/g,'');
-  if(!cod){ toast('Informe o código da estação'); return; }
-  showLoad('Consultando ANA…');
-  const urls=[
-    `https://telemetriaws1.ana.gov.br/ServiceANA.asmx/HidroSerieHistorica?codEstacao=${cod}&dataInicio=&dataFim=&tipoDados=2&nivelConsistencia=`,
-    `http://telemetriaws1.ana.gov.br/ServiceANA.asmx/HidroSerieHistorica?codEstacao=${cod}&dataInicio=&dataFim=&tipoDados=2&nivelConsistencia=`];
-  for(const url of urls){
-    try{
-      const xml=await (await fetch(url)).text();
-      const doc=new DOMParser().parseFromString(xml,'text/xml');
-      const rows=[...doc.querySelectorAll('SerieHistorica')];
-      if(!rows.length) continue;
-      const annual={}, meses={};
-      rows.forEach(r=>{
-        const data=r.querySelector('DataHora')?.textContent||'';
-        const y=+data.slice(0,4); if(!y) return;
-        const m=+data.slice(5,7);
-        const mx=parseFloat((r.querySelector('Maxima')?.textContent||'').replace(',','.'));
-        if(isFinite(mx)){ annual[y]=Math.max(annual[y]||0,mx);
-          (meses[y]=meses[y]||new Set()).add(m); }
-      });
-      hideLoad();
-      /* completude: o webservice entrega linhas MENSAIS, então o ano só vale
-         com os 12 meses. Sem esta guarda entravam anos parciais — o primeiro
-         e o último da operação — cuja "máxima anual" é só a maior de poucos
-         meses, o que enviesa o ajuste da IDF.                                */
-      const parc=Object.keys(annual).filter(y=>(meses[y]||{size:0}).size<12).map(Number);
-      const cheia=Object.entries(annual).filter(([y])=>(meses[y]||{size:0}).size>=12)
-                        .map(([y,p])=>({y:+y,p}));
-      if(setSerie(cheia)){
-        toast('Série da ANA carregada'+(parc.length?` (${parc.length} ano(s) parcial(is) descartado(s))`:''));
-        if(parc.length){ const o=document.getElementById('hSerieOut');
-          if(o) o.innerHTML+=`<br><span style="color:var(--ink-dim)">Anos incompletos descartados: ${parc.sort().join(', ')}</span>`; }
-      }
-      return;
-    }catch(e){ /* tenta próxima */ }
-  }
-  hideLoad();
-  toast('ANA inacessível pelo navegador (CORS). Baixe o CSV no portal Hidroweb e use "Carregar CSV".');
+const anaReserva = {"data": "09/12/2026", "arquivo": "/ana-chuvas-2026-12-09.zip", "estacoes": ["01243009", "02348031", "02348032", "02348036", "02348043", "02448004"]};
+let consultaChuvaANA = null;
+
+function codigoANA(valor){
+  const digitos=String(valor??'').trim().replace(/\D/g,'');
+  return digitos && digitos.length<=8 ? digitos.padStart(8,'0') : '';
 }
+
+function cancelarConsultaANA(){
+  consultaChuvaANA?.controle?.abort();
+  consultaChuvaANA=null;
+  const aviso=document.getElementById('hANAConsulta');
+  if(aviso){ aviso.replaceChildren(); aviso.hidden=true; }
+  document.getElementById('btnANA')?.removeAttribute('aria-busy');
+}
+
+function lerRespostaChuvaANA(texto,codigo){
+  const doc=new DOMParser().parseFromString(texto,'application/xml');
+  if(doc.documentElement.localName!=='DataTable' || doc.getElementsByTagNameNS('*','parsererror').length ||
+     !doc.getElementsByTagNameNS('*','diffgram').length) throw Error('A ANA retornou uma resposta inválida.');
+  const erro=doc.getElementsByTagNameNS('*','Error')[0]?.textContent.trim();
+  if(erro){
+    if(/sem dados|nenhum registro|não (?:foram |há )?encontrad/i.test(erro)) return null;
+    throw Error('O serviço da ANA informou: '+erro.slice(0,220));
+  }
+  const linhas=doc.getElementsByTagNameNS('*','SerieHistorica');
+  if(!linhas.length) return null;
+  const meses={};
+  for(const linha of linhas){
+    const campos={};
+    for(const campo of linha.children)campos[campo.localName]=campo.textContent.trim();
+    const data=/^(\d{4})-(0[1-9]|1[0-2])-\d{2}/.exec(campos.DataHora||'');
+    if(codigoANA(campos.EstacaoCodigo)!==codigo || !data) continue;
+    const chave=data[1]+'-'+data[2], nc=Number(campos.NivelConsistencia)||1;
+    if(!meses[chave]||nc>=meses[chave].nc) meses[chave]={nc,c:campos};
+  }
+  const datas=Object.keys(meses).sort();
+  if(!datas.length) throw Error('A resposta da ANA não contém registros identificáveis da estação '+codigo+'.');
+  const dia=Array.from({length:31},(_,i)=>'Chuva'+String(i+1).padStart(2,'0'));
+  const diario=diarioHidroweb(meses,(c,d)=>c[dia[d-1]],(c,d)=>c[dia[d-1]+'Status']);
+  let anos;
+  if(diario){
+    anos=maximasAnuais(diario.dias);
+  }else{
+    // Alguns acervos antigos só informam máximas mensais. Exigir os 12 meses do ano escolhido.
+    const hidro=document.getElementById('hAno').value==='hidro',grupos=new Map();
+    for(const chave of datas){
+      const valor=meses[chave].c.Maxima;
+      if(!valor) continue;
+      const p=Number(valor.replace(',','.')); if(!Number.isFinite(p)||p<0)continue;
+      const [ano,mes]=chave.split('-').map(Number),y=ano+Number(hidro&&mes>=10);
+      if(!grupos.has(y)) grupos.set(y,[]);
+      grupos.get(y).push(p);
+    }
+    anos=Array.from(grupos).filter(([,p])=>p.length===12).map(([y,p])=>({y,p:Math.max(...p)}));
+  }
+  return {diario,anos:anos.filter(r=>r.p>0),inicio:datas[0],fim:datas.at(-1)};
+}
+
+async function baixarChuvaANA(url,busca,binario=false){
+  const controle=new AbortController();busca.controle=controle;
+  const timer=setTimeout(()=>controle.abort(),20000);
+  try{
+    const r=await fetch(url,{signal:controle.signal,credentials:'omit'});
+    if(!r.ok) throw Object.assign(Error('A fonte respondeu com HTTP '+r.status+'.'),{transitorio:r.status>=500});
+    return binario ? await r.arrayBuffer() : await r.text();
+  }catch(e){
+    if(controle.signal.aborted) throw Object.assign(Error('O tempo de espera pela resposta se esgotou.'),{transitorio:true});
+    if(e instanceof TypeError) throw Object.assign(Error('Não foi possível estabelecer a conexão com a fonte.'),{transitorio:true});
+    throw e;
+  }finally{clearTimeout(timer);}
+}
+
+async function guardarChuvaANA(chave,xml){
+  try{
+    const cache=await window.caches.open('geomine-chuvas-ana-v1');
+    await cache.put(chave,new Response(xml,{headers:{'Content-Type':'application/xml','X-Data-ANA':new Date().toLocaleDateString('pt-BR')}}));
+    const entradas=await cache.keys();
+    for(const antiga of entradas.slice(0,Math.max(0,entradas.length-12)))await cache.delete(antiga);
+  }catch(_){ /* Uma restrição de armazenamento não invalida as medições recebidas. */ }
+}
+
+async function serieAlternativaANA(codigo,busca,chave){
+  try{
+    const cache=await caches.open('geomine-chuvas-ana-v1'),r=await cache.match(chave);
+    if(r){
+      const dados=lerRespostaChuvaANA(await r.text(),codigo);
+      if(dados)return {dados,origem:'Consulta salva neste aparelho em '+r.headers.get('X-Data-ANA')};
+    }
+  }catch(_){ /* O navegador pode restringir o armazenamento local. */ }
+  if(consultaChuvaANA!==busca || !anaReserva.estacoes.includes(codigo))return null;
+  const zip=await JSZip.loadAsync(await baixarChuvaANA(anaReserva.arquivo,busca,true));
+  const arquivo=zip.file(codigo+'.xml');
+  if(!arquivo)throw Error('A cópia da estação está indisponível.');
+  const dados=lerRespostaChuvaANA(await arquivo.async('string'),codigo);
+  return dados ? {dados,origem:'Acervo da ANA guardado no GeoMine em '+anaReserva.data} : null;
+}
+
+async function sugerirEstacoesANA(codigo,aviso,atual){
+  try{
+    const catalogo=await window.GeoMineANAStation.loadCatalog();
+    const ref=catalogo.stations.find(r=>r[0]===codigo);
+    if(!ref || !atual())return;
+    const ponto={lat:ref[2],lon:ref[3]},dist=window.GeoMineANAStation.distance;
+    const proximas=catalogo.stations.filter(r=>r[0]!==codigo).map(r=>({r,km:dist(ponto,{lat:r[2],lon:r[3]})}))
+      .sort((a,b)=>a.km-b.km).slice(0,3);
+    if(!proximas.length)return;
+    const titulo=document.createElement('div');titulo.textContent='Consultar outra estação próxima';aviso.append(titulo);
+    for(const {r,km} of proximas){
+      const botao=document.createElement('button');botao.type='button';botao.className='mini';
+      botao.textContent=r[0]+' · '+r[1]+' · '+km.toLocaleString('pt-BR',{maximumFractionDigits:1})+' km';
+      botao.onclick=()=>{const input=document.getElementById('hEst');input.value=r[0];input.dispatchEvent(new Event('input',{bubbles:true}));fetchANA();};
+      aviso.append(botao);
+    }
+  }catch(_){ /* O código manual continua disponível sem o inventário. */ }
+}
+
+async function fetchANA(){
+  const input=document.getElementById('hEst'),codigo=codigoANA(input.value);
+  const aviso=document.getElementById('hANAConsulta'),botao=document.getElementById('btnANA');
+  if(consultaChuvaANA?.codigo===codigo && botao.getAttribute('aria-busy')==='true')return;
+  cancelarConsultaANA();
+  aviso.hidden=false;
+  if(!codigo){aviso.textContent='Informe o código numérico da estação ANA (até 8 dígitos).';input.focus();return;}
+  const busca={codigo},projeto=S.projectId,geracao=window.GeoMineSessionAutosave?.state?.generation;
+  consultaChuvaANA=busca;
+  const cadastro=window.GeoMineANAStation.select(true);
+  const atual=()=>consultaChuvaANA===busca && S.projectId===projeto && window.GeoMineSessionAutosave?.state?.generation===geracao && codigoANA(input.value)===codigo;
+  const manter=()=>S.hidro.serie?.length?' A série em uso foi mantida.':'';
+  botao.setAttribute('aria-busy','true');aviso.textContent='Consultando a chuva da estação '+codigo+' na ANA…';
+  const url=new URL('https://telemetriaws1.ana.gov.br/ServiceANA.asmx/HidroSerieHistorica');
+  url.search=new URLSearchParams({codEstacao:codigo,dataInicio:'',dataFim:'',tipoDados:'2',nivelConsistencia:''});
+  const chave=new URL('/ana-consultas/chuva/'+codigo,location.origin).href;
+  async function consultar(){
+    const xml=await baixarChuvaANA(url,busca);
+    if(!atual())return null;
+    const dados=lerRespostaChuvaANA(xml,codigo);
+    if(dados)void guardarChuvaANA(chave,xml);
+    return {dados,origem:'Consulta direta à ANA'};
+  }
+  try{
+    let resposta;
+    try{ resposta=await consultar(); }
+    catch(e){
+      if(!atual())return;
+      aviso.textContent='Procurando uma cópia da estação '+codigo+'…';
+      try{resposta=await serieAlternativaANA(codigo,busca,chave);}catch(_){ /* Tentar de novo a fonte original. */ }
+      if(!atual())return;
+      if(!resposta){
+        if(!e.transitorio || navigator.onLine===false)throw e;
+        aviso.textContent='Tentando novamente o serviço da ANA para a estação '+codigo+'…';
+        resposta=await consultar();
+      }
+    }
+    if(!atual()||!resposta)return;
+    const station=await cadastro;if(!atual())return;
+    const titulo=station?station.name+' · ANA '+codigo:'ANA '+codigo;
+    const {dados,origem}=resposta;
+    if(!dados){
+      aviso.textContent='A ANA não retornou registros de chuva para a estação '+titulo+'.'+manter();
+      await sugerirEstacoesANA(codigo,aviso,atual);return;
+    }
+    const periodo=d=>d.slice(5,7)+'/'+d.slice(0,4);
+    const info='Estação '+titulo+' · '+periodo(dados.inicio)+' a '+periodo(dados.fim)+' · '+origem+'.';
+    if(dados.anos.length<8){
+      aviso.textContent=info+' '+dados.anos.length+' ano(s) utilizáveis. O ajuste da IDF requer ao menos 8.'+manter();
+      await sugerirEstacoesANA(codigo,aviso,atual);return;
+    }
+    if(setSerie(dados.anos,dados.diario,station||{code:codigo})){
+      aviso.textContent=info;
+      if(!dados.diario)aviso.append(' Máximas calculadas pelos 12 registros mensais de cada ano completo.');
+      toast('Série de chuva carregada · '+codigo+' · '+dados.anos.length+' anos');
+      window.GeoMineSessionAutosave?.markDirty?.('série de chuva da ANA');
+    }
+  }catch(e){
+    if(atual())aviso.textContent='Não foi possível consultar a chuva da estação '+codigo+'. '+e.message+' Tente novamente ou importe o CSV HidroWeb.'+manter();
+  }finally{if(consultaChuvaANA===busca)botao.removeAttribute('aria-busy');}
+}
+
 /* Lê o CSV do HidroWeb pelas colunas DIÁRIAS (Chuva01..Chuva31), e não pela coluna
    "Maxima" do mês. Isso permite: (a) preferir o registro consistido ao bruto,
    (b) descartar os dias marcados como acumulados (Status = 4), (c) detectar leituras
    espúrias e (d) montar as máximas por ano hidrológico — que é o que o Atlas faz. */
-function parseHidrowebCSV(text){
-  const lines=text.split(/\r?\n/);
+function parseHidrowebCSV(text,destino=S.hidro){
+  let lines=text.split(/\r?\n/);
   let hdr=-1, H=null;
   for(let i=0;i<lines.length;i++){
-    if(lines[i].startsWith('EstacaoCodigo;')){ hdr=i; H=lines[i].split(';').map(c=>c.trim()); break; }
+    const header=lines[i].trim().replace(/"/g,'');
+    if(header.startsWith('EstacaoCodigo;')){hdr=i;H=header.split(';').map(c=>c.trim());break;}
   }
   if(hdr<0) return parseHidrowebCSVLegacy(text);   // formato antigo/colado
+  const codes=new Set();
+  for(let i=hdr+1;i<lines.length;i++){
+    const end=lines[i].indexOf(';');if(end<0)continue;
+    const cell=lines[i].slice(0,end).trim().replace(/"/g,'');
+    if(/^\d{1,8}$/.test(cell))codes.add(codigoANA(cell));
+  }
+  if(codes.size>1){
+    const chosen=codigoANA(document.getElementById('hEst')?.value);
+    if(!codes.has(chosen))throw Error('O CSV contém várias estações. Informe no painel o código da estação desejada e carregue o CSV novamente.');
+    lines=lines.filter((line,i)=>i<=hdr||codigoANA(line.split(';',1)[0])===chosen);
+    text=lines.join('\n');destino.stationCode=chosen;
+  }else destino.stationCode=codes.values().next().value||null;
   const iData=H.indexOf('Data'), iNC=H.indexOf('NivelConsistencia');
   const cD=[], cS=[];
   for(let d=1;d<=31;d++){
@@ -174,9 +377,6 @@ function parseHidrowebCSV(text){
     cS.push(H.indexOf('Chuva'+String(d).padStart(2,'0')+'Status'));
   }
   if(iData<0 || cD[0]<0) return parseHidrowebCSVLegacy(text);
-  const dep = document.getElementById('hDep') ? document.getElementById('hDep').value==='1' : true;
-  const num=v=>{ if(v==null) return NaN; v=String(v).replace(/"/g,'').trim().replace(',','.');
-                 return v===''?NaN:parseFloat(v); };
   // 1ª passada: registros por mês, preferindo o consistido (NC=2)
   const meses={};
   for(let i=hdr+1;i<lines.length;i++){
@@ -187,21 +387,31 @@ function parseHidrowebCSV(text){
     const nc=iNC>=0? (+String(c[iNC]).replace(/\D/g,'')||1) : 1;
     if(!meses[key] || nc>=meses[key].nc) meses[key]={nc, c};
   }
+  const diario=diarioHidroweb(meses,(c,d)=>c[cD[d-1]],(c,d)=>c[cS[d-1]]);
+  if(!diario)return parseHidrowebCSVLegacy(text);
+  destino.diario=diario;
+  return maximasAnuais(diario.dias);
+}
+function diarioHidroweb(meses,valorDia,statusDia){
+  const dep = document.getElementById('hDep') ? document.getElementById('hDep').value==='1' : true;
+  const num=v=>{ if(v==null) return NaN; v=String(v).replace(/"/g,'').trim().replace(',','.');
+                 return v===''?NaN:parseFloat(v); };
+  let temMedicao=false;
   // 2ª passada: série diária
   const dias=[];
   Object.entries(meses).forEach(([key,rec])=>{
     const [Y,M]=key.split('-').map(Number);
     for(let d=1;d<=31;d++){
-      if(cD[d-1]<0) continue;
-      const p=num(rec.c[cD[d-1]]); if(!isFinite(p)) continue;
-      const st = cS[d-1]>=0 ? (+String(rec.c[cS[d-1]]).replace(/\D/g,'')||1) : 1;
+      const p=num(valorDia(rec.c,d)); if(!Number.isFinite(p)||p<0) continue;
+      temMedicao=true;
+      const st=Number(statusDia(rec.c,d))||1;
       if(dep && st===4) continue;               // acumulado — não é chuva de 1 dia
       const dt=new Date(Y, M-1, d);
       if(dt.getMonth()!==M-1) continue;         // dia inexistente no mês
       dias.push({Y, M, D:d, p, st});
     }
   });
-  if(!dias.length) return parseHidrowebCSVLegacy(text);
+  if(!temMedicao) return null;
   // depuração de espúrios: valores repetidos e absurdos (falha de sensor/data logger)
   let removidos=[];
   if(dep){
@@ -215,8 +425,7 @@ function parseHidrowebCSV(text){
     for(let i=dias.length-1;i>=0;i--){ const x=dias[i];
       if(bad.has(x.Y+'-'+x.M+'-'+x.D)) dias.splice(i,1); }
   }
-  S.hidro.diario={dias, removidos};
-  return maximasAnuais(dias);
+  return {dias,removidos};
 }
 /* Máximas anuais — por ano civil ou hidrológico (01/out a 30/set, rotulado pelo ano final) */
 function maximasAnuais(dias){
@@ -1456,6 +1665,7 @@ async function religaFonte(r, file,options={}){
     try{
       if(eraDem){if(typeof hShadeOff==='function')hShadeOff(true);if(typeof hInvalidaD8==='function')hInvalidaD8(nova);}
       if(typeof layoutInvalidateOrtho==='function')layoutInvalidateOrtho('mdt-source');
+      if(rasCur===r)window.GeoMineNativeRasterPanel?.refresh(r);
       renderRaster(r);refreshUI();
     }catch(e){console.warn('Exibição do MDT religado:',e);}
     toast('“'+r.name+'” '+(mesmoLevantamento?'religada ao arquivo pleno':'agora usa “'+file.name+'”')+' ('+nf(nova._W0||nova.nc,0)+' × '+nf(nova._H0||nova.nr,0)+' células)');
@@ -2617,10 +2827,25 @@ function watershedAt(d, x, y, opt){
 
 /* ---------- Handlers ---------- */
 document.getElementById('btnANA').onclick=fetchANA;
+document.getElementById('hEst').addEventListener('input',cancelarConsultaANA);
 document.getElementById('hCSV').addEventListener('change',async e=>{
   const f=e.target.files[0]; if(!f)return;
-  try{ const years=parseHidrowebCSV(await f.text());
-    if(setSerie(years)) toast('CSV carregado'); }
+  cancelarConsultaANA();
+  const leitura={}, projeto=S.projectId, geracao=window.GeoMineSessionAutosave?.state?.generation;
+  consultaChuvaANA=leitura;
+  try{ const texto=await f.text();
+    if(consultaChuvaANA!==leitura||projeto!==S.projectId||geracao!==window.GeoMineSessionAutosave?.state?.generation)return;
+    const destino={diario:null}, years=parseHidrowebCSV(texto,destino);
+    let station=null;
+    if(destino.stationCode){
+      const input=document.getElementById('hEst');input.value=destino.stationCode;
+      S.hidro.anaStation={code:destino.stationCode,manual:true};
+      station=await window.GeoMineANAStation.select(true);
+      if(consultaChuvaANA!==leitura||projeto!==S.projectId||geracao!==window.GeoMineSessionAutosave?.state?.generation)return;
+    }
+    if(setSerie(years,destino.diario,station||(destino.stationCode?{code:destino.stationCode}:null))){
+      toast('CSV carregado');window.GeoMineSessionAutosave?.markDirty?.('série de chuva por CSV');
+    } }
   catch(err){ toast('Erro no CSV: '+err.message); }
   e.target.value='';
 });
@@ -2630,14 +2855,15 @@ document.getElementById('btnPaste').onclick=()=>{
   b.style.display=show?'block':'none'; ok.style.display=show?'block':'none';
 };
 document.getElementById('btnPasteOk').onclick=()=>{
-  if(setSerie(parsePasted(document.getElementById('hPasteBox').value))) toast('Máximas anuais registradas');
+  cancelarConsultaANA();
+  if(setSerie(parsePasted(document.getElementById('hPasteBox').value),null)) toast('Máximas anuais registradas');
 };
 document.getElementById('btnIDF').onclick=runIDF;
 ['hAno','hDep'].forEach(id=>{
   const el=document.getElementById(id); if(!el) return;
   el.onchange=()=>{
     if(id==='hAno' && S.hidro.diario){ setSerie(maximasAnuais(S.hidro.diario.dias)); toast('Máximas recalculadas'); }
-    else if(id==='hDep') toast('Recarregue o CSV para aplicar');
+    else if(id==='hDep') toast('Consulte a estação ou recarregue o CSV para aplicar a depuração');
   };
 });
 document.getElementById('btnIdfPNG').onclick=()=>{
@@ -3303,6 +3529,87 @@ const C_RURAL_TABLE={
   cultivated:[[.30,.50,.60],[.40,.60,.70],[.50,.70,.80]]
 };
 const C_COVER_NAMES={vd:'Vegetação densa',vm:'Vegetação média',vr:'Vegetação rala',solo:'Solo exposto',rocha:'Rocha exposta',compact:'Solo compactado / antropizado',imperv:'Superfície impermeável'};
+// Sources for Rational Method C. Stable class codes identify equal-valued surfaces on the map.
+const C_SJC='sjc-pddmap-q22-v1', C_FHWA='fhwa-hec22-4-t41-v1', C_CUSTOM='project-c-reference-v1';
+const C_SOURCES={
+  [GeoMineRationalProfile.id]:{label:'DNIT · Manual de Drenagem de Rodovias',short:'DNIT',table:'Tabela 39, p. 220',url:GeoMineRationalProfile.reference},
+  [C_SJC]:{label:'Prefeitura de São José dos Campos · PDDMAP',short:'PMSJC',table:'Quadro 22, p. 88',url:'https://www.sjc.sp.gov.br/media/jb4mjcqg/pddmap-etapa-1_08_11_2021.pdf#page=101',field:'PDDMAP22',rows:{
+    app:[32,'Área verde de preservação permanente',.20,.20,'vd'],
+    jardim:[33,'Jardim sobre solo natural',.40,.40,'vm'],
+    pedDrenante:[34,'Circulação de pedestres em piso drenante',.40,.40,'compact'],
+    pedImpermeavel:[35,'Circulação de pedestres em piso impermeável',.85,.85,'imperv'],
+    veicDrenante:[36,'Circulação de veículos em piso drenante',.70,.70,'compact'],
+    veicConcreto:[37,'Circulação de veículos em concreto, asfalto ou bloquete',.85,.85,'imperv'],
+    veicPedra:[38,'Circulação de veículos em paralelepípedo',.90,.90,'imperv'],
+    telhadoVerde:[39,'Jardim sobre laje ou telhado verde',.70,.70,'vm'],
+    cobertura:[40,'Cobertura de telhas ou laje',.95,.95,'imperv']
+  }},
+  [GeoMineRationalProfile.legacyId]:{label:'TxDOT · Hydraulic Design Manual',short:'TxDOT',table:'Tabelas 4-10 e 4-11',url:GeoMineRationalProfile.componentsReference},
+  [C_FHWA]:{label:'FHWA · Urban Drainage Design Manual',short:'FHWA',table:'HEC-22, 4ª ed., Tabela 4.1, p. 26',url:'https://www.fhwa.dot.gov/engineering/hydraulics/pubs/hif24006.pdf#page=58',field:'HEC22',rows:{
+    centro:[48,'Comércio central',.70,.95,'compact'],bairro:[49,'Comércio de bairro',.50,.70,'compact'],
+    unifamiliar:[50,'Residência unifamiliar',.30,.50,'compact'],multiIsolada:[51,'Residência multifamiliar isolada',.40,.60,'compact'],
+    multiGeminada:[52,'Residência multifamiliar geminada',.60,.75,'compact'],suburbio:[53,'Área residencial suburbana',.25,.40,'compact'],
+    apartamentos:[54,'Edifícios de apartamentos',.50,.70,'compact'],industriaLeve:[55,'Área industrial leve',.50,.80,'compact'],
+    industriaPesada:[56,'Área industrial pesada',.60,.90,'compact'],parque:[57,'Parque ou cemitério',.10,.25,'vm'],
+    recreio:[58,'Área de recreação',.20,.40,'compact'],ferrovia:[59,'Pátio ferroviário',.20,.40,'compact'],
+    natural:[60,'Área sem urbanização',.10,.30,'solo'],gramaAreiaPlana:[61,'Gramado em solo arenoso, plano (até 2%)',.05,.10,'vm'],
+    gramaAreiaMedia:[62,'Gramado em solo arenoso, declive de 2 a 7%',.10,.15,'vm'],gramaAreiaForte:[63,'Gramado em solo arenoso, declive acima de 7%',.15,.20,'vm'],
+    gramaPesadaPlana:[64,'Gramado em solo pesado, plano (até 2%)',.13,.17,'vm'],gramaPesadaMedia:[65,'Gramado em solo pesado, declive de 2 a 7%',.18,.22,'vm'],
+    gramaPesadaForte:[66,'Gramado em solo pesado, declive acima de 7%',.25,.35,'vm'],asfalto:[67,'Rua asfaltada',.70,.95,'imperv'],
+    concreto:[68,'Rua em concreto',.80,.95,'imperv'],tijolos:[69,'Rua em tijolos',.70,.85,'imperv'],
+    passeio:[70,'Acessos e passeios',.75,.85,'imperv'],telhado:[71,'Telhados',.75,.95,'imperv']
+  }},
+  [C_CUSTOM]:{label:'Outra fonte do projeto',short:'Outra fonte',table:''},
+  [GeoMineRationalProfile.previousDnitId]:{label:'DNIT · limite superior (versão anterior)',short:'DNIT',table:'Tabela 39, p. 220',url:GeoMineRationalProfile.reference}
+};
+function cSourceInfo(settings){
+  const source=Object.hasOwn(C_SOURCES,settings?.profile)?C_SOURCES[settings.profile]:null;
+  if(settings?.profile!==C_CUSTOM)return source;
+  return {...source,short:settings.citation||source.short,label:settings.citation||source.label,url:cHttpUrl(settings.url)};
+}
+function cHttpUrl(raw){
+  if(!raw)return '';
+  try{const u=new URL(raw);return ['https:','http:'].includes(u.protocol)?u.href:'';}catch(_){return '';}
+}
+function cTerrainMethod(id){return [GeoMineRationalProfile.id,GeoMineRationalProfile.previousDnitId,GeoMineRationalProfile.legacyId].includes(id);}
+function cRowDescription(row){return row[1]+' · '+(row[2]===row[3]?fmtNum(row[2],2):fmtNum(row[2],2)+' a '+fmtNum(row[3],2));}
+function cSurfaceDetail(row){
+  const key=row[4],cor={vd:'#267148',vm:'#8ab65c',solo:'#c88245',compact:'#ae8d69',imperv:'#687986'}[key];
+  return {key,nome:row[1],cor,broad:key==='vd'||key==='vm'?3:key==='solo'?1:2};
+}
+function cSourceRecord(profile,layer,feature,material){
+  if(profile===GeoMineRationalProfile.id||profile===GeoMineRationalProfile.previousDnitId)return cRegistroDnit(layer,feature,material);
+  const source=C_SOURCES[profile];if(!source?.rows)return null;
+  const props=feature.props||{};
+  const tag=Object.keys(props).find(k=>cCadastroNome(k)===source.field.toLowerCase());
+  const given=String(tag?props[tag]??'':'').trim();
+  if(!given)return null;
+  const future=/\b(projetad[oa]s?|futur[oa]s?|propost[oa]s?|previst[oa]s?|planejad[oa]s?|a construir|em construcao|demolid[oa]s?|a demolir|proposed|demolished|construction)\b/;
+  if(future.test(cCadastroNome(layer.name))||Object.entries(props).some(([k,v])=>(cSituacaoCadastro.has(cCadastroNome(k))||cCamposCobertura.has(cCadastroNome(k)))&&future.test(cCadastroNome(v))))return null;
+  const norm=cCadastroNome(given);
+  const id=Object.keys(source.rows).find(k=>cCadastroNome(k)===norm||cCadastroNome(source.rows[k][1])===norm);
+  if(!id)throw Error(source.field+' desconhecido em '+layer.name+' · '+given);
+  return {surface:id,value:null,det:cSurfaceDetail(source.rows[id])};
+}
+function cTabulatedValue(key,settings,surveyed){
+  const source=C_SOURCES[settings.profile],choice=settings.covers?.[key];
+  if(settings.profile===C_CUSTOM){
+    const value=choice?.value;if(value==null)return null;
+    if(!Number.isFinite(value)||value<0||value>1)throw Error('Confira o valor de C para '+C_COVER_NAMES[key]+'.');
+    return {value,reference:settings.citation,criterion:'project',slopeBand:null,components:null};
+  }
+  let id=Object.hasOwn(source.rows,surveyed)?surveyed:null;
+  if(!id&&surveyed==='roof')id=settings.profile===C_SJC?'cobertura':'telhado';
+  if(!id&&settings.profile===C_FHWA)id={bituminous:'asfalto',concrete:'concreto'}[surveyed];
+  if(!id&&choice?.reference!=='auto')id=choice?.reference;
+  if(!id)return null;
+  const row=source.rows[id];if(!row)throw Error('Confira o enquadramento de '+C_COVER_NAMES[key]+' na tabela selecionada.');
+  const explicit=settings.profile===C_FHWA&&choice?.reference===id?choice.value:null;
+  const value=explicit??Number(((row[2]+row[3])/2).toFixed(4));
+  if(!Number.isFinite(value)||value<row[2]||value>row[3])throw Error('C fora da faixa da fonte para '+row[1]+'.');
+  return {value,reference:source.short+' · '+source.table,sourceClass:id,criterion:row[2]===row[3]?'table':explicit==null?'mean':'project',slopeBand:null,components:null};
+}
+
 const C_COVER_DEFAULTS={vd:'auto',vm:'auto',vr:'auto',solo:'auto',rocha:'auto',compact:'auto',imperv:'auto'};
 function cSoilsRefresh(){
   const e=document.getElementById('hCSoil');if(!e||e.dataset.catalog)return;
@@ -3313,38 +3620,256 @@ function cSoilsRefresh(){
     group.append(new Option(s.label,s.id));}
   e.dataset.catalog='geotechnical-v1';e.value=selected;
 }
-function cCoverageSettings(){
-  const covers={};for(const key of Object.keys(C_COVER_DEFAULTS)){
-    const raw=document.getElementById('hCValue_'+key)?.value?.trim()||'';
-    covers[key]={reference:document.getElementById('hCRef_'+key)?.value||C_COVER_DEFAULTS[key],value:raw===''?null:Number(raw.replace(',','.'))};
+let cActiveSource=GeoMineRationalProfile.id;
+let cAlternatives={};
+let cClient={name:'',inherit:false,preset:null};
+const cInput=id=>document.getElementById(id);
+function cSourceOptions(id){
+  const source=C_SOURCES[id],list=cInput('hCSource');
+  if(!list.options.length)for(const [key,s] of Object.entries(C_SOURCES)){
+    if(key!==GeoMineRationalProfile.previousDnitId)list.add(new Option(s.label,key));
   }
-  return {version:2,profile:GeoMineRationalProfile.id,soil:document.getElementById('hCSoil')?.value||'',storage:document.getElementById('hCStorage')?.value||'negligible',fallbackSlope:document.getElementById('hCSlope')?.value||'',covers};
+  if(id===GeoMineRationalProfile.previousDnitId&&!Array.from(list.options).some(o=>o.value===id))list.add(new Option(source.label,id));
+  list.value=id;
+  const editor=cInput('hCCoverEdit');
+  if(!editor.options.length){for(const [key,label] of Object.entries(C_COVER_NAMES))editor.add(new Option(label,key));editor.value='imperv';}
+  for(const key of Object.keys(C_COVER_NAMES)){
+    const ref=cInput('hCRef_'+key);
+    ref.replaceChildren(new Option(source.rows?'Usar cadastro da superfície':'Automático','auto'));
+    if(source.rows){for(const [i,row] of Object.entries(source.rows))ref.add(new Option(cRowDescription(row),i));}
+    else{
+      if(id!==GeoMineRationalProfile.legacyId&&id!==C_CUSTOM){
+        for(const [i,row] of Object.entries(GeoMineRationalProfile.materials))if(row.covers.includes(key))ref.add(new Option(row.label+' ('+GeoMineRationalProfile.rangeLabel(row)+')',i));
+      }
+      ref.add(new Option('Valor informado','manual'));
+    }
+  }
 }
-function cCoverageRestore(settings){
-  cSoilsRefresh();
-  for(const [id,value] of [['hCSoil',settings?.soil||''],['hCStorage',settings?.storage||'negligible'],['hCSlope',settings?.fallbackSlope||'']]){const e=document.getElementById(id);if(e)e.value=value;}
-  for(const key of Object.keys(C_COVER_DEFAULTS)){
-    const ref=document.getElementById('hCRef_'+key),value=document.getElementById('hCValue_'+key),saved=settings?.covers?.[key];
-    const manual=saved?.reference==='manual'&&Number.isFinite(saved?.value);
-    if(ref)ref.value=manual?'manual':'auto';
-    if(value)value.value=manual?String(saved.value):'';
+function cCoverageSettings(){
+  const id=cActiveSource,covers={};
+  for(const key of Object.keys(C_COVER_NAMES)){
+    const input=cInput('hCValue_'+key),ref=cInput('hCRef_'+key)?.value||'auto';
+    const raw=input?.value?.trim()||'';
+    covers[key]={reference:id===C_CUSTOM?'manual':ref,value:id===C_SJC||ref==='auto'&&id!==C_CUSTOM||!raw?null:Number(raw.replace(',','.'))};
   }
+  const material=cInput('hCUseFootprints')?.checked===false?{useImperviousFootprints:false}:{};
+  if(!cTerrainMethod(id))return {version:4,profile:id,...(id===C_CUSTOM?{citation:cInput('hCSourceName').value.trim(),url:cInput('hCSourceUrl').value.trim()}:{}),covers,...material};
+  return {version:3,profile:id,soil:cInput('hCSoil')?.value||'',storage:cInput('hCStorage')?.value||'negligible',fallbackSlope:cInput('hCSlope')?.value||'',covers,...material};
+}
+function cApplySource(settings){
+  cActiveSource=Object.hasOwn(C_SOURCES,settings?.profile)?settings.profile:GeoMineRationalProfile.id;
+  cSoilsRefresh();cSourceOptions(cActiveSource);
+  cInput('hCUseFootprints').checked=settings?.useImperviousFootprints!==false;
+  for(const [id,value] of [['hCSourceName',settings?.citation],['hCSourceUrl',settings?.url],['hCSoil',settings?.soil],['hCStorage',settings?.storage||'negligible'],['hCSlope',settings?.fallbackSlope]])
+    cInput(id).value=value||'';
+  for(const key of Object.keys(C_COVER_NAMES)){
+    const ref=cInput('hCRef_'+key),input=cInput('hCValue_'+key),saved=settings?.covers?.[key];
+    const supported=Array.from(ref.options).some(o=>o.value===saved?.reference);
+    ref.value=cActiveSource===C_CUSTOM?'manual':supported?saved.reference:'auto';
+    input.dataset.source=ref.value;
+    input.value=supported&&Number.isFinite(saved.value)?String(saved.value):'';
+  }
+  cCoverageUI();
+}
+function cSwitchSource(id){
+  if(!Object.hasOwn(C_SOURCES,id)||id===cActiveSource)return;
+  cAlternatives[cActiveSource]=cCoverageSettings();
+  cApplySource(cAlternatives[id]||{profile:id});
 }
 function cCoverageUI(){
+  const list=cInput('hCSource');if(!list.options.length)cSourceOptions(cActiveSource);
   cSoilsRefresh();
-  const isC=cnProduct()==='c';
-  const mdt=document.getElementById('hCnMDT'),mdtLabel=document.querySelector('label[for="hCnMDT"]');
+  const id=cActiveSource,source=C_SOURCES[id],isC=cnProduct()==='c',terrain=cTerrainMethod(id);
+  const display=(field,show)=>{const e=cInput(field);if(e)e.style.display=show?'':'none';const label=document.querySelector('label[for="'+field+'"]');if(label)label.style.display=show?'':'none';};
+  for(const field of ['hCSoil','hCSlope','hCStorage'])display(field,terrain);
+  display('hCnGrupoOrto',!isC);display('hCnMDT',!isC||terrain);
+  const mdt=cInput('hCnMDT'),lbl=document.querySelector('label[for="hCnMDT"]');
   if(mdt?.options[0])mdt.options[0].textContent=isC?'Automático — MDT do projeto':'Sem MDT';
-  if(mdtLabel)mdtLabel.textContent=isC?'MDT para declividade':'MDT auxiliar (opcional)';
-  for(const key of Object.keys(C_COVER_DEFAULTS)){
-    const value=document.getElementById('hCValue_'+key),ref=document.getElementById('hCRef_'+key);
-    if(value){value.disabled=cnOrtoBusy||ref?.value!=='manual';value.placeholder=ref?.value==='manual'?'Ajuste opcional':'Automático';}
+  if(lbl)lbl.textContent=isC?'MDT para declividade':'MDT auxiliar (opcional)';
+  cInput('hCCustom').hidden=id!==C_CUSTOM;
+  const link=cInput('hCReferenciaDNIT');link.parentElement.hidden=!source.url;
+  if(source.url){link.href=source.url;link.textContent=source.short+' · '+source.table;}
+  cInput('hCSurveyHint').textContent=id===C_SJC?'No polígono, o atributo PDDMAP22 identifica a classe pelo nome ou código da tabela. Piso drenante exige sub-base natural, base filtrante e revestimento poroso.':
+    id===C_FHWA?'No polígono, o atributo HEC22 identifica a classe pelo nome ou código da tabela.':
+    id===C_CUSTOM?'Informe a referência e o C para cada cobertura em Ajustes de C. Coberturas sem valor ficam pendentes.':
+    id===GeoMineRationalProfile.legacyId?'A cobertura, o solo e o relevo orientam o cálculo pelas tabelas do TxDOT.':
+    'Use Material para concreto ou asfalto, DNIT39 para uma superfície da tabela e C_LOCAL para indicar seu valor na faixa.';
+  cInput('hCAdjustHint').textContent=id===C_SJC?'Selecione a classe municipal aplicável a cada cobertura. O coeficiente vem diretamente do Quadro 22. Sem enquadramento, a área fica pendente.':
+    id===C_FHWA?'Escolha o uso ou revestimento da Tabela 4.1. A sugestão é a média da faixa. Você pode indicar outro valor dentro dela.':
+    id===C_CUSTOM?'Preencha o C das coberturas que sua referência caracteriza, de 0 a 1.':
+    id===GeoMineRationalProfile.legacyId?'O cálculo usa as tabelas urbana e rural do TxDOT. Valores informados ficam identificados no resultado.':
+    'Escolha a superfície da Tabela 39. A declividade e o solo entram no cálculo complementar do TxDOT quando a superfície fica sem correspondência no DNIT.';
+  const details=cInput('hCSourceTable');
+  details.hidden=!source.rows;
+  if(source.rows&&details.dataset.id!==id){
+    cInput('hCSourceRows').replaceChildren(...Object.entries(source.rows).map(([k,row])=>{
+      const tr=document.createElement('tr');for(const val of [row[1],row[2]===row[3]?fmtNum(row[2],2):fmtNum(row[2],2)+'–'+fmtNum(row[3],2),k]){
+        const td=document.createElement('td');td.textContent=val;tr.append(td);
+      }return tr;
+    }));details.dataset.id=id;
   }
-  const group=document.getElementById('hCnGrupoOrto'),label=document.querySelector('label[for="hCnGrupoOrto"]');
-  if(group)group.style.display=isC?'none':'';if(label)label.style.display=isC?'none':'';
+  for(const key of Object.keys(C_COVER_NAMES)){
+    const val=cInput('hCValue_'+key),ref=cInput('hCRef_'+key),r=ref.closest('.c-cover-row');
+    if(r)r.style.display=cInput('hCCoverEdit').value===key?'':'none';
+    const selected=ref.value,row=source.rows?.[selected],material=terrain&&GeoMineRationalProfile.materials[selected];
+    if(val.dataset.source!==selected){val.value='';val.dataset.source=selected;}
+    const fixed=id===C_SJC;
+    ref.style.display=id===C_CUSTOM?'none':'';
+    val.disabled=cnOrtoBusy||fixed||selected==='auto';
+    val.step='any';val.min=String(row?.[2]??material?.min??0);val.max=String(row?.[3]??material?.max??1);
+    val.placeholder=row?((row[2]+row[3])/2).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:3}):material?(id===GeoMineRationalProfile.previousDnitId?material.max:GeoMineRationalProfile.midpoint(material)).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:3}):selected==='manual'?'C':'Cadastro';
+    val.title=material?'C entre '+GeoMineRationalProfile.rangeLabel(material):row?cRowDescription(row):'';
+  }
+  cClientUI();
 }
-function cRationalValue(key,slope,settings){
-  if(settings.profile===GeoMineRationalProfile.id)return GeoMineRationalProfile.calculate(key,slope,settings);
+function cSourceProblem(settings){
+  if(settings.profile===C_CUSTOM){
+    if(!settings.citation)return 'Informe o título, o órgão ou a publicação da fonte de C.';
+    if(settings.url&&!cHttpUrl(settings.url))return 'Informe um link HTTP ou HTTPS válido para a referência.';
+  }
+  return '';
+}
+
+// The selected client's preset travels inside the project. The account's local catalogue
+// reuses it in other projects while offline and keeps distinct clients and users separate.
+function cClientPrefix(){
+  let uid;try{uid=window.GeoMineCloudProvider?.user?.uid||window.GeoMineSessionAutosave?.state?.ownerUid;}catch(_){}
+  return 'geomine.c-client.v1.'+encodeURIComponent(uid||'offline')+'/';
+}
+function cClientKey(name){return cClientPrefix()+encodeURIComponent(name.trim().normalize('NFC').toLocaleLowerCase('pt-BR'));}
+function cValidPreset(p){
+  return p&&typeof p.name==='string'&&p.name.trim()&&Number.isFinite(p.at)&&Object.hasOwn(C_SOURCES,p.settings?.profile);
+}
+function cRememberPreset(p){
+  if(!cValidPreset(p))return;
+  try{
+    const k=cClientKey(p.name),prev=JSON.parse(localStorage.getItem(k));
+    if(!cValidPreset(prev)||prev.at<p.at)localStorage.setItem(k,JSON.stringify(p));
+  }catch(_){}
+}
+function cFindPreset(name,portable){
+  if(!name)return null;
+  const key=cClientKey(name);
+  let best=cValidPreset(portable)&&cClientKey(portable.name)===key?portable:null;
+  try{const local=JSON.parse(localStorage.getItem(key));if(cValidPreset(local)&&cClientKey(local.name)===key&&(!best||local.at>best.at))best=local;}catch(_){}
+  return best;
+}
+function cClientList(){
+  const prefix=cClientPrefix(),names=new Set(cClient.name?[cClient.name]:[]);
+  try{for(let i=0;i<localStorage.length;i++){
+    const key=localStorage.key(i);if(!key?.startsWith(prefix))continue;
+    const preset=JSON.parse(localStorage.getItem(key));if(cValidPreset(preset))names.add(preset.name);
+  }}catch(_){}
+  cInput('hCClients').replaceChildren(...Array.from(names).sort((a,b)=>a.localeCompare(b,'pt-BR')).map(s=>new Option(s,s)));
+}
+function cClientUI(){
+  const saved=cClient.preset,which=saved?cSourceInfo(saved.settings):null;
+  cInput('hCClientSave').disabled=cnOrtoBusy||!cClient.name;
+  cInput('hCClientUse').disabled=cnOrtoBusy||!saved||cClient.inherit;
+  cInput('hCClientStatus').textContent=saved?'Padrão de '+cClient.name+' · '+which.short+(cClient.inherit?' (em uso)':' · este projeto usa uma escolha própria'):
+    cClient.name?'Cliente sem padrão de C salvo.':'';
+}
+function cSetClient(name){
+  name=String(name||'').trim();if(cClientKey(name)===cClientKey(cClient.name))return;
+  const preset=cFindPreset(name,null);
+  cClient={name:preset?.name||name,inherit:!!preset,preset};cInput('hCClient').value=cClient.name;
+  cAlternatives={};cApplySource(preset?.settings||null);cClientList();
+}
+function cSaveClientPreset(){
+  if(cnOrtoBusy)return;
+  const name=cInput('hCClient').value.trim();if(!name)return;
+  const settings=cCoverageSettings(),problem=cSourceProblem(settings);if(problem){toast(problem);return;}
+  const prev=cFindPreset(name,cClient.preset);
+  const preset={name,at:Math.max(Date.now(),(prev?.at||0)+1),settings};
+  cRememberPreset(preset);cClient={name,inherit:true,preset};cClientList();cClientUI();
+  window.GeoMineSessionAutosave?.markDirty('padrão de C do cliente');
+}
+function cUseClientPreset(){
+  if(cnOrtoBusy)return;
+  const preset=cFindPreset(cClient.name,cClient.preset);if(!preset)return;
+  cAlternatives[cActiveSource]=cCoverageSettings();cClient.preset=preset;cClient.inherit=true;
+  cApplySource(preset.settings);cnOrtoRefresh();window.GeoMineSessionAutosave?.markDirty('fonte do cliente');
+}
+function cClientSnapshot(){
+  return cClient.name?{name:cClient.name,inherit:cClient.inherit,preset:cClient.preset}:null;
+}
+function cProjectReferenceMeta(meta){
+  const copy={...(meta||{})};
+  // Project metadata is also preserved by versions whose hydrology form predates client presets.
+  if(cClient.name||cActiveSource!==GeoMineRationalProfile.id||Object.keys(cAlternatives).length){
+    copy.runoffReference={version:1,settings:cCoverageSettings(),alternatives:{...cAlternatives},client:cClientSnapshot()};
+  }else delete copy.runoffReference;
+  return Object.keys(copy).length?copy:null;
+}
+function cCoverageRestore(settings,alternatives,client){
+  cAlternatives={};
+  for(const [id,config] of Object.entries(alternatives||{}))if(Object.hasOwn(C_SOURCES,id)&&config?.profile===id)cAlternatives[id]=config;
+  const name=typeof client?.name==='string'?client.name.trim():'',preset=cFindPreset(name,client?.preset);
+  if(preset)cRememberPreset(preset);
+  cClient={name,inherit:!!(client?.inherit&&preset),preset};cInput('hCClient').value=name;
+  cApplySource(cClient.inherit?preset.settings:settings);cClientList();
+}
+function cSourceEvents(){
+  cInput('hCClientSave').onclick=cSaveClientPreset;cInput('hCClientUse').onclick=cUseClientPreset;
+  cInput('hCClient').addEventListener('focus',cClientList);
+  for(const f of document.querySelectorAll('#hCnCInputs input,#hCnCInputs select')){
+    f.addEventListener('change',()=>{
+      if(f.id==='hCCoverEdit'){cCoverageUI();return;}
+      if(f.id==='hCClient')cSetClient(f.value);
+      else{
+        if(f.id==='hCSource')cSwitchSource(f.value);
+        cClient.inherit=false;
+      }
+      cnOrtoRefresh();window.GeoMineSessionAutosave?.markDirty('coeficientes do C');
+    });
+  }
+  window.addEventListener('storage',event=>{
+    if(!cClient.name||event.key!==cClientKey(cClient.name))return;
+    cClient.preset=cFindPreset(cClient.name,cClient.preset);
+    if(cClient.inherit&&cClient.preset&&!cnOrtoBusy){cApplySource(cClient.preset.settings);cnOrtoRefresh();}
+    else cClientUI();
+  });
+}
+
+function cBaseDoResultado(m){
+  const profile=GeoMineRationalProfile,current=m.profile===profile.id,source=cSourceInfo(m.settings||{profile:m.profile});
+  if(source&&!cTerrainMethod(m.profile)){
+    const link=source.url?'<a href="'+esc(source.url)+'" target="_blank" rel="noopener noreferrer">'+esc(source.short+' · '+source.table)+'</a>':esc(source.label);
+    const rows=(m.classes||[]).map(c=>'<li>'+esc(c.nome)+' · C '+fmtNum(c.c,3)+(c.criterion==='mean'?' · média da faixa':c.criterion==='project'?' · valor do projeto':'')+'</li>');
+    return '<details><summary>Base do C</summary><div class="hint">'+link+'<ul>'+rows.join('')+'</ul></div></details>';
+  }
+  if(!current&&m.profile!==profile.legacyId&&m.profile!==profile.previousDnitId)return '';
+  const classes=m.classes||[],lines=classes.map(c=>{
+    let base;
+    if(c.dnitMaterial){
+      const material=profile.materials[c.dnitMaterial],limits=c.dnitRange;
+      const range=Array.isArray(limits)?profile.rangeLabel({min:limits[0],max:limits[1]}):'';
+      base=(material?.label||c.dnitMaterial)+' · '+c.cReference+' ('+range+') · '+(c.criterion==='project'?'valor escolhido':c.criterion==='mean'?'média da faixa':'limite superior');
+    }else if(c.cReference==='manual'||!c.components&&!c.cReference){
+      base='ajuste manual';
+    }else{
+      base=(c.cReference||'TxDOT')+(c.components?' · '+Object.values(c.components).map(n=>Number(n).toFixed(2).replace('.',',')).join(' + '):'');
+    }
+    return '<li>'+esc(c.nome)+' · <b>C '+Number(c.c).toFixed(3).replace('.',',')+'</b> · '+esc(base)+'</li>';
+  });
+  const dnit=classes.some(c=>c.dnitMaterial),txdot=classes.some(c=>String(c.cReference||'').startsWith('TxDOT'))||m.profile===profile.legacyId;
+  const links=[];
+  if(dnit)links.push('<a href="'+esc(profile.reference)+'" target="_blank" rel="noopener noreferrer">DNIT · IPR 724 · Tabela 39, p. 220</a>');
+  if(txdot)links.push('<a href="'+esc(profile.componentsReference)+'" target="_blank" rel="noopener noreferrer">TxDOT · tabelas 4-10 e 4-11</a>');
+  return '<details><summary>Base do C</summary><div class="hint">'+esc(m.soilDescription?.label||'')+
+    (m.mdt?' · MDT '+esc(m.mdt):'')+'<ul>'+lines.join('')+'</ul>'+links.join('<br>')+'</div></details>';
+}
+function cMesmoCenario(saved,current){
+  if(!saved)return false;
+  if(saved.profile!==current.profile)return false;
+  if(saved.version!==current.version&&cTerrainMethod(saved.profile))current={...current,version:saved.version};
+  return JSON.stringify(saved)===JSON.stringify(current);
+}
+
+function cRationalValue(key,slope,settings,surveyed){
+  if(C_SOURCES[settings.profile]&&!cTerrainMethod(settings.profile))return cTabulatedValue(key,settings,surveyed);
+  if(settings.profile===GeoMineRationalProfile.id||settings.profile===GeoMineRationalProfile.previousDnitId)return GeoMineRationalProfile.calculate(key,slope,settings,surveyed);
+  if(settings.profile===GeoMineRationalProfile.legacyId)return GeoMineRationalProfile.calculateComponents(key,slope,settings);
   const assignment=settings.covers[key];
   if(!assignment)throw Error('Cobertura sem coeficiente: '+key);
   if(assignment.reference==='manual'){
@@ -3375,10 +3900,13 @@ function cnOrtoOutput(r){
   const pending=isC&&(m.pendingPixels||0)>0;
   const mean=isC?m.weightedC:m.weightedCN;
   out.innerHTML=`<b>${Number.isFinite(mean)?(pending?'C médio da área com dados: ':kind+' ponderado: ')+fmt(mean,isC?3:2):'Sem C médio disponível nesta análise'}</b><br>${esc(m.sourceOrthoName||r.name)}${isC?'':(' · grupo '+esc(m.grupo||'C'))} · ${fmtArea(area)}${isC?'<br>'+esc(m.limite||'Toda a ortofoto')+' · Método Racional':''}`+
-    (pending?`<div class="hint">Média calculada em ${fmtArea(m.validPixels*r.d.cs*(r.d.csy||r.d.cs))} com C válido (${fmt(100*m.validPixels/n)}% da análise). Sem declividade em ${fmtArea(m.pendingPixels*r.d.cs*(r.d.csy||r.d.cs))}; esses trechos não entram na média.</div>`:'')+
+    (isC&&m.method==='rational-coverage'&&!m.imperviousEvidence?'<div class="hint">Esta camada foi calculada somente pela ortofoto. Use Gerar C para considerar as áreas impermeáveis cadastradas.</div>':'')+
+    (isC&&m.surveyedSurfaces?.pixels?'<div class="hint">Superfícies cadastradas na classificação · '+fmtArea(m.surveyedSurfaces.areaM2)+'</div>':'')+
+    (isC&&m.imperviousEvidence?.enabled?`<div class="hint">Cadastro impermeável na área analisada · ${fmtArea(m.imperviousEvidence.areaM2)}${m.imperviousEvidence.pixels?' · '+m.imperviousEvidence.sources.map(s=>esc(s.name)).join(', '):''}</div>`:'')+
+    (pending?`<div class="hint">Média calculada em ${fmtArea(m.validPixels*r.d.cs*(r.d.csy||r.d.cs))} com C válido (${fmt(100*m.validPixels/n)}% da análise). ${m.pendingReason==='NO_CLASS'?'Superfícies a enquadrar':'Sem declividade'} · ${fmtArea(m.pendingPixels*r.d.cs*(r.d.csy||r.d.cs))}.${m.conflictPixels?' Há sobreposição de classes cadastradas.':''}</div>`:'')+
     `<details><summary>Classes e áreas</summary><div class="hint">${esc(m.limite||'')} · ${r.d.nc}×${r.d.nr} · ${fmt(r.d.cs)} × ${fmt(r.d.csy||r.d.cs)} m/célula</div>`+
     `<div style="overflow:auto"><table style="width:100%;font-size:11px;text-align:right"><thead><tr><th>Cobertura</th><th>m²</th><th>%</th><th>${kind}</th></tr></thead><tbody>${rows}</tbody></table></div></details>`+
-    (isC&&m.profile===GeoMineRationalProfile.id?`<details><summary>Base do C</summary><div class="hint">${esc(m.soilDescription?.label||'Solo não necessário para estas coberturas')} · MDT: ${esc(m.mdt||'sem MDT')}<br>Estimativa por componentes · limites superiores.<br>${(m.classes||[]).map(c=>esc(c.nome)+': '+(c.components?Object.values(c.components).map(v=>Number(v).toFixed(2)).join(' + ')+' = ': 'ajuste manual = ')+Number(c.c).toFixed(3)).join('<br>')}<br><a href="${esc(GeoMineRationalProfile.reference)}" target="_blank" rel="noopener">Referência TxDOT</a></div></details>`:'');
+    (isC?cBaseDoResultado(m):'');
 }
 function cnLimiteRefresh(){
   const mode=document.getElementById('hCnLimite')?.value||'selecionado',out=document.getElementById('hCnLimiteOut'),
@@ -3400,7 +3928,7 @@ function cnOrtoRefresh(){
   const product=cnProduct(),isC=product==='c';
   const box=document.getElementById('hCnCInputs');if(box)box.hidden=!isC;cCoverageUI();
   const runLabel=document.getElementById('btnCnOrto');if(runLabel)runLabel.textContent=isC?'Gerar C':'Gerar CN';
-  const result=[...(S.rasters||[])].reverse().find(r=>isC?r._runoffOrto&&r.runoffMeta?.method==='rational-coverage'&&r.runoffMeta.sourceOrthoId===sel.value&&JSON.stringify(r.runoffMeta.settings)===JSON.stringify(cCoverageSettings()):r._cnOrto&&r.cnMeta?.sourceOrthoId===sel.value);
+  const result=[...(S.rasters||[])].reverse().find(r=>isC?r._runoffOrto&&r.runoffMeta?.method==='rational-coverage'&&r.runoffMeta.sourceOrthoId===sel.value&&cMesmoCenario(r.runoffMeta.settings,cCoverageSettings()):r._cnOrto&&r.cnMeta?.sourceOrthoId===sel.value);
   cnOrtoOutput(result);cnLimiteRefresh();
   const run=document.getElementById('btnCnOrto');if(run)run.disabled=!selected;
   window.GeoMineCZonal?.refresh();
@@ -3409,16 +3937,19 @@ function cnOrtoSelected(){
   const id=document.getElementById('hCnOrtoSource')?.value;
   return cnOrtoSources().find(q=>q.id===id)||null;
 }
-function cnCoverPack(codes){
-  const bytes=new Uint8Array(Math.ceil(codes.length/4));
-  for(let i=0;i<codes.length;i++)bytes[i>>2]|=(codes[i]&3)<<((i&3)*2);
+function cnCoverPack(codes,bits=2){
+  const perByte=8/bits,mask=(1<<bits)-1,bytes=new Uint8Array(Math.ceil(codes.length/perByte));
+  for(let i=0;i<codes.length;i++)bytes[Math.floor(i/perByte)]|=(codes[i]&mask)<<((i%perByte)*bits);
   let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
-  return {encoding:'2bit',count:codes.length,base64:btoa(binary)};
+  return {encoding:bits+'bit',count:codes.length,base64:btoa(binary)};
 }
-function cnCoverUnpack(record,length){
-  if(record?.encoding!=='2bit'||record.count!==length||typeof record.base64!=='string'||record.base64.length>4*Math.ceil(Math.ceil(length/4)/3))return null;
-  try{const bytes=atob(record.base64);if(bytes.length!==Math.ceil(length/4))return null;
-    const codes=new Uint8Array(length);for(let i=0;i<length;i++)codes[i]=(bytes.charCodeAt(i>>2)>>((i&3)*2))&3;return codes;
+function cnCoverUnpack(record,length,bits=2){
+  const perByte=8/bits,mask=(1<<bits)-1,byteLength=Math.ceil(length/perByte);
+  if(record?.encoding!==bits+'bit'||record.count!==length||typeof record.base64!=='string'||record.base64.length!==4*Math.ceil(byteLength/3))return null;
+  try{const bytes=atob(record.base64);if(bytes.length!==byteLength)return null;
+    const codes=new Uint8Array(length);
+    for(let i=0;i<length;i++)codes[i]=(bytes.charCodeAt(Math.floor(i/perByte))>>((i%perByte)*bits))&mask;
+    return codes;
   }catch(_){return null;}
 }
 function cnRingsDaFeicao(L,f){
@@ -3494,6 +4025,212 @@ function cnClasseCentro(c){
   const rocha=c[4]*.55+Math.max(0,c[0]-c[1])*.8+(1-c[5])*.08;
   return antrop>rocha+.22?2:1;
 }
+/* IDs persistentes: o valor de C sozinho não identifica a cobertura de uma célula. */
+const cCoverIds={solo:1,rocha:2,compact:3,imperv:4,vr:5,vm:6,vd:7};
+
+/* An explicit surveyed cover takes precedence over the ortho's RGB colour.
+   Coverage is sampled at the same cell centres as the ortho and analysis limit. */
+function cCadastroNome(text){
+  return String(text??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .toLowerCase().replace(/[_\-–—]+/g,' ').replace(/\s+/g,' ').trim();
+}
+function cClasseImpermeavel(nome){
+  return /^(?:impermeave(?:l|is)|impermeabilizad[ao]s?|(?:areas?|superficies?|pavimentos?) (?:impermeave(?:l|is)|impermeabilizad[ao]s?)|(?:telhados?|galpao|galpoes|edificac(?:ao|oes)|edificios?|predios?)(?: (?:existentes?|confirmad[oa]s?|industria(?:l|is)|metalico[s]?|\d+))*)$/.test(nome);
+}
+const cCamposCobertura = new Set(['tipo','classe','cobertura','uso','uso do solo','uso solo','superficie','material','camada','layer','building']);
+const cSituacaoCadastro = new Set(['status','situacao','fase','estado']);
+// Os códigos distinguem o revestimento informado mesmo quando dois materiais recebem o mesmo C.
+const cMateriaisCadastro=[null,null,'concrete','bituminous','roof',null];
+function cMaterialImpermeavel(nome){
+  if(/^(?:(?:piso|revestimento|pavimento)(?: (?:em|de))? )?concreto(?: de cimento portland| portland)?$/.test(nome))return 2;
+  if(/^(?:asfalto|(?:piso|revestimento|pavimento)(?: (?:em|de))? (?:asfalto|asfaltico|betuminoso))$/.test(nome))return 3;
+  if(!cClasseImpermeavel(nome))return 0;
+  return /^(?:telhado|galp|edific|predio)/.test(nome)?4:1;
+}
+function cUnirMateriais(a,b){
+  if(a===4||b===4)return 4;
+  if(a<=1)return Math.max(a,b);
+  if(b<=1||a===b)return a;
+  return 5; // Conflito de revestimentos cadastrados no mesmo local.
+}
+function cFeicaoImpermeavel(nomeCamada,props,comMaterial=false){
+  const futuro=/\b(projetad[oa]s?|futur[oa]s?|propost[oa]s?|previst[oa]s?|planejad[oa]s?|a construir|em construcao|demolid[oa]s?|a demolir|proposed|demolished|construction)\b/;
+  if(futuro.test(nomeCamada))return false;
+  let material=cMaterialImpermeavel(nomeCamada);
+  for(const [key,value] of Object.entries(props||{})){
+    const campo=cCadastroNome(key);
+    if(!cCamposCobertura.has(campo)&&!cSituacaoCadastro.has(campo))continue;
+    const nome=cCadastroNome(value);
+    if(futuro.test(nome))return false;
+    if(!cCamposCobertura.has(campo))continue;
+    if(/^(?:permeave(?:l|is)|(?:area|superficie) permeavel|isolad[oa]|solo exposto|solo compactado|vegetacao(?: .*)?|telhado verde|pavimento permeavel|concreto (?:permeavel|drenante))$/.test(nome))return false;
+    if(campo==='building'&&nome==='no')return false;
+    const tag=campo==='building'&&/^(?:yes|warehouse|industrial|commercial|house|residential|roof)$/.test(nome)?4:cMaterialImpermeavel(nome);
+    material=cUnirMateriais(material,tag);
+  }
+  return comMaterial?material:!!material;
+}
+
+// Os identificadores por superfície ficam gravados na grade para a legenda e a consulta pontual.
+const cTiposDnit={
+  concrete:{id:8,key:'imperv',broad:2,cor:'#687986'},bituminous:{id:9,key:'imperv',broad:2,cor:'#404d58'},
+  primary:{id:10,key:'compact',broad:2,cor:'#a08e72'},low:{id:11,key:'solo',broad:1,cor:'#c88245'},
+  moderate:{id:12,key:'solo',broad:1,cor:'#d3a85f'},grassSlope:{id:13,key:'vm',broad:3,cor:'#77a44c'},
+  meadow:{id:14,key:'vm',broad:3,cor:'#8ab65c'},forest:{id:15,key:'vd',broad:3,cor:'#267148'},
+  highCrop:{id:16,key:'vm',broad:3,cor:'#a79b48'},valleyCrop:{id:17,key:'vm',broad:3,cor:'#699958'}
+};
+const cNomesDnit=new Map();
+for(const [id,row] of Object.entries(GeoMineRationalProfile.materials)){
+  cNomesDnit.set(cCadastroNome(id),id);cNomesDnit.set(cCadastroNome(row.label),id);
+}
+function cRegistroDnit(layer,feature,material){
+  const props=feature.props||{};
+  let indicated=null,source=null,number=null;
+  for(const [key,v] of Object.entries(props)){
+    const campo=cCadastroNome(key);
+    if(campo==='dnit39'&&v!=null&&String(v).trim())indicated=String(v).trim();
+    if(campo==='material'||campo==='superficie')source=cNomesDnit.get(cCadastroNome(v))||source;
+    if(campo==='c local'&&v!=null&&String(v).trim())number=v;
+  }
+  const row=indicated?cNomesDnit.get(cCadastroNome(indicated)):source||cNomesDnit.get(cCadastroNome(layer.name));
+  if(!indicated&&!row&&(!material||number==null))return null;
+  const future=/\b(projetad[oa]s?|futur[oa]s?|propost[oa]s?|previst[oa]s?|planejad[oa]s?|a construir|em construcao|demolid[oa]s?|a demolir|proposed|demolished|construction)\b/;
+  if(future.test(cCadastroNome(layer.name))||Object.entries(props).some(([k,v])=>(cSituacaoCadastro.has(cCadastroNome(k))||cCamposCobertura.has(cCadastroNome(k)))&&future.test(cCadastroNome(v))))return null;
+  if(indicated&&!row)throw Error('Superfície DNIT39 desconhecida em '+layer.name+' · '+indicated);
+  // Um telhado continua sendo uma cobertura, mesmo quando construído em concreto.
+  if(!indicated&&material===4&&number==null)return null;
+  const id=material===4&&!indicated?null:row||cMateriaisCadastro[material];
+  const table=GeoMineRationalProfile.materials[id];
+  const value=number==null?null:typeof number==='number'?number:typeof number==='string'&&/^\d+(?:[.,]\d+)?$/.test(number.trim())?Number(number.trim().replace(',','.')):NaN;
+  if(number!=null&&(!Number.isFinite(value)||value<(table?.min??0)||value>(table?.max??1)))
+    throw Error('C_LOCAL fora da faixa em '+layer.name+' · '+(table?GeoMineRationalProfile.rangeLabel(table):'0 a 1'));
+  if(!id&&!material)return null;
+  const type=cTiposDnit[id]||{key:'imperv',broad:2,cor:'#505966'};
+  return {surface:table?id:null,value,det:{key:type.key,nome:table?.label||C_COVER_NAMES.imperv,broad:type.broad,cor:type.cor}};
+}
+
+function cMarcarPoligono(mask,rings,grid,material=1,locais=null,idLocal=0){
+  // Half-open intervals match the point-in-polygon rule, including at vertices.
+  const {w,h,b,cs,csy}=grid,cortes=new Map();
+  for(const ring of rings){
+    for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+      const a=ring[j],p=ring[i];
+      if(a[1]===p[1])continue;
+      const inicio=Math.max(0,Math.floor((b[3]-Math.max(a[1],p[1]))/csy-.5)+1);
+      const fim=Math.min(h,Math.floor((b[3]-Math.min(a[1],p[1]))/csy-.5)+1);
+      for(let linha=inicio;linha<fim;linha++){
+        const y=b[3]-(linha+.5)*csy,x=a[0]+(y-a[1])*(p[0]-a[0])/(p[1]-a[1]);
+        let xs=cortes.get(linha);if(!xs){xs=[];cortes.set(linha,xs);}xs.push(x);
+      }
+    }
+  }
+  let marcou=false;
+  for(const [linha,xs] of cortes){
+    xs.sort((a,b)=>a-b);
+    for(let i=1;i<xs.length;i+=2){
+      const ini=Math.max(0,Math.ceil((xs[i-1]-b[0])/cs-.5)),fim=Math.min(w,Math.ceil((xs[i]-b[0])/cs-.5));
+      if(fim<=ini)continue;
+      const de=linha*w+ini,ate=linha*w+fim;
+      if(material)for(let k=de;k<ate;k++)mask[k]=cUnirMateriais(mask[k],material);
+      if(idLocal)for(let k=de;k<ate;k++){
+        if(!locais[k])locais[k]=idLocal;
+        else if(locais[k]!==idLocal)locais[k]=-1;
+      }
+      marcou=true;
+    }
+  }
+  return marcou;
+}
+async function cCadastroImpermeavel(grid,check,profile=GeoMineRationalProfile.id){
+  let mask=null,locais=null,lidas=0;const sources=[],explicitSources=[],records=[null],indices=new Map();
+  for(const layer of S.layers||[]){
+    if(layer.gtype!=='polygon'||!layer.features?.length||layer._runoffZones||layer._cnVector)continue;
+    const nome=cCadastroNome(layer.name);
+    if(/^(?:poligonos cn|c medio)\b/.test(nome))continue;
+    let features=0,explicitFeatures=0;
+    for(const feature of layer.features){
+      if(++lidas%128===0){await new Promise(resolve=>setTimeout(resolve,0));check();}
+      if(/k[ -]?means/i.test(feature.props?.METODO||''))continue;
+      const material=cFeicaoImpermeavel(nome,feature.props,true),record=cSourceRecord(profile,layer,feature,material);
+      if(!material&&!record)continue;
+      let partes;
+      try{partes=GeoMineCZonal.engine.polygonMP(layer,feature,S.workCRS);}
+      catch(error){throw Error('Confira a geometria e o CRS em '+layer.name+'. '+error.message);}
+      if(!partes.length)continue;
+      if(material&&!mask)mask=new Uint8Array(grid.w*grid.h);
+      let idLocal=0;
+      if(record){
+        const key=[record.surface,record.value,record.det.key].join('|');
+        idLocal=indices.get(key);
+        if(!idLocal){idLocal=records.length;indices.set(key,idLocal);records.push(record);}
+        if(!locais)locais=new Int32Array(grid.w*grid.h);
+      }
+      let marcou=false;
+      for(const poligono of partes)if(cMarcarPoligono(mask,poligono,grid,material,locais,idLocal))marcou=true;
+      if(marcou){
+        if(record)explicitFeatures++;
+        if(record?record.det.key==='imperv':material)features++;
+      }
+    }
+    if(features)sources.push({layerId:layer.id,name:layer.name,features});
+    if(explicitFeatures)explicitSources.push({layerId:layer.id,name:layer.name,features:explicitFeatures});
+  }
+  check();return {mask,sources,locais,records,explicitSources};
+}
+function cnImperviousCover(cn=98){
+  return {key:'imperv',nome:C_COVER_NAMES.imperv,cn,cor:'#505966',broad:2};
+}
+
+function cRgbEvidence(r,g,b){
+  const max=Math.max(r,g,b);
+  if(max<26)return 0;
+  if(g-r>Math.max(3,.019*(g+r))&&g-b>Math.max(5,.04*(g+b)))return 3;
+  if(r-g>Math.max(4,.018*(r+g))&&r-b>Math.max(11,.065*(r+b))&&g>=b-2)return 1;
+  return 0;
+}
+function cCoberturaPixel(pixels,width,height,k,feature,cluster,grupo,dentro){
+  const i=k*4,r=pixels[i],g=pixels[i+1],b=pixels[i+2];
+  let broad=cRgbEvidence(r,g,b);
+  // Tons oliva e ocres intermediários podem ter R próximo de G. Consultar os
+  // vizinhos apenas nessa faixa; preservar bordas com evidência espectral clara.
+  if(!broad&&Math.max(r,g,b)>=36&&g-b>7&&Math.abs(g-r)<.10*(g+r)){
+    const x=k%width,y=Math.floor(k/width);
+    let green=0,earth=0,valid=0;
+    for(let yy=Math.max(0,y-1);yy<=Math.min(height-1,y+1);yy++)
+      for(let xx=Math.max(0,x-1);xx<=Math.min(width-1,x+1);xx++){
+        const j=yy*width+xx,o=j*4;if(j===k||pixels[o+3]<8||(dentro&&!dentro(j)))continue;
+        valid++;
+        const evidence=cRgbEvidence(pixels[o],pixels[o+1],pixels[o+2]);
+        if(evidence===3)green++;else if(evidence===1)earth++;
+      }
+    if(valid>=3&&green>valid/2)broad=3;
+    else if(valid>=3&&earth>valid/2)broad=1;
+  }
+  if(broad===1)return cnDetalhe(1,feature,null,grupo,true);
+  if(broad===3)return cnDetalhe(3,feature,null,grupo);
+  // Superfícies azuis, cinzas e sombras não ganham classe vegetal pela
+  // saturação ou pelo centróide. Preservar a hipótese mineral nos tons neutros.
+  return cnDetalhe(cluster===1&&feature[4]<.20?1:2,feature,null,grupo);
+}
+function cCoverClassFinder(classes){
+  const byCover=new Map();
+  classes.forEach((entry,index)=>{
+    if(!entry.coverId)return;
+    if(!byCover.has(entry.coverId))byCover.set(entry.coverId,new Map());
+    byCover.get(entry.coverId).set(Math.fround(entry.value),index);
+  });
+  return (d,k)=>{
+    const value=d.z[k];if(!Number.isFinite(value))return -1;
+    if(d._coverDetail&&byCover.size)return byCover.get(d._coverDetail[k])?.get(value)??-1;
+    let index=-1,dist=Infinity;
+    for(let i=0;i<classes.length;i++){
+      const delta=Math.abs(value-classes[i].value);
+      if(delta<dist){index=i;dist=delta;}
+    }
+    return index;
+  };
+}
+
 function cnMdtAtual(){
   const id=(document.getElementById('hCnMDT')||{}).value;
   return (S.rasters||[]).find(r=>String(r.id)===String(id))||null;
@@ -3538,7 +4275,7 @@ function cnDeclClasse(s){
   if(s<20)return {id:3,nome:'moderado (8–20%)'};
   return {id:4,nome:'íngreme (>20%)'};
 }
-function cnDetalhe(c,f,slope,grupo){
+function cnDetalhe(c,f,slope,grupo,soloExposto=false){
   const tab={
     A:{rocha:93,solo:77,imperv:98,compact:74,vd:39,vm:49,vr:60},
     B:{rocha:96,solo:86,imperv:98,compact:82,vd:55,vm:61,vr:69},
@@ -3551,10 +4288,10 @@ function cnDetalhe(c,f,slope,grupo){
     return {key:'vr',nome:'Vegetação rala',cn:tab.vr,cor:'#8bc879',broad:3};
   }
   if(c===2){
-    if(f[4]<.13&&f[5]>.48)return {key:'imperv',nome:'Superfície impermeável',cn:tab.imperv,cor:'#505966',broad:2};
+    if(f[4]<.13&&f[5]>.48)return cnImperviousCover(tab.imperv);
     return {key:'compact',nome:'Solo compactado / antropizado',cn:tab.compact,cor:'#89919b',broad:2};
   }
-  if((slope!=null&&slope>20)||(f[4]<.20&&f[5]<.55))
+  if(!soloExposto&&((slope!=null&&slope>20)||(f[4]<.20&&f[5]<.55)))
     return {key:'rocha',nome:'Rocha exposta',cn:tab.rocha,cor:'#9a5725',broad:1};
   return {key:'solo',nome:'Solo exposto',cn:tab.solo,cor:'#c88245',broad:1};
 }
@@ -3665,9 +4402,11 @@ async function gerarCnOrto(){
   if(!lim){toast('Selecione ou desenhe a área da análise.');return false;}
   if(proj4.defs(S.workCRS)?.projName==='longlat'){toast('Use um CRS projetado em metros para calcular as áreas.');return false;}
   const product=cnProduct(),isC=product==='c',cSettings=isC?cCoverageSettings():null;
+  const problem=isC&&cSourceProblem(cSettings);if(problem){toast(problem);return false;}
+  const terrain=!isC||cTerrainMethod(cSettings.profile),source=isC?cSourceInfo(cSettings):null;
   const project=S.projectId,generation=window.GeoMineSessionAutosave?.state?.generation,crs=S.workCRS,
-    url=I.url,workURL=I._workPreviewURL,bounds=String(I.b),vals=cnValoresGrupo(),mdt=isC?cAutomaticMdt(I):cnMdtAtual();
-  const controls=[...document.querySelectorAll('#secCNOrto select,#secCNOrto input,#btnCnLimite,#btnCnOrto')];
+    url=I.url,workURL=I._workPreviewURL,bounds=String(I.b),vals=cnValoresGrupo(),mdt=isC?(terrain?cAutomaticMdt(I):null):cnMdtAtual();
+  const controls=[...document.querySelectorAll('#secCNOrto select,#secCNOrto input,#hCClientUse,#hCClientSave,#btnCnLimite,#btnCnOrto')];
   const check=()=>{if(S.projectId!==project||window.GeoMineSessionAutosave?.state?.generation!==generation||S.workCRS!==crs||
     cnOrtoSelected()?.o!==I||I.url!==url||I._workPreviewURL!==workURL||String(I.b)!==bounds)
     throw Object.assign(Error('A ortofoto ou o projeto mudou. Gere o CN novamente.'),{name:'AbortError'});};
@@ -3678,8 +4417,12 @@ async function gerarCnOrto(){
     const slopeZ=mdt?new Float32Array(w*h):null;if(slopeZ)slopeZ.fill(NaN);
     const dentro=k=>{if(!lim.rings.length)return true;const rr=k/w|0,cc=k%w;
       return cnBaciaContem(b[0]+(cc+.5)*cs,b[3]-(rr+.5)*csy,lim.rings);};
+    const usarCadastro=isC&&cSettings.useImperviousFootprints!==false;
+    const cadastro=usarCadastro?await cCadastroImpermeavel({w,h,b,cs,csy},check,cSettings.profile):null;
+    const impermeavel=isC?cnImperviousCover():null;
+    let pixelsCadastrados=0,pixelsDnit=0;
     showLoad('Classificando a ortofoto…');
-    const z=new Float32Array(w*h), cls=new Uint8Array(w*h);
+    const z=new Float32Array(w*h), cls=new Uint8Array(w*h), detail=isC?new Uint8Array(w*h):null;
     z.fill(NaN);
     const validos=[];
     const passo=Math.max(1,Math.ceil(Math.sqrt(w*h/90000)));
@@ -3694,58 +4437,105 @@ async function gerarCnOrto(){
     const tipo=centros.map(cnClasseCentro);
     showLoad('Classificando todos os pixels e ponderando as áreas…');
     await new Promise(r=>setTimeout(r,10));
-    let nr=0,na=0,nv=0,nd=0,pendingPixels=0;
-    const detalhes=new Map(),decls=[0,0,0,0,0];
+    let nr=0,na=0,nv=0,nd=0,pendingPixels=0,conflictPixels=0;
+    const detalhes=new Map(),coeficientes=new Map(),decls=[0,0,0,0,0];
     for(let k=0;k<w*h;k++){
       const A=D[k*4+3];
       if(A<8||!dentro(k)){nd++;continue;}
-      const f=cnFeat(D,w,h,k);let q=0,bd=Infinity;
-      for(let j=0;j<centros.length;j++){const ds=cnDist(f,centros[j]);if(ds<bd){bd=ds;q=j;}}
       const rr=k/w|0,cc=k%w,x=b[0]+(cc+.5)*cs,y=b[1]+(h-rr-.5)*csy;
       const xy=mdt&&mdt.d.crs&&mdt.d.crs!==crs?reproj(crs,mdt.d.crs,x,y):[x,y];
       const slope=mdt?(isC?cSlopePct:cnSlopePct)(mdt.d,xy[0],xy[1]):null,dc=isC?{id:!Number.isFinite(slope)?0:slope<=5?1:slope<=10?2:slope<=30?3:4}:cnDeclClasse(slope);
       if(dc.id){slopeZ[k]=dc.id;decls[dc.id]++;}
-      const det=cnDetalhe(tipo[q],f,isC?null:slope,vals.grupo),c=det.broad;
+      const idLocal=cadastro?.locais?.[k]||0;
+      if(idLocal<0&&terrain)throw Error('Dois polígonos cadastrados atribuem superfícies ou valores de C diferentes à mesma área. Confira a sobreposição.');
+      const registro=idLocal>0?cadastro.records[idLocal]:null;
+      let det;
+      if(registro){
+        det=registro.det;pixelsDnit++;
+        if(det.key==='imperv')pixelsCadastrados++;
+      }else if(cadastro?.mask?.[k]){
+        det=impermeavel;pixelsCadastrados++;
+      }else{
+        const f=cnFeat(D,w,h,k);let q=0,bd=Infinity;
+        for(let j=0;j<centros.length;j++){const ds=cnDist(f,centros[j]);if(ds<bd){bd=ds;q=j;}}
+        det=isC?cCoberturaPixel(D,w,h,k,f,tipo[q],vals.grupo,lim.rings.length?dentro:null):cnDetalhe(tipo[q],f,slope,vals.grupo);
+      }
+      const c=det.broad;
+      if(isC)detail[k]=cCoverIds[det.key];
       if(c===3)nv++;else if(c===2)na++;else nr++;
       let coefficient=null;
-      if(isC){try{coefficient=cRationalValue(det.key,slope,cSettings);}catch(e){
+      if(isC){try{
+        const material=registro?.surface||cMateriaisCadastro[cadastro?.mask?.[k]||0];
+        const cacheKey=det.key+'|'+dc.id+'|'+(material||'')+'|'+idLocal;
+        coefficient=coeficientes.get(cacheKey);
+        if(!coeficientes.has(cacheKey)){
+          if(idLocal<0)coefficient=null;
+          else if(registro?.value!=null){
+            const row=GeoMineRationalProfile.materials[material];
+            coefficient={value:registro.value,reference:row?'DNIT · Tabela 39':'C local cadastrado',criterion:'project',slopeBand:null,components:null,
+              ...(row?{dnitMaterial:material,dnitRange:[row.min,row.max]}:{})};
+          }else coefficient=cRationalValue(det.key,slope,cSettings,material);
+          coeficientes.set(cacheKey,coefficient);
+        }
+      }catch(e){
         if(e.code!=='C_SLOPE_MISSING')throw e;
-        pendingPixels++;cls[k]=c;
+      }
+      if(!coefficient){
+        pendingPixels++;if(idLocal<0)conflictPixels++;cls[k]=c;
         if((k&65535)===0){await new Promise(r=>setTimeout(r,0));check();}
         continue;
       }}
-      const detailKey=isC?det.key+'|'+coefficient.value+'|'+coefficient.slopeBand:det.key;
-      const rec=detalhes.get(detailKey)||{...det,...(isC?{c:coefficient.value,cReference:coefficient.reference,slopeBand:coefficient.slopeBand,components:coefficient.components,infiltration:coefficient.infiltration,storage:coefficient.storage}:{}),count:0};rec.count++;detalhes.set(detailKey,rec);
+      const surface=isC&&cTiposDnit[coefficient.dnitMaterial];
+      if(surface){
+        const title=GeoMineRationalProfile.materials[coefficient.dnitMaterial].label;
+        det={...det,nome:title+(surface.key==='imperv'?' (impermeável)':''),cor:surface.cor};
+        detail[k]=surface.id;
+      }
+      if(isC&&coefficient.sourceClass){
+        const row=source.rows[coefficient.sourceClass];det={...det,...cSurfaceDetail(row)};detail[k]=row[0];
+      }
+      const detailKey=isC?[detail[k],coefficient.value,coefficient.slopeBand,coefficient.reference,coefficient.criterion].join('|'):det.key;
+      const rec=detalhes.get(detailKey)||{...det,...(isC?{coverId:detail[k],c:coefficient.value,cReference:coefficient.reference,...(coefficient.sourceClass?{sourceClass:coefficient.sourceClass,criterion:coefficient.criterion}:{}),...(coefficient.dnitMaterial?{dnitMaterial:coefficient.dnitMaterial,dnitRange:coefficient.dnitRange,criterion:coefficient.criterion}:{}),slopeBand:coefficient.slopeBand,components:coefficient.components,infiltration:coefficient.infiltration,storage:coefficient.storage}:{}),count:0};rec.count++;detalhes.set(detailKey,rec);
       cls[k]=c;z[k]=isC?coefficient.value:det.cn;
       if((k&65535)===0){await new Promise(r=>setTimeout(r,0));check();}
     }
     check();const n=nr+na+nv;if(!n)throw Error('Não há pixels válidos na área escolhida.');
-    if(isC&&n===pendingPixels)throw Error('Não há área com C válido disponível. Escolha um MDT com dados de declividade para esta região.');
+    if(isC&&n===pendingPixels)throw Error(terrain?'Não há área com C válido disponível. Escolha um MDT com dados de declividade para esta região.':'Nenhuma superfície recebeu C. Informe as classes em Ajustes de C ou nos polígonos cadastrados.');
     const d={nc:w,nr:h,cs,csy,xll:b[0],yll:b[1],crs,native:true,resampled:1,z,_cnClass:cls};
+    if(detail)d._coverDetail=detail;
     const classes=[...detalhes.values()].map(entry=>{if(!isC)return entry;const {cn,...cover}=entry;return cover;});
     const rasterClasses=classes.slice().sort((a,b)=>isC?b.c-a.c:b.cn-a.cn).map(x=>({
-      value:isC?x.c:x.cn,label:isC?`C ${x.c.toFixed(3)} — ${x.nome}`:`CN ${x.cn} — ${x.nome}`,color:x.cor,count:x.count,vis:true}));
+      value:isC?Math.fround(x.c):x.cn,...(isC?{coverId:x.coverId}:{}),label:isC?`C ${x.c.toFixed(3)} — ${x.nome}`:`CN ${x.cn} — ${x.nome}`,color:x.cor,count:x.count,vis:true}));
     if(isC){
-      const unique=new Map();for(const entry of rasterClasses){const key=Math.fround(entry.value),old=unique.get(key);
-        if(old){old.count+=entry.count;old.label+=' / '+entry.label.split(' — ')[1];}else unique.set(key,{...entry,value:key});}
+      const unique=new Map();for(const entry of rasterClasses){const key=entry.coverId+'|'+entry.value,old=unique.get(key);
+        if(old)old.count+=entry.count;else unique.set(key,entry);}
       rasterClasses.splice(0,rasterClasses.length,...unique.values());
     }
     const metadata={product,sourceOrthoId:selected.id,sourceOrthoName:I.name||'Ortofoto',workCRS:crs,pixelCRS,cellSize:cs,cellSizeY:csy,
       coverCodes:cnCoverPack(cls),grupo:vals.grupo,rock:vals.rock,ant:vals.ant,veg:vals.veg,limite:lim.nome,
       algoritmo:'K-means RGB+ExG+saturação+luminosidade+textura',mdt:mdt?mdt.name:null,classes,
       counts:{rock:nr,ant:na,veg:nv,nodata:nd}};
-    if(isC)Object.assign(metadata,{method:'rational-coverage',profile:GeoMineRationalProfile.id,settings:cSettings,
-      reference:GeoMineRationalProfile.reference,soilReference:GeoMineRationalProfile.soilReference,
-      soilDescription:GeoMineRationalProfile.soil(cSettings.soil),assumptions:GeoMineRationalProfile.assumptions,
-      rangePolicy:'upper',mdtId:mdt?.id??null,pendingPixels,pendingReason:pendingPixels?'NO_SLOPE':null,analysisPixels:n,
+    if(isC)Object.assign(metadata,{method:'rational-coverage',profile:cSettings.profile,settings:cSettings,sourceLabel:source.label,
+      algoritmo:(usarCadastro?'Polígonos impermeáveis cadastrados e classificação RGB':'Classificação RGB')+' por célula, vizinhança e agrupamento espectral',
+      imperviousEvidence:{enabled:usarCadastro,sources:cadastro?.sources||[],pixels:pixelsCadastrados,areaM2:pixelsCadastrados*cs*csy},
+      surveyedSurfaces:{pixels:pixelsDnit,areaM2:pixelsDnit*cs*csy,sources:cadastro?.explicitSources||[]},
+      coverDetailCodes:cnCoverPack(detail,8),
+      guidanceReference:source.url||null,
+      reference:!terrain?(source.url||null):classes.some(c=>c.dnitMaterial)?GeoMineRationalProfile.reference:classes.some(c=>String(c.cReference).startsWith('TxDOT'))?GeoMineRationalProfile.componentsReference:null,
+      componentsReference:classes.some(c=>String(c.cReference).startsWith('TxDOT'))?GeoMineRationalProfile.componentsReference:null,
+      soilReference:terrain?GeoMineRationalProfile.soilReference:null,
+      soilDescription:terrain?GeoMineRationalProfile.soil(cSettings.soil):null,
+      assumptions:cSettings.profile===GeoMineRationalProfile.legacyId?GeoMineRationalProfile.assumptions.slice(3):terrain?GeoMineRationalProfile.assumptions:[source.label+' · '+source.table,'Áreas sem enquadramento ficam fora da média.'],
+      rangePolicy:cSettings.profile===C_SJC?'table':cSettings.profile===C_CUSTOM?'project':cSettings.profile===C_FHWA?'FHWA-midpoint':cSettings.profile===GeoMineRationalProfile.id?'DNIT-midpoint':'upper',
+      mdtId:mdt?.id??null,pendingPixels,conflictPixels,pendingReason:pendingPixels?(terrain?'NO_SLOPE':'NO_CLASS'):null,analysisPixels:n,
       meanScope:'available-valid-area',meanAreaM2:(n-pendingPixels)*cs*csy,
       weightedC:classes.reduce((sum,x)=>sum+x.count*x.c,0)/(n-pendingPixels)});
-    const r={id:rid++,name:`${isC?'C (Racional)':'CN'} — ${I.name||'Ortofoto'}${isC?'':' — grupo '+vals.grupo}`,d,
+    const r={id:rid++,name:`${isC?(cSettings.profile===GeoMineRationalProfile.id?'C (Racional)':'C ('+source.short+')'):'CN'} — ${I.name||'Ortofoto'}${isC?'':' — grupo '+vals.grupo}`,d,
       src:{kind:isC?'runoff-ortho':'cn-ortho',file:I.name||'ortofoto',orthoId:selected.id,at:new Date().toISOString()},
       quantity:isC?'runoffCoefficient':'curveNumber',unit:isC?'dimensionless':'CN',
       style:{mode:'cn',opacity:.68,classes:rasterClasses},visible:true,overlay:null,
       _cnOrto:!isC,_runoffOrto:isC,cnMeta:isC?null:metadata,runoffMeta:isC?metadata:null};
-    S.rasters.push(r);placeProductAbove(r,I);if(isC)S._runoffRaster=r;else S._cnRaster=r;renderRaster(r);S.selRaster=r;
+    S.rasters.push(r);placeProductAbove(r,I);if(isC){S._runoffRaster=r;S.hidro.cZoneRasterId=r.id;}else S._cnRaster=r;renderRaster(r);S.selRaster=r;
     // The authored grid is portable in .ccmgis; no TIFF write is required to classify.
     const gl=document.getElementById('hLamGrupo');if(!isC&&gl)gl.value=vals.grupo;
     if(mdt){
@@ -4258,7 +5048,7 @@ function laminaAcaoUI(){
   cnOrtoRefresh();
   const productChoice=document.getElementById('hCnProduct');
   if(productChoice)productChoice.onchange=()=>{cnOrtoRefresh();window.GeoMineSessionAutosave?.markDirty('produto CN/C');};
-  for(const field of document.querySelectorAll('#hCnCInputs input,#hCnCInputs select'))field.addEventListener('change',()=>{cnOrtoRefresh();window.GeoMineSessionAutosave?.markDirty('coeficientes do C');});
+  cSourceEvents();
   const orthoChoice=document.getElementById('hCnOrtoSource');
   if(orthoChoice)orthoChoice.onchange=()=>{S.hidro.cnOrthoId=orthoChoice.value||null;cnOrtoRefresh();window.GeoMineSessionAutosave?.markDirty('ortofoto do CN');};
   const info=document.getElementById('btnCnInfo'),infoText=document.getElementById('hCnInfo');

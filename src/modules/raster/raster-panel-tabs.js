@@ -5,7 +5,7 @@
    da janela (index.template.html); este módulo só troca a aba visível e avisa
    quando o arquivo original não está acessível.
    A exibição é sempre nativa e automática: os controles de resolução herdados
-   ficam fora da tela (#rasResBloco) e o botão do aviso aciona o seletor deles.
+   ficam fora da tela. A escolha do arquivo fica no cabeçalho das propriedades.
    O nome e os dados de leitura ficam no botão i do cabeçalho; Aplicar, Zoom,
    Hidro e Remover ficam no rodapé, fora das abas, por valerem para as duas.
    ========================================================================== */
@@ -16,13 +16,22 @@
   const aviso=document.getElementById('rasNativeAviso'),
         status=document.getElementById('rasNativeStatus'),
         religar=document.getElementById('rasNativeReconnect');
-  if(religar) religar.onclick=()=>document.getElementById('rasLoadFull').click();
+  religar.onclick=()=>{if(rasCur)void window.GeoMineRasterSourceUI.choose(rasCur,'raster');};
   window.GeoMineNativeRasterPanel={refresh(r){
-    const d=r.d,g=d._full||d,linked=!!d._img0||!rasterPrecisaFonteTela(g);
-    const recusa=!linked&&r._recusaOriginal?.mensagem;
-    if(status) status.textContent=linked?'':recusa?'Último arquivo escolhido não foi vinculado: '+recusa+' Escolha outro arquivo.'
-      :'O arquivo original não está acessível na pasta vinculada. A imagem disponível é uma prévia; localize o original para recuperar o detalhe.';
-    if(aviso) aviso.hidden=linked;
+    const d=r.d,fonte=rasterGradeDaFonte(d);
+    document.getElementById('rasFonteOriginal').hidden=!!r.tinPuro;
+    const grade=rasterMedidaDaCelula(d.cs,d.csy||d.cs,d.crs||d.srcCRS||S.workCRS);
+    document.getElementById('rasResolucaoProjeto').textContent='Grade do projeto: '+grade;
+    const rotulo=fonte?.origem==='tiff'?'GeoTIFF original':fonte?.origem==='memoria'?'Grade integral em memória':'Original informado no projeto (a conferir)';
+    const nome=fonte?.origem==='tiff'&&(r._projectSourceRaw?.name||r.srcName);
+    document.getElementById('rasResolucaoOriginal').textContent=fonte
+      ?rotulo+': '+rasterMedidaDaCelula(fonte.cs,fonte.csy,fonte.crs)+(nome?' · '+nome:'')
+      :'GeoTIFF original: selecione o arquivo para conferir a resolução.';
+    const recusa=r._recusaOriginal?.mensagem;
+    const falta=!(d._img0||d._full)&&rasterPrecisaFonteTela(d);
+    if(status)status.textContent=recusa?'Último arquivo escolhido não foi vinculado: '+recusa:
+      falta?'A camada está usando a prévia do projeto. Selecione o arquivo original para acessar a resolução nativa.':'';
+    if(aviso)aviso.hidden=!!r.tinPuro||(!recusa&&!falta);
   }};
 
   window.rasAbaSel=function(id){

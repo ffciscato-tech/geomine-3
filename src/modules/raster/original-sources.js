@@ -56,11 +56,11 @@ async function cacheScope(project,account){
  const digest=await wait(root.crypto.subtle.digest('SHA-256',new root.TextEncoder().encode(JSON.stringify([account,project]))));
  return [...new Uint8Array(digest)].map(v=>v.toString(16).padStart(2,'0')).join('');
 }
-async function cacheDirectory(project,account,create){
+async function cacheDirectory(project,account,create,driveId){
  const storage=root.navigator?.storage;
  if(typeof storage?.getDirectory!=='function')throw storageFailure('NotSupportedError','Este navegador não oferece armazenamento local para reabrir os originais.');
- const scope=await cacheScope(project,account),origin=await wait(storage.getDirectory()),
-  folder=await wait(origin.getDirectoryHandle(CACHE_DIR,{create}));
+ const scope=await cacheScope(driveId?[project,driveId]:project,account),origin=await wait(storage.getDirectory()),
+  folder=await wait(origin.getDirectoryHandle(driveId?'geomine-ortho-drive-v1':CACHE_DIR,{create}));
  return await wait(folder.getDirectoryHandle(scope,{create}));
 }
 function restoredFileName(file,d){
@@ -75,7 +75,7 @@ async function cachedFile(record,current){
  if(cache?.v!==1||cache.size!==d?.size||cache.fingerprint!==d?.fingerprint||
   !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,239}$/.test(cache.fileName||''))return null;
  try{
-  const directory=await cacheDirectory(record.projectId,record.ownerUid,false);if(!current())return null;
+  const directory=await cacheDirectory(record.projectId,record.ownerUid,false,record.driveId);if(!current())return null;
   const handle=await wait(directory.getFileHandle(cache.fileName)),file=await wait(handle.getFile());
   if(!current()||file.size!==d.size||await wait(projectNativeFingerprint(file))!==d.fingerprint||!current())return null;
   stableFiles.set(file,{project:record.projectId,owner:record.ownerUid});return restoredFileName(file,d);
@@ -124,7 +124,7 @@ async function workerWriter(handle){
    async abort(){try{await request('abort');}catch(_){}finally{stop();}}};
  }catch(e){stop();throw e;}
 }
-async function cacheOriginal(item,kind,file,record,current,unchanged){
+async function cacheOriginal(item,kind,file,record,current,unchanged,signal,foreground=false,resumeAccess){
  checkCopy(current);
  const existing=await cachedFile(record,current);checkCopy(current);
  if(existing)return record.cache;
@@ -135,7 +135,7 @@ async function cacheOriginal(item,kind,file,record,current,unchanged){
  const quota=Number(estimate?.quota),usage=Number(estimate?.usage);
  if(!Number.isFinite(quota)||!Number.isFinite(usage)||usage<0||quota-usage<file.size+CACHE_MARGIN)
   throw storageFailure('QuotaExceededError','Espaço insuficiente neste aparelho para guardar o original e reabri-lo automaticamente.');
- const directory=await cacheDirectory(record.projectId,record.ownerUid,true);checkCopy(current);
+ const directory=await cacheDirectory(record.projectId,record.ownerUid,true,record.driveId);checkCopy(current);
  let writer=null,fileName=null,owned=false,complete=false,retired=false;
  const cleanup=async()=>{if(owned&&fileName)try{await wait(directory.removeEntry(fileName));}catch(_){} };
  try{
@@ -156,16 +156,32 @@ async function cacheOriginal(item,kind,file,record,current,unchanged){
    const io=(p,ms)=>root.GeoMineRasterSource?.wait?root.GeoMineRasterSource.wait(p,{timeoutMs:ms}):p;
    writer={write:bytes=>io(stream.write(bytes),45000),close:()=>io(stream.close(),120000),abort:()=>wait(stream.abort())};
   }else writer=await workerWriter(handle);
-  storageState(item,kind,'saving',{loaded:0,total:file.size});
-  for(let offset=0;offset<file.size;offset+=CACHE_CHUNK){
+  const started=performance.now(),fromDrive=!!record.driveId;
+  storageState(item,kind,'saving',{loaded:0,total:file.size,fromDrive});
+  const write=async(bytes,offset)=>{
    checkCopy(current);
-   const end=Math.min(file.size,offset+CACHE_CHUNK),part=file.slice(offset,end);
-   if(part.size!==end-offset)throw new Error('O arquivo original devolveu um trecho incompleto.');
-   const bytes=await (root.GeoMineRasterSource?.read?root.GeoMineRasterSource.read(part,{timeoutMs:45000}):wait(part.arrayBuffer()));
-   checkCopy(current);
-   if(bytes.byteLength!==end-offset)throw new Error('Não foi possível ler completamente o original selecionado.');
+   const end=offset+bytes.byteLength; // The worker may take ownership of bytes.
    await writer.write(bytes,offset);checkCopy(current);
-   storageState(item,kind,'saving',{loaded:end,total:file.size});
+   const elapsed=performance.now()-started;
+   storageState(item,kind,'saving',{loaded:end,total:file.size,fromDrive,bytesPerSecond:elapsed>0?end*1000/elapsed:0});
+  };
+  if(record.driveId&&foreground&&file.copyToDevice){
+   await file.copyToDevice(write,signal,resumeAccess);
+  }else{
+   const block=record.driveId?4*CACHE_CHUNK:CACHE_CHUNK;
+   for(let offset=0;offset<file.size;offset+=block){
+    checkCopy(current);
+    const end=Math.min(file.size,offset+block);
+    let bytes;
+    if(record.driveId)bytes=await file.readBackground(offset,end,signal,foreground);
+    else{
+     const part=file.slice(offset,end);
+     if(part.size!==end-offset)throw new Error('O arquivo original devolveu um trecho incompleto.');
+     bytes=await (root.GeoMineRasterSource?.read?root.GeoMineRasterSource.read(part,{timeoutMs:45000}):wait(part.arrayBuffer()));
+    }
+    if(bytes.byteLength!==end-offset)throw new Error('Não foi possível ler completamente o original selecionado.');
+    await write(bytes,offset);
+   }
   }
   const closing=Promise.resolve().then(()=>writer.close(file.size));
   closing.then(()=>{if(retired)void cleanup();},()=>{});
@@ -228,7 +244,7 @@ function holdNativeSource(item,kind){
  };
 }
 async function remember(item,kind,handle,file,location={}){
- const release=holdNativeSource(item,kind);
+ const release=file?.driveRef?()=>{}:holdNativeSource(item,kind);
  try{return await rememberOwned(item,kind,handle,file,location);}finally{release();}
 }
 async function rememberOwned(item,kind,handle,file,location={}){
@@ -266,6 +282,7 @@ async function rememberOwned(item,kind,handle,file,location={}){
   record.legacyOrthoPreviews=previous.legacyOrthoPreviews.filter(p=>record.previews.includes(p.preview));
  if(stageValid&&staged.descriptor.fingerprint===fingerprint)record.cache=staged.cache;
  if(!current())return false;
+ const oldIdentity=kind==='ortho'&&file.driveRef?legacyOrthoIdentity(item):null;
  item.originalSource=d;
  stale.delete(item);
  item.src={...(item.src||{}),file:d.name,size:d.size,...(d.relativePath?{path:d.relativePath}:{})};
@@ -291,6 +308,11 @@ async function rememberOwned(item,kind,handle,file,location={}){
  const aliasPersisted=await put(layerKey,record);
  if(persisted&&aliasPersisted){
   volatileRecords.delete(sourceKey);
+  if(kind==='ortho'&&file.driveRef){
+   const hint={v:1,kind,projectId:record.projectId,ownerUid:record.ownerUid,descriptor:d};
+   await put(driveHint(d),hint);
+   if(oldIdentity)await put(legacyDriveHint(oldIdentity,bound),hint);
+  }
   if(isFile(record.handle)||record.cache)storageState(item,kind,isFile(record.handle)?'handle':'device',{loaded:file.size,total:file.size});
   const indexKey=fingerprintKey(kind,fingerprint);
   if(isFile(record.handle)||record.cache)await put(indexKey,record);
@@ -347,7 +369,19 @@ async function legacyOrthoMatchesFile(identity,file,stored,current){
   return identity.b.every((v,i)=>Math.abs(v-bb[i])<=(i%2?pixelY:pixelX))&&current();
  }finally{if(tiff)root.GeoMineRasterImport?.release?.(tiff);}
 }
-async function resolve(item,kind){
+const pendingRasterFiles=new WeakMap();
+function resolve(item,kind){
+ if(kind!=='raster'||!item)return resolveOwned(item,kind);
+ const pending=pendingRasterFiles.get(item);
+ if(pending?.current())return pending.promise;
+ const view=quickContext(item,kind),raw=item._projectSourceRaw,original=item.originalSource,saved=item.projectNativeSource,
+  identity=projectNativeRasterIdentity(item);
+ const job={current:()=>view()&&item._projectSourceRaw===raw&&item.originalSource===original&&item.projectNativeSource===saved&&
+  projectNativeRasterIdentity(item)===identity};
+ job.promise=resolveOwned(item,kind).finally(()=>{if(pendingRasterFiles.get(item)===job)pendingRasterFiles.delete(item);});
+ pendingRasterFiles.set(item,job);return job.promise;
+}
+async function resolveOwned(item,kind){
  // Hash once before lookup and once at the final authorization boundary. The
  // inner capability lookups use identity guards; in-place edits are still
  // rejected by the full content guard before a verified source is returned.
@@ -505,20 +539,39 @@ async function searchFolders(current,folders,contexts=new Map(missing().map(({it
   }
  }return restored;
 }
-async function restoreAll(){
+async function restoreAll(options={}){
  const project=S.projectId,account=owner(),gen=generation(),key=base()+':restore';
  const existing=jobs.get(key);if(existing?.gen===gen)return existing.promise;
  const current=()=>S.projectId===project&&owner()===account&&generation()===gen;
  const contexts=new Map(missing().map(({item,kind})=>[item,context(item,kind)]));
+ const image=S.img,android=geoMineAndroidRasterBrowser();
+ async function restoreImage(){
+  if(!image||!needsOrtho(image)||!current()||S.img!==image)return null;
+  const choice=image._nativeSourceChoice,request=image._nativeRelinkRequest||0;
+  const sameChoice=()=>current()&&S.img===image&&image._nativeSourceChoice===choice&&(image._nativeRelinkRequest||0)===request;
+  const driveBound=android&&await driveRefFor(image);
+  if(!sameChoice())return null;
+  if(driveBound)contexts.delete(image);
+  const local=driveBound&&root.navigator.onLine!==false?null:await projectRestoreNativeOrtho();
+  if(android&&needsOrtho(image)&&sameChoice()){
+   // A known Drive original, or a tablet without authorized local folders,
+   // can start its image tiles while a separate elevation source is pending.
+   const direct=driveBound||!(await folderRecords()).length;
+   if(direct&&sameChoice()&&needsOrtho(image))options.onMissingOrtho?.(image);
+  }
+  return local;
+ }
  const job={gen};job.promise=(async()=>{
-  const raster=await projectRestoreNativeRasters();if(!current())return {stale:true,restored:0};
-  const ortho=await projectRestoreNativeOrtho();if(!current())return {stale:true,restored:0};
+  const imageJob=android?restoreImage():null;
+  const [raster,ortho]=android?await Promise.all([projectRestoreNativeRasters(),imageJob]):
+    [await projectRestoreNativeRasters(),await restoreImage()];
+  if(!current())return {stale:true,restored:0};
   let restored=raster.restored+(ortho?.restored||0);
   // Migrate old raster handles only when both name and saved data signature
   // identify the source; the legacy geometry-only key is not an identity.
   for(const {item,kind} of missing()){
    if(!current())return {stale:true,restored};
-   if(!contexts.get(item)?.()||blocked(item,kind)||kind!=='raster'||!(item.d?._sig||item.src?.sig)||typeof recuperaFonte!=='function'||owner()!=='offline')continue;
+   if(kind!=='raster'||owner()!=='offline'||!(item.d?._sig||item.src?.sig)||typeof recuperaFonte!=='function'||!contexts.get(item)?.()||blocked(item,kind))continue;
    const handle=await recuperaFonte(item);
    if(handle&&names(item).includes(normalize(handle.name))&&await bindCandidate(item,kind,handle,{},current))restored++;
   }
@@ -584,5 +637,190 @@ async function stageFile(file,control={}){
   throw storageFailure(e.name||'Error','Não foi possível preparar o TIFF antes da leitura. '+storageMessage(e));
  }
 }
-root.GeoMineOriginalSources={capture,remember,rememberFile,resolve,adopt,validated,forSave,restoreAll,chooseFolder,missing,needsOrtho,persistence,startIn,stageFile};
+// A Drive revision is reusable only after its complete TIFF and its index are committed.
+const driveCopies=new WeakMap();
+const driveKey=file=>base()+'drive-ortho:'+encodeURIComponent(file.driveRef.id);
+const driveHint=d=>base()+'drive-original:'+encodeURIComponent(d.fingerprint)+':'+encodeURIComponent(d.preview);
+const legacyDriveHint=(identity,bound)=>base()+'drive-preview:'+encodeURIComponent(identity.signature)+':'+encodeURIComponent(bound);
+async function driveRefFor(item){
+ if(!item)return null;
+ const current=quickContext(item,'ortho'),bound=preview(item,'ortho'),d=expectedOriginal(item,'ortho',bound);
+ if(d?.drive?.id)return d.drive;
+ if(blocked(item,'ortho',bound))return null;
+ const identity=d?null:legacyOrthoIdentity(item);
+ const hint=d?driveHint(d):identity?legacyDriveHint(identity,bound):null;
+ if(!hint)return null;
+ let record=await get(hint);
+ if(!record&&current())record=await get(alias(item,'ortho'));
+ if(!current()||record?.ownerUid!==owner()||record.projectId!==S.projectId||record.kind!=='ortho')return null;
+ const old=record.descriptor;
+ if(old?.preview===bound&&(d?old.size===d.size&&old.fingerprint===d.fingerprint:normalize(old.name)===identity.name))return old.drive||null;
+ return null;
+}
+async function useDriveRecord(file,record,current){
+ const d=record?.descriptor;
+ if(!current()||record?.ownerUid!==owner()||record.projectId!==S.projectId||record.driveId!==file.driveRef.id||
+    d?.drive?.id!==record.driveId||d.drive.version!==file.driveRef.version||d.size!==file.size)return false;
+ const local=await cachedFile(record,current);
+ if(!local||!current())return false;
+ file.useLocal(local);return true;
+}
+const pendingDriveCache=new WeakMap();
+async function restoreDriveCache(file,signal){
+ const project=S.projectId,account=owner(),gen=generation(),
+  current=()=>!signal?.aborted&&S.projectId===project&&owner()===account&&generation()===gen;
+ const probe=(async()=>{try{await useDriveRecord(file,await wait(idbGet(driveKey(file))),current);}
+   catch(e){if(e?.name==='AbortError')throw e;}})();
+ pendingDriveCache.set(file,probe);
+ const clean=()=>{if(pendingDriveCache.get(file)===probe)pendingDriveCache.delete(file);};
+ probe.then(clean,clean);
+ // A healthy local file avoids network reads. A slow device lookup may
+ // switch this same TIFF reader to local bytes once verification completes.
+ try{await root.GeoMineRasterSource.wait(probe,{timeoutMs:400,signal});}
+ catch(e){if(e?.name!=='TimeoutError')throw e;}
+ checkCopy(current);file.checkAccess();return file;
+}
+async function pruneDriveFile(record){
+ if(!record?.cache?.fileName||!record.driveId)return;
+ try{const dir=await cacheDirectory(record.projectId,record.ownerUid,false,record.driveId);await dir.removeEntry(record.cache.fileName);}catch(_){}
+}
+async function storeDriveRecord(key,prior,record,current){
+ const db=await idb();
+ try{return await new Promise((resolve,reject)=>{
+  const tx=db.transaction('kv','readwrite'),store=tx.objectStore('kv'),read=store.get(key);let stored=false;
+  read.onsuccess=()=>{
+   if(current()&&read.result?.cache?.fileName===prior?.cache?.fileName){
+    if(record)store.put(record,key);else store.delete(key);
+    stored=true;
+   }
+  };
+  tx.oncomplete=()=>resolve(stored);
+  tx.onabort=tx.onerror=()=>reject(tx.error||Error('Falha ao guardar a referência da ortofoto.'));
+ });}finally{db.close();}
+}
+async function saveDriveCopy(item,file,current,signal,locked,foreground,resumeAccess){
+ await pendingDriveCache.get(file);checkCopy(current);if(file.local)return;
+ const key=driveKey(file);let prior=await wait(idbGet(key));checkCopy(current);
+ if(await useDriveRecord(file,prior,current))return;
+ const record={v:1,kind:'ortho',projectId:S.projectId,ownerUid:owner(),driveId:file.driveRef.id,
+  descriptor:{name:file.name,size:file.size,lastModified:file.lastModified,drive:file.driveRef,fingerprint:await projectNativeFingerprint(file,signal)}};
+ checkCopy(current);
+ if(locked){
+  // Remove only abandoned copies in this Drive file's private directory. The last
+  // committed revision remains readable until the replacement has passed verification.
+  const dir=await cacheDirectory(record.projectId,record.ownerUid,true,record.driveId);
+  for await(const name of dir.keys()){
+   checkCopy(current);
+   if(name!==prior?.cache?.fileName&&/^original-[a-z0-9_-]+\.tif$/i.test(name))await dir.removeEntry(name).catch(()=>{});
+  }
+  if(prior?.cache?.v===1&&prior.driveId===record.driveId&&prior.descriptor?.drive?.version!==file.driveRef.version){
+   const estimate=await root.navigator.storage.estimate(),free=estimate.quota-estimate.usage,needed=file.size+CACHE_MARGIN;
+   if(free<needed&&free+prior.cache.size>=needed){
+    // The new revision fits after retiring this file's obsolete automatic copy.
+    await file.verifyRevision(signal);checkCopy(current);
+    if(await storeDriveRecord(key,prior,null,current)){await pruneDriveFile(prior);prior=null;}
+   }
+  }
+ }
+ let committed=false;
+ try{
+  record.cache=await cacheOriginal(item,'ortho',file,record,current,current,signal,foreground,resumeAccess);checkCopy(current);
+  const local=await cachedFile(record,current);checkCopy(current);
+  if(!local)throw Error('A cópia da ortofoto não passou na verificação.');
+  try{await file.verifyRevision(signal);}
+  catch(e){
+   if(!resumeAccess||!root.GeoMineDriveOriginals?.authRequired(e))throw e;
+   await resumeAccess(signal);checkCopy(current);await file.verifyRevision(signal);
+  }
+  checkCopy(current);
+  committed=await storeDriveRecord(key,prior,record,current);
+  if(committed){
+   if(current())file.useLocal(local);
+   await pruneDriveFile(prior);
+  }else{
+   checkCopy(current);
+   if(!await useDriveRecord(file,await wait(idbGet(key)),current))throw storageFailure('AbortError','A versão local mudou em outra aba.');
+  }
+ }finally{if(record.cache&&!committed)await pruneDriveFile(record);}
+}
+// Prepare a complete, verified device copy before opening the TIFF reader on Android.
+// Once committed, the reader keeps its Drive identity and obtains its bytes locally.
+function prepareDriveCopy(item,file,valid,signal,foreground=true,resumeAccess){
+ if(!file?.driveRef||!S.projectId)return Promise.resolve(false);
+ if(file.local){
+  if(item&&valid())storageState(item,'ortho','device',{loaded:file.size,total:file.size});
+  return Promise.resolve(true);
+ }
+ const existing=driveCopies.get(file);
+ if(existing)return existing;
+ let lastPaint=-Infinity;
+ const progress=item||{name:file.name,_stageProgress:value=>{
+   if(!valid()||value.state!=='saving'||!value.total)return;
+   const now=performance.now();
+   if(value.loaded<value.total&&now-lastPaint<150)return;
+   lastPaint=now;showLoad(orthoDownloadStatus(file.name,value));
+ }};
+ const controller=new AbortController(),cancel=()=>controller.abort(),owned=item?quickContext(item,'ortho'):valid,
+  current=()=>!controller.signal.aborted&&owned()&&valid();
+ const job=(async()=>{
+  const guard=setInterval(()=>{if(!current())cancel();},250);
+  signal?.addEventListener('abort',cancel,{once:true});
+  try{
+   if(signal?.aborted)cancel();
+   checkCopy(current);
+   if(foreground)storageState(progress,'ortho','saving',{loaded:0,total:file.size,fromDrive:true});
+   const authorize=resumeAccess&&(sig=>{
+    storageState(progress,'ortho','awaiting-drive');
+    return resumeAccess(sig);
+   });
+   const run=locked=>saveDriveCopy(progress,file,current,controller.signal,locked,foreground,authorize);
+   if(root.navigator.locks)await root.navigator.locks.request(driveKey(file),{mode:'exclusive',signal:controller.signal},()=>run(true));
+   else await run(false);
+   checkCopy(current);
+   if(file.local)storageState(progress,'ortho','device',{loaded:file.size,total:file.size});
+   return file.local;
+  }catch(e){
+   if(!current()||e.name==='AbortError'){
+    if(valid())storageState(progress,'ortho','cancelled');
+    throw e;
+   }
+   if(root.GeoMineDriveOriginals?.authRequired(e)){storageState(progress,'ortho','awaiting-drive');throw e;}
+   try{file.checkAccess();}catch(stale){storageState(progress,'ortho','cancelled');throw stale;}
+   const reason=e.name==='QuotaExceededError'?'Espaço insuficiente para guardar a ortofoto no tablet.':'A cópia local da ortofoto está indisponível.';
+   storageState(progress,'ortho','drive',{reason});
+   if(foreground)storageNotice(progress,reason+' O GeoMine vai ler os trechos necessários do Drive.');
+   if(e.retryable||e.name==='TypeError')setTimeout(()=>{
+    if(driveCopies.get(file)===job)driveCopies.delete(file);
+    if(S.img?._sourceRaw===file)cacheDriveAfterTile(S.img);
+   },60000);
+   return false;
+  }finally{clearInterval(guard);signal?.removeEventListener('abort',cancel);try{imgModalSyncExtras();}catch(_){}}
+ })();
+ driveCopies.set(file,job);
+ job.then(ok=>{if(ok&&driveCopies.get(file)===job)driveCopies.delete(file);},
+  ()=>{if(driveCopies.get(file)===job)driveCopies.delete(file);});
+ return job;
+}
+function cacheDriveAfterTile(item){
+ const file=item?._sourceRaw;
+ if(!file?.driveRef||file.local||driveCopies.has(file))return;
+ const tiff=item._tiff,choice=item._nativeSourceChoice,request=item._nativeRelinkRequest,
+  valid=()=>item._sourceRaw===file&&item._tiff===tiff&&item._nativeSourceChoice===choice&&item._nativeRelinkRequest===request;
+ void prepareDriveCopy(item,file,valid,null,false).catch(()=>{});
+}
+async function deviceDriveOriginal(item,current,required){
+ if(!current()||owner()==='offline'||blocked(item,'ortho',preview(item,'ortho')))return null;
+ const ref=await driveRefFor(item)||required;
+ if(!ref?.version||!current()||required&&(ref.id!==required.id||required.version&&String(ref.version)!==String(required.version)))return null;
+ const record=await get(driveKey({driveRef:ref})),d=record?.descriptor;
+ if(!d||!current()||d.drive?.id!==ref.id||String(d.drive.version)!==String(ref.version))return null;
+ const expected=expectedOriginal(item,'ortho',preview(item,'ortho'));
+ if(expected&&(expected.size!==d.size||expected.fingerprint!==d.fingerprint))return null;
+ const file=root.GeoMineDriveProject.rasterRanges({...ref,name:d.name,size:d.size,lastModified:d.lastModified});
+ return await useDriveRecord(file,record,current)?file:null;
+}
+function offlineDriveOriginal(item,current){
+ return root.navigator.onLine===false?deviceDriveOriginal(item,current):Promise.resolve(null);
+}
+root.GeoMineOriginalSources={restoreDriveCache,prepareDriveCopy,deviceDriveOriginal,offlineDriveOriginal,cacheDriveAfterTile,driveRefFor,capture,remember,rememberFile,resolve,adopt,validated,forSave,restoreAll,chooseFolder,missing,needsOrtho,persistence,startIn,stageFile};
 })(window);

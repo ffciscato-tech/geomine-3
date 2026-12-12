@@ -156,11 +156,11 @@ function install(doc){
     {id:e.pointerId,x:e.clientX,y:e.clientY,at:Date.now(),project:S.projectId,tool:S.tool}:null;
   if(inMap){lastSurface=container;
    if(doc===document){const r=container.getBoundingClientRect();lastPoint={project:S.projectId,ll:map.containerPointToLatLng([e.clientX-r.left,e.clientY-r.top])};}}
-  if(contacts.size!==1||e.isPrimary===false||input(t)||vertex(t)||!row&&!inMap)return;
+  if(contacts.size!==1||e.isPrimary===false||input(t)||vertex(t)||row&&t.closest('.drag')||!row&&!inMap)return;
   // Botão direito armado: este toque vale como botão direito ao soltar.
   const actionTarget=t.closest?.('.gm-dimension-label,.gm-dimension-part')||row||container;
   if(secondary){tap=null;sec={id:e.pointerId,x:e.clientX,y:e.clientY,target:actionTarget,project:S.projectId};return;}
-  const q=hold={id:e.pointerId,x:e.clientX,y:e.clientY,target:actionTarget,project:S.projectId,timer:0,pen:e.pointerType==='pen'};
+  const q=hold={id:e.pointerId,x:e.clientX,y:e.clientY,target:actionTarget,project:S.projectId,timer:0,pen:e.pointerType==='pen',distance:row?TREE_DRAG_DISTANCE:10};
   q.timer=setTimeout(()=>{
    if(hold!==q||contacts.size!==1||S.projectId!==q.project||!q.target.isConnected)return;
    hold=null;consumed={x:q.x,y:q.y,until:Date.now()+900};
@@ -171,7 +171,7 @@ function install(doc){
  doc.addEventListener('pointermove',e=>{
   if(e.pointerType==='pen'&&e.pointerId===pen)penSeen=Date.now();
   // O movimento da palma não cancela o "segurar" da caneta.
-  if(hold&&(e.pointerId!==hold.id?!(hold.pen&&e.pointerType==='touch'):Math.hypot(e.clientX-hold.x,e.clientY-hold.y)>10))cancelHold();
+  if(hold&&(e.pointerId!==hold.id?!(hold.pen&&e.pointerType==='touch'):Math.hypot(e.clientX-hold.x,e.clientY-hold.y)>=hold.distance))cancelHold();
   if(sec&&e.pointerId===sec.id&&Math.hypot(e.clientX-sec.x,e.clientY-sec.y)>12)sec=null;   // arrastou: é navegação, não toque
   if(tap&&(tap.id!==e.pointerId||Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>10))tap=null;},{capture:true,passive:true});
  doc.addEventListener('pointerup',e=>{

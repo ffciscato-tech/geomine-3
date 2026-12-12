@@ -1955,7 +1955,10 @@ body.light .gmp .tbtn.gmp-d{color:#c62828}
 .gmp .lp-pane .hint:has(>.gm-prop-info:only-child){display:flex;justify-content:flex-end;padding:0}
 .gmp #lpFltAdd{min-height:28px;padding:3px 9px;border-radius:6px}
 .gmp-aviso{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px 8px;margin-top:6px;padding:6px 8px;border:1px solid var(--amber);border-radius:6px;font-size:11.5px;line-height:1.35}
-.gmp-aviso[hidden]{display:none}
+.gmp-aviso[hidden],#rasFonteOriginal[hidden]{display:none}
+#rasFonteOriginal{display:grid;gap:3px}
+#rasFonteOriginal .tbtn{width:100%;min-height:32px}
+#rasFonteOriginal .hint{margin:0;overflow-wrap:anywhere}
 .gmp-aviso>span{flex:1 1 200px;min-width:0}
 .gmp .gmp-aviso>.tbtn{flex:none;white-space:nowrap}
 .gmp-sub{padding:0}
@@ -1982,14 +1985,17 @@ body.light .gmp .tbtn.gmp-d{color:#c62828}
 #secCNOrto #hCnOrtoOut{overflow-wrap:anywhere}
 #secCNOrto details>summary{cursor:pointer;min-height:30px;display:list-item;margin-top:6px}
 
-#secCNOrto #hCnCInputs[hidden]{display:none!important}
+#secCNOrto #hCnCInputs[hidden],#hCnCInputs [hidden]{display:none!important}
+#hCSourceTable table{width:100%;border-collapse:collapse;text-align:left}#hCSourceTable th,#hCSourceTable td{padding:.15em .3em;vertical-align:top}
+#hCSourceTable td:nth-child(2){white-space:nowrap}#hCSourceTable td:last-child{overflow-wrap:anywhere}
+#hCnCInputs>input,#hCnCInputs select,#hCCustom input{max-width:100%}
 
 #secCNOrto .c-cover-list{max-height:280px;overflow-y:auto;padding:4px 0}
 #secCNOrto .c-cover-row{display:grid;grid-template-columns:minmax(0,1fr) 85px;gap:4px;margin:7px 0}
 #secCNOrto .c-cover-row label{grid-column:1/-1;font-size:11px;color:var(--ink-dim)}
-#secCNOrto .c-cover-row input{min-width:0}
+#secCNOrto .c-cover-row input,#secCNOrto .c-cover-row select{min-width:0;max-width:100%}
 
-#hCZoneSection[hidden],#btnCZonesCancel[hidden]{display:none!important}
+#hCZoneSection[hidden],#btnCZonesCancel[hidden],#hCSelectedOut[hidden]{display:none!important}
 
 /* Vertical scale controls stay in the properties panel. */
 .v3-ve-controls{position:static;width:100%;font-size:12px}
