@@ -3904,6 +3904,7 @@ function cnOrtoOutput(r){
     (isC&&m.surveyedSurfaces?.pixels?'<div class="hint">Superfícies cadastradas na classificação · '+fmtArea(m.surveyedSurfaces.areaM2)+'</div>':'')+
     (isC&&m.imperviousEvidence?.enabled?`<div class="hint">Cadastro impermeável na área analisada · ${fmtArea(m.imperviousEvidence.areaM2)}${m.imperviousEvidence.pixels?' · '+m.imperviousEvidence.sources.map(s=>esc(s.name)).join(', '):''}</div>`:'')+
     (pending?`<div class="hint">Média calculada em ${fmtArea(m.validPixels*r.d.cs*(r.d.csy||r.d.cs))} com C válido (${fmt(100*m.validPixels/n)}% da análise). ${m.pendingReason==='NO_CLASS'?'Superfícies a enquadrar':'Sem declividade'} · ${fmtArea(m.pendingPixels*r.d.cs*(r.d.csy||r.d.cs))}.${m.conflictPixels?' Há sobreposição de classes cadastradas.':''}</div>`:'')+
+    (isC&&window.GeoMineCZonal?.isC(r)?GeoMineCZonal.tiffButton(r)+`<div class="hint gm-c-tiff-note">GeoTIFF Float32 de uma banda · ${esc(String(r.d.crs||m.workCRS||S.workCRS))} · células sem classificação em NoData</div>`:'')+
     `<details><summary>Classes e áreas</summary><div class="hint">${esc(m.limite||'')} · ${r.d.nc}×${r.d.nr} · ${fmt(r.d.cs)} × ${fmt(r.d.csy||r.d.cs)} m/célula</div>`+
     `<div style="overflow:auto"><table style="width:100%;font-size:11px;text-align:right"><thead><tr><th>Cobertura</th><th>m²</th><th>%</th><th>${kind}</th></tr></thead><tbody>${rows}</tbody></table></div></details>`+
     (isC?cBaseDoResultado(m):'');
@@ -3931,7 +3932,6 @@ function cnOrtoRefresh(){
   const result=[...(S.rasters||[])].reverse().find(r=>isC?r._runoffOrto&&r.runoffMeta?.method==='rational-coverage'&&r.runoffMeta.sourceOrthoId===sel.value&&cMesmoCenario(r.runoffMeta.settings,cCoverageSettings()):r._cnOrto&&r.cnMeta?.sourceOrthoId===sel.value);
   cnOrtoOutput(result);cnLimiteRefresh();
   const run=document.getElementById('btnCnOrto');if(run)run.disabled=!selected;
-  window.GeoMineCZonal?.refresh();
 }
 function cnOrtoSelected(){
   const id=document.getElementById('hCnOrtoSource')?.value;
@@ -4394,7 +4394,7 @@ function cnMdtRefresh(){
    dentro do limite indicado e depois consolidados em três coberturas. Usa
    cromaticidade, excesso de verde, saturação, luminosidade e textura local. */
 async function gerarCnOrto(){
-  if(cnOrtoBusy||window.GeoMineCZonal?.busy)return;
+  if(cnOrtoBusy)return;
   cnOrtoRefresh();cnMdtRefresh();
   const selected=cnOrtoSelected(),I=selected?.o;
   if(!I){toast('Carregue uma ortofoto no projeto.');return false;}
@@ -4411,7 +4411,15 @@ async function gerarCnOrto(){
     cnOrtoSelected()?.o!==I||I.url!==url||I._workPreviewURL!==workURL||String(I.b)!==bounds)
     throw Object.assign(Error('A ortofoto ou o projeto mudou. Gere o CN novamente.'),{name:'AbortError'});};
   cnOrtoBusy=true;controls.forEach(e=>e.disabled=true);showLoad('Lendo a ortofoto selecionada…');
+  /* GeoTIFF do C: só a camada criada NESTA execução é baixada. Enquanto a
+     geração não termina com sucesso `gerado` fica vazio — uma falha nunca
+     baixa o arquivo de uma classificação anterior. */
+  let gerado=null;
   try{
+    /* No iPad o GeoTIFF vai para a pasta do projeto no Google Drive. A
+       classificação demora mais do que o toque vale para o navegador: a
+       autorização do Drive, se venceu, é renovada agora, ainda no toque. */
+    if(isC){try{await window.GeoMineDriveSave?.prepareExport?.(project||null);}catch(_){}check();}
     const {src,w,h,b,cs,csy,pixelCRS}=await cnOrtoPixels(I,check),D=src.data;
     check();
     const slopeZ=mdt?new Float32Array(w*h):null;if(slopeZ)slopeZ.fill(NaN);
@@ -4536,7 +4544,7 @@ async function gerarCnOrto(){
       style:{mode:'cn',opacity:.68,classes:rasterClasses},visible:true,overlay:null,
       _cnOrto:!isC,_runoffOrto:isC,cnMeta:isC?null:metadata,runoffMeta:isC?metadata:null};
     S.rasters.push(r);placeProductAbove(r,I);if(isC){S._runoffRaster=r;S.hidro.cZoneRasterId=r.id;}else S._cnRaster=r;renderRaster(r);S.selRaster=r;
-    // The authored grid is portable in .ccmgis; no TIFF write is required to classify.
+    // The authored grid is portable in .ccmgis; the C GeoTIFF is written from it after the run.
     const gl=document.getElementById('hLamGrupo');if(!isC&&gl)gl.value=vals.grupo;
     if(mdt){
       const rd={id:rid++,name:`Declividade ${isC?'C':'CN'} — ${I.name||'Ortofoto'} — ${mdt.name}`,
@@ -4558,9 +4566,13 @@ async function gerarCnOrto(){
     }else{delete metadata.grupo;delete metadata.rock;delete metadata.ant;delete metadata.veg;}
     metadata.areaM2=n*cs*csy;metadata.validPixels=n-pendingPixels;
     cnOrtoOutput(r);
-    refreshUI();zApply();toast((isC?(pendingPixels?'C gerado com áreas pendentes: ':'C gerado: '):'CN gerado: ')+(I.name||'Ortofoto'));return r;
+    refreshUI();zApply();toast((isC?(pendingPixels?'C gerado com áreas pendentes: ':'C gerado: '):'CN gerado: ')+(I.name||'Ortofoto'));
+    if(isC)gerado=r;
+    return r;
   }catch(e){if(isC){const box=document.getElementById('hCCoefficients');if(box)box.open=true;}console.warn('CN/C pela ortofoto:',e);toast('Falha ao estimar CN/C: '+(e.message||e));return false;}
-  finally{cnOrtoBusy=false;controls.forEach(e=>e.disabled=false);cnOrtoRefresh();hideLoad();}
+  finally{cnOrtoBusy=false;controls.forEach(e=>e.disabled=false);cnOrtoRefresh();hideLoad();
+    // A camada já está no mapa; o download não segura o painel nem altera o resultado da geração.
+    if(gerado)void window.GeoMineCZonal?.downloadTiff(gerado,{automatic:true});}
 }
 async function cRationalDistribution(boundary){
   const r=S._runoffRaster,rings=cnBaciaRings(boundary);
@@ -5098,7 +5110,6 @@ document.getElementById('btnRacional').onclick=async()=>{
   if(cv==='auto'){
     const sf=S.selFeat,SL=sf&&sf.layer,F=SL&&SL.features&&SL.features[sf.idx];
     let dist,shown=false;try{
-      if(window.GeoMineCZonal?.busy){toast('Aguarde o cálculo do C médio por áreas.');return;}
       const id=SL?._runoffZones?.sourceRasterId,raster=id!=null?S.rasters.find(r=>String(r.id)===String(id)):S._runoffRaster;
       if(!SL||!F||!raster){toast('Selecione a área contribuinte e gere C pelo Método Racional.');return;}
       if(window.GeoMineCZonal){

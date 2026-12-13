@@ -1,10 +1,11 @@
-/* C statistics for a chosen polygon layer. Boundary cells are clipped to the
-   polygons: the coefficient is weighted by intersected area, not vertex or
-   centroid samples. The denominator is the intersected area with valid C.
-   Missing/outside cells never contribute either zero or area to this mean. */
+/* C statistics for a polygon and the GeoTIFF of a C layer. Boundary cells are
+   clipped to the polygon: the coefficient is weighted by intersected area, not
+   vertex or centroid samples. The denominator is the intersected area with
+   valid C. Missing/outside cells never contribute either zero or area to this
+   mean. The query lives in the polygon's properties and in the feature menu. */
 (function(root){
 'use strict';if(root.GeoMineCZonal)return;
-const $=id=>document.getElementById(id);let job=null;
+const $=id=>document.getElementById(id);
 function ringArea(ring){
  if(ring.length<3)return 0;const x=ring[0][0],y=ring[0][1];let sum=0;
  for(let i=0,j=ring.length-1;i<ring.length;j=i++)sum+=(ring[j][0]-x)*(ring[i][1]-y)-(ring[i][0]-x)*(ring[j][1]-y);
@@ -146,11 +147,23 @@ function rasterProperties(raster){
     ppMetricLine('Células com C válido',info.nVal.toLocaleString('pt-BR'))+ppMetricLine('CRS',esc(String(crs)));
   return '<label class="field">Propriedades — coeficiente de escoamento</label>'+
     ppCardHTML('Método Racional',name+reference+rasterSummary(raster)+area+(meta?.pendingReason==='NO_CLASS'?ppMetricLine('Área a enquadrar',fmtArea(meta.pendingPixels*info.csx*info.csy)):''),'data-c-raster')+
-    ppCardHTML('Grade e resolução',grid);
+    ppCardHTML('Grade e resolução',grid+tiffButton(raster));
 }
 function preferredRaster(rasters=S.rasters.filter(isC)){
   return rasters.find(r=>String(r.id)===String(S.hidro?.cZoneRasterId))||
     (rasters.includes(S._runoffRaster)?S._runoffRaster:rasters.at(-1));
+}
+// Gravado no projeto como a camada C das consultas por polígono.
+function preferredId(){const raster=preferredRaster();return raster?String(raster.id):null;}
+/* Com mais de uma camada C no projeto, a escolha fica no próprio cartão do
+   polígono. Camadas "C médio" antigas guardam a camada C de origem: essa é fixa. */
+function rasterChoice(raster,fixed){
+  const rasters=S.rasters.filter(isC),label=r=>r.name+(rasters.some(q=>q!==r&&q.name===r.name)?' (#'+r.id+')':'');
+  // O nome da camada é longo: fica na linha de baixo, sem espremer o rótulo.
+  if(fixed||rasters.length<2)return '<div class="gm-c-polygon-layer"><span>Camada C</span><b>'+esc(label(raster))+'</b></div>';
+  return '<label class="field" for="gmCPolygonRaster" style="margin-top:6px">Camada C</label>'+
+    '<select id="gmCPolygonRaster" data-c-polygon-raster style="width:100%">'+
+    rasters.map(r=>'<option value="'+esc(String(r.id))+'"'+(r===raster?' selected':'')+'>'+esc(label(r))+'</option>').join('')+'</select>';
 }
 function savedPolygonSummary(layer,feature){
   const fields=layer._runoffZones?.fields,props=feature.props||{};
@@ -181,7 +194,7 @@ function polygonProperties(layer){
     return saved?ppCardHTML(title,saved):'';
   }
   const card=body=>ppCardHTML(title,'<div data-c-polygon aria-live="polite">'+body+'</div>'+
-    ppMetricLine('Camada C',esc(raster.name)+(S.rasters.some(r=>r!==raster&&isC(r)&&r.name===raster.name)?' (#'+esc(String(raster.id))+')':'')));
+    rasterChoice(raster,zone?.sourceRasterId!=null));
   if(document.body.classList.contains('prop-dock-collapsed')){dockQuery=null;return card('');}
   const d=raster.d,geom=feature.geom;
   // Edições de vértices também podem atualizar coordenadas no mesmo array.
@@ -224,7 +237,6 @@ function polygonProperties(layer){
   return card(entry.body);
 }
 
-function options(sel,list,value,empty){if(!sel)return;const key=JSON.stringify(list.map(q=>[q.id,q.name]));if(sel.dataset.items!==key){sel.replaceChildren(...(list.length?list.map(q=>new Option(q.name,String(q.id))):[new Option(empty,'')]));sel.dataset.items=key;}sel.value=list.some(q=>String(q.id)===String(value))?String(value):list[0]?String(list[0].id):'';}
 function selectedPolygon(){
  const items=S.msel?.items||[];
  let selection=S.selFeat;
@@ -244,101 +256,25 @@ function selectedPolygon(){
  const feature=layer?.features?.[index];
  return layer?.gtype==='polygon'&&feature&&S.layers.includes(layer)?{layer,feature}:null;
 }
-function polygonName(target){
- const {layer,feature}=target,index=layer.features.indexOf(feature);
- const name=feature.props?.[layer.labelField]||feature.props?.NOME||feature.props?.Nome;
- return layer.name+(name?' · '+name:layer.features.length>1?' · feição #'+index:'');
-}
-function samePolygon(a,b){return a?.layer===b?.layer&&a?.feature===b?.feature;}
-function sourceRaster(){
- return S.rasters.find(r=>String(r.id)===$('hCZoneRaster')?.value&&isC(r))||null;
-}
-function showPolygonStat(out,target,raster,stat){
- const fmt=(v,d)=>v.toLocaleString('pt-BR',{minimumFractionDigits:d,maximumFractionDigits:d});
- const title=document.createElement('strong');
- if(Number.isFinite(stat.mean)){
-   title.textContent=(stat.complete?'C médio':'C médio na área com dados')+' = '+fmt(stat.mean,3);
- }else{
-   title.textContent=stat.invalid>0?'C médio indisponível · valores fora da faixa de 0 a 1':'Polígono sem cobertura de C';
- }
- const area=document.createElement('div');
- const squareMetres=(proj4(rasterCRS(raster)).oProj.to_meter||1)**2;
- area.textContent='Área do polígono '+fmt(stat.area*squareMetres,2)+' m² · área com C '+fmt(stat.covered*squareMetres,2)+' m² ('+fmt(stat.percent,2)+'%)';
- const source=document.createElement('div');
- source.textContent=polygonName(target)+' · '+raster.name+' (#'+raster.id+')';
- out.replaceChildren(title,area,source);out.hidden=false;
-}
-let displayedPolygon=null;
-function clearPolygonResult(){
- displayedPolygon=null;
- const out=$('hCSelectedOut');if(out){out.hidden=true;out.replaceChildren();}
-}
-function refreshPolygon(raster){
- const target=selectedPolygon(),button=$('btnCZoneFeature'),caption=$('hCSelectedTarget');
- if(!button||!caption)return;
- const text=target?polygonName(target):'Selecione um polígono no mapa.';
- if(caption.textContent!==text)caption.textContent=text;
- button.disabled=!target||!raster||cnOrtoBusy||!!job;
- if(displayedPolygon){
-   const s=displayedPolygon,a=s.target;
-   if(s.project!==S.projectId||s.generation!==root.GeoMineSessionAutosave?.state?.generation||
-      s.version!==root.GeoMineSessionAutosave?.state?.version||s.raster!==raster||
-      !S.layers.includes(a.layer)||!a.layer.features.includes(a.feature)||a.feature.geom!==s.geom||
-      !samePolygon(s.selection,target))clearPolygonResult();
- }
-}
-async function consultPolygon(target=selectedPolygon()){
- if(job||cnOrtoBusy)return false;
- const raster=sourceRaster(),out=$('hCSelectedOut');
- if(!raster||!target||target.layer.gtype!=='polygon'||!S.layers.includes(target.layer)||!target.layer.features.includes(target.feature)){
-   clearPolygonResult();toast(raster?'Selecione um polígono no mapa.':'Gere ou escolha uma camada C do Método Racional.');return false;
- }
- clearPolygonResult();
- const selection=selectedPolygon(),{layer,feature}=target,geom=feature.geom,index=layer.features.indexOf(feature);
- const controller=new AbortController();job=controller;S._loadCancel=false;
- const controls=[...document.querySelectorAll('#secCNOrto select,#secCNOrto input,#btnCnOrto,#btnCnLimite,#btnCZones,#btnCZoneFeature')];
- const disabled=controls.map(e=>e.disabled);controls.forEach(e=>e.disabled=true);
- $('btnCZonesCancel').hidden=false;showLoad('Calculando C médio do polígono…');let outcome;
- try{
-   const check=()=>{
-     if(controller.signal.aborted||S._loadCancel||!S.layers.includes(layer)||layer.features[index]!==feature||
-       feature.geom!==geom||!samePolygon(selection,selectedPolygon())||$('hCZoneRaster').value!==String(raster.id))throw abortError();
-   };
-   const stat=await forFeature(raster,layer,feature,{check,
-     progress:f=>showLoad('C médio do polígono · '+Math.round(f*100)+'%')});
-   check();showPolygonStat(out,target,raster,stat);
-   displayedPolygon={target,selection,geom,raster,project:S.projectId,
-     generation:root.GeoMineSessionAutosave?.state?.generation,version:root.GeoMineSessionAutosave?.state?.version};
-   return stat;
- }catch(e){
-   outcome=e.name==='AbortError'?'cancel':'error';
-   clearPolygonResult();toast(outcome==='cancel'?'Consulta de C cancelada.':e.message);return false;
- }finally{
-   job=null;controls.forEach((e,i)=>e.disabled=disabled[i]);$('btnCZonesCancel').hidden=true;
-   hideLoad(outcome);cnOrtoRefresh();refresh();
- }
-}
+/* Menu da feição › "C médio do polígono": deixa o polígono como a seleção e
+   abre as propriedades. O cartão "C médio do polígono" faz a consulta. */
 function openPolygon(layer,feature){
- if(job||cnOrtoBusy){toast('Aguarde o cálculo em andamento.');return;}
- if(!S.layers.includes(layer)||!layer.features.includes(feature)){toast('A feição não está mais disponível.');return;}
- const sec=$('secCNOrto'),product=$('hCnProduct');
- product.value='c';ribbonOpen(sec,$('ribCats'),'CN / C pela ortofoto');
- cnOrtoRefresh();refresh();
- $('hCZoneSection').open=true;
- $('hCZoneSection').scrollIntoView({block:'nearest'});
- void consultPolygon({layer,feature}).then(stat=>{if(stat&&!$('hCSelectedOut').hidden)$('hCSelectedOut').scrollIntoView({block:'nearest'});});
-}
-
-function refresh(){
- const panel=$('hCZoneSection');if(!panel)return;panel.hidden=cnProduct()!=='c';if(job)return;
- const rasters=S.rasters.filter(isC),layers=S.layers.filter(L=>L.gtype==='polygon'&&L.features?.length);
- const counts=new Map();for(const r of rasters)counts.set(r.name,(counts.get(r.name)||0)+1);
- const choices=rasters.map(r=>({id:r.id,name:counts.get(r.name)>1?r.name+' (#'+r.id+')':r.name}));
- const preferred=preferredRaster(rasters);
- options($('hCZoneRaster'),choices,preferred?.id,'Gere primeiro a camada C');
- refreshPolygon(sourceRaster());
- options($('hCZoneLayer'),layers,S.hidro.cZoneLayerId,'Escolha uma camada de polígonos');
- $('btnCZones').disabled=!rasters.length||!layers.length||!!cnOrtoBusy;
+ const index=S.layers.includes(layer)?layer.features.indexOf(feature):-1;
+ if(index<0||layer.gtype!=='polygon'){toast('A feição não está mais disponível.');return false;}
+ if(!S.rasters.some(isC)){toast('Gere primeiro a camada C pelo Método Racional.');return false;}
+ const target=selectedPolygon();
+ if(target?.layer!==layer||target.feature!==feature||String(S.activeId)!==String(layer.id)){
+   if(S.msel?.items?.length)mselClear(true);
+   S.activeId=layer.id;S.selFeat={layer,layerId:layer.id,idx:index,partIdx:null};
+   refreshUI();highlightSel();
+ }
+ showFeatureProperties();
+ requestAnimationFrame(()=>{
+   const card=$('propDockContent')?.querySelector('[data-c-polygon]')?.closest('section');if(!card)return;
+   card.scrollIntoView({block:'nearest'});
+   card.classList.remove('gm-c-polygon-focus');void card.offsetWidth;card.classList.add('gm-c-polygon-focus');
+ });
+ return true;
 }
 function abortError(){return new DOMException('Cálculo cancelado: o projeto, as áreas ou a camada C mudaram.','AbortError');}
 function rasterCRS(raster){return raster.d.crs||raster.runoffMeta?.workCRS||S.workCRS;}
@@ -359,52 +295,66 @@ async function forFeature(raster,base,feature,control={}){
  const check=()=>{if(S.projectId!==project||S.workCRS!==work||root.GeoMineSessionAutosave?.state?.generation!==generation||root.GeoMineSessionAutosave?.state?.version!==version||!S.rasters.includes(raster)||raster.d!==d||d.z!==z)throw abortError();control.check?.();};
  check();if(proj4.defs(rasterCRS(raster))?.projName==='longlat')throw Error('A grade C precisa estar em um CRS projetado para calcular áreas.');const result=await integrate(d,polygonMP(base,feature,rasterCRS(raster)),{...control,noData:coefficientNoData(d,raster),check});return {...result,r:raster};
 }
-function outputFields(base){
- const fields=(base.fields||[]).filter(Boolean).map(f=>typeof f==='string'?{name:f,type:'C',length:120,decimal:0}:{...f}),used=new Set(fields.map(f=>f.name.toUpperCase())),names={};
- for(const feature of base.features||[])for(const [name,value] of Object.entries(feature.props||{}))if(!used.has(name.toUpperCase())){used.add(name.toUpperCase());fields.push({name,type:typeof value==='number'?'N':'C',length:typeof value==='number'?20:254,decimal:typeof value==='number'?6:0});}
- for(const [key,type,length,decimal] of [['C_MEDIO','N',12,6],['C_MIN','N',12,6],['C_MAX','N',12,6],['AREA_BASE','N',20,4],['AREA_C','N',20,4],['COBERT_PCT','N',12,6],['FONTE_C','C',160,0],['SITUACAO','C',40,0]]){
-  let name=key,n=2;while(used.has(name.toUpperCase()))name=key.slice(0,8)+'_'+n++;
-  used.add(name.toUpperCase());names[key]=name;fields.push({name,type,length,decimal});
- }return {fields,names};
+/* GeoTIFF do C. Sai a grade da própria classificação — a mesma que o projeto
+   grava —, em Float32 de uma banda: CRS, canto, número de células e tamanho da
+   célula em X e em Y são os da camada. Célula sem classificação vira NoData;
+   zero é coeficiente e continua zero. */
+const TIFF_NODATA=-9999;
+let tiffJob=null;
+function tiffButton(raster){
+ return '<button type="button" class="tbtn gm-c-tiff" data-c-tiff="'+esc(String(raster.id))+'">Baixar GeoTIFF do C</button>';
 }
-async function run(){
- if(job||cnOrtoBusy)return false;const raster=sourceRaster(),base=S.layers.find(L=>String(L.id)===$('hCZoneLayer')?.value);
- if(!isC(raster)||base?.gtype!=='polygon'||!base.features?.length){toast('Escolha a camada C e a camada de polígonos.');return false;}
- const controller=new AbortController();job=controller;S._loadCancel=false;let outcome;const controls=[...document.querySelectorAll('#secCNOrto input,#secCNOrto select,#btnCnOrto,#btnCZones,#btnCZoneFeature')],out=$('hCZoneOut');
- controls.forEach(e=>e.disabled=true);$('btnCZonesCancel').hidden=false;showLoad('Calculando C médio por área…');
+function tiffName(raster){
+ const base=String(raster.name||'C').replace(/\.(tiff?|png|jpe?g|jp2|webp|ecw)$/i,'');
+ const repeated=S.rasters.some(r=>r!==raster&&isC(r)&&r.name===raster.name);
+ return projectSafeName(base+(repeated?' '+raster.id:''),'.tif');
+}
+function tiffFile(raster){
+ if(!isC(raster)||!S.rasters.includes(raster))throw Error('a camada C não está mais no projeto.');
+ const g=typeof projectNativeRasterGradeToSave==='function'?projectNativeRasterGradeToSave(raster):raster.d;
+ const dx=Number(g.cs),dy=Number(g.csy||g.cs),crs=String(g.crs||rasterCRS(raster)||'');
+ if(!Number.isSafeInteger(g.nc)||!Number.isSafeInteger(g.nr)||g.nc<1||g.nr<1||!(dx>0)||!(dy>0)||!Number.isFinite(dx*dy)||
+    !Number.isFinite(g.xll)||!Number.isFinite(g.yll)||g.z?.length!==g.nc*g.nr)throw Error('a grade da camada está incompleta. Gere o C novamente.');
+ if(g.nc>65535||g.nr>65535)throw Error('a grade tem mais de 65.535 células em um dos lados.');
+ if(!/^EPSG:\d+$/.test(crs))throw Error('o CRS da camada ('+(crs||'desconhecido')+') não tem código EPSG.');
+ const meta=raster.runoffMeta||{},source=raster.runoffMeta?cSourceInfo(meta.settings||{profile:meta.profile}):null;
+ const buffer=gridParaGeoTIFF({nc:g.nc,nr:g.nr,cs:dx,csy:dy,xll:g.xll,yll:g.yll,z:valuesForSave(g,raster)},crs,TIFF_NODATA,{
+   bandDescription:'C (Método Racional)',
+   metadata:{CAMADA:raster.name,GRANDEZA:'Coeficiente de escoamento superficial C · Método Racional · adimensional',
+     FONTE_C:source?[source.label,source.table].filter(Boolean).join(' · '):meta.sourceLabel,FONTE_C_URL:source?.url,
+     ORTOFOTO:meta.sourceOrthoName,LIMITE:meta.limite,CLASSIFICADO_EM:raster.src?.at,SOFTWARE:'GeoMine'}});
+ return {name:tiffName(raster),buffer,nc:g.nc,nr:g.nr,crs};
+}
+/* `automatic` é a chamada feita ao concluir "Gerar C". Uma falha aqui não
+   desfaz a classificação: a camada fica no mapa e o botão repete o download. */
+async function downloadTiff(raster,options={}){
+ if(tiffJob){if(!options.automatic)toast('Aguarde: um GeoTIFF do C já está sendo gravado.');return false;}
+ tiffJob=raster;
  try{
-  await new Promise(resolve=>setTimeout(resolve,20));
-  const project=S.projectId,work=S.workCRS,generation=root.GeoMineSessionAutosave?.state?.generation,version=root.GeoMineSessionAutosave?.state?.version,d=raster.d,z=d.z;
-  const originals=base.features.slice(),features=originals.map(f=>JSON.parse(JSON.stringify(f))),accepted=[],excluded=[],{fields,names}=outputFields(base);let good=0,incomplete=0;
-  const check=()=>{if(controller.signal.aborted||S._loadCancel||S.projectId!==project||S.workCRS!==work||root.GeoMineSessionAutosave?.state?.generation!==generation||root.GeoMineSessionAutosave?.state?.version!==version||!S.layers.includes(base)||!S.rasters.includes(raster)||raster.d!==d||d.z!==z||originals.length!==base.features.length||originals.some((f,i)=>base.features[i]!==f))throw abortError();};
-  check();if(proj4.defs(rasterCRS(raster))?.projName==='longlat')throw Error('A grade C precisa estar em um CRS projetado para calcular áreas.');
-  for(let i=0;i<features.length;i++){
-   check();const stat=await integrate(d,polygonMP(base,features[i],rasterCRS(raster)),{noData:coefficientNoData(d,raster),check,progress:f=>showLoad('C médio — área '+(i+1)+'/'+features.length+' · '+Math.round(f*100)+'%')});
-   if(!Number.isFinite(stat.mean)){
-    excluded.push({index:i,name:String(features[i].props?.[base.labelField]||features[i].props?.NOME||'Área '+(i+1)),reason:stat.status});continue;
-   }
-   const f=features[i];f.props={...(f.props||{}),[names.C_MEDIO]:stat.mean,[names.C_MIN]:stat.min,[names.C_MAX]:stat.max,[names.AREA_BASE]:stat.area,[names.AREA_C]:stat.covered,[names.COBERT_PCT]:stat.percent,[names.FONTE_C]:raster.name,[names.SITUACAO]:stat.status};
-   accepted.push(f);
-   if(stat.complete)good++;else incomplete++;
-  }
-  check();if(!accepted.length)throw Error('Nenhuma área tem C válido disponível. Não foi criada uma camada com médias vazias ou zeros substitutos.');
-  const L=addLayer({undo:true,sourceLayer:base,name:'C médio — '+base.name+' · '+(raster.runoffMeta?.sourceOrthoName||raster.name),gtype:'polygon',crs:base.crs,features:accepted,fields,labelField:base.labelField||'',lbl:{...labelCfg(base)},color:'#328ad6'});
-  L._runoffZones={version:2,method:'area-weighted-cell-intersections',meanScope:'available-valid-area',inputFeatureCount:features.length,excluded,sourceRasterId:raster.id,sourceLayerId:base.id,fields:names,createdAt:new Date().toISOString(),grid:{nc:d.nc,nr:d.nr,cs:d.cs,csy:d.csy||d.cs,crs:rasterCRS(raster)}};
-  if(out&&features.length===1){
-    const p=accepted[0].props,number=v=>Number(v).toLocaleString('pt-BR',{minimumFractionDigits:3,maximumFractionDigits:3});
-    out.textContent=(incomplete?'C médio na área com dados':'C médio')+' = '+number(p[names.C_MEDIO])+' · '+base.name+' · '+names.C_MEDIO+' nos atributos. Cobertura '+Number(p[names.COBERT_PCT]).toLocaleString('pt-BR',{maximumFractionDigits:2})+'%.';
-  }else if(out)out.textContent=(good+incomplete)+' área(s) calculada(s)'+(incomplete?'; '+incomplete+' pela área com dados.':'.')+' Veja '+names.C_MEDIO+', '+names.AREA_C+' e '+names.COBERT_PCT+' nos atributos.'+(excluded.length?' Sem média por falta de dados válidos: '+excluded.map(q=>q.name).join(', ')+'.':'');
-  refreshUI();zApply();toast('C médio por áreas: '+(good+incomplete)+' calculada(s)'+(excluded.length?' · '+excluded.length+' sem dados disponíveis':''));return L;
- }catch(e){outcome=e.name==='AbortError'?'cancel':'error';if(out)out.textContent=e.name==='AbortError'?'Cálculo cancelado.':e.message;toast(e.name==='AbortError'?'Cálculo cancelado.':('Falha ao calcular C por áreas: '+e.message));return false;}
- finally{job=null;controls.forEach(e=>e.disabled=false);$('btnCZonesCancel').hidden=true;hideLoad(outcome);cnOrtoRefresh();refresh();}
+  const file=tiffFile(raster);
+  const saved=await download(new Blob([file.buffer],{type:'application/octet-stream'}),file.name);
+  return saved?file.name:false;
+ }catch(e){
+  console.warn('GeoTIFF do C:',e);
+  toast('Não foi possível gravar o GeoTIFF do C: '+(e?.message||e)+(options.automatic?' A camada C continua no mapa; use Baixar GeoTIFF do C.':''));
+  return false;
+ }finally{tiffJob=null;}
 }
-function cancel(){job?.abort();}
 function boot(){
- $('btnCZoneFeature')?.addEventListener('click',()=>void consultPolygon());
- $('btnCZones')?.addEventListener('click',()=>void run());$('btnCZonesCancel')?.addEventListener('click',cancel);
- for(const [id,key] of [['hCZoneRaster','cZoneRasterId'],['hCZoneLayer','cZoneLayerId']])$(id)?.addEventListener('change',()=>{S.hidro[key]=$(id).value||null;root.GeoMineSessionAutosave?.markDirty('áreas do C médio');refresh();if(id==='hCZoneRaster')propRefresh();});
- refresh();
+ document.addEventListener('click',event=>{
+  const button=event.target.closest?.('[data-c-tiff]');if(!button)return;
+  event.preventDefault();
+  const raster=S.rasters.find(r=>String(r.id)===button.dataset.cTiff&&isC(r));
+  if(!raster){toast('A camada C não está mais no projeto.');return;}
+  void downloadTiff(raster);
+ });
+ document.addEventListener('change',event=>{
+  const select=event.target.closest?.('[data-c-polygon-raster]');if(!select)return;
+  S.hidro.cZoneRasterId=select.value||null;root.GeoMineSessionAutosave?.markDirty('camada C do polígono');propRefresh();
+ });
 }
-root.GeoMineCZonal={refresh,run,cancel,forFeature,isC,openPolygon,gridInfo,valuesForSave,rasterProperties,rasterSummary,polygonProperties,leavePolygon(){dockQuery=null;},engine:{integrate,clipAxis,ringArea,polygonMP},get busy(){return !!job;}};
+root.GeoMineCZonal={forFeature,isC,openPolygon,gridInfo,valuesForSave,rasterProperties,rasterSummary,polygonProperties,
+ preferredId,tiffFile,tiffButton,downloadTiff,cancel(){dockQuery=null;},leavePolygon(){dockQuery=null;},
+ engine:{integrate,clipAxis,ringArea,polygonMP}};
 if(typeof document!=='undefined'){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();}
 })(typeof window!=='undefined'?window:globalThis);

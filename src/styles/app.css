@@ -1995,7 +1995,18 @@ body.light .gmp .tbtn.gmp-d{color:#c62828}
 #secCNOrto .c-cover-row label{grid-column:1/-1;font-size:11px;color:var(--ink-dim)}
 #secCNOrto .c-cover-row input,#secCNOrto .c-cover-row select{min-width:0;max-width:100%}
 
-#hCZoneSection[hidden],#btnCZonesCancel[hidden],#hCSelectedOut[hidden]{display:none!important}
+/* Baixar GeoTIFF do C: resultado do painel, propriedades e janela da camada. */
+.gm-c-tiff{display:flex;width:100%;justify-content:center;margin-top:7px}
+.gm-c-tiff-note{margin-top:3px}
+/* C médio do polígono: o número não quebra no meio (o rótulo é que dobra) e
+   o nome da camada C fica sob o rótulo. */
+[data-c-polygon]>div>b{white-space:nowrap}
+.gm-c-polygon-layer{display:grid;gap:1px;padding:2px 0}
+.gm-c-polygon-layer>span{color:var(--ink-dim)}
+.gm-c-polygon-layer>b{font-size:11px;overflow-wrap:anywhere}
+/* Menu da feição › C médio do polígono: mostra onde o resultado apareceu. */
+.gm-c-polygon-focus{animation:gmCPolygonFocus 1.8s ease-out 1}
+@keyframes gmCPolygonFocus{0%,55%{outline:2px solid var(--cyan);outline-offset:2px}100%{outline:2px solid transparent;outline-offset:2px}}
 
 /* Vertical scale controls stay in the properties panel. */
 .v3-ve-controls{position:static;width:100%;font-size:12px}

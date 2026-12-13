@@ -45,7 +45,7 @@ const schemas={
  secCRS:[['Sistema de coordenadas']],
  secCAD:[['Coordenadas'],['Precisão e encaixe','#cadOrtho'],['Paralela / offset','#cadOffD'],['Hachura','#btnCadHatch'],['Edição de linhas','#btnCadRef'],['Limpeza do projeto','#limTol'],['Exportar DXF','#cadDxfScope']],
  secLayout:[['Título e identificação'],['Logomarca','#cliLogoFile'],['Escala e coordenadas','#loScale'],['Papel e enquadramento','#loA4Paper'],['Elementos do mapa','#loCart'],['Legenda e símbolos','h4'],['Escala gráfica','#loBarPasso']],
- secCNOrto:[['Produto'],['Solo e coeficientes','#hCnCInputs'],['Ortofoto e terreno','#hCnOrtoSource'],['Área e geração','#hCnLimite'],['Média por área','#hCZoneSection']],
+ secCNOrto:[['Produto'],['Solo e coeficientes','#hCnCInputs'],['Ortofoto e terreno','#hCnOrtoSource'],['Área e geração','#hCnLimite']],
  secHidroInund:[['Terreno'],['Destino','#hInundDestination'],['Barramento e níveis','#hInundBarrier'],['Simulação','#hInundIni']],
  secHidroSerie:[['Dados da estação'],['Período e depuração','#hAno']],
  secHidroIDF:[['Ajuste da série'],['Curva IDF','#hT']],

@@ -2952,7 +2952,7 @@ function openRasProps(r){
   }
   const isRunoff=window.GeoMineCZonal?.isC(r),summary=document.getElementById('rasCMedia');
   summary.hidden=!isRunoff;
-  summary.innerHTML=isRunoff?GeoMineCZonal.rasterSummary(r,true):'';
+  summary.innerHTML=isRunoff?GeoMineCZonal.rasterSummary(r,true)+GeoMineCZonal.tiffButton(r):'';
   document.getElementById('rasRename').value=r.name;
   document.getElementById('rasName').textContent=r.name;
   document.getElementById('rasMeta').textContent='Grade do projeto: '+r.d.nc+' × '+r.d.nr+' células';

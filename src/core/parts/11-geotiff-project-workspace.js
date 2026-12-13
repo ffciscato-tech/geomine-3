@@ -4,8 +4,27 @@
    georreferência: ModelPixelScale (33550), ModelTiepoint (33922),
    GeoKeyDirectory (34735), GeoAsciiParams (34737) e GDAL_NODATA (42113).
    Layout: cabeçalho | dados | IFD | valores fora de linha.
+   `info` é opcional: {metadata:{NOME:valor}, bandDescription} vai para
+   GDAL_METADATA (42112), que o QGIS e o gdalinfo mostram. Sem `info` o
+   arquivo é byte a byte o de sempre.
    =========================================================================== */
-function gridParaGeoTIFF(g, crs, nodata){
+function tiffGdalMetadata(info){
+  const xml=v=>String(v).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,' ')
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  const items=[];
+  for(const [name,value] of Object.entries(info&&info.metadata||{})){
+    if(value==null||value===''||!/^[A-Za-z_][\w.-]*$/.test(name))continue;
+    items.push('  <Item name="'+name+'">'+xml(value)+'</Item>');
+  }
+  if(info&&info.bandDescription)
+    items.push('  <Item name="DESCRIPTION" sample="0" role="description">'+xml(info.bandDescription)+'</Item>');
+  if(!items.length)return '';
+  // Um caractere por byte UTF-8: o gravador de tags ASCII guarda charCodeAt&0xff.
+  const bytes=new TextEncoder().encode('<GDALMetadata>\n'+items.join('\n')+'\n</GDALMetadata>\u0000');
+  let text='';for(let i=0;i<bytes.length;i++)text+=String.fromCharCode(bytes[i]);
+  return text;
+}
+function gridParaGeoTIFF(g, crs, nodata, info){
   const nc=g.nc, nr=g.nr, ND=(nodata===undefined?-9999:nodata);
   const csx=g.cs, csy=(g.csy||g.cs);
   const ytop=g.yll+nr*csy;
@@ -29,6 +48,8 @@ function gridParaGeoTIFF(g, crs, nodata){
   push(34735,3,gk.length,gk);
   push(34737,2,ascii.length,ascii);
   push(42113,2,ndTxt.length,ndTxt);
+  const gdalXml=info?tiffGdalMetadata(info):'';
+  if(gdalXml)push(42112,2,gdalXml.length,gdalXml);
   tags.sort((a,b)=>a.tag-b.tag);
   const nIFD=2+12*tags.length+4;
   let fora=ifd+nIFD, extra=0;

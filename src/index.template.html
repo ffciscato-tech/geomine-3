@@ -1097,6 +1097,11 @@
               No Método Racional, C relaciona a intensidade da chuva à vazão de pico.
               Escolha a fonte de C e o enquadramento das superfícies no segundo cartão.
               O projeto guarda a escolha e as referências de cada camada gerada.
+              Gerar C mantém a camada no mapa e baixa um GeoTIFF Float32 de uma banda com
+              o C de cada célula, na mesma grade da classificação; células sem classificação
+              ficam como NoData. O arquivo também sai por Baixar GeoTIFF do C, no resultado
+              e nas propriedades da camada.
+              O C médio de um polígono fica nas propriedades do polígono e no menu da feição:
               C médio = soma de C × área válida / soma das áreas válidas dentro do polígono.
               Trechos sem C ou fora da ortofoto não entram na média; área utilizada e
               percentual de cobertura acompanham o resultado. Ajustes manuais são opcionais.
@@ -1152,18 +1157,6 @@
             <div class="hint" id="hCnLimiteOut" style="margin-top:4px">Selecione o polígono no mapa.</div>
             <button type="button" class="tbtn gm-card-primary" id="btnCnOrto" style="width:100%;justify-content:center;margin-top:7px">Gerar CN</button>
             <div class="hout" id="hCnOrtoOut" role="status" style="margin-top:6px">Nenhum CN gerado.</div>
-            <details id="hCZoneSection" hidden style="margin-top:8px"><summary>C médio por polígono</summary>
-              <label class="field" for="hCZoneRaster" style="margin-top:7px">Camada C</label>
-              <select id="hCZoneRaster" data-explicit-source="true"><option value="">Gere primeiro a camada C</option></select>
-              <div id="hCSelectedTarget" class="hint" style="margin-top:6px">Selecione um polígono no mapa.</div>
-              <button type="button" class="tbtn gm-card-primary" id="btnCZoneFeature" style="width:100%;justify-content:center;margin-top:4px">C médio do polígono</button>
-              <div id="hCSelectedOut" class="hout" role="status" hidden></div>
-              <label class="field" for="hCZoneLayer" style="margin-top:7px">Camada para calcular todas as feições</label>
-              <select id="hCZoneLayer" data-explicit-source="true"><option value="">Escolha a camada de áreas</option></select>
-              <button type="button" class="tbtn gm-card-primary" id="btnCZones" style="width:100%;justify-content:center;margin-top:7px">Gerar C médio por área</button>
-              <button type="button" class="mini" id="btnCZonesCancel" hidden>Cancelar cálculo</button>
-              <div id="hCZoneOut" class="hint" role="status" style="margin-top:6px">C ponderado somente na área com dados; área utilizada e cobertura nos atributos.</div>
-            </details>
           </div>
 
           <div class="hsec" id="secHidroMancha">
