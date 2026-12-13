@@ -3,14 +3,14 @@
 Código-fonte do GeoMine, o GIS web da CCM publicado em https://geomine-3.web.app/
 (projeto Firebase `geomine-3`).
 
-A raiz deste repositório corresponde à versão publicada em 12/12/2026 às 19h52
+A raiz deste repositório corresponde à versão publicada em 12/12/2026 às 21h12
 (horário de Brasília), e a montagem feita a partir daqui reproduz o site byte a
 byte:
 
 | Arquivo gerado | SHA-256 |
 |---|---|
-| `dist/GeoMine.html` | `ff7d97e6f8d20c2dccfdb279c66722d2c005e110c782076ba6f3ead8e94810d4` |
-| `public/index.html` | `b245aac01b6e3f3ae28fe2cb07050bc7ab06d5f762d08d4d018850f3c07fc73c` |
+| `dist/GeoMine.html` | `0715a3bc8b77ed97baf295a022ef2f2014f6df202b379c51c376af7fc0effbe9` |
+| `public/index.html` | `c38c59a4fe3057e5fd8bf872a4826b039d66f14212f953d662a16457e91fb419` |
 
 Os mesmos valores estão em `CURRENT_RELEASE.json` (`distSha256` e
 `publishedSha256`), junto com o histórico de publicações e validações.
@@ -31,6 +31,14 @@ fora ("Hidrologia · fonte dos coeficientes C por cliente e projeto"), e o códi
 da página publicada foi trazido para cá do mesmo jeito (608 trechos em 49
 arquivos sobre a árvore de 08/12; a marca de abertura do bloco `asset-007`
 ganhou `id="geomine-geotiff-library"` no manifesto).
+Em 12/12/2026 às 21h12 foi publicado daqui (commit `f59220c`) o ajuste de
+Hidrologia › Determinar CN / C pela ortofoto: o painel de geração do C termina
+na etapa 4 "Área e geração" (a consulta do C médio ficou nas propriedades do
+polígono e no menu da feição) e "Gerar C" mantém a camada e baixa um GeoTIFF
+Float32 de uma banda com o C de cada célula, também disponível pelo botão
+"Baixar GeoTIFF do C" (`GeoMineCZonal.tiffFile` / `downloadTiff`, em
+`src/modules/hydrology/rational-zones.js`; testes em
+`src/modules/hydrology/rational-c-geotiff*.test.cjs`).
 Os textos abaixo descrevem a base de 01/12: onde a versão de fora mudou o
 comportamento, vale o código.
 
