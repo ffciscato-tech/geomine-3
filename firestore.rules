@@ -274,5 +274,60 @@ service cloud.firestore {
         allow list, create, update, delete: if false;
       }
     }
+
+    // CONTROLE AO VIVO PELO CLAUDE
+    // "Compartilhar com Claude" (aba INÍCIO do GeoMine) cria aqui a sessão do
+    // aparelho. Os pedidos — o que acionar na interface — só são gravados pela
+    // conta de serviço (tools/operar_geomine.py): nenhum navegador cria nem
+    // altera pedido. O GeoMine do dono lê os pedidos da própria sessão,
+    // executa-os na tela e grava a resposta, uma por pedido existente. Outra
+    // conta não lê nem grava nada da sessão, e ninguém lista as sessões.
+    function ownsClaudeSession(sessionId) {
+      return isCcmUser()
+        && get(/databases/$(database)/documents/claudeSessions/$(sessionId)).data.uid == request.auth.uid;
+    }
+
+    function validClaudeSession(data) {
+      return data.keys().hasOnly(['uid', 'perfil', 'codigo', 'projeto', 'nome', 'aparelho', 'operando', 'criadaEm', 'vistaEm'])
+        && data.uid == request.auth.uid
+        && data.perfil == 'geomine-claude/1'
+        && data.codigo is string && data.codigo.matches('^[A-Z2-9]{6}$')
+        && data.projeto is string && data.projeto.size() > 0 && data.projeto.size() <= 200
+        && data.nome is string && data.nome.size() <= 200
+        && data.aparelho is string && data.aparelho.size() <= 80
+        && data.operando is bool
+        && data.vistaEm == request.time;
+    }
+
+    match /claudeSessions/{sessionId} {
+      allow get: if isCcmUser() && resource.data.uid == request.auth.uid;
+      allow list: if false;
+      allow create: if isCcmUser()
+        && sessionId.matches('^[0-9a-f-]{36}$')
+        && validClaudeSession(request.resource.data)
+        && request.resource.data.criadaEm == request.time;
+      // O aparelho só renova o sinal de vida; projeto, código e dono não mudam.
+      allow update: if isCcmUser()
+        && resource.data.uid == request.auth.uid
+        && validClaudeSession(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['vistaEm', 'operando']);
+      allow delete: if isCcmUser() && resource.data.uid == request.auth.uid;
+
+      match /pedidos/{pedidoId} {
+        allow read, delete: if ownsClaudeSession(sessionId);
+        allow create, update: if false;
+      }
+
+      match /respostas/{pedidoId} {
+        allow create: if ownsClaudeSession(sessionId)
+          && exists(/databases/$(database)/documents/claudeSessions/$(sessionId)/pedidos/$(pedidoId))
+          && request.resource.data.keys().hasOnly(['ok', 'resultado', 'ms', 'em'])
+          && request.resource.data.ok is bool
+          && request.resource.data.resultado is string
+          && request.resource.data.ms is int
+          && request.resource.data.em == request.time;
+        allow read, update, delete: if false;
+      }
+    }
   }
 }

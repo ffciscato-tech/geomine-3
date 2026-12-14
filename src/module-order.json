@@ -1720,6 +1720,22 @@
       ],
       "open_tag": "<script id=\"geomine-satellite-image\">",
       "close_tag": "</script>"
+    },
+    {
+      "order": 163,
+      "slot": "asset-165",
+      "kind": "style",
+      "path": "styles/modules/claude-share.css",
+      "open_tag": "<style id=\"geomine-claude-share-style\">",
+      "close_tag": "</style>"
+    },
+    {
+      "order": 164,
+      "slot": "asset-166",
+      "kind": "script",
+      "path": "modules/integration/claude-share.js",
+      "open_tag": "<script id=\"geomine-claude-share\">",
+      "close_tag": "</script>"
     }
   ]
 }

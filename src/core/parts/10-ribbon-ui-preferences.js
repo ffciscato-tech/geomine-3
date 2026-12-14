@@ -701,7 +701,7 @@ const CATS=[
     G('Navegação',[['zoom-in','Zoom In'],['zoom-out','Zoom Out'],['zoom-total','Zoom Total'],['zoom-anterior','Voltar Vista'],['zoom-proximo','Avançar Vista'],['pan','Pan']]),
     G('Vista',[['centralizar','Centralizar'],['atualizar','Atualizar'],['tela-cheia','Tela Cheia']]),
     G('Seleção',[['selecionar','Selecionar'],['selecionar-multiplos','Seleção Múltipla'],['selecionar-poligono','Por Polígono'],['limpar-selecao','Limpar Seleção']]),
-    G('Integração',[['compartilhar-chatgpt','Compartilhar com ChatGPT']]),
+    G('Integração',[['compartilhar-chatgpt','Compartilhar com ChatGPT'],['compartilhar-claude','Compartilhar com Claude']]),
   ]);
   set('gis',[
     /* A faixa antiga de Gerenciamento/Consulta ocupava quase toda a largura
@@ -1026,6 +1026,7 @@ const CATS=[
   comando('inicio','salvar-como',()=>saveProject(true));
   comando('inicio','exportar-mcp',exportarProjetoMcp);
   comando('inicio','compartilhar-chatgpt',()=>window.GeoMineChatGPT.abrir());
+  comando('inicio','compartilhar-claude',()=>window.GeoMineClaude.abrir());
   comando('inicio','fechar',()=>{
     if(!confirm('Fechar o projeto atual? Salve antes de continuar.')) return;
     try{ window.close(); }catch(e){}
@@ -2680,6 +2681,14 @@ const RIB_PNG={"novo-projeto":[0,0],"abrir":[1,0],"salvar":[2,0],"salvar-como":[
    oficial. Os aliases permitem nomes por algoritmo sem introduzir outro estilo. */
 RIB_PNG['exportar-mcp']=RIB_PNG['compartilhar'];
 RIB_PNG['compartilhar-chatgpt']=RIB_PNG['compartilhar'];
+/* Compartilhar com Claude: o mesmo sinal de compartilhamento, com a centelha laranja no nó de origem.
+   As cores vêm de variáveis para o ícone acompanhar o estado da sessão (styles/modules/claude-share.css). */
+RIB_SVG['compartilhar-claude']='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+
+  '<path d="M17 24 34 13.5M17 24l17 10.5" stroke="var(--gm-claude-traco,#8fb2d8)" stroke-width="2.6"/>'+
+  '<circle cx="35" cy="13" r="5.4" fill="var(--gm-claude-no,#f4f8fc)" stroke="var(--gm-claude-traco,#5f8fc9)" stroke-width="2.6"/>'+
+  '<circle cx="35" cy="35" r="5.4" fill="var(--gm-claude-no,#f4f8fc)" stroke="var(--gm-claude-traco,#5f8fc9)" stroke-width="2.6"/>'+
+  '<path d="M14 12.5v23M2.5 24h23M5.9 15.9l16.2 16.2M22.1 15.9 5.9 32.1" stroke="var(--gm-claude-centelha,#e8763c)" stroke-width="3.4"/>'+
+  '</svg>';
 RIB_PNG['serie-historica']=RIB_PNG['chuva'];
 RIB_PNG['extremos-gev']=RIB_PNG['idf'];
 RIB_PNG['mde-hidrologico']=RIB_PNG['declividade-hidrica'];
@@ -2841,6 +2850,11 @@ function ribTooltipBind(el,cmd,grupo,categoria){
     if(el.id==='gmMcpComando'){
       const dica=document.createElement('small');dica.className='gm-mcp-dica';
       dica.textContent=document.getElementById('gmMcpEstadoIcone').textContent;
+      t.appendChild(dica);
+    }
+    if(el.id==='gmClaudeComando'){
+      const dica=document.createElement('small');dica.className='gm-claude-dica';
+      dica.textContent=document.getElementById('gmClaudeEstadoIcone')?.textContent||'';
       t.appendChild(dica);
     }
     t.classList.add('on');
@@ -3058,9 +3072,10 @@ function ribbonBuild(){
     const g=document.createElement('div'); g.className='ribgrp'+(cat.id==='editor'?' ribgrp-grid':'');
     const items=document.createElement('div'); items.className='items';
     (grp.it||[]).forEach(cmd=>{
-      const compartilhar=cmd.ic==='compartilhar-chatgpt';
-      const b=document.createElement(compartilhar?'button':'div'); b.className='rbtn'; b.title=cmd.nome;
+      const compartilhar=cmd.ic==='compartilhar-chatgpt',claude=cmd.ic==='compartilhar-claude';
+      const b=document.createElement(compartilhar||claude?'button':'div'); b.className='rbtn'; b.title=cmd.nome;
       if(compartilhar){b.type='button';b.id='gmMcpComando';b.setAttribute('aria-describedby','gmMcpEstadoIcone');}
+      if(claude){b.type='button';b.id='gmClaudeComando';b.setAttribute('aria-describedby','gmClaudeEstadoIcone');}
       b.dataset.commandId=cmd.commandId||'';
       b.setAttribute('aria-label',cmd.nome);
       b.innerHTML='<span class="ric">'+ribIcon(cmd)+'</span><span>'+esc(cmd.nome)+'</span>';

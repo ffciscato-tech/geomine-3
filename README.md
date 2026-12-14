@@ -1683,6 +1683,109 @@ e `project-tab-session.js` (`reopen`). A leitura da pasta usa o escopo
 `drive.readonly`, pedido em `web/gate.template.html`; sem ele o GeoMine
 continua abrindo só o arquivo vinculado.
 
+## Compartilhar com Claude (controle ao vivo)
+
+Pedido do usuário em 14/12/2026: "crie um para você operar, com um ícone da
+barra de início ao lado do ícone de compartilhamento com o ChatGPT". O conector
+do ChatGPT (fim de `src/index.template.html`) liga o GeoMine a um servidor
+hospedado no ChatGPT, com o login de lá; o Claude não entra nele. Este canal usa
+o banco do próprio GeoMine (Firestore do projeto `geomine-3`).
+
+**No GeoMine** — aba INÍCIO, grupo Integração, ícone **Compartilhar com
+Claude**, logo depois do "Compartilhar com ChatGPT":
+
+- Tocar no ícone cria a sessão do aparelho e abre o painel com o **código da
+  sessão** (6 caracteres) e o aviso pronto para colar na conversa com o Claude.
+- O ícone mostra o estado: filete verde = compartilhando, âmbar = o Claude
+  operando. O painel se recolhe no primeiro pedido (para não cobrir a tela que
+  está sendo operada); tocar no ícone o reabre. O que o Claude aciona fica
+  registrado na caixa de comandos ("Claude: comando …").
+- A sessão vale para a conta, o projeto e a carga do projeto em que foi aberta:
+  abrir outro projeto, criar um novo ou trocar de conta **encerra o controle**.
+  Também encerram: "Encerrar controle" no painel, o próprio Claude, uma hora sem
+  pedidos e fechar ou recarregar a página.
+- O GeoMine precisa ficar **visível** enquanto o Claude opera (no iPad, em tela
+  dividida): em segundo plano o navegador suspende a página, e o pedido vence
+  sem ser executado. Com a sessão ativa a tela não apaga sozinha.
+- Só funciona no site oficial, com o login: fora dele o painel explica isso.
+
+**Do lado do Claude** — `tools/operar_geomine.py`, com a chave da conta de
+serviço (a mesma da publicação):
+
+    python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json sessoes
+    python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json capturar --saida tela.jpg
+    python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json interface --filtro salvar
+    python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json comando hidrologia:determinar-cn-c
+    python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json lote '[{"acao":"acionar","alvo":"u12"},{"acao":"esperar","ms":4000,"livre":true},{"acao":"capturar"}]'
+
+Com uma sessão ativa o código é dispensável; com mais de uma, `--sessao CODIGO`.
+Ações: `interface`, `comandos`, `comando`, `acionar`, `preencher`, `tecla`,
+`gesto`, `mapa`, `rolar` e `atualizar` (as do conector do ChatGPT), mais
+`capturar`, `resumo`, `estado`, `registro` (caixa de comandos), `ler` (texto de
+um elemento), `esperar`, `encerrar` e `lote` (até 12 passos em um pedido). A
+ajuda do script (`--help`) descreve cada uma. `limpar` apaga sessões paradas.
+
+**Como trafega**
+
+    aparelho ── cria ───────────────▶ claudeSessions/{sessão}            uid, projeto, nome, aparelho, código
+    Claude   ── grava ──────────────▶ claudeSessions/{sessão}/pedidos    só a conta de serviço
+    aparelho ── lê, executa e grava ─▶ claudeSessions/{sessão}/respostas  uma por pedido; o pedido sai no mesmo ato
+
+- Regras (`firestore.rules`): a sessão é criada, renovada e apagada só pelo
+  dono (`uid`), e ninguém lista sessões pelo navegador; **nenhum navegador grava
+  pedido** (nem o do dono) e nenhum lê resposta — só a conta de serviço. A sessão
+  não guarda e-mail.
+- Quem executa é o mesmo operador da interface do conector do ChatGPT
+  (`GeoMineOperador`), com as mesmas proteções: portão de login, campos de
+  senha, seletores de arquivo, links para fora e os próprios comandos de
+  compartilhamento ficam fora do alcance, e não aparecem na captura.
+- A idade de cada pedido é medida pela hora do servidor (o pedido é carimbado
+  pelo Firestore e o aparelho compara com a hora do servidor que recebeu ao
+  criar a sessão): relógio adiantado ou atrasado no aparelho não atrapalha.
+  Pedido sem resposta é retirado da fila pela ferramenta; se sobrar um antigo,
+  o GeoMine o recusa como vencido em vez de executá-lo fora de hora.
+- O aparelho renova a sessão a cada 25 s; sem sinal há mais de 100 s a
+  ferramenta a trata como parada.
+
+**Captura** (`capturar`): é o que o Claude enxerga. Usa o html2canvas já
+embutido na página, com lado maior de até 1568 px e, com `--regiao X Y LARGURA
+ALTURA`, um recorte ampliado até 3×. O resultado traz `regiao` e `escala`: o
+ponto (px, py) da imagem está em `x = regiao.x + px/escala`,
+`y = regiao.y + py/escala` na janela, que são as coordenadas de `gesto`. Três
+correções são feitas só na cópia que o html2canvas desenha (a captura do
+conector do ChatGPT não foi alterada): os ícones da faixa (a regra com
+`transform … !important` era aplicada duas vezes), a barra inferior (elemento
+fixo dentro de `#main`, que tem `overflow:hidden`) e os desenhos WebGL (Visão
+3D), copiados logo depois de desenhados — fora dessa hora saem pretos. Riscos
+finos entre os ladrilhos do mapa são da captura, não do mapa. A resposta inteira
+cabe em um documento do Firestore (1 MiB): a qualidade do JPEG cede antes.
+
+**Arquivos**: `src/modules/integration/claude-share.js` (sessão, pedidos,
+captura), `src/styles/modules/claude-share.css`, o ícone e o comando em
+`src/core/parts/10-ribbon-ui-preferences.js`, o acesso ao banco em
+`web/gate.template.html` (`GeoMineCloudProvider.claudeSession*`),
+`firestore.rules` e `tools/operar_geomine.py`.
+
+**Testes**: `src/modules/integration/claude-share.test.cjs` (peças ligadas,
+regras e a ferramenta contra um Firestore de mentira) e
+`claude-share.browser.test.cjs` (página montada, com o banco em memória: sessão,
+pedidos, proteções, captura, relógio adiantado, troca de projeto e de conta). As
+regras de verdade são conferidas no emulador
+(`firebase emulators:start --only firestore,auth --project demo-geomine` e
+`node validation/regras-firestore-claude.emulador.cjs`, 48 casos). Em 14/12/2026
+o caminho inteiro — `public/index.html` com o portão, login por e-mail no
+emulador de autenticação, regras e `operar_geomine.py --emulador` — foi
+exercitado no Chromium em desktop (tema escuro) e em iPad emulado (tema claro),
+e o módulo com o banco em memória também no WebKit (WebKitGTK 2.52.6 pelo
+WebDriver), inclusive a captura da tela e de um desenho WebGL. O login Google e o
+Safari do iPad só existem no site oficial: a primeira sessão de verdade é a do
+usuário.
+
+**Custos e limites**: cada pedido custa poucas leituras e duas gravações no
+Firestore, e a sessão aberta grava um sinal a cada 25 s (plano Spark: 50 mil
+leituras e 20 mil gravações por dia). Sem a chave da conta de serviço no
+ambiente o Claude não consegue operar.
+
 ## Área contribuinte no ponto (Hidro)
 
 O comando **Área Contribuinte** (faixa Hidrologia, também aberto pelo ícone de

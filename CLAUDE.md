@@ -27,5 +27,12 @@ permanentes.
   mesma pasta do Drive e entregue também pelo banco do GeoMine com
   `tools/enviar_atualizacao_projeto.py --live` (ver "Entrega pelo banco do
   GeoMine" no `README.md`), para a versão nova aparecer ao atualizar a página.
+- **Operar o GeoMine do usuário:** quando ele tocar em INÍCIO › Compartilhar
+  com Claude (ícone ao lado do "Compartilhar com ChatGPT"), opere a tela dele
+  com `tools/operar_geomine.py --credencial <chave>` (`sessoes`, `capturar`,
+  `interface`, `comando`, `acionar`, `preencher`, `lote`…; ver "Compartilhar com
+  Claude" no `README.md`). Olhe a tela (`capturar`) antes de agir e depois de
+  cada passo que a muda, faça só o que ele pediu e avise o que foi feito. O
+  GeoMine precisa estar visível no aparelho dele.
 - **Segredos:** nunca grave chaves, tokens ou senhas no repositório, em
   relatórios ou em logs, nem peça que sejam colados no chat.

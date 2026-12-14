@@ -5958,7 +5958,7 @@ function criarOperadorGeoMine(){
     el.ownerDocument.defaultView.getComputedStyle(el).visibility!=='hidden';
   const norm=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
   const curto=(s,n=160)=>String(s??'').replace(/\s+/g,' ').trim().slice(0,n);
-  const protegido='[data-gm-mcp-local],[data-command-id="inicio:compartilhar-com-chatgpt"],#gmPortao,#gmEntrada,#gmLogin,#gmGate,#gmAuth,#gmLoginOverlay,#gmSessao,#a3User,#gmBtGoogle,#gmGoogleAlternativo,[autocomplete*=password],[autocomplete=one-time-code],input[type=password],input[type=file],input[type=hidden]';
+  const protegido='[data-gm-mcp-local],[data-command-id="inicio:compartilhar-com-chatgpt"],[data-command-id="inicio:compartilhar-com-claude"],#gmPortao,#gmEntrada,#gmLogin,#gmGate,#gmAuth,#gmLoginOverlay,#gmSessao,#a3User,#gmBtGoogle,#gmGoogleAlternativo,[autocomplete*=password],[autocomplete=one-time-code],input[type=password],input[type=file],input[type=hidden]';
   function permitido(el){
     if(!el||el.closest(protegido)||el.closest('form')?.querySelector('input[type=password]'))return false;
     if(el.matches('input,textarea')&&/token|senha|password|secret|api.?key|credencial/i.test(el.id+' '+el.name))return false;
@@ -6031,7 +6031,7 @@ function criarOperadorGeoMine(){
   const frame=()=>new Promise(resolve=>setTimeout(resolve,35));
   async function comando(alvo,continua){
     const cmd=GeoMineCommandCatalog.audit().commands.find(c=>c.id===alvo&&c.available);
-    if(!cmd||cmd.id.includes('compartilhar-com-chatgpt'))throw Error('Comando indisponível nesta sessão.');
+    if(!cmd||/compartilhar-com-(chatgpt|claude)/.test(cmd.id))throw Error('Comando indisponível nesta sessão.');
     const aba=Array.from(document.querySelectorAll('#ribCats [data-cat-id]')).find(e=>e.dataset.catId===cmd.cat);
     if(!aba)throw Error('Abra a vista correspondente ao comando.');
     if(RIB_CAT_ATUAL!==cmd.cat){conferir(aba).click();await frame();continua();}
@@ -6118,7 +6118,7 @@ function criarOperadorGeoMine(){
     if(data.length>510000)throw Error('Vista muito grande para a captura.');
     return {mimeType:'image/jpeg',imagem:data.split(',')[1],larguraJanela:innerWidth,alturaJanela:innerHeight,larguraImagem:cv.width,alturaImagem:cv.height};
   }
-  return async function executar(a,continua){
+  async function executar(a,continua){
     continua();
     if(a.acao==='interface')return interfaceAtual(a);
     if(a.acao==='comandos')return catalogo(a);
@@ -6138,8 +6138,11 @@ function criarOperadorGeoMine(){
     if(a.acao==='acionar'){el.click();return {acionado:etiqueta(el)};}
     if(a.acao==='preencher'){preencher(el,a.valor);return {campo:etiqueta(el),valor:curto(el.value,256)};}
     throw Error('Ação desconhecida.');
-  };
+  }
+  /* As leituras do canal do Claude (modules/integration/claude-share.js) usam as mesmas proteções. */
+  return Object.assign(executar,{permitido,visivel,alvo:k=>refs.get(k),protegido,documentos});
 }
+window.GeoMineOperador={criar:criarOperadorGeoMine};
 
 const GeoMineChatGPT=(()=>{
   'use strict';
@@ -6300,5 +6303,7 @@ window.GeoMineChatGPT=GeoMineChatGPT;
 
 })();
 </script>
+<!-- CCMGIS_MODULE:asset-165 -->
+<!-- CCMGIS_MODULE:asset-166 -->
 </body>
 </html>

@@ -115,7 +115,7 @@ import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRe
          signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail,
          onAuthStateChanged, signOut, reauthenticateWithPopup }
   from 'https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js';
-import { getFirestore, doc, getDoc }
+import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection, onSnapshot, writeBatch, serverTimestamp }
   from 'https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js';
 
 const firebaseConfig = __FIREBASE_CONFIG__;
@@ -131,8 +131,9 @@ const DOMINIOS = ['ccmeng.net'];
 const dominioOk = e => !!e && DOMINIOS.some(d => e.toLowerCase().endsWith('@' + d));
 const recusa = 'Acesso restrito a contas @' + DOMINIOS.join(' ou @') + '.';
 
-/* Ponte autenticada para o Google Drive e para a leitura das atualizações
-   de projeto destinadas ao próprio usuário. O núcleo continua utilizável offline. */
+/* Ponte autenticada para o Google Drive, para a leitura das atualizações
+   de projeto destinadas ao próprio usuário e para a sessão de controle ao vivo
+   compartilhada com o Claude. O núcleo continua utilizável offline. */
 window.GeoMineCloudProvider = null;
 
 function criaErro(codigo, mensagem, detalhes){
@@ -222,7 +223,7 @@ function criaGeoMineCloudProvider(firebaseApp, auth){
   }
   const api = {
     kind:'firebase', version:1, ready:true,
-    capabilities:{drive:true,projectUpdates:true},
+    capabilities:{drive:true,projectUpdates:true,claudeControl:true},
     get user(){ return perfil(); },
     get drivePickerConfig(){return {appId:firebaseConfig.messagingSenderId,key:firebaseConfig.pickerBrowserKey};},
     clearDriveAccess(rejected){
@@ -319,6 +320,65 @@ function criaGeoMineCloudProvider(firebaseApp, auth){
       if(!s.exists()) throw criaErro('missing-part', 'A atualização do projeto está incompleta no servidor.');
       const dados = s.data().data;
       return dados && typeof dados.toUint8Array === 'function' ? dados.toUint8Array() : new Uint8Array(0);
+    },
+
+    /* CONTROLE AO VIVO PELO CLAUDE (coleção claudeSessions)
+       "Compartilhar com Claude" (aba INÍCIO) cria a sessão deste aparelho. Os
+       pedidos — o que acionar na interface — só são gravados pela conta de
+       serviço (tools/operar_geomine.py); as regras do Firestore recusam
+       qualquer navegador. Aqui o GeoMine do dono lê os pedidos da própria
+       sessão, e o módulo claude-share.js os executa na tela e grava a resposta.
+       A sessão não guarda e-mail: só o uid, o projeto e um código curto. */
+    async claudeSessionStart(id, dados){
+      const u = perfil();
+      if(!/^[0-9a-f-]{36}$/.test(id || '')) throw criaErro('invalid-session', 'Sessão inválida.');
+      const curto = (v, n) => String(v == null ? '' : v).slice(0, n);
+      await setDoc(doc(db, 'claudeSessions', id), {
+        uid:u.uid, perfil:'geomine-claude/1', codigo:curto(dados && dados.codigo, 6),
+        projeto:curto(dados && dados.projeto, 200), nome:curto(dados && dados.nome, 200), aparelho:curto(dados && dados.aparelho, 80),
+        operando:false, criadaEm:serverTimestamp(), vistaEm:serverTimestamp()
+      });
+      /* Devolve a hora do servidor na criação: é por ela, e não pelo relógio
+         do aparelho, que o GeoMine mede a idade de cada pedido. */
+      try{
+        const visto = await getDoc(doc(db, 'claudeSessions', id));
+        const criada = visto.exists() ? visto.data().criadaEm : null;
+        return { servidorMs: criada && typeof criada.toMillis === 'function' ? criada.toMillis() : null };
+      }catch(_){ return { servidorMs:null }; }
+    },
+    /* Chama aoPedido com a lista dos pedidos pendentes a cada mudança. Devolve a função que encerra a escuta. */
+    claudeSessionWatch(id, aoPedido, aoErro){
+      perfil();
+      return onSnapshot(collection(db, 'claudeSessions', id, 'pedidos'), snap => {
+        const lista = [];
+        const ms = v => v && typeof v.toMillis === 'function' ? v.toMillis() : Number(v) || 0;   // hora do servidor
+        snap.forEach(d => { const q = d.data() || {}; lista.push({ id:d.id, n:Number(q.n) || 0, criadoEm:ms(q.criadoEm),
+          validadeMs:Number(q.validadeMs) || 0, entrada:typeof q.entrada === 'string' ? q.entrada : '' }); });
+        aoPedido(lista);
+      }, erro => { if(aoErro) aoErro(erro); });
+    },
+    async claudeSessionBeat(id, operando){
+      perfil();
+      await updateDoc(doc(db, 'claudeSessions', id), { vistaEm:serverTimestamp(), operando:!!operando });
+    },
+    /* A resposta entra e o pedido sai no mesmo ato: um pedido respondido não volta a ser entregue. */
+    async claudeSessionAnswer(id, pedido, resposta){
+      perfil();
+      if(!/^[\w-]{6,80}$/.test(pedido || '')) throw criaErro('invalid-request', 'Pedido inválido.');
+      const lote = writeBatch(db);
+      lote.set(doc(db, 'claudeSessions', id, 'respostas', pedido), { ok:resposta.ok === true, resultado:String(resposta.resultado || ''),
+        ms:Math.max(0, Math.round(Number(resposta.ms) || 0)), em:serverTimestamp() });
+      lote.delete(doc(db, 'claudeSessions', id, 'pedidos', pedido));
+      await lote.commit();
+    },
+    async claudeSessionDrop(id, pedido){
+      perfil();
+      if(!/^[\w-]{6,80}$/.test(pedido || '')) return;
+      await deleteDoc(doc(db, 'claudeSessions', id, 'pedidos', pedido));
+    },
+    async claudeSessionEnd(id){
+      perfil();
+      await deleteDoc(doc(db, 'claudeSessions', id));
     },
 
     dispose(){ api.clearDriveAccess(); }
@@ -544,7 +604,14 @@ try{
     }
   });
 
-  el('gmSessao').onclick = () => signOut(auth);
+  el('gmSessao').onclick = async () => {
+    /* A sessão compartilhada com o Claude sai do banco antes da conta:
+       depois de sair, este aparelho já não tem permissão para apagá-la. */
+    try{
+      await Promise.race([Promise.resolve(window.GeoMineClaude?.encerrar?.()), new Promise(pronto => setTimeout(pronto, 1500))]);
+    }catch(_){}
+    signOut(auth);
+  };
 }catch(e){
   /* Falha fechada: sem confirmação do Firebase, o aplicativo permanece
      coberto. Antes o tratamento de erro retirava o portão e liberava o uso
