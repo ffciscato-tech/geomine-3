@@ -4332,7 +4332,11 @@ document.querySelectorAll('#tabBar .tbtn').forEach(b=>{
   if(note) note.onclick=()=>toast('CCMGIS 3.0 pronto para o trabalho de campo');
   const user=document.getElementById('a3User');
   if(user) user.onclick=()=>{RIB_CAT_ATUAL='janela';switchView('map')};
-  requestAnimationFrame(()=>{try{ribbonBuild();switchView('map')}catch(e){console.warn('CCMGIS 3.0',e)}});
+  requestAnimationFrame(()=>{
+    // A primeira pintura pode chegar depois que o usuário abriu uma ferramenta.
+    if(RIB.sec)return;
+    try{ribbonBuild();switchView('map');}catch(e){console.warn('CCMGIS 3.0',e);}
+  });
 })();
 
 /* ---------- abas rearranjáveis (arrastar com o mouse) ---------- */

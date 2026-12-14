@@ -93,6 +93,10 @@ function v3ApplyCam(){
   if(!V3.cam || !V3.tgt) return;          // cena ainda não montada: nada a aplicar
   if(window.GeoMineBlastingPresentation?.applyPlanCamera(V3))return;
   const {tgt,radius,theta,phi}=V3;
+  if(V3.cam.isPerspectiveCamera){
+    const near=Math.max(.001,Math.min(1,radius*.01));
+    if(V3.cam.near!==near){V3.cam.near=near;V3.cam.updateProjectionMatrix();}
+  }
   if(V3.topNorth){
     /* Planta cartográfica verdadeira: E à direita e Norte para cima. Como N
        é armazenado em -Z na cena, o vetor "up" da câmera precisa ser -Z. */
@@ -148,8 +152,7 @@ function v3CentralizarRotacao(ajustarDistancia){
 /* ZOOM NA CAMADA ATIVA: enquadra só os objetos da cena que pertencem à camada
    selecionada na árvore — layerId nos vetores e malhas, rasterId nas
    superfícies quando o selecionado é um MDT/raster. Ajusta também V3.size à
-   camada: a roda limita o raio a 0,02–20 × V3.size, e com a escala do MDT
-   inteiro não se aproximava de uma estrutura de poucos metros. Vista em planta
+   camada: o enquadramento passa a usar a extensão da camada selecionada. Vista em planta
    e as laterais devolvem a escala do conjunto visível. */
 function v3ZoomCamadaAtiva(){
   if(!window.THREE||!V3.scene||!V3.cam){toast('Abra a Visão 3D e monte a cena primeiro');return false;}
@@ -265,6 +268,57 @@ function v3AbaSync(aba){
   if(V3.vecGroup) V3.vecGroup.visible = true;
   V3.aba='v3d';
 }
+/* A distância de aproximação é medida a partir do ponto indicado na cena. */
+function v3AncoraZoom(el,x,y){
+  const cam=V3.cam,rect=el?.getBoundingClientRect();
+  if(!cam?.isPerspectiveCamera||!rect?.width||!rect.height)return null;
+  cam.updateMatrixWorld(true);
+  const ray=new THREE.Raycaster();
+  ray.setFromCamera(new THREE.Vector2(2*(x-rect.left)/rect.width-1,1-2*(y-rect.top)/rect.height),cam);
+  const visivel=o=>{for(;o;o=o.parent)if(!o.visible)return false;return true;};
+  const objetos=(V3.meshes||[]).filter(visivel);
+  const hits=ray.intersectObjects(objetos,true);
+  const hit=hits.find(h=>visivel(h.object));
+  if(hit)return hit.point;
+  if(V3.vecGroup?.visible){
+    const snap=v3MeasVectorSnap(x,y,10);if(snap?.point)return snap.point;
+  }
+  const dir=cam.getWorldDirection(new THREE.Vector3());
+  const plane=new THREE.Plane().setFromNormalAndCoplanarPoint(dir,new THREE.Vector3(...V3.tgt));
+  return ray.ray.intersectPlane(plane,new THREE.Vector3());
+}
+function v3Aproximar(fator,ancora){
+  if(!V3.cam||!V3.tgt||!Number.isFinite(fator)||fator<=0)return;
+  const cam=V3.cam,max=Math.max(20,(V3.size||1)*20);
+  if(cam._blastingPlan||!cam.isPerspectiveCamera){
+    V3.radius=Math.max((V3.size||1)*.02,Math.min(max,V3.radius*fator));v3ApplyCam();return;
+  }
+  const frente=cam.getWorldDirection(new THREE.Vector3());
+  let distancia=ancora?ancora.clone().sub(cam.position).dot(frente):V3.radius;
+  if(!(distancia>0)){ancora=null;distancia=V3.radius;}
+  const raio=Math.max(.05,Math.min(max,distancia*fator));
+  if(ancora){
+    const centro=cam.position.clone().addScaledVector(frente,distancia);
+    V3.tgt=centro.sub(ancora).multiplyScalar(raio/distancia).add(ancora).toArray();
+  }
+  V3.radius=raio;v3ApplyCam();
+}
+function v3AcompanharPinca(el,p,x,y){
+  const cam=V3.cam,r=el.getBoundingClientRect();
+  if(!p||!cam?.isPerspectiveCamera||cam._blastingPlan||!r.width||!r.height)return false;
+  cam.updateMatrixWorld(true);
+  const rc=new THREE.Raycaster(),dir=cam.getWorldDirection(new THREE.Vector3());
+  rc.setFromCamera(new THREE.Vector2(2*(x-r.left)/r.width-1,1-2*(y-r.top)/r.height),cam);
+  const q=rc.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(dir,p),new THREE.Vector3());
+  if(!q)return false;
+  V3.tgt=new THREE.Vector3(...V3.tgt).add(p).sub(q).toArray();return true;
+}
+function zoomDaVista(aproximar){
+  if(S._view!=='v3d')return aproximar?map.zoomIn():map.zoomOut();
+  const el=V3.ren?.domElement,r=el?.getBoundingClientRect();
+  if(r)v3Aproximar(aproximar ? .6 : 1/.6,v3AncoraZoom(el,r.left+r.width/2,r.top+r.height/2));
+}
+
 function v3Bind(el){
   let mode=0, px=0, py=0, pinch=0;
   let touchCount=0,pinchX=0,pinchY=0;
@@ -330,11 +384,15 @@ function v3Bind(el){
     }
     v3ApplyCam();
   });
+  let ancoraPinca=null,ancoraRoda=null,ultimaRoda=-Infinity,rodaX=0,rodaY=0;
   el.addEventListener('wheel',e=>{
     e.preventDefault();
-    V3.radius*=Math.pow(1.0015,e.deltaY);
-    V3.radius=Math.max(V3.size*0.02, Math.min(V3.size*20, V3.radius));
-    v3ApplyCam();
+    const agora=performance.now();
+    if(agora-ultimaRoda>180||Math.hypot(e.clientX-rodaX,e.clientY-rodaY)>4)
+      ancoraRoda=v3AncoraZoom(el,e.clientX,e.clientY);
+    rodaX=e.clientX;rodaY=e.clientY;ultimaRoda=agora;
+    const unidades=e.deltaMode===1?16:e.deltaMode===2?el.clientHeight:1;
+    v3Aproximar(Math.exp(Math.max(-3,Math.min(3,e.deltaY*unidades*.0015))),ancoraRoda);
   },{passive:false});
   // toque: 2 dedos = pinça (zoom)
   el.addEventListener('touchstart',e=>{
@@ -345,6 +403,7 @@ function v3Bind(el){
                        e.touches[0].clientY-e.touches[1].clientY);
       pinchX=(e.touches[0].clientX+e.touches[1].clientX)/2;
       pinchY=(e.touches[0].clientY+e.touches[1].clientY)/2;
+      ancoraPinca=v3AncoraZoom(el,pinchX,pinchY);
     }
   },{passive:true});
   el.addEventListener('touchmove',e=>{
@@ -352,14 +411,13 @@ function v3Bind(el){
       e.preventDefault();
       const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,
                          e.touches[0].clientY-e.touches[1].clientY);
-      if(d>0)V3.radius*=pinch/d; pinch=d;
-      V3.radius=Math.max(V3.size*0.02, Math.min(V3.size*20, V3.radius));
+      if(d>0){v3Aproximar(pinch/d,ancoraPinca);pinch=d;}
       const x=(e.touches[0].clientX+e.touches[1].clientX)/2,y=(e.touches[0].clientY+e.touches[1].clientY)/2;
-      panScreen(x-pinchX,y-pinchY);pinchX=x;pinchY=y;
+      if(!v3AcompanharPinca(el,ancoraPinca,x,y))panScreen(x-pinchX,y-pinchY);pinchX=x;pinchY=y;
       v3ApplyCam();
     }
   },{passive:false});
-  const touchEnd=e=>{touchCount=e.touches.length;if(touchCount<2)pinch=0;};
+  const touchEnd=e=>{touchCount=e.touches.length;if(touchCount<2){pinch=0;ancoraPinca=null;}};
   el.addEventListener('touchend',touchEnd,{passive:true});el.addEventListener('touchcancel',touchEnd,{passive:true});
 }
 

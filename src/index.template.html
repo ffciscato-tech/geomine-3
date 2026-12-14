@@ -556,6 +556,33 @@
           <button class="tbtn" id="btnBaciaRelocar" title="Remove a rampa atual e permite escolher uma nova chegada sem recriar a caixa" style="width:100%;justify-content:center;margin-top:6px;display:none">Relocar rampa</button>
           <button class="tbtn" id="btnBaciaLimparRampa" title="Remove somente a rampa e restaura integralmente a caixa original" style="width:100%;justify-content:center;margin-top:6px;display:none">Limpar rampa</button><output id="bcRampResult" class="bc-work-result" aria-live="polite" hidden></output><button type="button" id="bcRampLocate" class="mini" hidden>Ver término no mapa</button>
           </section>
+          <section class="gm-work-card" id="bcGeometriaExtravasor">
+            <div class="gm-card-heading"><b>Geometria do extravasor</b></div>
+            <label class="field" id="bcGeoAbrirRow" hidden>Extravasor<select id="bcGeoAbrir"></select></label>
+            <label class="field">Traçado<select id="bcGeoModo"><option value="auto">Melhor local no MDT</option><option value="guide">Usar eixo do projeto</option></select></label>
+            <label class="field" id="bcGeoEixoRow" hidden>Eixo de saída<select id="bcGeoEixo"></select></label>
+            <div class="grid2">
+              <label class="field"><span id="bcGeoLbl">Largura útil (m)</span><input id="bcGeoLargura" type="text" inputmode="decimal" lang="pt-BR" placeholder="Da planilha"></label>
+              <label class="field">Comprimento em planta (m)<input id="bcGeoComp" type="number" inputmode="decimal" step="any" min="0" placeholder="Do eixo ou informado"></label>
+            </div>
+            <label class="field">Ângulo de corte lateral (°)
+              <input id="bcGeoAngCorte" type="text" inputmode="decimal" lang="pt-BR" required value="90" aria-describedby="bcGeoAngRef">
+              <span class="hint" id="bcGeoAngRef">Medido a partir da horizontal. A 90°, a parede é vertical.</span>
+            </label>
+            <details class="bc-geo-sec"><summary>Seção e cotas de projeto</summary>
+              <label class="field">Tipo<select id="bcGeoTipo"><option value="ret">Vertedor retangular aberto</option><option value="tubo">Tubo circular</option><option value="orifRet">Orifício retangular</option><option value="curva" hidden>Curva cota–vazão cadastrada</option></select></label>
+              <label class="field" id="bcGeoAltRow" hidden>Altura livre (m)<input type="number" id="bcGeoAlt" step="any" min="0"></label>
+              <label class="field">Profundidade da soleira abaixo da boca (m)
+                <input type="text" id="bcGeoProf" inputmode="decimal" lang="pt-BR" placeholder="0,00" aria-describedby="bcGeoCotas">
+                <span class="hint" id="bcGeoCotas" aria-live="polite"></span>
+              </label>
+              <label class="field">Caimento de projeto (%)<input type="number" id="bcGeoI" step="any" min="0" placeholder="Pela soleira e o terreno na saída"></label>
+            </details>
+            <button type="button" class="mini" id="bcGeoConferir">Conferir eixo e caimento</button>
+            <button type="button" class="btn" id="bcGeoDesenhar">Desenhar extravasor</button>
+            <button type="button" class="mini" id="bcGeoDesfazer" hidden>Desfazer extravasor</button>
+            <div class="hout" id="bcGeoResultado" role="status" aria-live="polite" hidden></div>
+          </section>
           <section class="gm-work-card" id="bcCardOutlet">
           <div class="gm-card-heading"><span class="gm-card-step">5</span><b>Saída d’água</b><details class="gm-card-info"><summary aria-label="Sobre a saída">ⓘ</summary><p>Informe a vazão e a carga hidráulica, dimensione a saída e posicione-a na borda da caixa. O azimute vazio orienta a saída perpendicularmente à borda.</p></details></div>
           <div>

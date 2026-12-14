@@ -532,8 +532,8 @@ const CATS=[
       }},
     ]},
     {label:'Navegação',it:[
-      {ic:'zoom-in',nome:'Zoom In',act:()=>map.zoomIn()},
-      {ic:'zoom-out',nome:'Zoom Out',act:()=>map.zoomOut()},
+      {ic:'zoom-in',nome:'Zoom In',act:()=>zoomDaVista(true)},
+      {ic:'zoom-out',nome:'Zoom Out',act:()=>zoomDaVista(false)},
       {ic:'pan',nome:'Pan',act:()=>actTool('pan')},
     ]},
     {label:'Análises',it:[
@@ -580,8 +580,8 @@ const CATS=[
       {ic:'limparselecao',nome:'Limpar seleção',act:()=>{if(typeof clearSelection==='function')clearSelection();else actTool('select')}},
     ]},
     {label:'Navegação',it:[
-      {ic:'zoomin',nome:'Zoom In',act:()=>map.zoomIn()},
-      {ic:'zoomout',nome:'Zoom Out',act:()=>map.zoomOut()},
+      {ic:'zoomin',nome:'Zoom In',act:()=>zoomDaVista(true)},
+      {ic:'zoomout',nome:'Zoom Out',act:()=>zoomDaVista(false)},
       {ic:'zoomtotal',nome:'Zoom total',act:()=>fitAll()},
       {ic:'pan',nome:'Pan',act:()=>actTool('pan')},
     ]},
@@ -1041,8 +1041,8 @@ const CATS=[
   comando('inicio','compartilhar',()=>actClick('btnPubOpen'));
   comando('inicio','compactar',()=>saveProject(true));
   comando('inicio','descompactar',()=>openProjectFile());
-  comando('inicio','zoom-in',()=>map.zoomIn());
-  comando('inicio','zoom-out',()=>map.zoomOut());
+  comando('inicio','zoom-in',()=>zoomDaVista(true));
+  comando('inicio','zoom-out',()=>zoomDaVista(false));
   comando('inicio','zoom-total',()=>fitAll());
   comando('inicio','zoom-anterior',()=>navGo(-1));
   comando('inicio','zoom-proximo',()=>navGo(1));

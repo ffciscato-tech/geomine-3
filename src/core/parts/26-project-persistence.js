@@ -189,7 +189,7 @@ function projectData(options){
       quantity:r.quantity||null, unit:r.unit||null,
       tinMethod:r._tinMethod||null, tinSourceId:r._tinSourceId??null,
       tinAutoClip:typeof r._tinAutoClip==='boolean'?r._tinAutoClip:null,
-      exactClipRings:r._exactClipRings||null, v3:r._v3?{...r._v3}:null,
+      exactClipRings:r._exactClipRings||null, ...(r._extravasorLimiteFixo?{extravasorLimiteFixo:r._extravasorLimiteFixo}:{}), v3:r._v3?{...r._v3}:null,
       style:(s=>({mode:s.mode, opacity:s.opacity, classes:s.classes||null,
              ...(s.coverClasses?.length?{coverClasses:s.coverClasses}:{}),
              ...(s.rangeClasses?.length?{rangeClasses:s.rangeClasses}:{}),
@@ -858,6 +858,7 @@ function loadProject(d){
       _tinMethod:o.tinMethod||null,_tinSourceId:o.tinSourceId??null,
       _tinAutoClip:typeof o.tinAutoClip==='boolean'?o.tinAutoClip:undefined,
       _exactClipRings:Array.isArray(o.exactClipRings)?o.exactClipRings:null,
+      _extravasorLimiteFixo:o.extravasorLimiteFixo||null,
       _v3:o.v3?{...o.v3}:null};
     if(window.GeoMineCZonal?.isC(r)){
       if((r.style.mode==='cn'||r.style.mode==='c')&&rasClassesCoberturaC(r).length)rasMudarEstilo(r,'c');
@@ -936,6 +937,12 @@ function loadProject(d){
       if(q.changed){repTopo.bacia+=q.added+(q.intersecao?.ok?1:0);
         repTopo.linhas+=q.added+(q.intersecao?.nos||0);mudou=true;}
     }catch(e){console.warn('reparo topológico da bacia',L&&L.name,e);}
+    const D=L.tinSurface;
+    if(D?.kind==='bacia-rampa-v1')try{
+      if((!D.encaixeExtravasor||D.encaixeExtravasor.pendente&&baciaMdtDaSuperficie(L)?.d?.z)&&rainOpenings(D).some(o=>o.pos&&o.dir)){
+        rainStoreOpenings(L,rainOpenings(D));mudou=true;
+      }else if(D.encaixeExtravasor?.modelos.length)encaixeExtravasor.atualizarProdutos(L);
+    }catch(e){cmdLog('Encaixe do extravasor em '+L.name+' · '+e.message,'avisa');}
     if(mudou)try{drawLayer(L);}catch(e){}
   });
   /* O produto consolidado já contém as mesmas cristas/pés da camada auxiliar.

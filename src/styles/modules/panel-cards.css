@@ -1,4 +1,13 @@
 
+#secBacia #bcGeometriaExtravasor {display:none}
+#secBacia[data-work-mode="extravasores"] #bcCardOutlet {display:none}
+#secBacia[data-work-mode="extravasores"] #bcGeometriaExtravasor {display:grid;gap:7px}
+#bcGeometriaExtravasor [hidden] {display:none!important}
+#bcGeometriaExtravasor .bc-geo-sec summary {cursor:pointer;margin:4px 0}
+#bcGeometriaExtravasor #bcGeoResultado {white-space:pre-line}
+#bcGeometriaExtravasor button {justify-content:center}
+#bcGeometriaExtravasor #bcGeoDesenhar {background:var(--amber);color:#171a1d;padding:7px;border-radius:5px;border:0;cursor:pointer}
+
 #secBacia #bcWorkTarget { display:none; }
 #secBacia[data-work-mode="caixa"] :is(#bcCardRamp,#bcCardOutlet),
 #secBacia[data-work-mode="rampa"] :is(#bcCardTerrain,#bcCardShape,#bcCardBerms,#bcCardOutlet,#bcCardResults),

@@ -4205,6 +4205,8 @@ async function runTIN(){
   else if(recortePorTerreno)
     r._v3={papel:'projeto',cor:(L.sym&&L.sym.color)||L.color||'#4f8b3a',limId:''};
   tinDesligaAnteriores(L);S.rasters.push(r);
+  if(L.tinSurface?.encaixeExtravasor?.modelos.length&&!recortePorTerreno)
+    await encaixeExtravasor.atualizarProdutos(L,r);
   placeProductAbove(r,L);
   renderRaster(r);
   projectAutoSaveRaster(r);

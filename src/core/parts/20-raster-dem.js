@@ -620,6 +620,7 @@ function rasterDimensoesOriginais(d){
   return [d._W0||(d._full&&d._full.nc)||d.nc,d._H0||(d._full&&d._full.nr)||d.nr];
 }
 function renderRaster(r,options={}){
+  if(r?.d?.z)window.GeoMineEncaixeSaida?.retomarComTerreno(r);
   window.GeoMineLayoutLive?.change();
   if(r&&!r.tinPuro){r.demHD=true;r.dispFull=true;}
   if(r?.style?.mode==='relevo_local'&&window.GeoMineLocalRelief){r.demHD=true;if(r.overlay)r.overlay.setOpacity(0);demTilesRefresh(r);syncDemTiles(r);zApply();return;}

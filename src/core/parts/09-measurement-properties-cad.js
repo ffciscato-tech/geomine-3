@@ -2075,6 +2075,9 @@ function gmUndoProdutoDesfaz(ult){
   toast(grupo.length>1?'Desfeito: '+grupo.length+' camadas de resultado removidas':'Desfeito: camada “'+grupo[0].L.name+'” removida');
 }
 function doUndo(){
+  if(S.tool==='baciaExt'&&typeof BACIA_EXT!=='undefined'&&BACIA_EXT){
+    BACIA_EXT=null;setTool('select');toast('Posicionamento do extravasor cancelado.');return;
+  }
   if(S.tool==='baciaRampa'&&typeof BACIA_RAMPA!=='undefined'&&BACIA_RAMPA){
     setTool('select');toast('Posicionamento da rampa cancelado.');return;
   }
@@ -2089,6 +2092,8 @@ function doUndo(){
   const produto=gmUndoProdutoPendente();
   if(produto){gmUndoProdutoDesfaz(produto);return;}
   const proxima=S.undo[S.undo.length-1];
+  if(proxima?.t==='boxoutlet'){baciaDesfazExtravasor(proxima);return;}
+  if(!proxima&&baciaDesfazSaidaSalva())return;
   if(proxima?.t==='boxramp'){baciaDesfazRampa(proxima);return;}
   if(proxima?.t==='profdecor'){
     const {L,f,antes,depois,projeto}=proxima;
