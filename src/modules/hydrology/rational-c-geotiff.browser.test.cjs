@@ -42,7 +42,7 @@ const camadaC=page=>page.evaluate(()=>{
     fonte:r.runoffMeta?.profile,z:Array.from(GeoMineCZonal.valuesForSave(d,r),v=>Number.isNaN(v)?null:v)};
 });
 const etapas=page=>page.evaluate(()=>[...document.querySelectorAll('#secCNOrto .gm-card-heading')].filter(h=>h.getClientRects().length)
-  .map(h=>(h.querySelector('.gm-card-step')?.dataset.gmCardNumber||'?')+' '+h.querySelector('b').textContent));
+  .map(h=>(h.querySelector('.gm-card-step')?.dataset.gmCardNumber||'?')+' '+(h.querySelector('b')||h).textContent.trim()));
 async function abrePainel(page){
   await page.getByText('HIDROLOGIA',{exact:true}).first().click();
   await page.locator('text=/Determinar\\s*CN\\s*\\/\\s*C/').first().click();
@@ -99,13 +99,26 @@ test('Gerar C baixa o GeoTIFF da classificação; o botão repete o arquivo sem 
     await abrePainel(page);
     await seleciona(page,'hCnProduct','c');await seleciona(page,'hCSource','sjc-pddmap-q22-v1');
     await page.evaluate(()=>{document.getElementById('hCCoefficients').open=true;});
-    // `solo exposto` fica sem enquadramento de propósito: vira área pendente (NoData no arquivo).
+    // `solo exposto` fica sem enquadramento de propósito: a primeira tentativa tem de ser recusada como incompleta.
     for(const [cobertura,classe] of [['vd','app'],['vm','jardim'],['vr','jardim'],['rocha','veicPedra'],['compact','veicDrenante'],['imperv','veicConcreto']]){
       await seleciona(page,'hCCoverEdit',cobertura);await seleciona(page,'hCRef_'+cobertura,classe);
     }
     await seleciona(page,'hCnLimite','selecionado');
-    assert.deepEqual(await etapas(page),ETAPAS,'o painel termina na etapa 4');
+    /* A versão publicada por fora em 14/12/2026 acrescentou depois da etapa 4 os cartões
+       "Polígonos de exclusão" e "Configuração"; "Média por área" continua fora do painel. */
+    const vistas=await etapas(page);
+    assert.deepEqual(vistas.slice(0,4),ETAPAS,'as quatro etapas da geração do C');
+    assert.equal(vistas.some(e=>/M[ée]dia por [áa]rea|C m[ée]dio por pol[íi]gono/i.test(e)),false,'sem o cartão de média por área');
     assert.equal(await page.evaluate(()=>!!document.getElementById('hCZoneSection')||/Média por área/.test(document.getElementById('secCNOrto').textContent)),false);
+
+    /* ---- classificação incompleta (solo exposto sem enquadramento): nada é gerado nem baixado ---- */
+    let baixouIncompleta=null;const ouveIncompleta=d=>{baixouIncompleta=d.suggestedFilename();};page.on('download',ouveIncompleta);
+    await page.click('#btnCnOrto');
+    await page.waitForFunction(()=>__avisos.some(a=>/^Classificação incompleta/.test(a))&&!cnOrtoBusy,null,{timeout:60000});
+    await page.waitForTimeout(2000);page.off('download',ouveIncompleta);
+    assert.equal(baixouIncompleta,null,'nenhum download com a classificação incompleta');
+    assert.equal(await page.evaluate(()=>S.rasters.filter(GeoMineCZonal.isC).length),0,'nenhuma camada C foi criada');
+    await seleciona(page,'hCCoverEdit','solo');await seleciona(page,'hCRef_solo','jardim');
 
     /* ---- Gerar C: camada no mapa + download do GeoTIFF ---- */
     const gerado=await baixa(page,()=>page.click('#btnCnOrto'));
@@ -133,14 +146,15 @@ test('Gerar C baixa o GeoTIFF da classificação; o botão repete o arquivo sem 
 
     /* ---- uma geração que falha não baixa o arquivo da camada anterior ---- */
     let baixouNaFalha=null;const ouvinte=d=>{baixouNaFalha=d.suggestedFilename();};page.on('download',ouvinte);
-    await page.evaluate(()=>{const {X0,YTOP,ret}=QA;
-      QA.seleciona(addLayer({name:'Limite pequeno QA',gtype:'polygon',crs:'EPSG:31983',fields:[],features:[{geom:ret(X0+50,YTOP-50,X0+51,YTOP-49),props:{}}]}));
-      cnOrtoRefresh();__avisos.length=0;});
+    await page.evaluate(()=>{QA.seleciona(QA_LIMITE);cnOrtoRefresh();__avisos.length=0;});
+    await seleciona(page,'hCCoverEdit','solo');await seleciona(page,'hCRef_solo','auto');   // volta a ficar sem enquadramento
     await page.click('#btnCnOrto');
-    await page.waitForFunction(()=>__avisos.some(a=>/^Falha ao estimar CN\/C/.test(a))&&!cnOrtoBusy,null,{timeout:60000});
+    await page.waitForFunction(()=>__avisos.some(a=>/^Classificação incompleta/.test(a))&&!cnOrtoBusy,null,{timeout:60000});
     await page.waitForTimeout(3000);page.off('download',ouvinte);
     assert.equal(baixouNaFalha,null,'nenhum download depois da falha');
     assert.equal(await page.evaluate(()=>S.rasters.filter(GeoMineCZonal.isC).length),1,'a camada anterior continua sendo a única');
+    // O painel só mostra como resultado a classificação do cenário atual do projeto: volta ao enquadramento da camada gerada.
+    await seleciona(page,'hCCoverEdit','solo');await seleciona(page,'hCRef_solo','jardim');
 
     /* ---- menu da feição › C médio do polígono ---- */
     await page.evaluate(()=>{S.selRaster=null;S.activeId=null;S.selFeat=null;refreshUI();propRefresh();});
@@ -173,7 +187,7 @@ test('Gerar C baixa o GeoTIFF da classificação; o botão repete o arquivo sem 
     const reabertoPropriedades=await baixa(page,()=>page.click('#propDockContent [data-c-tiff]'));
     assert.ok(reabertoPropriedades.bytes.equals(gerado.bytes),'propriedades da camada reaberta');
     await abrePainel(page);
-    assert.deepEqual(await etapas(page),ETAPAS);
+    assert.deepEqual((await etapas(page)).slice(0,4),ETAPAS);
     await page.waitForSelector('#hCnOrtoOut [data-c-tiff]',{timeout:15000});
     const reabertoResultado=await baixa(page,()=>page.click('#hCnOrtoOut [data-c-tiff]'));
     assert.ok(reabertoResultado.bytes.equals(gerado.bytes),'resultado do painel no projeto reaberto');

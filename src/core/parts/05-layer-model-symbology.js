@@ -41,8 +41,11 @@ function addLayer(o){
       window.GeoMinePointSymbols.autoApplyLayer(L);
   }catch(e){ console.warn('biblioteca de símbolos pontuais',e); }
   if(!L.labelField&&!Array.isArray(L.labelFields)&&!L.lbl.expr&&L.src&&(L.src.url||L.src.provider))window.GeoMineAutomaticLabels?.apply(L,L.src);
+  const destino=Object.hasOwn(o,'treeDestination')?o.treeDestination:destinoNaArvore();
   S.layers.unshift(L);
-  if(o.sourceLayer)placeProductAbove(L,o.sourceLayer);
+  if(!Object.hasOwn(o,'groupId')&&!(destino&&placeProductAbove(L,destino))&&o.sourceLayer)
+    placeProductAbove(L,o.sourceLayer);
+  S._camadaDeDestino=null;
   /* Produto de um comando (Mesclar, Dissolver, curvas, bacias...): entra na
      fila do desfazer para o Ctrl+Z remover a camada recém-criada. */
   const ativaAntes=S.activeId;
@@ -1848,6 +1851,7 @@ function vertexUpdateLatLngs(L,f,path,edit){
   path.setLatLngs(cache.coords);cache.rendered=path.getLatLngs();return true;
 }
 function drawVertexFeature(L,f,edit){
+  if(L.gtype==='line')window.GeoMinePerfilDinamico?.observar(L,f);
   const path=L._vertexPaths?.get(f);
   if(!path||!L.llayer?.hasLayer(path)||!['line','polygon'].includes(L.gtype)){
     drawLayer(L);return;
@@ -1895,6 +1899,7 @@ function finishVertexRender(L){
   if(S._view==='v3d'&&typeof v3Auto==='function')v3Auto();
 }
 function drawLayer(L,options){
+  window.GeoMinePerfilDinamico?.camada(L);
   window.GeoMineLayoutLive?.change();
   if(L&&(L._geomecSecao||Array.isArray(L.fields)&&L.fields.some(f=>(f?.name||f)==='GEOMEC')))window.GeoMineGeomec?.layersChanged?.();
   window.GeoMineDimensions?.beginRender?.(L);

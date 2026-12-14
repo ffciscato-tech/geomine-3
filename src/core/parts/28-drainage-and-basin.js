@@ -1822,7 +1822,7 @@ const boxWorks=(()=>{
       daylightR:limit,limites:[limit],cornerVersion:1,intersecaoVersion:2,intersecaoMetodo:'Interseção dos taludes da caixa e da rampa com o terreno'};
     delete next.volumeEscavacao;delete next.celulasVolume;
     if(terrain.id!=null)next.rasterId=terrain.id;
-    L.features=features.concat(L.features.filter(f=>f.props?.ORIGEM==='Extravasor'));L.tinSurface=next;L._tinClipRings=[limit];fields(L);
+    L.features=features.concat(L.features.filter(f=>f.props?.ORIGEM==='Extravasor'));L.tinSurface=next;L._tinClipRings=[limit];L.fields=(L.fields||[]).slice();fields(L);
     if(U){U.rampaInfo=rampa;U._baseState=base;U._baseDaylightR=rim;U.daylightR=limit;U.Lrampa=L;U.Lfinal=L;delete U.volumeEscavacao;
       const m=S.rasters.find(r=>String(r.id)===String(terrain.id));if(m?.d){U.g=m.d;U.p.g=m.d;}}
   }
@@ -1840,7 +1840,9 @@ const boxWorks=(()=>{
       context(L);
       const base=U.rampaInfo?baciaBaseSemRampa(L,U.g):baciaCapturaEstadoBase(L);
       const model=rampModel(L,base,terrain,guide.points,guide.name,guide.key,width,grade);
-      installRamp(L,model,U);L.visible=true;baciaLigaFuroTerreno(U.g,L);drawLayer(L);refreshUI();baciaAtualizaBotaoMDT();refreshResults(U);
+      const historico=baciaAntesDaRampa(U);
+      installRamp(L,model,U);L.visible=true;baciaLigaFuroTerreno(U.g,L);
+      baciaRegistraRampa(historico,'geração da rampa de limpeza');drawLayer(L);refreshUI();baciaAtualizaBotaoMDT();refreshResults(U);
       window.GeoMineSessionAutosave?.markDirty('Rampa de limpeza pela linha-guia');toast('Rampa pela guia gerada em '+L.name);
     }catch(err){resultPanel('rampa',err.message);toast(err.message);}
   }
@@ -2421,7 +2423,7 @@ function baciaArma(){
     talSym:!!(document.getElementById('bcTalSym')||{}).checked,
     bermBoca:Math.max(0,num('bcBermBoca')||0),
     C:num('bcC'), L:num('bcL'), ang:num('bcAng')||0,
-    comandosIndependentes:boxWorks.activeMode()==='caixa',rampaOn:boxWorks.activeMode()!=='caixa'&&(document.getElementById('bcRampaOn')||{}).checked,
+    treeDestination:destinoNaArvore(),comandosIndependentes:boxWorks.activeMode()==='caixa',rampaOn:boxWorks.activeMode()!=='caixa'&&(document.getElementById('bcRampaOn')||{}).checked,
     rampaW:num('bcRampaW'), rampaI:num('bcRampaI'), rampaAz:num('bcRampaAz')||0,
     extravasor:boxWorks.activeMode()==='caixa'?{on:false}:baciaExtravasorParametros(), g
   };
@@ -3526,7 +3528,7 @@ function baciaGeraBoca(bocaR, p, ctr){
   // ---- RAMPA de acesso: NÃO gera aqui. Após a caixa, o usuário toca o ponto
   //      onde a rampa deve chegar no fundo (baciaArmaRampa). ----
   const nBacia=1+(S.layers||[]).filter(l=>/^Bacia de retenção(?:\s+\d+)?(?:\s+—\s+linhas)?$/i.test(l.name||'')).length;
-  const Lv=addLayer({sourceLayer:(S.rasters||[]).find(r=>r.d===g||r.d?.z===g.z),name:'Bacia de retenção '+String(nBacia).padStart(2,'0')+' — linhas', gtype:'line', crs, features:feats,
+  const Lv=addLayer({treeDestination:p.treeDestination??destinoNaArvore(),sourceLayer:(S.rasters||[]).find(r=>r.d===g||r.d?.z===g.z),name:'Bacia de retenção '+String(nBacia).padStart(2,'0')+' — linhas', gtype:'line', crs, features:feats,
     fields:[{name:'TIPO',type:'C',length:50,decimal:0},{name:'COTA_MIN',type:'N',length:10,decimal:2},
             {name:'COTA_FUNDO',type:'N',length:10,decimal:2},{name:'PROF_M',type:'N',length:8,decimal:2},
             {name:'AREA_M2',type:'N',length:14,decimal:1},{name:'DECL_PCT',type:'N',length:8,decimal:1},
@@ -3625,6 +3627,81 @@ function baciaClonaDados(v){
 }
 /* Estado transacional da caixa sem rampa. Relocar e limpar restauram
    exatamente esta geometria, em vez de tentar desfazer a união por filtros. */
+// As rampas substituem as linhas e a superfície na própria camada da caixa.
+// Guardar os objetos anteriores também conserva as referências usadas pelo histórico CAD.
+function baciaAntesDaRampa(U){
+  const L=U.Lv;
+  const chaves=['name','visible','gtype','features','fields','tinSurface','_tinClipRings','_baciaIntersecao','_baciaTopoVersion'];
+  const antes=Object.fromEntries(chaves.filter(k=>Object.hasOwn(L,k)).map(k=>[k,L[k]]));
+  return {t:'boxramp',project:S.projectId,L,antes,chaves,
+    trabalho:{...U,p:{...U.p}},indiceAuxiliar:S.layers.indexOf(U.Lsim),
+    indicePilha:(S.stack||[]).indexOf('L:'+U.Lsim?.id),
+    limites:(S.rasters||[]).map(r=>({r,valor:r._v3?.limId,tinha:r._v3&&Object.hasOwn(r._v3,'limId')})),
+    mensagem:document.getElementById('bcOut')?.innerHTML};
+}
+
+function baciaRegistraRampa(acao,descricao){
+  const {L}=acao,D=L.tinSurface;
+  if(acao.project!==S.projectId||!S.layers.includes(L))return;
+  acao.descricao=descricao;
+  acao.depois={rampa:D.rampa,nome:L.name,visivel:L.visible,
+    saidas:JSON.stringify([D.extravasores,D.extravasor,L.features.filter(f=>f.props?.ORIGEM==='Extravasor')]),
+    chuva:JSON.stringify(D.chuvaCritica)};
+  acao.limites=acao.limites.filter(({r,valor})=>String(r._v3?.limId)===String(L.id)&&String(valor)!==String(L.id));
+  undoPush(acao);
+}
+
+function baciaDesfazRampa(acao){
+  const {L,antes,depois}=acao,D=L.tinSurface;
+  if(acao.project!==S.projectId||!S.layers.includes(L)||!D||
+     (D.rampa!==depois.rampa&&JSON.stringify(D.rampa??null)!==JSON.stringify(depois.rampa??null))){
+    S.undo.pop();toast('A caixa ou a rampa deste comando foi substituída.');return;
+  }
+  if(!canEditLayer(L,true))return;
+  const saidas=L.features.filter(f=>f.props?.ORIGEM==='Extravasor');
+  const mudouSaida=JSON.stringify([D.extravasores,D.extravasor,saidas])!==depois.saidas;
+  const selecao=S.selFeat;
+  const feicao=(selecao?.layer===L||selecao?.layerId===L.id)?L.features[selecao.idx]:null;
+  const campos=L.fields,nome=L.name,visivel=L.visible;
+  for(const k of acao.chaves){
+    if(Object.hasOwn(antes,k))L[k]=antes[k];else delete L[k];
+  }
+  if(nome!==depois.nome)L.name=nome;
+  if(visivel!==depois.visivel)L.visible=visivel;
+  if(mudouSaida){
+    L.features=L.features.filter(f=>f.props?.ORIGEM!=='Extravasor').concat(saidas);
+    L.tinSurface={...L.tinSurface,p:{...L.tinSurface.p,extravasor:D.extravasor},extravasor:D.extravasor,extravasores:D.extravasores};
+    L.fields=[...(L.fields||[]),...(campos||[]).filter(c=>!L.fields?.some(f=>f.name===c.name))];
+  }
+  if(JSON.stringify(D.chuvaCritica)!==depois.chuva)L.tinSurface.chuvaCritica=D.chuvaCritica;
+  if(feicao){
+    const indice=L.features.indexOf(feicao);
+    if(indice>=0)selecao.idx=indice;
+    else {S.selFeat=null;clearVertices();highlightSel();}
+  }
+  const aux=acao.trabalho.Lsim;
+  if(aux&&acao.indiceAuxiliar>=0&&!S.layers.includes(aux)){
+    S.layers.splice(acao.indiceAuxiliar,0,aux);
+    if(acao.indicePilha>=0&&S.stack&&!S.stack.includes('L:'+aux.id))S.stack.splice(acao.indicePilha,0,'L:'+aux.id);
+    drawLayer(aux);
+  }
+  for(const {r,valor,tinha} of acao.limites)if(S.rasters.includes(r)&&String(r._v3?.limId)===String(L.id)){
+    if(tinha)r._v3.limId=valor;else delete r._v3.limId;
+  }
+  S.undo.pop();
+  if(BACIA.ultima?.Lv===L){
+    BACIA.ultima={...acao.trabalho,p:{...acao.trabalho.p}};
+    if(mudouSaida){BACIA.ultima.extravasorInfo=D.extravasor;BACIA.ultima.p.extravasor=D.extravasor;}
+    const out=document.getElementById('bcOut');if(out&&acao.mensagem!=null)out.innerHTML=acao.mensagem;
+    boxWorks.refreshResults(BACIA.ultima);baciaAtualizaBotaoMDT();
+    if(['extravasores','rampa'].includes(boxWorks.activeMode()))boxWorks.syncBox(false);
+  }
+  drawLayer(L);refreshUI();zApply();
+  if(S._view==='v3d'&&typeof v3Auto==='function')v3Auto();
+  window.GeoMineSessionAutosave?.markDirty('Desfazer '+acao.descricao);
+  toast('Desfeito: '+acao.descricao+' · '+L.name);
+}
+
 function baciaCapturaEstadoBase(L){
   if(!L)return null;
   return {
@@ -4212,6 +4289,8 @@ function baciaArmaRampaBotao(relocar){
   const U=baciaAdotaSelecionada();
   if(!U){ toast('Selecione a camada de uma caixa (ou crie uma) antes de indicar a rampa'); return; }
   const num=id=>parseFloat(String((document.getElementById(id)||{}).value).replace(',','.'));
+  if(!canEditLayer(U.Lv,true))return;
+  const historico=baciaAntesDaRampa(U);
   if(independent){
     if(String(U.Lv.id)!==document.getElementById('bcWorkBox').value||U.Lv.locked||!canEditLayer(U.Lv,false)){toast('Selecione uma caixa editável para a rampa.');return;}
     const id=document.getElementById('bcWorkMDT').value;
@@ -4238,10 +4317,12 @@ function baciaArmaRampaBotao(relocar){
     state:baciaCapturaEstadoBase(U.Lv),rampaInfo:baciaClonaDados(U.rampaInfo),
     daylightR:baciaClonaDados(U.daylightR),extravasorInfo:baciaClonaDados(U.extravasorInfo)
   };
-  baciaArmaRampa(U.Lv,U.p,U.ctr,U.fundoR,U.daylightR||U.arestaR,U.zFundo,U.zAresta,!!relocar);
+  baciaArmaRampa(U.Lv,U.p,U.ctr,U.fundoR,U.daylightR||U.arestaR,U.zFundo,U.zAresta,!!relocar,historico);
 }
 function baciaLimpaRampa(){
   const U=baciaAdotaSelecionada();if(!U||!U.rampaInfo){toast('Não há rampa para limpar');return;}
+  if(!canEditLayer(U.Lv,true))return;
+  const historico=baciaAntesDaRampa(U);
   delete U._relocarRollback;
   delete U._rampaTransaction;
   if(!baciaRestauraCaixaSemRampa(U)){toast('Não foi possível restaurar a caixa original');return;}
@@ -4249,6 +4330,7 @@ function baciaLimpaRampa(){
   baciaAtualizaBotaoMDT();
   const out=document.getElementById('bcOut');
   if(out)out.innerHTML+='<br><b>Rampa removida.</b> A geometria original da caixa foi restaurada.';
+  baciaRegistraRampa(historico,'remoção da rampa de limpeza');
   boxWorks.refreshResults(U);window.GeoMineSessionAutosave?.markDirty('Remoção da rampa de limpeza');
   toast('Rampa removida; caixa original restaurada');
 }
@@ -4281,8 +4363,8 @@ function baciaGeraMDTCortado(){
 }
 /* Após a caixa: o usuário TOCA o ponto onde a rampa chega (no fundo). */
 var BACIA_RAMPA=null;
-function baciaArmaRampa(Lv, p, ctr, fundoR, bocaR, zFundo, zMin,relocando){
-  BACIA_RAMPA={Lv,p,ctr,fundoR,bocaR,zFundo,zMin,relocando:!!relocando,independent:boxWorks.activeMode()==='rampa'};
+function baciaArmaRampa(Lv, p, ctr, fundoR, bocaR, zFundo, zMin,relocando,historico){
+  BACIA_RAMPA={historico,Lv,p,ctr,fundoR,bocaR,zFundo,zMin,relocando:!!relocando,independent:boxWorks.activeMode()==='rampa'};
   if(typeof setTool==='function') setTool('baciaRampa');
   try{ baciaRampaBackstop(); }catch(e){}
   cmdLog('Rampa: toque o ponto do FUNDO por onde a rampa deve descer; Esc pula a rampa','info');
@@ -4320,16 +4402,22 @@ function baciaRampaBackstop(){
   return true;
 }
 async function baciaRampaClick(latlng){
-  const R=BACIA_RAMPA; if(!R){ return; }
+  const R=BACIA_RAMPA,U=BACIA.ultima;
+  if(!R||!U||U.Lv!==R.Lv||R.gerando)return;
+  R.gerando=true;
+  const historico=R.historico||baciaAntesDaRampa(U);
+  const vigente=()=>R===BACIA_RAMPA&&BACIA.ultima===U&&S.projectId===historico.project&&S.layers.includes(R.Lv);
   const c=fromWGS(S.workCRS, latlng.lng, latlng.lat);
   // O toque indica o lado desejado; o pé é encaixado exatamente na borda do
   // fundo. Assim um clique alguns pixels para dentro/fora nunca deixa a rampa
   // solta nem atravessando a caixa em posição acidental.
   const chegada=baciaChegadaOrtogonal(c[0],c[1],R.fundoR,R.ctr);
-  await baciaGeraRampa(R.Lv, R.p, R.ctr, R.fundoR, R.bocaR, R.zFundo, R.zMin, chegada.p, chegada.dir);
+  await baciaGeraRampa(R.Lv, R.p, R.ctr, R.fundoR, R.bocaR, R.zFundo, R.zMin, chegada.p, chegada.dir,vigente);
+  if(!vigente())return;
   if(BACIA.ultima){delete BACIA.ultima._relocarRollback;delete BACIA.ultima._rampaTransaction;}
   BACIA_RAMPA=null;
-  if(R.independent)boxWorks.surveyManual(BACIA.ultima);
+  if(R.independent)boxWorks.surveyManual(U);
+  baciaRegistraRampa(historico,'geração da rampa de limpeza');
   if(!R.independent&&baciaEncadeiaExtravasor()) return;   // caixa → rampa → extravasor, só com cliques
   if(typeof setTool==='function') setTool('pan');
 }
@@ -5146,14 +5234,8 @@ function baciaReparaLinhasExistentes(L){
     nos:solda.nos,maxXY:solda.maxXY,maxDZ:solda.maxDZ,intersecao:inter};
 }
 
-baciaGeraRampa = async function(Lv,p,ctr,fundoR,bocaR,zFundo,zMin,pDest,dirForcada){
+baciaGeraRampa = async function(Lv,p,ctr,fundoR,bocaR,zFundo,zMin,pDest,dirForcada,vigente=()=>true){
   const g=p.g;
-  /* Remove automaticamente a representação decorativa criada por versões
-     anteriores deste comando; preserva as linhas e superfícies de engenharia. */
-  (S.layers||[]).filter(L=>/^Bermas e simbologia de taludes — bacia$/i.test(L.name||'')).forEach(L=>{
-    try{if(L.llayer)map.removeLayer(L.llayer);}catch(e){}
-    const i=S.layers.indexOf(L);if(i>=0)S.layers.splice(i,1);
-  });
   let dx=pDest[0]-ctr[0],dy=pDest[1]-ctr[1],dn=Math.hypot(dx,dy)||1;
   const dirO=(dirForcada&&isFinite(dirForcada[0])&&isFinite(dirForcada[1]))
     ?[dirForcada[0],dirForcada[1]]:[dx/dn,dy/dn];
@@ -5165,10 +5247,13 @@ baciaGeraRampa = async function(Lv,p,ctr,fundoR,bocaR,zFundo,zMin,pDest,dirForca
 
   showLoad&&showLoad('Cortando a rampa na interseção com o terreno…');
   await new Promise(r=>setTimeout(r,20));
+  if(!vigente()){hideLoad&&hideLoad();return;}
   const esq=baciaRampaIntersecao(g,pFundo,dirO,perp,+hw,zFundo,decl,baseLen);
   const eixo=baciaRampaIntersecao(g,pFundo,dirO,perp,0,zFundo,decl,baseLen);
   const dir=baciaRampaIntersecao(g,pFundo,dirO,perp,-hw,zFundo,decl,baseLen);
   await ensurePolyClip();
+  if(!vigente()){hideLoad&&hideLoad();return;}
+  if(!canEditLayer(Lv,true))throw Error('A camada da caixa está bloqueada.');
   const peE=[pFundo[0]+perp[0]*hw,pFundo[1]+perp[1]*hw];
   const peD=[pFundo[0]-perp[0]*hw,pFundo[1]-perp[1]*hw];
   const arestaR=(BACIA.ultima&&BACIA.ultima.arestaR)||fundoR;

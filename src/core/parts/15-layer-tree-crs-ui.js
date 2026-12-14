@@ -223,7 +223,7 @@ function reorderModel(kind,id,target){
 function addGroup(){
   const name=prompt('Nome do grupo:','Grupo');if(!name)return;
   const g={id:gid++,name,parentId:null,collapsed:false};
-  S.groups.push(g);(S.stack=S.stack||[]).unshift('G:'+g.id);refreshUI();layoutSeVisivel();
+  S.groups.push(g);S._grupoDeDestino=g;(S.stack=S.stack||[]).unshift('G:'+g.id);refreshUI();layoutSeVisivel();
 }
 function deleteGroup(g){
   const items=displayList(),parentId=g.parentId??null;
@@ -504,6 +504,71 @@ function treeMenuLayer(L,anchor,e){
     {ic:'ctx_lixeira',nome:'Excluir camada',cor:TREE_MENU_PERIGO,run:()=>treeConfirmDeleteLayer(L)}
   ]);
 }
+const rasTransferirEstilo=(()=>{
+  let copiado=null;
+  const aparencia=['mode','opacity','solidColor','localRelief','classes','rangeClasses','coverClasses'];
+  const clone=valor=>structuredClone(valor);
+  function ler(r){
+    return Object.fromEntries(aparencia.filter(k=>r.style?.[k]!=null).map(k=>[k,clone(r.style[k])]));
+  }
+  function aplicar(r,estilo){
+    const nova={...r.style};
+    for(const k of aparencia)delete nova[k];
+    Object.assign(nova,estilo);r.style=nova;r._urlHi=null;r._hiKey=null;
+    renderRaster(r);
+    if(rasCur===r&&document.getElementById('rasModal')?.classList.contains('on'))openRasProps(r);
+    refreshUI();layoutSeVisivel();window.GeoMineSessionAutosave?.markDirty('estilo do raster');
+  }
+  function copiar(r){
+    if(!r||!S.rasters.includes(r))return;
+    copiado={estilo:ler(r),nome:r.name};
+    toast('Estilo copiado de '+r.name);
+  }
+  function combinar(origem,destino){
+    const chave=c=>(c.coverId??'')+'|'+Math.fround(c.value);
+    const cores=new Map(origem.map(c=>[chave(c),c]));let n=0;
+    const classes=destino.map(c=>{
+      const fonte=cores.get(chave(c));
+      if(!fonte)return {...c};
+      n++;return {...c,color:fonte.color,label:fonte.label,vis:fonte.vis!==false};
+    });
+    return {classes,n};
+  }
+  function colar(r){
+    if(!r||!S.rasters.includes(r))return false;
+    if(!copiado){toast('Copie primeiro o estilo de um raster.');return false;}
+    const novo=clone(copiado.estilo),antes=ler(r),modo=novo.mode;
+    const isC=window.GeoMineCZonal?.isC(r),isCN=r._cnOrto||r.quantity==='curveNumber';
+    if(modo==='c'||modo==='cn'){
+      if((modo==='c'&&!isC)||(modo==='cn'&&!isCN)){
+        toast('Este estilo temático requer uma camada de '+modo.toUpperCase()+' com classes de cobertura.');return false;
+      }
+      const destino=isC?rasClassesCoberturaC(r):rasClassesCoberturaCN(r);
+      const ajuste=combinar(novo.classes||[],destino);
+      if(!ajuste.n){toast('Os dois rasters não têm classes de cobertura correspondentes.');return false;}
+      novo.classes=ajuste.classes;
+      if(!novo.rangeClasses)novo.rangeClasses=antes.rangeClasses||(antes.mode==='classes'?antes.classes:undefined);
+    }else if(isC||isCN){
+      const atuais=isC?rasClassesCoberturaC(r):rasClassesCoberturaCN(r);
+      if(atuais.length){
+        const paleta=rasTemClassesCobertura(novo.coverClasses)?combinar(novo.coverClasses,atuais).classes:clone(atuais);
+        if(rasTemClassesCobertura(novo.classes)&&modo!=='slopeclass')novo.classes=paleta;
+        else novo.coverClasses=paleta;
+      }else delete novo.coverClasses;
+    }else{
+      delete novo.coverClasses;delete novo.rangeClasses;
+    }
+    aplicar(r,novo);
+    undoPush({t:'rasterstylepaste',project:S.projectId,r,antes});
+    toast('Estilo de '+copiado.nome+' colado em '+r.name);return true;
+  }
+  function desfazer(a){
+    if(S.undo.at(-1)===a)S.undo.pop();
+    if(a.project===S.projectId&&S.rasters.includes(a.r)){aplicar(a.r,a.antes);toast('Colagem do estilo desfeita.');}
+  }
+  return {copiar,colar,desfazer};
+})();
+
 function treeMenuRaster(n,isRas,anchor,e,zoom){
   const o=n&&n.o,existe=()=>isRas?(S.rasters||[]).includes(o):S.img===o;
   if(!o||!existe())return;
@@ -514,9 +579,11 @@ function treeMenuRaster(n,isRas,anchor,e,zoom){
     {ic:'ctx_zoom',nome:'Zoom na camada',run:()=>{
       if(!existe())return;
       if(zoom)zoom();
-      else if(!safeFit(o.overlay?.getBounds?.()||extensaoNoArvoreCava(n)))toast('Sem extensão no mapa para aproximar');
+      else zoomRasterArvore(n);
     }},
     {sep:true},
+    ...(isRas?[{ic:'ctx_copiar',nome:'Copiar estilo',run:()=>rasTransferirEstilo.copiar(o)},
+      {ic:'ctx_colar',nome:'Colar estilo',run:()=>rasTransferirEstilo.colar(o)},{sep:true}]:[]),
     {ic:'ctx_lixeira',nome:isRas?'Excluir superfície':'Excluir ortofoto',cor:TREE_MENU_PERIGO,run:()=>treeConfirmDeleteRaster(o,isRas)}
   ]);
 }
@@ -839,6 +906,9 @@ function treeNodeActive(n){
 }
 function treeSelectNode(n,row){
   if(!treeSelectableNodes().some(current=>current.t===n.t&&current.o===n.o))return false;
+  S._grupoDeDestino=null;
+  S._camadaDeDestino=n.o;
+  document.querySelector('#layerList .grp[aria-current]')?.removeAttribute('aria-current');
   const layer=n.t==='L'?n.o:null;
   S.activeId=layer?.id??null;
   S.selRaster=n.t==='R'||n.t==='I'?n.o:null;
@@ -874,6 +944,7 @@ function refreshLayerRows(){
       const allVis=!g.visibilityOff&&members.some(n=>n.o.visible!==false);
       const keyG='G:'+g.id,herdadoG=layerMultiHerdado(it);
       const el=document.createElement('div'); el.className='grp'+(S._layerMulti.has(keyG)||herdadoG?' multi-selected':''); treeRowData(el,it,di);
+      if(g===S._grupoDeDestino)el.setAttribute('aria-current','true');
       if(it.depth>0){
         el.classList.add('subgrp');el.style.setProperty('--subgroup-hue',groupTreeHue(g));
       }
@@ -885,6 +956,12 @@ function refreshLayerRows(){
       el.querySelector('.gchev').onclick=e=>{e.stopPropagation();g.collapsed=!g.collapsed;refreshUI();};
       // Na seleção múltipla, tocar na linha do grupo marca o grupo inteiro.
       if(S._layerMultiOn)el.onclick=e=>{if(e.target.closest('.gchev,.eye,.gdel,.drag'))return;if(herdadoG){toast('Este subgrupo já está incluído pelo grupo marcado acima');return;}layerMultiHandle(keyG,e);};
+      else el.onclick=e=>{
+        if(e.target.closest('.gchev,.eye,.gdel,.drag'))return;
+        S._grupoDeDestino=g;S._camadaDeDestino=null;
+        document.querySelector('#layerList .grp[aria-current]')?.removeAttribute('aria-current');
+        el.setAttribute('aria-current','true');
+      };
       el.querySelector('.eye').onclick=e=>{e.stopPropagation();
         toggleGroupVisibility(g);};
       const grupoRec=window.CCMGISCava2?.cutForGroup(g);
@@ -900,6 +977,7 @@ function refreshLayerRows(){
         for(const n of groupMembers(g.id)){const ext=extensaoNoArvoreCava(n);if(ext?.isValid())b.extend(ext);}
         zoomArvoreNaCava(b);
       }};
+      nomeDoGrupo.title='Selecionar como grupo de destino das novas camadas';
       nomeDoGrupo.onclick=e=>{if(S._view==='cava2'&&!S._layerMultiOn)treeClicks(keyG,e,acoesGrupo);};
       nomeDoGrupo.ondblclick=()=>{if(S._view==='cava2'&&!S._layerMultiOn)treeDblClick(keyG,acoesGrupo);else renomeiaGrupo();};
       bindTreeSecondary(el,keyG,null,(anchor,e)=>treeMenuGroup(g,anchor,e));
@@ -951,11 +1029,7 @@ function refreshLayerRows(){
       const existe=()=>isRas?(S.rasters||[]).includes(o):S.img===o;
       const acoes={
         props:()=>{ if(existe()) isRas?openRasProps(o):openImgProps(); },
-        zoom:()=>{ if(existe()&&S._view==='cava2'){
-            zoomArvoreNaCava(extensaoNoArvoreCava(n));return;
-          }
-          if(existe()&&safeFit(o.overlay?.getBounds?.()||extensaoNoArvoreCava(n)))return;
-          toast('Sem extensão no mapa para aproximar'); }
+        zoom:()=>{if(existe())zoomRasterArvore(n);}
       };
       el.title='Um clique: selecionar · Dois cliques: propriedades · Três cliques: zoom';
       el.onclick=e=>{ if(layerMultiHandle(key,e))return;
@@ -1292,6 +1366,7 @@ function extensaoNoArvoreCava(n){
   const o=n.o;
   if(n.t==='L')return layerBounds(o);
   if(n.t==='R' && o.d){
+    if(window.GeoMineCZonal?.isC(o))return GeoMineCZonal.classifiedMapBounds(o);
     const [w,s,e,norte]=rasterVisibleBounds(o);
     return L2.latLngBounds([[w,s],[w,norte],[e,s],[e,norte]].map(([x,y])=>{
       const [lng,lat]=toWGS(S.workCRS,x,y);return [lat,lng];
@@ -1299,6 +1374,16 @@ function extensaoNoArvoreCava(n){
   }
   if(n.t==='I' && o.b)return L2.latLngBounds(imgLLBounds(o.b));
   return o.overlay?.getBounds?.();
+}
+function zoomRasterArvore(n){
+  const isC=n.t==='R'&&window.GeoMineCZonal?.isC(n.o);
+  let b=(isC||S._view==='cava2')?extensaoNoArvoreCava(n):n.o.overlay?.getBounds?.()||extensaoNoArvoreCava(n);
+  if(isC){
+    if(!b?.isValid()){toast('Sem extensão válida para enquadrar a área classificada.');return;}
+    b=b.pad(0.08);
+  }
+  if(S._view==='cava2')zoomArvoreNaCava(b);
+  else if(!safeFit(b))toast('Sem extensão no mapa para aproximar');
 }
 function zoomArvoreNaCava(bounds){
   if(!bounds?.isValid() || !window.CCMGISCava2?.fitBounds(bounds))

@@ -3,14 +3,14 @@
 Código-fonte do GeoMine, o GIS web da CCM publicado em https://geomine-3.web.app/
 (projeto Firebase `geomine-3`).
 
-A raiz deste repositório corresponde à versão publicada em 12/12/2026 às 21h12
+A raiz deste repositório corresponde à versão publicada em 14/12/2026 às 15h01
 (horário de Brasília), e a montagem feita a partir daqui reproduz o site byte a
 byte:
 
 | Arquivo gerado | SHA-256 |
 |---|---|
-| `dist/GeoMine.html` | `0715a3bc8b77ed97baf295a022ef2f2014f6df202b379c51c376af7fc0effbe9` |
-| `public/index.html` | `c38c59a4fe3057e5fd8bf872a4826b039d66f14212f953d662a16457e91fb419` |
+| `dist/GeoMine.html` | `7bc27e04929dfcb4e74fa233c9d53130865e361a1c637597d2da5874b537c477` |
+| `public/index.html` | `a3e73e281a90f53cc2e00025a08ad1105bd5cc55c1109cdf90d219abe21194ed` |
 
 Os mesmos valores estão em `CURRENT_RELEASE.json` (`distSha256` e
 `publishedSha256`), junto com o histórico de publicações e validações.
@@ -39,6 +39,15 @@ Float32 de uma banda com o C de cada célula, também disponível pelo botão
 "Baixar GeoTIFF do C" (`GeoMineCZonal.tiffFile` / `downloadTiff`, em
 `src/modules/hydrology/rational-zones.js`; testes em
 `src/modules/hydrology/rational-c-geotiff*.test.cjs`).
+Em 14/12/2026 às 15h01 o site voltou a ser publicado por fora, sobre a versão
+de 12/12 às 21h12, e o código foi trazido para cá do mesmo jeito (285 trechos em
+21 arquivos). Essa versão acrescenta "Compartilhar com ChatGPT" na aba INÍCIO
+(grupo Integração: controle ao vivo da interface pelo conector GeoMine MCP, com
+o operador e a captura de tela embutidos no fim de `src/index.template.html`),
+"Exportar MCP", e no C pela ortofoto os polígonos de exclusão, os grupos de
+enquadramento, a faixa FHWA e os cartões 5 "Polígonos de exclusão" e 6
+"Configuração" (classificação incompleta passa a ser recusada); o GeoTIFF do C
+continua, e os testes dele foram ajustados ao painel novo.
 Os textos abaixo descrevem a base de 01/12: onde a versão de fora mudou o
 comportamento, vale o código.
 

@@ -123,7 +123,7 @@ test('o gravador sem metadados continua igual ao de antes; com metadados só acr
 
 test('camadas C de mesmo nome não disputam o mesmo arquivo',()=>{
   const {C,camada}=ambiente(),a=camada({id:7}),b=camada({id:9});
-  assert.equal(C.tiffFile(a).name,'C_PMSJC_Ortoimagem_7.tif');assert.equal(C.tiffFile(b).name,'C_PMSJC_Ortoimagem_9.tif');
+  assert.equal(C.tiffFile(a).name,'7_C_PMSJC_Ortoimagem.tif');assert.equal(C.tiffFile(b).name,'9_C_PMSJC_Ortoimagem.tif');
 });
 
 test('recusa com motivo claro o que não pode virar GeoTIFF do C',()=>{
@@ -174,12 +174,12 @@ test('só um GeoTIFF é gravado por vez',async()=>{
 test('"Gerar C" baixa só a camada criada naquela execução; uma falha não baixa nada',()=>{
   const motor=fonte('core/parts/19-hydrology-and-flooding.js'),gerar=funcao(motor,'gerarCnOrto');
   assert.equal(motor.split('downloadTiff(').length-1,1,'um único ponto dispara o download automático');
-  const declarado=gerar.indexOf('let gerado=null;'),tenta=gerar.indexOf('try{',declarado),captura=gerar.lastIndexOf('}catch(e){'),fim=gerar.lastIndexOf('finally{');
+  const declarado=gerar.search(/let gerado=null[,;]/),tenta=gerar.indexOf('try{',declarado),captura=gerar.lastIndexOf('}catch(e){'),fim=gerar.lastIndexOf('finally{');
   assert.ok(declarado>0&&tenta>declarado&&captura>tenta&&fim>captura,'gerado nasce vazio antes do try');
-  assert.deepEqual(gerar.match(/\bgerado=(?!null;)[^=;]+;/g),['gerado=r;'],'só o sucesso preenche gerado');
-  const preenchido=gerar.indexOf('if(isC)gerado=r;');
+  assert.deepEqual(gerar.match(/\bgerado=(?!null[,;])[^=;]+;/g),['gerado=r;'],'só o sucesso preenche gerado');
+  const preenchido=gerar.search(/if\(isC\)\{?\s*gerado=r;/);
   assert.ok(preenchido>gerar.indexOf('cnOrtoOutput(r);')&&preenchido<captura,'depois de a camada estar no projeto e antes do catch');
-  assert.match(gerar.slice(captura,fim),/return false;\}\s*$/,'a falha devolve false sem tocar em gerado');
+  assert.match(gerar.slice(captura,fim),/return false;\s*\}\s*$/,'a falha devolve false sem tocar em gerado');
   assert.match(gerar.slice(fim),/if\(gerado\)void window\.GeoMineCZonal\?\.downloadTiff\(gerado,\{automatic:true\}\);/);
   assert.match(gerar.slice(tenta,tenta+600),/GeoMineDriveSave\?\.prepareExport\?\.\(project\|\|null\)/,'no iPad a autorização do Drive é renovada ainda no toque');
 });

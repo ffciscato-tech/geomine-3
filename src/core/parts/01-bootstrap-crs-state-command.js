@@ -338,30 +338,37 @@ function stackSync(incluirSolidos=false){
   S.stack=items.map(treeItemKey);
   return items.filter(it=>it.n && (incluirSolidos || it.n.t!=='S')).map(it=>it.n);
 }
-/* Produtos novos pertencem à posição da fonte usada no cálculo, inclusive
-   quando ela está em um subgrupo ou a seleção mudou durante um await.
-   Recebe o objeto original (ou uma chave tipada), nunca um nome/ID ambíguo.
-   Só é chamado na criação: arrastes posteriores continuam livres. */
+function destinoNaArvore(){
+  const grupo=S._grupoDeDestino;
+  if(grupo&&S.groups.includes(grupo))return 'G:'+grupo.id;
+  const nodes=allNodes(true);
+  const ativo=nodes.find(n=>n.o===S._camadaDeDestino)||nodes.find(treeNodeActive);
+  return ativo?nodeKey(ativo.t,ativo.id):null;
+}
+/* A chave tipada também identifica um grupo vazio. Inserir no grupo deixa o
+   resultado como primeiro filho. Inserir em uma camada mantém o mesmo pai. */
 function placeProductAbove(product,source){
   const nodes=allNodes(true),resolve=ref=>{
     if(typeof ref==='string')return nodes.find(n=>nodeKey(n.t,n.id)===ref);
     return nodes.find(n=>n.o===ref||(ref&&ref.o===n.o&&ref.t===n.t));
   };
-  const out=resolve(product),base=resolve(source);
-  if(!out||!base||out.o===base.o)return false;
+  const grupo=typeof source==='string'&&source.startsWith('G:')?S.groups.find(g=>'G:'+g.id===source):null;
+  const out=resolve(product),base=grupo?null:resolve(source);
+  if(!out||(!grupo&&(!base||out.o===base.o)))return false;
   stackSync();
-  const key=nodeKey(out.t,out.id),baseKey=nodeKey(base.t,base.id);
+  const key=nodeKey(out.t,out.id),baseKey=grupo?'G:'+grupo.id:nodeKey(base.t,base.id);
   const stack=S.stack.filter(k=>k!==key),at=stack.indexOf(baseKey);
   if(at<0)return false;
-  out.o.groupId=base.o.groupId??null;
-  stack.splice(at,0,key);S.stack=stack;stackSync();
+  out.o.groupId=grupo?grupo.id:base.o.groupId??null;
+  if(grupo)grupo.collapsed=false;
+  stack.splice(at+(grupo?1:0),0,key);S.stack=stack;stackSync();
   /* Salvar ou sair do Layout devolve a pilha do mapa 2D. Inclua também nela
      o produto novo, mantendo a ordem independente das camadas já existentes. */
   const pre=S._view==='layout'?S._preLayoutMapState:null;
   if(Array.isArray(pre?.stack)){
     const saved=buildLayerTree(nodes,pre.stack).map(treeItemKey).filter(k=>k!==key);
     const atBase=saved.indexOf(baseKey);
-    if(atBase>=0){saved.splice(atBase,0,key);pre.stack=saved;}
+    if(atBase>=0){saved.splice(atBase+(grupo?1:0),0,key);pre.stack=saved;}
   }
   return true;
 }

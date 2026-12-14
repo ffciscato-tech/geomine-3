@@ -284,6 +284,7 @@
   /* Layer list */
   .layer{display:flex;align-items:center;gap:7px;padding:6px 6px;border-radius:6px;margin-bottom:2px;cursor:pointer}
   .layer:hover{background:var(--panel2)}
+  #layerList .grp[aria-current="true"]{outline:2px solid var(--amber);outline-offset:-2px}
   .layer.active{background:var(--panel2);outline:1px solid var(--amber-dim)}
   .layer.multi-selected{background:#24402f;outline:1px solid #58c78a}
   body:not(.light) .layer.multi-selected{background:#18372a}
@@ -1983,6 +1984,12 @@ body.light .gmp .tbtn.gmp-d{color:#c62828}
 #secCNOrto #hCnInfo[hidden]{display:none!important}
 #secCNOrto #hCnInfo{margin:0 0 8px;padding:8px;border:1px solid var(--line);border-radius:6px}
 #secCNOrto #hCnOrtoOut{overflow-wrap:anywhere}
+#secCNOrto #hCMissing{white-space:pre-line;color:var(--ink);border-inline-start:3px solid var(--amber);padding-inline-start:8px}
+#secCNOrto #hCMissing[hidden],#secCNOrto #hCnOrtoOut[hidden]{display:none!important}
+#hCGruposMunicipais{margin-block:8px}#hCGruposLista select{display:block;width:100%;min-width:0}
+#hCGruposMunicipais input[type=checkbox]{width:auto}
+#hCClientDialog{width:min(340px,90vw);box-sizing:border-box;padding:16px;color:var(--ink);background:var(--panel,#fff);border:1px solid var(--line);border-radius:8px}
+#hCClientDialog input{width:100%;box-sizing:border-box}#hCClientDialog form{margin-top:10px;text-align:right}
 #secCNOrto details>summary{cursor:pointer;min-height:30px;display:list-item;margin-top:6px}
 
 #secCNOrto #hCnCInputs[hidden],#hCnCInputs [hidden]{display:none!important}
@@ -1996,7 +2003,7 @@ body.light .gmp .tbtn.gmp-d{color:#c62828}
 #secCNOrto .c-cover-row input,#secCNOrto .c-cover-row select{min-width:0;max-width:100%}
 
 /* Baixar GeoTIFF do C: resultado do painel, propriedades e janela da camada. */
-.gm-c-tiff{display:flex;width:100%;justify-content:center;margin-top:7px}
+.gm-c-map,.gm-c-tiff{display:flex;width:100%;justify-content:center;margin-top:7px}
 .gm-c-tiff-note{margin-top:3px}
 /* C médio do polígono: o número não quebra no meio (o rótulo é que dobra) e
    o nome da camada C fica sob o rótulo. */

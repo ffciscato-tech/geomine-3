@@ -450,9 +450,9 @@ async function clickD8(fonte,latlng){
         RES_X_M:result.resolution.x,RES_Y_M:result.resolution.y,RES_MDT_M:res,MDT:fonte.name,ACUM_CEL:result.cellsAtOutlet??result.cells,
         METODO:'D8 já calculado no Hidro ('+base+') · grade de '+fmt(res,2)+' m',LIMITE_DADOS:partial?'Sim':'Não'},
       fields=Object.entries(props).map(([name,value])=>({name,type:typeof value==='number'?'N':'C',length:typeof value==='number'?20:100,decimal:['CELULAS','ACUM_CEL'].includes(name)?0:6}));
-    const activeBefore=S.activeId,origem=S.hidro?.sourceRasterId!=null?'R:'+S.hidro.sourceRasterId:null,
+    const destino=destinoNaArvore(),activeBefore=S.activeId,origem=S.hidro?.sourceRasterId!=null?'R:'+S.hidro.sourceRasterId:null,
       exutorio=registerOutlet(q.crs,p,{areaM2:result.areaM2,cells:props.ACUM_CEL,z:result.seedZ,adjust},origem);
-    const layer=root.GeoMineCatchmentDestination.add({...(origem?{sourceLayer:origem}:{}),name:'Área contribuinte — '+fmt(props.AREA_HA,4)+' ha',gtype:'polygon',crs:q.crs,
+    const layer=root.GeoMineCatchmentDestination.add({treeDestination:destino,...(origem?{sourceLayer:origem}:{}),name:'Área contribuinte — '+fmt(props.AREA_HA,4)+' ha',gtype:'polygon',crs:q.crs,
       features:[{geom:result.rings.map(ring=>ring.map(xy=>[xy[0],xy[1]])),multi:true,props}],fields,color:'#328ad6'});
     if(layer&&!root.GeoMineCatchmentDestination.undo(layer)){layer.weight=2;if(layer.sym){layer.sym.weight=2;layer.sym.fillOpacity=.14;}drawLayer(layer);}
     if(layer){linkOutlet(layer,exutorio);undoPush({t:'catchmentresult',L:layer,appended:root.GeoMineCatchmentDestination.undo(layer),project:S.projectId,active:activeBefore,outlet:exutorio});}else unregisterOutlet(exutorio);
@@ -486,8 +486,8 @@ async function click(latlng){
         const props={AREA_M2:w.areaM2,AREA_HA:w.areaM2/10000,CELULAS:w.cells,MDT:r.name,FONTE_D8:w.fonte,RES_X_M:w.resolution.x,RES_Y_M:w.resolution.y,
           E_PONTO:w.point[0],N_PONTO:w.point[1],E_CELULA:w.outlet[0],N_CELULA:w.outlet[1],AJUSTE_M:w.snapM,METODO:w.method},
           fields=Object.entries(props).map(([name,v])=>({name,type:typeof v==='number'?'N':'C',length:typeof v==='number'?20:160,decimal:6})),
-          previous=S.activeId,outlet=registerOutlet(q.crs,w.point,{areaM2:w.areaM2,cells:w.cells,adjust:w.snapM},'R:'+r.id),
-          layer=root.GeoMineCatchmentDestination.add({sourceLayer:'R:'+r.id,name:'Área contribuinte — '+fmt(props.AREA_HA,4)+' ha',gtype:'polygon',crs:q.crs,features:[{geom:w.rings,multi:true,props}],fields,color:'#328ad6'});
+          destino=destinoNaArvore(),previous=S.activeId,outlet=registerOutlet(q.crs,w.point,{areaM2:w.areaM2,cells:w.cells,adjust:w.snapM},'R:'+r.id),
+          layer=root.GeoMineCatchmentDestination.add({treeDestination:destino,sourceLayer:'R:'+r.id,name:'Área contribuinte — '+fmt(props.AREA_HA,4)+' ha',gtype:'polygon',crs:q.crs,features:[{geom:w.rings,multi:true,props}],fields,color:'#328ad6'});
         if(layer){linkOutlet(layer,outlet);undoPush({t:'catchmentresult',L:layer,appended:root.GeoMineCatchmentDestination.undo(layer),project:S.projectId,active:previous,outlet});}else unregisterOutlet(outlet);
         const ll=toWGS(q.crs,...w.point);markerPlace(L.latLng(ll[1],ll[0]));refreshUI();
         status('Área contribuinte: '+fmt(props.AREA_HA,4)+' ha · '+(w.reusedD8?'D8 existente reutilizado':'D8 calculado automaticamente')+' · '+r.name);concluido=true;return;
@@ -625,9 +625,9 @@ async function click(latlng){
         ...(conferencia[0]?{CONFERENCIA:conferencia[0].slice(0,100)}:{})},
       fields=Object.entries(props).map(([name,value])=>({name,type:typeof value==='number'?'N':'C',length:typeof value==='number'?20:100,decimal:['CELULAS','ACUM_CEL'].includes(name)?0:6}));
     check();
-    const activeBefore=S.activeId,
+    const destino=destinoNaArvore(),activeBefore=S.activeId,
       exutorio=registerOutlet(q.crs,p,{areaM2:result.areaM2,cells:props.ACUM_CEL,z:result.seedZ,adjust},'R:'+r.id);
-    const layer=root.GeoMineCatchmentDestination.add({sourceLayer:'R:'+r.id,name:'Área contribuinte — '+fmt(props.AREA_HA,4)+' ha',gtype:'polygon',crs:q.crs,
+    const layer=root.GeoMineCatchmentDestination.add({treeDestination:destino,sourceLayer:'R:'+r.id,name:'Área contribuinte — '+fmt(props.AREA_HA,4)+' ha',gtype:'polygon',crs:q.crs,
       features:[{geom,multi:true,props}],fields,color:'#328ad6'});
     if(layer&&!root.GeoMineCatchmentDestination.undo(layer)){layer.weight=2;if(layer.sym){layer.sym.weight=2;layer.sym.fillOpacity=.14;}drawLayer(layer);}
     if(layer){linkOutlet(layer,exutorio);undoPush({t:'catchmentresult',L:layer,appended:root.GeoMineCatchmentDestination.undo(layer),project:S.projectId,active:activeBefore,outlet:exutorio});}else unregisterOutlet(exutorio);

@@ -753,6 +753,17 @@ function v3LambertMaterial(opt,flat){
 }
 /* Aparência única para Mapa, Layout e 3D. "hipso" permanece como nome
    histórico da opção, mas significa usar o estilo atual da camada raster. */
+function v3CorCobertura(r){
+  const d=rasGradeCobertura(r);
+  if(!d)return null;
+  const classes=r.style.classes||[],encontrar=cCoverClassFinder(classes);
+  const cores=classes.map(c=>hexToRGB01(c.color||'#777777'));
+  return (x,y)=>{
+    const col=Math.floor((x-d.xll)/d.cs),row=d.nr-1-Math.floor((y-d.yll)/(d.csy||d.cs));
+    if(col<0||col>=d.nc||row<0||row>=d.nr)return null;
+    return cores[encontrar(d,row*d.nc+col)];
+  };
+}
 function v3RasterStyleColor(r,z,zmin,zmax,solid){
   if(solid)return solid;
   const st=(r&&r.style)||{},modo=st.mode||'hipso_hs',rng=Math.max(1e-9,zmax-zmin),t=(z-zmin)/rng;
@@ -764,7 +775,7 @@ function v3RasterStyleColor(r,z,zmin,zmax,solid){
     const q=(st.classes||[]).find(c=>Math.round(z)===+c.value)||(st.classes||[])[0];
     return hexToRGB01((q&&q.color)||'#777777');
   }
-  if(modo==='cn'){
+  if(modo==='c'||modo==='cn'){
     let q=null,bd=Infinity;(st.classes||[]).forEach(c=>{const d=Math.abs(z-(+c.value||0));if(d<bd){bd=d;q=c;}});
     return hexToRGB01((q&&q.color)||'#777777');
   }
@@ -3572,26 +3583,453 @@ function cHttpUrl(raw){
   try{const u=new URL(raw);return ['https:','http:'].includes(u.protocol)?u.href:'';}catch(_){return '';}
 }
 function cTerrainMethod(id){return [GeoMineRationalProfile.id,GeoMineRationalProfile.previousDnitId,GeoMineRationalProfile.legacyId].includes(id);}
+// Superfície atribuída explicitamente na configuração do projeto para uma área sem imagem.
+function cCoberturaInformada(key){
+  const cores={solo:'#c88245',rocha:'#ab9c8b',compact:'#ae8d69',imperv:'#687986',vr:'#adc874',vm:'#8ab65c',vd:'#267148'};
+  return Object.hasOwn(C_COVER_NAMES,key)?{key,nome:C_COVER_NAMES[key],cor:cores[key],
+    broad:key==='rocha'||key==='solo'?1:key==='compact'||key==='imperv'?2:3}:null;
+}
+
+function cFhwaGramado(id){return id==='gramaAreiaMDT'||id==='gramaPesadaMDT';}
+function cFhwaFaixa(slope){return !Number.isFinite(slope)?null:slope<=2?'Plana':slope<=7?'Media':'Forte';}
+function cUsaFaixaFhwa(settings){
+  return settings?.profile===C_FHWA&&Object.values(settings.covers||{}).some(c=>cFhwaGramado(c.reference));
+}
+
+function cCriterioTerreno(id){
+  if(id===C_SJC)return 'O Quadro 22 fixa C pelo uso e revestimento. A declividade não altera esses valores.';
+  if(id===C_FHWA)return 'Para gramados, selecione solo arenoso ou pesado com faixa pelo MDT. A Tabela 4.1 distingue até 2%, acima de 2% a 7% e acima de 7%.';
+  if(id===C_CUSTOM)return 'Esta fonte usa os coeficientes informados por cobertura.';
+  if(id===GeoMineRationalProfile.legacyId)return 'O método TxDOT considera a declividade do terreno nos componentes aplicáveis. O MDT fornece a inclinação de cada célula.';
+  return 'A Tabela 39 do DNIT usa a superfície. Nas classes complementares do TxDOT, o relevo vem da declividade do terreno no MDT.';
+}
+
+// A área usa a mesma interseção polígono–célula da consulta de C médio.
+// Um pixel transparente dentro do domínio continua fazendo parte do denominador.
+function cExclusionRefs(){
+  return S.projectMeta?.runoffExclusions||[];
+}
+
+function cExclusionLabel(layer,feature,index){
+  const p=feature.props||{};
+  const label=p[layer.labelField]||p.NOME||p.Nome||p.nome||p.CAMADA||p.Layer||p.name;
+  return label?String(label)+' · feição '+(index+1):'Feição '+(index+1);
+}
+
+function cExclusionRef(layer,feature,index){
+  if(!feature._cExclusionId)feature._cExclusionId=cavaNovoId('exc');
+  return {layerId:layer.id,layerUid:layer._collabId||null,featureId:feature._cExclusionId,
+    label:cExclusionLabel(layer,feature,index),layerName:layer.name};
+}
+
+function cResolveExclusions(){
+  return cExclusionRefs().map(ref=>{
+    const layer=S.layers.find(l=>l.gtype==='polygon'&&(ref.layerUid?l._collabId===ref.layerUid:l.id===ref.layerId));
+    const matches=layer?.features.filter(f=>f._cExclusionId===ref.featureId)||[];
+    const feature=matches.length===1?matches[0]:null;
+    return {ref,layer,feature,label:feature?cExclusionLabel(layer,feature,layer.features.indexOf(feature)):ref.label};
+  });
+}
+
+function cExclusionStamp(limit,selected){
+  if(!selected.length)return '';
+  const keys=selected.map(({ref,layer,feature})=>[ref.layerId,ref.featureId,layer?.crs,!!feature?.multi,
+    feature?dbfFieldNameHash(JSON.stringify(feature.geom)):null]);
+  keys.sort((a,b)=>String(a[1]).localeCompare(String(b[1])));
+  return JSON.stringify([S.workCRS,limit?dbfFieldNameHash(JSON.stringify(limit.rings)):null,keys]);
+}
+
+function cExclusionsChanged(refs){
+  S.projectMeta={...S.projectMeta,runoffExclusions:refs};
+  cLimparFalha();
+  cnOrtoRefresh();
+  window.GeoMineSessionAutosave?.markDirty('polígonos de exclusão do C');
+}
+
+function cExclusionUI(isC,selected,force=false){
+  const panel=cInput('hCExclusoes');
+  panel.hidden=!isC;
+  if(!isC)return;
+  cInput('hCExQuantidade').textContent=selected.length?' ('+selected.length+')':'';
+  if(!panel.open)return;
+  const select=cInput('hCExCamada'),polygons=cInput('hCExFeicao'),layers=S.layers.filter(l=>l.gtype==='polygon'&&l.features?.length);
+  const layerKey=JSON.stringify(layers.map(l=>[l.id,l.name,l.features.length]));
+  if(force||select.dataset.signature!==layerKey){
+    const previous=select.value;
+    select.replaceChildren(new Option('Escolher camada…',''));
+    for(const layer of layers)select.add(new Option(layer.name,String(layer.id)));
+    select.value=previous;
+    select.dataset.signature=layerKey;
+  }
+  const layer=layers.find(l=>String(l.id)===select.value);
+  if(force||polygons._source!==layer||polygons._features!==layer?.features||polygons._size!==layer?.features.length||polygons._rev!==layer?._rev){
+    const old=polygons._source===layer?polygons.selectedOptions[0]?._feature:null;
+    polygons.replaceChildren(new Option('Escolher polígono…',''));
+    for(const [i,f] of (layer?.features||[]).entries()){
+      const choice=new Option(cExclusionLabel(layer,f,i),String(i));
+      choice._feature=f;polygons.add(choice);
+      if(old===f)choice.selected=true;
+    }
+    polygons._source=layer;polygons._features=layer?.features;polygons._size=layer?.features.length;polygons._rev=layer?._rev;
+  }
+  polygons.disabled=!layer;
+  const opt=polygons.selectedOptions[0]?._feature;
+  cInput('hCExAdicionar').disabled=!opt||selected.some(e=>e.layer===layer&&e.feature===opt);
+  const list=cInput('hCExLista');
+  const listKey=JSON.stringify(selected.map(e=>[e.ref.featureId,e.label,e.layer?.name,!!e.feature]));
+  if(list.dataset.signature!==listKey){
+    list.replaceChildren();
+    for(const [index,entry] of selected.entries()){
+      const label=entry.label+' — '+(entry.layer?.name||entry.ref.layerName);
+      const li=document.createElement('li'),name=document.createElement('span'),remove=document.createElement('button');
+      li.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:4px;margin:3px 0';
+      name.textContent=label+(entry.feature?'':' (indisponível)');
+      remove.type='button';remove.className='mini';remove.textContent='Remover';
+      remove.setAttribute('aria-label','Remover '+label);remove.dataset.exIndex=String(index);
+      li.append(name,remove);list.append(li);
+    }
+    list.dataset.signature=listKey;
+  }
+}
+
+function cExclusionEvents(){
+  const refresh=()=>cExclusionUI(cnProduct()==='c',cResolveExclusions(),true);
+  cInput('hCExclusoes').addEventListener('toggle',refresh);
+  cInput('hCExCamada').addEventListener('change',refresh);
+  cInput('hCExFeicao').addEventListener('change',()=>cExclusionUI(true,cResolveExclusions()));
+  cInput('hCExAdicionar').addEventListener('click',()=>{
+    if(cnOrtoBusy)return;
+    const select=cInput('hCExFeicao'),feature=select.selectedOptions[0]?._feature,layer=select._source;
+    if(!feature||!S.layers.includes(layer)||!layer.features.includes(feature)){refresh();return;}
+    if(cResolveExclusions().some(e=>e.layer===layer&&e.feature===feature))return;
+    // A duplicação de uma feição pode ter copiado seu identificador interno.
+    if(feature._cExclusionId&&layer.features.some(f=>f!==feature&&f._cExclusionId===feature._cExclusionId))
+      feature._cExclusionId=cavaNovoId('exc');
+    cExclusionsChanged([...cExclusionRefs(),cExclusionRef(layer,feature,layer.features.indexOf(feature))]);
+  });
+  cInput('hCExLista').addEventListener('click',e=>{
+    const button=e.target.closest('[data-ex-index]');
+    if(button&&!cnOrtoBusy)cExclusionsChanged(cExclusionRefs().filter((_,i)=>i!==Number(button.dataset.exIndex)));
+  });
+}
+
+function cExclusaoInicialEngemix(d){
+  if(Object.hasOwn(S.projectMeta||{},'runoffExclusions'))return;
+  const layer=S.layers.find(l=>l._collabId==='layer-d40cda31-c62c-459f-b514-d5726fbba5fb');
+  if(!layer||!(d.projectId==='gm_mvpc40xt_9w89zbyk'||S.projectMeta?.runoffSurvey?.engemixPatioVersion===1))return;
+  const i=layer.features.findIndex(f=>cCadastroNome(f.props?.Layer)==='recirculacao imp'&&cCadastroNome(f.props?.Tipo)==='isolado');
+  if(i<0)return;
+  const f=layer.features[i];
+  if(!f._cExclusionId)f._cExclusionId='engemix-recirculacao-imp';
+  S.projectMeta={...S.projectMeta,runoffExclusions:[cExclusionRef(layer,f,i)]};
+}
+
+function cOrthophotoPolygon(grid){
+  const {footprint,b,w,h,cs,csy}=grid;
+  if(!footprint)return GeoMineTPIRefineGeometry.rectangle(b);
+  // Traça a máscara na malha de pixels e só depois aplica as duas resoluções.
+  const rings=GeoMineTPIRefineGeometry.contours(footprint,{width:w,height:h,x0:0,north:0,cs:1});
+  return ringsToPolys(rings.map(r=>r.map(([x,y])=>[b[0]+x*cs,b[3]+y*csy])));
+}
+
+function cCutDomain(subject,selected,crs,stamp){
+  const masks=selected.map(({layer,feature,label})=>{
+    if(!feature)throw Error('Polígono de exclusão indisponível: '+label+'. Confira a seleção.');
+    const mp=GeoMineCZonal.engine.polygonMP(layer,feature,crs);
+    if(!mp.length)throw Error('Polígono de exclusão sem área: '+label+'.');
+    return mp;
+  });
+  const union=polygonClipping.union(...masks);
+  const removed=polygonClipping.intersection(subject,union);
+  const kept=removed.length?polygonClipping.difference(subject,removed):subject;
+  if(!kept.length)throw Error('Os polígonos de exclusão cobrem toda a área da análise. Ajuste a seleção.');
+  return {stamp,kept,removed,grossAreaM2:GeoMineTPIRefineGeometry.area(subject),
+    excludedAreaM2:GeoMineTPIRefineGeometry.area(removed),
+    names:selected.map(e=>e.label+' — '+e.layer.name)};
+}
+
+async function cAnalysisDomain(grid,lim,crs,check,selected=[],stamp=''){
+  const {w,h,b,cs,csy,footprint}=grid,cell=cs*csy;
+  if(!lim.rings.length&&!selected.length){
+    const count=footprint?footprint.reduce((sum,value)=>sum+value,0):w*h;
+    if(!count)throw Error('A ortofoto está sem extensão georreferenciada válida.');
+    return {area:count*cell,cellArea:k=>!footprint||footprint[k]?cell:0};
+  }
+  const areas=new Float64Array(w*h),edges=new Map();
+  const d={nc:w,nr:h,xll:b[0],yll:b[1],cs,csy,z:new Uint8Array(w*h)};
+  const subject=lim.rings.length?GeoMineCZonal.engine.polygonMP({gtype:'polygon',crs},{multi:true,geom:lim.rings},crs):cOrthophotoPolygon(grid);
+  if(!subject.length)throw Error('A área da análise está vazia.');
+  const exclusions=selected.length?cCutDomain(subject,selected,crs,stamp):null;
+  const polygon=exclusions?.kept||subject;
+  const stats=await GeoMineCZonal.engine.integrate(d,polygon,{check,onArea:(k,a)=>{areas[k]=a;},
+    onEdge:(k,p)=>{if(p)edges.set(k,{x:p[0],y:p[1],material:0,id:0,rank:0});}});
+  const outside=stats.area-stats.areaInGrid;
+  if(outside>Math.max(1e-6,stats.area*1e-8))
+    throw Error(fmtNum(outside,2)+' m² do polígono estão fora da extensão da ortofoto. Selecione uma ortofoto que cubra o limite inteiro.');
+  return {area:stats.area,edges,exclusions,cellArea:k=>areas[k]};
+}
+
+function cCoverageMissing(missing){
+  const names={image:'sem ortofoto ou cobertura cadastrada',slope:'sem declividade do MDT',conflict:'com cadastros incompatíveis'};
+  const rows=Object.entries(missing).sort((a,b)=>b[1]-a[1]);
+  const parts=rows.map(([key,area])=>(names[key]||C_COVER_NAMES[key]||key)+' · '+fmtNum(area,2)+' m²');
+  const total=rows.reduce((sum,row)=>sum+row[1],0);
+  return 'Classificação incompleta. Faltam '+fmtNum(total,2)+' m² para cobrir a área escolhida.\n'+parts.join('\n');
+}
+
+// Amostra real mais próxima, dentro do mesmo trecho do polígono. O coeficiente
+// será calculado no ponto de destino com o MDT local, inclusive nas bordas.
+function cVizinhoComDado(k,w,h,dentro,cs,csy,elegivel){
+  const col=k%w,row=Math.floor(k/w);
+  let best=-1,minDistance=Infinity;
+  for(let dr=-3;dr<=3;dr++)for(let dc=-3;dc<=3;dc++){
+    const x=col+dc,y=row+dr;
+    if(dc*dc+dr*dr>9||x<0||x>=w||y<0||y>=h)continue;
+    const j=y*w+x,d=(dc*cs)**2+(dr*csy)**2;
+    if(d>=minDistance||!elegivel(j)||!dentro(j))continue;
+    const steps=Math.max(Math.abs(dc),Math.abs(dr));
+    let connected=true;
+    for(let s=1;s<steps;s++)if(!dentro((row+Math.round(dr*s/steps))*w+col+Math.round(dc*s/steps))){connected=false;break;}
+    if(connected){minDistance=d;best=j;}
+  }
+  return best;
+}
+
+function cGradeParaPoligono(grid,lim){
+  if(!lim.rings.length)return grid;
+  const {w,h,b,cs,csy}=grid;
+  let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
+  for(const ring of lim.rings)for(const [x,y] of ring){
+    const col=(x-b[0])/cs,row=(b[3]-y)/csy;
+    left=Math.min(left,col);right=Math.max(right,col);top=Math.min(top,row);bottom=Math.max(bottom,row);
+  }
+  if(left>=-1e-8&&top>=-1e-8&&right<=w+1e-8&&bottom<=h+1e-8)return grid;
+  // Preserve o alinhamento da ortofoto ao incluir trechos em que só há cadastro.
+  const maxSide=Math.max(w,h,typeof EH_MOVEL!=='undefined'&&EH_MOVEL?1536:2048);
+  const fator=Math.max(1,Math.ceil(Math.max(right-left,bottom-top)/maxSide));
+  const x0=Math.floor(left/fator)*fator,y0=Math.floor(top/fator)*fator;
+  const nc=Math.max(1,Math.ceil((right-x0)/fator)),nr=Math.max(1,Math.ceil((bottom-y0)/fator));
+  const src=new ImageData(nc,nr),source=grid.src.data;
+  for(let r=0;r<nr;r++){
+    const rr=Math.floor(y0+(r+.5)*fator);if(rr<0||rr>=h)continue;
+    for(let c=0;c<nc;c++){
+      const cc=Math.floor(x0+(c+.5)*fator);if(cc<0||cc>=w)continue;
+      const k=4*(rr*w+cc),j=4*(r*nc+c);
+      for(let band=0;band<4;band++)src.data[j+band]=source[k+band];
+    }
+  }
+  const west=b[0]+x0*cs,north=b[3]-y0*csy;
+  return {src,w:nc,h:nr,cs:cs*fator,csy:csy*fator,pixelCRS:grid.pixelCRS,
+    b:[west,north-nr*csy*fator,west+nc*cs*fator,north]};
+}
+
+// Localiza a amostra dentro da fração válida da célula quando seu centro
+// está fora do limite. A varredura usa todos os anéis e respeita os furos.
+function cAmostraDeBorda(strips,x0,x1,y0,y1){
+  const ys=new Set([y0,y1]);
+  for(const {ring} of strips)for(const p of ring)if(p[1]>y0&&p[1]<y1)ys.add(p[1]);
+  const ordered=[...ys].sort((a,b)=>a-b);
+  let best=0,result=null;
+  for(let i=1;i<ordered.length;i++){
+    const height=ordered[i]-ordered[i-1],y=ordered[i-1]+height/2,cuts=[];
+    for(const {ring} of strips)for(let k=0,j=ring.length-1;k<ring.length;j=k++){
+      const a=ring[j],b=ring[k];
+      if((a[1]>y)!==(b[1]>y))cuts.push(a[0]+(b[0]-a[0])*(y-a[1])/(b[1]-a[1]));
+    }
+    cuts.sort((a,b)=>a-b);
+    for(let j=1;j<cuts.length;j+=2){
+      const low=Math.max(x0,cuts[j-1]),high=Math.min(x1,cuts[j]),score=(high-low)*height;
+      if(score>best){result=[(low+high)/2,y];best=score;}
+    }
+  }
+  return result;
+}
+
+function cPriorizarRegistro(anterior,prioridade,id,nivel){
+  if(nivel<prioridade)return anterior;
+  if(nivel>prioridade||!anterior)return id;
+  return id===anterior?id:-1;
+}
+
+function cCadastrarBordas(points,rings,material,id,nivel){
+  if(!points?.size)return false;
+  let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity,any=false;
+  for(const ring of rings)for(const [x,y] of ring){
+    xmin=Math.min(xmin,x);xmax=Math.max(xmax,x);ymin=Math.min(ymin,y);ymax=Math.max(ymax,y);
+  }
+  for(const p of points.values()){
+    if(p.x<xmin||p.x>xmax||p.y<ymin||p.y>ymax||!cnBaciaContem(p.x,p.y,rings))continue;
+    any=true;
+    if(material)p.material=cUnirMateriais(p.material,material);
+    if(id){p.id=cPriorizarRegistro(p.id,p.rank,id,nivel);p.rank=Math.max(p.rank,nivel);}
+  }
+  return any;
+}
+
+// Os valores oficiais continuam nos atributos de origem. As equivalências
+// escolhidas para polígonos sem código pertencem exclusivamente a este projeto.
+function cGrupoDeUso(layer,props){
+  const campos=new Map(Object.keys(props).map(key=>[cCadastroNome(key),key]));
+  const campo=['layer','camada','uso do solo','uso','superficie','material','tipo'].find(key=>{
+    const v=props[campos.get(key)];
+    return typeof v==='string'&&v.trim();
+  });
+  if(!campo)return null;
+  const nome=props[campos.get(campo)].trim(),tipo=cCadastroNome(props[campos.get('tipo')]);
+  const ac=cCadastroNome(props[campos.get('ac')]);
+  let uso=cCadastroNome(nome);
+  if(ac&&uso.startsWith(ac+' '))uso=uso.slice(ac.length+1);
+  return {key:JSON.stringify([String(layer.id),campo,uso,tipo]),nome,uso,tipo};
+}
+
+function cCodigoPddmap(props){
+  const tag=Object.keys(props).find(key=>cCadastroNome(key)==='pddmap22');
+  return tag?String(props[tag]??'').trim():'';
+}
+
+function cGruposMunicipais(){
+  const grupos=new Map();
+  for(const layer of S.layers||[]){
+    if(layer.gtype!=='polygon'||!layer.features?.some(f=>cCodigoPddmap(f.props||{})))continue;
+    for(const f of layer.features){
+      const props=f.props||{};
+      if(cCodigoPddmap(props))continue;
+      const g=cGrupoDeUso(layer,props);
+      if(!g)continue;
+      if(!grupos.has(g.key))grupos.set(g.key,{layer:layer.name,nomes:new Set()});
+      grupos.get(g.key).nomes.add(g.nome);
+    }
+  }
+  return grupos;
+}
+
+// O projeto anterior ao editor tem o cadastro da superfície, mas não guarda
+// a analogia do pátio ensaiada para a Engemix. A equivalência é por projeto.
+function cRestaurarCenarioPatioEngemix(projeto){
+  const anterior=S.projectMeta?.runoffSurvey;
+  if(anterior?.engemixPatioVersion>=1)return;
+
+  const original=projeto.projectId==='gm_mvpc40xt_9w89zbyk';
+  const cadastroOriginal=S.layers.find(l=>l._collabId==='layer-d40cda31-c62c-459f-b514-d5726fbba5fb');
+  if(!original){
+    const nome=cCadastroNome(projeto.projectFileName||S.projectMeta?.name);
+    const mesmoLimite=S.layers.some(l=>l._collabId==='layer-97b44510-c499-4e45-bf00-9ab797d2c048');
+    if(!cadastroOriginal||!mesmoLimite||!nome.includes('engemix')||!(/\b(?:sjc|sao jose dos campos)\b/.test(nome)))return;
+  }
+  const camada=cadastroOriginal||S.layers.find(l=>l.id===14);
+  if(camada?.gtype!=='polygon'||!Array.isArray(camada.features))return;
+
+  const classes={...anterior?.classes};
+  const municipal=cActiveSource===C_SJC?cCoverageSettings():cAlternatives[C_SJC];
+  const coberturaEditada=Object.values(municipal?.covers||{}).some(c=>c?.reference&&c.reference!=='auto')
+    ||(municipal?.unmappedClass&&municipal.unmappedClass!=='vizinha');
+  let reconhecido=false;
+  for(const f of camada.features){
+    const props=f.props||{},grupo=cGrupoDeUso(camada,props);
+    if(grupo?.uso!=='solo'||grupo.tipo!=='permeavel')continue;
+    const nome=cCadastroNome(grupo.nome);
+    if(nome!=='ac1 solo'&&nome!=='ac2 solo')continue;
+    reconhecido=true;
+    if(!coberturaEditada&&!cCodigoPddmap(props)&&!Object.hasOwn(classes,grupo.key))classes[grupo.key]='veicDrenante';
+  }
+  if(!reconhecido)return;
+  S.projectMeta={...S.projectMeta,runoffSurvey:{
+    ...anterior,classes,frestas:anterior?.frestas??true,engemixPatioVersion:1
+  }};
+
+  // No cenário regional do mesmo imóvel, pequenas frestas da ortofoto usam
+  // a amostra real vizinha dentro do limite. O MDT é avaliado no próprio ponto.
+  const id=GeoMineRationalProfile.id,regional=cAlternatives[id];
+  if(regional&&!Object.hasOwn(regional,'voidCover'))cAlternatives[id]={...regional,voidCover:'vizinha'};
+  if(cActiveSource===id){
+    const salvo=cClient.inherit?cClient.preset?.settings:projeto.hidro?.cSettings;
+    if(salvo?.profile===id&&!Object.hasOwn(salvo,'voidCover')&&!cInput('hCVoidCover').value)cInput('hCVoidCover').value='vizinha';
+  }
+  cAtualizarGrupos();
+}
+
+function cAtualizarGrupos(){
+  const box=cInput('hCGruposMunicipais');
+  const visivel=cnProduct()==='c'&&cActiveSource===C_SJC&&cInput('hCUseFootprints').checked;
+  const grupos=visivel?cGruposMunicipais():new Map();
+  box.hidden=!grupos.size;
+  const list=cInput('hCGruposLista'),saved=S.projectMeta?.runoffSurvey;
+  list.replaceChildren();
+  for(const [key,g] of grupos){
+    const label=document.createElement('label'),select=document.createElement('select');
+    const nomes=[...g.nomes].sort().join(' / ');
+    label.className='field';label.textContent=nomes;label.title=g.layer;
+    select.dataset.group=key;select.setAttribute('aria-label',nomes);
+    select.add(new Option('Selecionar classe ou usar os ajustes por cobertura',''));
+    for(const [id,row] of Object.entries(C_SOURCES[C_SJC].rows))select.add(new Option(cRowDescription(row),id));
+    select.value=saved?.classes?.[key]||'';
+    label.append(select);list.append(label);
+  }
+  cInput('hCFrestasCadastro').checked=saved?.frestas!==false;
+}
+
+function cEditarGrupos(event){
+  const field=event.target;
+  if(!field.dataset.group&&field.id!=='hCFrestasCadastro')return;
+  const meta=S.projectMeta||(S.projectMeta={}),rules=meta.runoffSurvey||{};
+  const classes={...rules.classes},key=field.dataset.group;
+  if(key){
+    if(Object.hasOwn(C_SOURCES[C_SJC].rows,field.value))classes[key]=field.value;
+    else delete classes[key];
+  }
+  meta.runoffSurvey={...rules,classes,frestas:cInput('hCFrestasCadastro').checked};
+  cLimparFalha();cnOrtoRefresh();
+  window.GeoMineSessionAutosave?.markDirty('enquadramento municipal dos polígonos');
+}
+
+function cSettingsDoProjeto(){
+  const settings=cCoverageSettings(),rules=S.projectMeta?.runoffSurvey;
+  if(settings.profile===C_SJC&&settings.useImperviousFootprints!==false&&Object.keys(rules?.classes||{}).length){
+    settings.surveyClasses={...rules.classes};
+    settings.surveySeams=rules.frestas!==false;
+  }
+  return settings;
+}
+
+function cLimparFalha(){
+  const aviso=cInput('hCMissing');aviso.hidden=true;aviso.textContent='';
+  cInput('hCnOrtoOut').hidden=false;
+}
+
+function cResumoDoRelevo(m){
+  if(m.profile===C_SJC)return 'Quadro 22 da Prefeitura de SJC · C fixo por uso e revestimento.';
+  if(!Number.isFinite(m.slopeMdtAreaM2))return '';
+  const area=fmtNum(m.slopeMdtAreaM2,2)+' m²';
+  if(!m.slopeMdtAreaM2&&!m.slopeFallbackAreaM2)return 'As classes utilizadas têm C independente da declividade.';
+  return 'Declividade do MDT aplicada ao C em '+area+(m.mdt?' · '+m.mdt:'')+
+    (m.slopeFallbackAreaM2?' · Faixa de declividade informada em '+fmtNum(m.slopeFallbackAreaM2,2)+' m²':'');
+}
+
 function cRowDescription(row){return row[1]+' · '+(row[2]===row[3]?fmtNum(row[2],2):fmtNum(row[2],2)+' a '+fmtNum(row[3],2));}
 function cSurfaceDetail(row){
   const key=row[4],cor={vd:'#267148',vm:'#8ab65c',solo:'#c88245',compact:'#ae8d69',imperv:'#687986'}[key];
   return {key,nome:row[1],cor,broad:key==='vd'||key==='vm'?3:key==='solo'?1:2};
 }
-function cSourceRecord(profile,layer,feature,material){
+function cSourceRecord(profile,layer,feature,material,settings){
   if(profile===GeoMineRationalProfile.id||profile===GeoMineRationalProfile.previousDnitId)return cRegistroDnit(layer,feature,material);
   const source=C_SOURCES[profile];if(!source?.rows)return null;
   const props=feature.props||{};
   const tag=Object.keys(props).find(k=>cCadastroNome(k)===source.field.toLowerCase());
-  const given=String(tag?props[tag]??'':'').trim();
+  let given=String(tag?props[tag]??'':'').trim(),group=null;
+  if(!given&&profile===C_SJC&&material===4)given='cobertura';
+  if(!given&&profile===C_SJC&&settings?.surveyClasses){
+    group=cGrupoDeUso(layer,props);given=group&&settings.surveyClasses[group.key];
+    if(given&&!Object.hasOwn(source.rows,given))throw Error('Confira a classe municipal de '+group.nome+'.');
+  }
   if(!given)return null;
   const future=/\b(projetad[oa]s?|futur[oa]s?|propost[oa]s?|previst[oa]s?|planejad[oa]s?|a construir|em construcao|demolid[oa]s?|a demolir|proposed|demolished|construction)\b/;
   if(future.test(cCadastroNome(layer.name))||Object.entries(props).some(([k,v])=>(cSituacaoCadastro.has(cCadastroNome(k))||cCamposCobertura.has(cCadastroNome(k)))&&future.test(cCadastroNome(v))))return null;
   const norm=cCadastroNome(given);
   const id=Object.keys(source.rows).find(k=>cCadastroNome(k)===norm||cCadastroNome(source.rows[k][1])===norm);
   if(!id)throw Error(source.field+' desconhecido em '+layer.name+' · '+given);
-  return {surface:id,value:null,det:cSurfaceDetail(source.rows[id])};
+  return {surface:id,value:null,det:cSurfaceDetail(source.rows[id]),group:group?.key||null};
 }
-function cTabulatedValue(key,settings,surveyed){
+function cTabulatedValue(key,settings,surveyed,slope=null){
   const source=C_SOURCES[settings.profile],choice=settings.covers?.[key];
   if(settings.profile===C_CUSTOM){
     const value=choice?.value;if(value==null)return null;
@@ -3602,12 +4040,20 @@ function cTabulatedValue(key,settings,surveyed){
   if(!id&&surveyed==='roof')id=settings.profile===C_SJC?'cobertura':'telhado';
   if(!id&&settings.profile===C_FHWA)id={bituminous:'asfalto',concrete:'concreto'}[surveyed];
   if(!id&&choice?.reference!=='auto')id=choice?.reference;
+  let assumed=false;
+  if(!id&&settings.unmappedClass&&settings.unmappedClass!=='vizinha'){id=settings.unmappedClass;assumed=true;}
   if(!id)return null;
+  let slopeBand=null;
+  if(settings.profile===C_FHWA&&cFhwaGramado(id)){
+    const band=cFhwaFaixa(slope);
+    if(!band)throw Object.assign(Error('Gramado sem declividade do MDT.'),{code:'C_SLOPE_MISSING'});
+    id=id.replace('MDT',band);slopeBand=band;
+  }
   const row=source.rows[id];if(!row)throw Error('Confira o enquadramento de '+C_COVER_NAMES[key]+' na tabela selecionada.');
   const explicit=settings.profile===C_FHWA&&choice?.reference===id?choice.value:null;
   const value=explicit??Number(((row[2]+row[3])/2).toFixed(4));
   if(!Number.isFinite(value)||value<row[2]||value>row[3])throw Error('C fora da faixa da fonte para '+row[1]+'.');
-  return {value,reference:source.short+' · '+source.table,sourceClass:id,criterion:row[2]===row[3]?'table':explicit==null?'mean':'project',slopeBand:null,components:null};
+  return {value,reference:source.short+' · '+source.table,sourceClass:id,assumed,criterion:row[2]===row[3]?'table':explicit==null?'mean':'project',slopeBand,components:null};
 }
 
 const C_COVER_DEFAULTS={vd:'auto',vm:'auto',vr:'auto',solo:'auto',rocha:'auto',compact:'auto',imperv:'auto'};
@@ -3631,12 +4077,27 @@ function cSourceOptions(id){
   }
   if(id===GeoMineRationalProfile.previousDnitId&&!Array.from(list.options).some(o=>o.value===id))list.add(new Option(source.label,id));
   list.value=id;
+  const remaining=cInput('hCUnmapped'),voidCover=cInput('hCVoidCover');
+  remaining.replaceChildren(new Option('Exigir enquadramento de cada cobertura',''));
+  if(source.rows)remaining.add(new Option('Usar cadastro vizinho até 3 células','vizinha'));
+  for(const [key,row] of Object.entries(source.rows||{}))remaining.add(new Option(cRowDescription(row),key));
+  if(!voidCover.options.length){
+    voidCover.add(new Option('Exigir ortofoto ou superfície cadastrada',''));
+    voidCover.add(new Option('Usar a ortofoto vizinha até 3 células','vizinha'));
+    for(const [key,name] of Object.entries(C_COVER_NAMES))voidCover.add(new Option(name,key));
+  }
   const editor=cInput('hCCoverEdit');
   if(!editor.options.length){for(const [key,label] of Object.entries(C_COVER_NAMES))editor.add(new Option(label,key));editor.value='imperv';}
   for(const key of Object.keys(C_COVER_NAMES)){
     const ref=cInput('hCRef_'+key);
     ref.replaceChildren(new Option(source.rows?'Usar cadastro da superfície':'Automático','auto'));
-    if(source.rows){for(const [i,row] of Object.entries(source.rows))ref.add(new Option(cRowDescription(row),i));}
+    if(source.rows){
+      if(id===C_FHWA&&['vd','vm','vr'].includes(key)){
+        ref.add(new Option('Gramado arenoso · faixa pelo MDT','gramaAreiaMDT'));
+        ref.add(new Option('Gramado em solo pesado · faixa pelo MDT','gramaPesadaMDT'));
+      }
+      for(const [i,row] of Object.entries(source.rows))ref.add(new Option(cRowDescription(row),i));
+    }
     else{
       if(id!==GeoMineRationalProfile.legacyId&&id!==C_CUSTOM){
         for(const [i,row] of Object.entries(GeoMineRationalProfile.materials))if(row.covers.includes(key))ref.add(new Option(row.label+' ('+GeoMineRationalProfile.rangeLabel(row)+')',i));
@@ -3653,6 +4114,8 @@ function cCoverageSettings(){
     covers[key]={reference:id===C_CUSTOM?'manual':ref,value:id===C_SJC||ref==='auto'&&id!==C_CUSTOM||!raw?null:Number(raw.replace(',','.'))};
   }
   const material=cInput('hCUseFootprints')?.checked===false?{useImperviousFootprints:false}:{};
+  if(cInput('hCVoidCover').value)material.voidCover=cInput('hCVoidCover').value;
+  if(C_SOURCES[id].rows&&cInput('hCUnmapped').value)material.unmappedClass=cInput('hCUnmapped').value;
   if(!cTerrainMethod(id))return {version:4,profile:id,...(id===C_CUSTOM?{citation:cInput('hCSourceName').value.trim(),url:cInput('hCSourceUrl').value.trim()}:{}),covers,...material};
   return {version:3,profile:id,soil:cInput('hCSoil')?.value||'',storage:cInput('hCStorage')?.value||'negligible',fallbackSlope:cInput('hCSlope')?.value||'',covers,...material};
 }
@@ -3660,6 +4123,8 @@ function cApplySource(settings){
   cActiveSource=Object.hasOwn(C_SOURCES,settings?.profile)?settings.profile:GeoMineRationalProfile.id;
   cSoilsRefresh();cSourceOptions(cActiveSource);
   cInput('hCUseFootprints').checked=settings?.useImperviousFootprints!==false;
+  cInput('hCUnmapped').value=settings?.unmappedClass||'';
+  cInput('hCVoidCover').value=settings?.voidCover||'';
   for(const [id,value] of [['hCSourceName',settings?.citation],['hCSourceUrl',settings?.url],['hCSoil',settings?.soil],['hCStorage',settings?.storage||'negligible'],['hCSlope',settings?.fallbackSlope]])
     cInput(id).value=value||'';
   for(const key of Object.keys(C_COVER_NAMES)){
@@ -3682,7 +4147,8 @@ function cCoverageUI(){
   const id=cActiveSource,source=C_SOURCES[id],isC=cnProduct()==='c',terrain=cTerrainMethod(id);
   const display=(field,show)=>{const e=cInput(field);if(e)e.style.display=show?'':'none';const label=document.querySelector('label[for="'+field+'"]');if(label)label.style.display=show?'':'none';};
   for(const field of ['hCSoil','hCSlope','hCStorage'])display(field,terrain);
-  display('hCnGrupoOrto',!isC);display('hCnMDT',!isC||terrain);
+  display('hCnGrupoOrto',!isC);display('hCnMDT',!isC||terrain||id===C_FHWA);
+  display('hCUnmapped',!!source.rows);cInput('hCSlopeInfo').textContent=cCriterioTerreno(id);
   const mdt=cInput('hCnMDT'),lbl=document.querySelector('label[for="hCnMDT"]');
   if(mdt?.options[0])mdt.options[0].textContent=isC?'Automático — MDT do projeto':'Sem MDT';
   if(lbl)lbl.textContent=isC?'MDT para declividade':'MDT auxiliar (opcional)';
@@ -3715,7 +4181,7 @@ function cCoverageUI(){
     if(val.dataset.source!==selected){val.value='';val.dataset.source=selected;}
     const fixed=id===C_SJC;
     ref.style.display=id===C_CUSTOM?'none':'';
-    val.disabled=cnOrtoBusy||fixed||selected==='auto';
+    val.disabled=cnOrtoBusy||fixed||selected==='auto'||cFhwaGramado(selected);
     val.step='any';val.min=String(row?.[2]??material?.min??0);val.max=String(row?.[3]??material?.max??1);
     val.placeholder=row?((row[2]+row[3])/2).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:3}):material?(id===GeoMineRationalProfile.previousDnitId?material.max:GeoMineRationalProfile.midpoint(material)).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:3}):selected==='manual'?'C':'Cadastro';
     val.title=material?'C entre '+GeoMineRationalProfile.rangeLabel(material):row?cRowDescription(row):'';
@@ -3788,7 +4254,7 @@ function cUseClientPreset(){
   if(cnOrtoBusy)return;
   const preset=cFindPreset(cClient.name,cClient.preset);if(!preset)return;
   cAlternatives[cActiveSource]=cCoverageSettings();cClient.preset=preset;cClient.inherit=true;
-  cApplySource(preset.settings);cnOrtoRefresh();window.GeoMineSessionAutosave?.markDirty('fonte do cliente');
+  cApplySource(preset.settings);cLimparFalha();cAtualizarGrupos();cnOrtoRefresh();window.GeoMineSessionAutosave?.markDirty('fonte do cliente');
 }
 function cClientSnapshot(){
   return cClient.name?{name:cClient.name,inherit:cClient.inherit,preset:cClient.preset}:null;
@@ -3807,26 +4273,32 @@ function cCoverageRestore(settings,alternatives,client){
   const name=typeof client?.name==='string'?client.name.trim():'',preset=cFindPreset(name,client?.preset);
   if(preset)cRememberPreset(preset);
   cClient={name,inherit:!!(client?.inherit&&preset),preset};cInput('hCClient').value=name;
-  cApplySource(cClient.inherit?preset.settings:settings);cClientList();
+  cApplySource(cClient.inherit?preset.settings:settings);cClientList();cLimparFalha();cAtualizarGrupos();
 }
 function cSourceEvents(){
+  cInput('hCGruposMunicipais').addEventListener('change',cEditarGrupos);
+  cInput('hCClientOpen').onclick=()=>{cClientList();cInput('hCClientDialog').showModal();};
+  cInput('hCClient').onchange=e=>{
+    cSetClient(e.target.value);cLimparFalha();cAtualizarGrupos();cnOrtoRefresh();
+    window.GeoMineSessionAutosave?.markDirty('cliente do projeto');
+  };
   cInput('hCClientSave').onclick=cSaveClientPreset;cInput('hCClientUse').onclick=cUseClientPreset;
   cInput('hCClient').addEventListener('focus',cClientList);
   for(const f of document.querySelectorAll('#hCnCInputs input,#hCnCInputs select')){
+    if(f.closest('#hCGruposMunicipais'))continue;
     f.addEventListener('change',()=>{
+      cLimparFalha();
       if(f.id==='hCCoverEdit'){cCoverageUI();return;}
-      if(f.id==='hCClient')cSetClient(f.value);
-      else{
-        if(f.id==='hCSource')cSwitchSource(f.value);
-        cClient.inherit=false;
-      }
+      if(f.id==='hCSource')cSwitchSource(f.value);
+      if(f.id==='hCSource'||f.id==='hCUseFootprints')cAtualizarGrupos();
+      cClient.inherit=false;
       cnOrtoRefresh();window.GeoMineSessionAutosave?.markDirty('coeficientes do C');
     });
   }
   window.addEventListener('storage',event=>{
     if(!cClient.name||event.key!==cClientKey(cClient.name))return;
     cClient.preset=cFindPreset(cClient.name,cClient.preset);
-    if(cClient.inherit&&cClient.preset&&!cnOrtoBusy){cApplySource(cClient.preset.settings);cnOrtoRefresh();}
+    if(cClient.inherit&&cClient.preset&&!cnOrtoBusy){cApplySource(cClient.preset.settings);cAtualizarGrupos();cnOrtoRefresh();}
     else cClientUI();
   });
 }
@@ -3867,7 +4339,7 @@ function cMesmoCenario(saved,current){
 }
 
 function cRationalValue(key,slope,settings,surveyed){
-  if(C_SOURCES[settings.profile]&&!cTerrainMethod(settings.profile))return cTabulatedValue(key,settings,surveyed);
+  if(C_SOURCES[settings.profile]&&!cTerrainMethod(settings.profile))return cTabulatedValue(key,settings,surveyed,slope);
   if(settings.profile===GeoMineRationalProfile.id||settings.profile===GeoMineRationalProfile.previousDnitId)return GeoMineRationalProfile.calculate(key,slope,settings,surveyed);
   if(settings.profile===GeoMineRationalProfile.legacyId)return GeoMineRationalProfile.calculateComponents(key,slope,settings);
   const assignment=settings.covers[key];
@@ -3894,12 +4366,16 @@ function cnOrtoOutput(r){
   if(!r||!m){out.textContent='Nenhum '+kind+' gerado para esta ortofoto.';return;}
   const fmt=(n,d=2)=>Number(n).toLocaleString('pt-BR',{minimumFractionDigits:d,maximumFractionDigits:d}),
     n=m.analysisPixels||m.validPixels||Object.values(m.counts||{}).slice(0,3).reduce((s,v)=>s+v,0),area=m.areaM2||0;
-  const rows=(m.classes||[]).map(c=>{const fraction=n?c.count/n:0;
+  const rows=(m.classes||[]).map(c=>{const fraction=Number.isFinite(c.areaM2)&&area?c.areaM2/area:n?c.count/n:0;
     return `<tr><td>${esc(c.nome)}</td><td>${fmt(area*fraction,0)}</td><td>${fmt(100*fraction)}%</td><td>${fmt(isC?c.c:c.cn,isC?3:0)}</td></tr>`;
   }).join('');
   const pending=isC&&(m.pendingPixels||0)>0;
   const mean=isC?m.weightedC:m.weightedCN;
   out.innerHTML=`<b>${Number.isFinite(mean)?(pending?'C médio da área com dados: ':kind+' ponderado: ')+fmt(mean,isC?3:2):'Sem C médio disponível nesta análise'}</b><br>${esc(m.sourceOrthoName||r.name)}${isC?'':(' · grupo '+esc(m.grupo||'C'))} · ${fmtArea(area)}${isC?'<br>'+esc(m.limite||'Toda a ortofoto')+' · Método Racional':''}`+
+    (isC&&m.exclusions?'<div class="hint">Área bruta '+fmt(m.exclusions.grossAreaM2)+' m² · excluída '+fmt(m.exclusions.excludedAreaM2)+' m² · líquida '+fmt(m.targetAreaM2)+' m²<br>'+esc(m.exclusions.names.join(', '))+'</div>':'')+
+    (isC&&cResumoDoRelevo(m)?'<div class="hint">'+esc(cResumoDoRelevo(m))+'</div>':'')+
+    (isC&&m.surveyScenarioAreaM2?'<div class="hint">Cenário de enquadramento do projeto · '+fmt(m.surveyScenarioAreaM2)+' m²'+(m.surveyNeighborAreaM2?' · frestas pelo cadastro vizinho em '+fmt(m.surveyNeighborAreaM2)+' m²':'')+'</div>':'')+
+    (isC&&m.meanScope==='entire-selected-area'?'<div class="hint">Cobertura de 100% · '+fmt(m.targetAreaM2)+' m²'+(m.assumedAreaM2?' · classe indicada para '+fmt(m.assumedAreaM2)+' m² sem enquadramento':'')+(m.voidCoverAreaM2?' · cobertura informada para '+fmt(m.voidCoverAreaM2)+' m² sem imagem':'')+'</div>':'')+
     (isC&&m.method==='rational-coverage'&&!m.imperviousEvidence?'<div class="hint">Esta camada foi calculada somente pela ortofoto. Use Gerar C para considerar as áreas impermeáveis cadastradas.</div>':'')+
     (isC&&m.surveyedSurfaces?.pixels?'<div class="hint">Superfícies cadastradas na classificação · '+fmtArea(m.surveyedSurfaces.areaM2)+'</div>':'')+
     (isC&&m.imperviousEvidence?.enabled?`<div class="hint">Cadastro impermeável na área analisada · ${fmtArea(m.imperviousEvidence.areaM2)}${m.imperviousEvidence.pixels?' · '+m.imperviousEvidence.sources.map(s=>esc(s.name)).join(', '):''}</div>`:'')+
@@ -3912,7 +4388,9 @@ function cnOrtoOutput(r){
 function cnLimiteRefresh(){
   const mode=document.getElementById('hCnLimite')?.value||'selecionado',out=document.getElementById('hCnLimiteOut'),
     button=document.getElementById('btnCnLimite'),limit=cnLimiteAtual();
-  if(out)out.textContent=limit?'Área: '+limit.nome:mode==='selecionado'?'Selecione o polígono no mapa.':'Desenhe o limite no mapa.';
+  if(out)out.textContent=mode==='orto'&&cnProduct()==='c'
+    ?'O limite segue a borda da imagem. Lacunas internas entram na análise.'
+    :limit?'Área: '+limit.nome:mode==='selecionado'?'Selecione o polígono no mapa.':'Desenhe o limite no mapa.';
   if(button){button.textContent=mode==='desenhado'?'Desenhar limite':mode==='selecionado'?'Selecionar polígono':'Toda a ortofoto';button.disabled=cnOrtoBusy||mode==='orto';button.style.display=mode==='orto'?'none':'';button.parentElement.style.gridTemplateColumns=mode==='orto'?'1fr':'';}
 }
 function cnOrtoRefresh(){
@@ -3929,7 +4407,10 @@ function cnOrtoRefresh(){
   const product=cnProduct(),isC=product==='c';
   const box=document.getElementById('hCnCInputs');if(box)box.hidden=!isC;cCoverageUI();
   const runLabel=document.getElementById('btnCnOrto');if(runLabel)runLabel.textContent=isC?'Gerar C':'Gerar CN';
-  const result=[...(S.rasters||[])].reverse().find(r=>isC?r._runoffOrto&&r.runoffMeta?.method==='rational-coverage'&&r.runoffMeta.sourceOrthoId===sel.value&&cMesmoCenario(r.runoffMeta.settings,cCoverageSettings()):r._cnOrto&&r.cnMeta?.sourceOrthoId===sel.value);
+  const exclusions=isC?cResolveExclusions():[];
+  cExclusionUI(isC,exclusions);
+  const maskStamp=exclusions.length?cExclusionStamp(cnLimiteAtual(),exclusions):'';
+  const result=[...(S.rasters||[])].reverse().find(r=>isC?r._runoffOrto&&r.runoffMeta?.method==='rational-coverage'&&r.runoffMeta.sourceOrthoId===sel.value&&(r.runoffMeta.exclusions?.stamp||'')===maskStamp&&cMesmoCenario(r.runoffMeta.settings,cSettingsDoProjeto()):r._cnOrto&&r.cnMeta?.sourceOrthoId===sel.value);
   cnOrtoOutput(result);cnLimiteRefresh();
   const run=document.getElementById('btnCnOrto');if(run)run.disabled=!selected;
 }
@@ -3960,20 +4441,49 @@ function cnRingsDaFeicao(L,f){
     return reproj(L.crs,S.workCRS,p[0],p[1]);
   }));
 }
+// No bitmap de origem, a transparência ligada à borda pertence à margem do mosaico.
+// Uma lacuna cercada por imagem permanece na área e segue a opção de cobertura sem imagem.
+async function cContornoOrtofoto(src,check){
+  const {width:w,height:h,data}=src, size=w*h;
+  let mask=null,queue=null,tail=0;
+  function visit(k){
+    if(data[4*k+3]>=8||mask?.[k]===0)return;
+    if(!mask){
+      mask=new Uint8Array(size).fill(1);
+      queue=new Uint32Array(size);
+    }
+    mask[k]=0;
+    queue[tail++]=k;
+  }
+  for(let col=0;col<w;col++){visit(col);visit((h-1)*w+col);}
+  for(let row=1;row<h-1;row++){visit(row*w);visit((row+1)*w-1);}
+  for(let head=0;head<tail;head++){
+    if(head>0&&(head&131071)===0){await new Promise(done=>setTimeout(done,0));check();}
+    const k=queue[head],col=k%w;
+    if(col>0)visit(k-1);
+    if(col+1<w)visit(k+1);
+    if(k>=w)visit(k-w);
+    if(k+w<size)visit(k+w);
+  }
+  if(tail===size)throw Error('A ortofoto selecionada está inteiramente transparente. Confira a imagem usada para gerar o C.');
+  return mask;
+}
+
 /* Decode the selected bitmap's true CRS. A saved Web Mercator preview must
    never be stretched against the original UTM envelope for analysis. */
-async function cnOrtoPixels(I,check){
+async function cnOrtoPixels(I,check,usarContorno=false){
   const info=v3OrthoTextureInfo(I,S.workCRS);
   if(!info)throw Error('A ortofoto está sem georreferência válida.');
   const side=typeof EH_MOVEL!=='undefined'&&EH_MOVEL?1536:2048;
   const canvas=await orthoCanvasFromURL(info.url,side);check();
   const src=canvas.getContext('2d',{willReadFrequently:true}).getImageData(0,0,canvas.width,canvas.height);
-  let w=canvas.width,h=canvas.height,b=info.b.slice(),pixels=src;
+  const sourceFootprint=usarContorno?await cContornoOrtofoto(src,check):null;
+  let w=canvas.width,h=canvas.height,b=info.b.slice(),pixels=src,footprint=sourceFootprint;
   if(info.crs!==S.workCRS){
     b=info.workBounds.slice();const dx=b[2]-b[0],dy=b[3]-b[1],cell=Math.sqrt(dx*dy/(w*h));
     w=Math.max(1,Math.round(dx/cell));h=Math.max(1,Math.round(dy/cell));
     const f=Math.min(1,side/Math.max(w,h));w=Math.max(1,Math.floor(w*f));h=Math.max(1,Math.floor(h*f));
-    pixels=new ImageData(w,h);const uv=new Float64Array(2);
+    pixels=new ImageData(w,h);footprint=new Uint8Array(w*h);const uv=new Float64Array(2);
     for(let r=0;r<h;r++){
       if((r&63)===0){await new Promise(ok=>setTimeout(ok,0));check();}
       const y=b[3]-(r+.5)*dy/h;
@@ -3981,12 +4491,13 @@ async function cnOrtoPixels(I,check){
         info.writeUV(b[0]+(c+.5)*dx/w,y,uv);
         const x=Math.floor(uv[0]*src.width),row=Math.floor((1-uv[1])*src.height);
         if(x<0||row<0||x>=src.width||row>=src.height)continue;
-        const k=(row*src.width+x)*4,j=(r*w+c)*4;
+        const sample=row*src.width+x,k=sample*4,j=(r*w+c)*4;
+        footprint[r*w+c]=sourceFootprint?sourceFootprint[sample]:1;
         pixels.data[j]=src.data[k];pixels.data[j+1]=src.data[k+1];pixels.data[j+2]=src.data[k+2];pixels.data[j+3]=src.data[k+3];
       }
     }
   }
-  return {src:pixels,w,h,b,pixelCRS:info.crs,cs:(b[2]-b[0])/w,csy:(b[3]-b[1])/h};
+  return {src:pixels,w,h,b,footprint,pixelCRS:info.crs,cs:(b[2]-b[0])/w,csy:(b[3]-b[1])/h};
 }
 function cnRingDaFeicao(L,f){const rings=cnRingsDaFeicao(L,f);return rings.length>1?rings:rings[0]||null;}
 function cnLimiteAtual(){
@@ -3998,11 +4509,13 @@ function cnLimiteAtual(){
   const rings=cnRingsDaFeicao(L,f);
   return rings.length?{ring:rings[0],rings,nome:L.name||'Polígono'}:null;
 }
-function cnFeat(D,w,h,k){
+function cnFeat(D,w,h,k,inside){
   const o=k*4,R=D[o],G=D[o+1],B=D[o+2],sum=Math.max(1,R+G+B);
   const mx=Math.max(R,G,B),mn=Math.min(R,G,B),sat=mx?(mx-mn)/mx:0;
   const r=k/w|0,c=k%w;
-  const kr=r*w+Math.min(w-1,c+2),kd=Math.min(h-1,r+2)*w+c;
+  let kr=r*w+Math.min(w-1,c+2),kd=Math.min(h-1,r+2)*w+c;
+  if(inside&&!inside(kr))kr=k;
+  if(inside&&!inside(kd))kd=k;
   const grad=(Math.abs(R-D[kr*4])+Math.abs(G-D[kr*4+1])+Math.abs(B-D[kr*4+2])+
               Math.abs(R-D[kd*4])+Math.abs(G-D[kd*4+1])+Math.abs(B-D[kd*4+2]))/(6*255);
   return [R/sum,G/sum,B/sum,(2*G-R-B)/255,sat,(R+G+B)/(3*255),grad];
@@ -4109,7 +4622,7 @@ function cRegistroDnit(layer,feature,material){
   return {surface:table?id:null,value,det:{key:type.key,nome:table?.label||C_COVER_NAMES.imperv,broad:type.broad,cor:type.cor}};
 }
 
-function cMarcarPoligono(mask,rings,grid,material=1,locais=null,idLocal=0){
+function cMarcarPoligono(mask,rings,grid,material=1,locais=null,idLocal=0,prioridades=null,prioridade=1){
   // Half-open intervals match the point-in-polygon rule, including at vertices.
   const {w,h,b,cs,csy}=grid,cortes=new Map();
   for(const ring of rings){
@@ -4133,16 +4646,18 @@ function cMarcarPoligono(mask,rings,grid,material=1,locais=null,idLocal=0){
       const de=linha*w+ini,ate=linha*w+fim;
       if(material)for(let k=de;k<ate;k++)mask[k]=cUnirMateriais(mask[k],material);
       if(idLocal)for(let k=de;k<ate;k++){
-        if(!locais[k])locais[k]=idLocal;
-        else if(locais[k]!==idLocal)locais[k]=-1;
+        // A chuva que atinge um telhado não cai também no piso sob ele.
+        const anterior=prioridades?.[k]||0;
+        locais[k]=cPriorizarRegistro(locais[k],prioridades?anterior:prioridade,idLocal,prioridade);
+        if(prioridades)prioridades[k]=Math.max(anterior,prioridade);
       }
       marcou=true;
     }
   }
   return marcou;
 }
-async function cCadastroImpermeavel(grid,check,profile=GeoMineRationalProfile.id){
-  let mask=null,locais=null,lidas=0;const sources=[],explicitSources=[],records=[null],indices=new Map();
+async function cCadastroImpermeavel(grid,check,profile=GeoMineRationalProfile.id,settings=null){
+  let mask=null,locais=null,prioridades=null,lidas=0;const sources=[],explicitSources=[],records=[null],indices=new Map();
   for(const layer of S.layers||[]){
     if(layer.gtype!=='polygon'||!layer.features?.length||layer._runoffZones||layer._cnVector)continue;
     const nome=cCadastroNome(layer.name);
@@ -4151,7 +4666,7 @@ async function cCadastroImpermeavel(grid,check,profile=GeoMineRationalProfile.id
     for(const feature of layer.features){
       if(++lidas%128===0){await new Promise(resolve=>setTimeout(resolve,0));check();}
       if(/k[ -]?means/i.test(feature.props?.METODO||''))continue;
-      const material=cFeicaoImpermeavel(nome,feature.props,true),record=cSourceRecord(profile,layer,feature,material);
+      const material=cFeicaoImpermeavel(nome,feature.props,true),record=cSourceRecord(profile,layer,feature,material,settings);
       if(!material&&!record)continue;
       let partes;
       try{partes=GeoMineCZonal.engine.polygonMP(layer,feature,S.workCRS);}
@@ -4160,13 +4675,17 @@ async function cCadastroImpermeavel(grid,check,profile=GeoMineRationalProfile.id
       if(material&&!mask)mask=new Uint8Array(grid.w*grid.h);
       let idLocal=0;
       if(record){
-        const key=[record.surface,record.value,record.det.key].join('|');
+        const key=JSON.stringify([record.surface,record.value,record.det.key,!!record.group]);
         idLocal=indices.get(key);
         if(!idLocal){idLocal=records.length;indices.set(key,idLocal);records.push(record);}
-        if(!locais)locais=new Int32Array(grid.w*grid.h);
+        if(!locais){locais=new Int32Array(grid.w*grid.h);prioridades=new Uint8Array(grid.w*grid.h);}
       }
       let marcou=false;
-      for(const poligono of partes)if(cMarcarPoligono(mask,poligono,grid,material,locais,idLocal))marcou=true;
+      const nivel=record?.group?1:['cobertura','telhado','telhadoVerde','roof'].includes(record?.surface)?3:2;
+      for(const poligono of partes){
+        if(cMarcarPoligono(mask,poligono,grid,material,locais,idLocal,prioridades,nivel))marcou=true;
+        if(cCadastrarBordas(grid.edges,poligono,material,idLocal,nivel))marcou=true;
+      }
       if(marcou){
         if(record)explicitFeatures++;
         if(record?record.det.key==='imperv':material)features++;
@@ -4174,6 +4693,10 @@ async function cCadastroImpermeavel(grid,check,profile=GeoMineRationalProfile.id
     }
     if(features)sources.push({layerId:layer.id,name:layer.name,features});
     if(explicitFeatures)explicitSources.push({layerId:layer.id,name:layer.name,features:explicitFeatures});
+  }
+  if(grid.edges)for(const [k,p] of grid.edges){
+    if(mask)mask[k]=p.material;
+    if(locais)locais[k]=p.id;
   }
   check();return {mask,sources,locais,records,explicitSources};
 }
@@ -4212,6 +4735,61 @@ function cCoberturaPixel(pixels,width,height,k,feature,cluster,grupo,dentro){
   // saturação ou pelo centróide. Preservar a hipótese mineral nos tons neutros.
   return cnDetalhe(cluster===1&&feature[4]<.20?1:2,feature,null,grupo);
 }
+function classesTematicasCobertura(registros,isC){
+  const porValor=registros.filter(item=>Number.isFinite(isC?item?.c:item?.cn))
+    .sort((a,b)=>isC?b.c-a.c:b.cn-a.cn);
+  const paleta=porValor.map(item=>({
+    value:isC?Math.fround(item.c):item.cn,
+    ...(isC?{coverId:item.coverId}:{}),
+    label:(isC?'C '+item.c.toFixed(3):'CN '+item.cn)+' — '+item.nome,
+    color:item.cor,count:item.count,vis:true
+  }));
+  if(!isC)return paleta;
+  const unicas=new Map();
+  for(const classe of paleta){
+    const chave=classe.coverId+'|'+classe.value,anterior=unicas.get(chave);
+    if(anterior)anterior.count=(anterior.count||0)+(classe.count||0);
+    else unicas.set(chave,classe);
+  }
+  return [...unicas.values()];
+}
+function rasTemClassesCobertura(classes){
+  return Array.isArray(classes)&&classes.length>0&&classes.every(c=>Number.isFinite(c?.value));
+}
+function rasClassesCoberturaC(r){
+  const s=r.style;
+  if(rasTemClassesCobertura(s.classes))return s.classes;
+  if(rasTemClassesCobertura(s.coverClasses))return s.coverClasses;
+  return classesTematicasCobertura(r.runoffMeta?.classes||[],true);
+}
+function rasClassesCoberturaCN(r){
+  if(rasTemClassesCobertura(r.style.classes))return r.style.classes;
+  if(rasTemClassesCobertura(r.style.coverClasses))return r.style.coverClasses;
+  return classesTematicasCobertura(r.cnMeta?.classes||[],false);
+}
+function rasMudarEstilo(r,modo){
+  const s=r.style;
+  const isC=window.GeoMineCZonal?.isC(r),isCN=r._cnOrto||r.quantity==='curveNumber';
+  if(isC||isCN){
+    if(modo===(isC?'c':'cn')&&!rasTemClassesCobertura(s.classes)){
+      const cobertura=isC?rasClassesCoberturaC(r):rasClassesCoberturaCN(r);
+      if(cobertura.length){
+        if(s.classes?.length&&s.classes.every(c=>c.min!=null&&c.max!=null))s.rangeClasses=s.classes;
+        s.classes=cobertura;
+        delete s.coverClasses;
+      }
+    }else if(modo==='classes'&&rasTemClassesCobertura(s.classes)){
+      s.coverClasses=s.classes;
+      s.classes=s.rangeClasses||[];
+      delete s.rangeClasses;
+    }
+  }
+  s.mode=modo;
+}
+function rasGradeCobertura(r){
+  return r.style?.mode==='c'&&r.d?._coverDetail?r.d:null;
+}
+
 function cCoverClassFinder(classes){
   const byCover=new Map();
   classes.forEach((entry,index)=>{
@@ -4247,13 +4825,14 @@ function cnSlopePct(d,x,y){
 }
 /* One-sided differences at a real grid edge do not invent a flat border.
    Internal NoData remains missing; only the outermost row/column uses them. */
-function cSlopePct(d,x,y){
+function cSlopePct(d,x,y,missing=null){
   if(!d)return null;
-  const csy=d.csy||d.cs,c=Math.floor((x-d.xll)/d.cs),r=d.nr-1-Math.floor((y-d.yll)/csy),z=d.zf||d.z;
-  if(c<0||r<0||c>=d.nc||r>=d.nr||d.nc<2||d.nr<2||!Number.isFinite(z[r*d.nc+c]))return null;
+  const csy=d.csy||d.cs,c=Math.floor((x-d.xll)/d.cs),r=d.nr-1-Math.floor((y-d.yll)/csy),z=d.z;
+  const valid=v=>Number.isFinite(v)&&!(missing?.has(v)??[d.noData,d.nodata,d._nd].some(n=>n!=null&&n!==''&&Math.fround(Number(n))===v));
+  if(!z||c<0||r<0||c>=d.nc||r>=d.nr||d.nc<2||d.nr<2||!valid(z[r*d.nc+c]))return null;
   const left=Math.max(0,c-1),right=Math.min(d.nc-1,c+1),up=Math.max(0,r-1),down=Math.min(d.nr-1,r+1);
   const a=z[r*d.nc+left],b=z[r*d.nc+right],u=z[up*d.nc+c],v=z[down*d.nc+c];
-  if(![a,b,u,v].every(Number.isFinite))return null;
+  if(![a,b,u,v].every(valid))return null;
   return 100*Math.hypot((b-a)/((right-left)*d.cs),(u-v)/((down-up)*csy));
 }
 function cAutomaticMdt(I){
@@ -4401,12 +4980,13 @@ async function gerarCnOrto(){
   const lim=cnLimiteAtual();
   if(!lim){toast('Selecione ou desenhe a área da análise.');return false;}
   if(proj4.defs(S.workCRS)?.projName==='longlat'){toast('Use um CRS projetado em metros para calcular as áreas.');return false;}
-  const product=cnProduct(),isC=product==='c',cSettings=isC?cCoverageSettings():null;
+  const product=cnProduct(),isC=product==='c',cSettings=isC?cSettingsDoProjeto():null;
+  const exclusions=isC?cResolveExclusions():[],maskStamp=cExclusionStamp(lim,exclusions);
   const problem=isC&&cSourceProblem(cSettings);if(problem){toast(problem);return false;}
   const terrain=!isC||cTerrainMethod(cSettings.profile),source=isC?cSourceInfo(cSettings):null;
   const project=S.projectId,generation=window.GeoMineSessionAutosave?.state?.generation,crs=S.workCRS,
-    url=I.url,workURL=I._workPreviewURL,bounds=String(I.b),vals=cnValoresGrupo(),mdt=isC?(terrain?cAutomaticMdt(I):null):cnMdtAtual();
-  const controls=[...document.querySelectorAll('#secCNOrto select,#secCNOrto input,#hCClientUse,#hCClientSave,#btnCnLimite,#btnCnOrto')];
+    url=I.url,workURL=I._workPreviewURL,bounds=String(I.b),vals=cnValoresGrupo(),mdt=isC?(terrain||cUsaFaixaFhwa(cSettings)?cAutomaticMdt(I):null):cnMdtAtual();
+  const controls=[...document.querySelectorAll('#secCNOrto select,#secCNOrto input,#hCExclusoes button,#hCClientOpen,#hCClient,#hCClientUse,#hCClientSave,#btnCnLimite,#btnCnOrto')];
   const check=()=>{if(S.projectId!==project||window.GeoMineSessionAutosave?.state?.generation!==generation||S.workCRS!==crs||
     cnOrtoSelected()?.o!==I||I.url!==url||I._workPreviewURL!==workURL||String(I.b)!==bounds)
     throw Object.assign(Error('A ortofoto ou o projeto mudou. Gere o CN novamente.'),{name:'AbortError'});};
@@ -4414,34 +4994,47 @@ async function gerarCnOrto(){
   /* GeoTIFF do C: só a camada criada NESTA execução é baixada. Enquanto a
      geração não termina com sucesso `gerado` fica vazio — uma falha nunca
      baixa o arquivo de uma classificação anterior. */
-  let gerado=null;
+  let gerado=null,outcome,finalLog;
+  const aviso=cInput('hCMissing');cLimparFalha();
   try{
     /* No iPad o GeoTIFF vai para a pasta do projeto no Google Drive. A
        classificação demora mais do que o toque vale para o navegador: a
        autorização do Drive, se venceu, é renovada agora, ainda no toque. */
     if(isC){try{await window.GeoMineDriveSave?.prepareExport?.(project||null);}catch(_){}check();}
-    const {src,w,h,b,cs,csy,pixelCRS}=await cnOrtoPixels(I,check),D=src.data;
+    const imageGrid=await cnOrtoPixels(I,check,isC&&!lim.rings.length),grid=isC?cGradeParaPoligono(imageGrid,lim):imageGrid;
+    const {src,w,h,b,cs,csy,pixelCRS}=grid,D=src.data;
+    const domain=isC?await cAnalysisDomain(grid,lim,crs,check,exclusions,maskStamp):null;
+    const missing={},voidCover=isC?cCoberturaInformada(cSettings.voidCover):null;
+    const addMissing=(key,area)=>{missing[key]=(missing[key]||0)+area;};
+    const fhwaSlope=isC&&cUsaFaixaFhwa(cSettings);
+    const noSlopeData=new Set();
+    if(isC&&mdt)for(const v of [mdt.noData,mdt.nodata,mdt.d.noData,mdt.d.nodata,mdt.d._nd])
+      if(v!=null&&v!==''&&Number.isFinite(Number(v))){noSlopeData.add(Number(v));noSlopeData.add(Math.fround(Number(v)));}
+    let assumedArea=0,voidArea=0,impervArea=0,surveyArea=0;
     check();
     const slopeZ=mdt?new Float32Array(w*h):null;if(slopeZ)slopeZ.fill(NaN);
-    const dentro=k=>{if(!lim.rings.length)return true;const rr=k/w|0,cc=k%w;
+    const dentro=k=>{if(domain)return domain.cellArea(k)>0;if(!lim.rings.length)return true;const rr=k/w|0,cc=k%w;
       return cnBaciaContem(b[0]+(cc+.5)*cs,b[3]-(rr+.5)*csy,lim.rings);};
     const usarCadastro=isC&&cSettings.useImperviousFootprints!==false;
-    const cadastro=usarCadastro?await cCadastroImpermeavel({w,h,b,cs,csy},check,cSettings.profile):null;
+    const cadastro=usarCadastro?await cCadastroImpermeavel({w,h,b,cs,csy,edges:domain?.edges},check,cSettings.profile,cSettings):null;
+    const usarVizinho=isC&&(cSettings.unmappedClass==='vizinha'||!cSettings.unmappedClass&&cSettings.surveySeams);
+    let areaEnquadrada=0,areaVizinha=0,areaDeclividadeMDT=0,areaDeclividadeInformada=0;
     const impermeavel=isC?cnImperviousCover():null;
     let pixelsCadastrados=0,pixelsDnit=0;
     showLoad('Classificando a ortofoto…');
     const z=new Float32Array(w*h), cls=new Uint8Array(w*h), detail=isC?new Uint8Array(w*h):null;
     z.fill(NaN);
-    const validos=[];
+    const validos=[],sampleInside=exclusions.length?dentro:null;
     const passo=Math.max(1,Math.ceil(Math.sqrt(w*h/90000)));
     for(let rr=0;rr<h;rr+=passo)for(let cc=0;cc<w;cc+=passo){
       const k=rr*w+cc,A=D[k*4+3];
       if(A<8||!dentro(k))continue;
-      validos.push(cnFeat(D,w,h,k));
+      validos.push(cnFeat(D,w,h,k,sampleInside));
     }
-    if(validos.length<30)throw new Error('há poucos pixels válidos dentro do limite indicado');
+    if(!isC&&validos.length<30)throw new Error('há poucos pixels válidos dentro do limite indicado');
     validos.sort((a,b)=>(a[3]+a[5])-(b[3]+b[5]));
-    const centros=cnKmeans(validos,Math.min(6,Math.max(3,Math.floor(Math.sqrt(validos.length/1500)))));
+    if(isC&&!validos.length)for(let k=0;k<w*h&&validos.length<64;k++)if(D[k*4+3]>=8&&dentro(k))validos.push(cnFeat(D,w,h,k,sampleInside));
+    const centros=validos.length?cnKmeans(validos,Math.min(validos.length,6,Math.max(3,Math.floor(Math.sqrt(validos.length/1500))))):[];
     const tipo=centros.map(cnClasseCentro);
     showLoad('Classificando todos os pixels e ponderando as áreas…');
     await new Promise(r=>setTimeout(r,10));
@@ -4449,29 +5042,44 @@ async function gerarCnOrto(){
     const detalhes=new Map(),coeficientes=new Map(),decls=[0,0,0,0,0];
     for(let k=0;k<w*h;k++){
       const A=D[k*4+3];
-      if(A<8||!dentro(k)){nd++;continue;}
-      const rr=k/w|0,cc=k%w,x=b[0]+(cc+.5)*cs,y=b[1]+(h-rr-.5)*csy;
+      if(!dentro(k)||!isC&&A<8){nd++;continue;}
+      const areaCell=isC?domain.cellArea(k):cs*csy;
+      const rr=k/w|0,cc=k%w,ponto=domain?.edges?.get(k),x=ponto?.x??(b[0]+(cc+.5)*cs),y=ponto?.y??(b[1]+(h-rr-.5)*csy);
       const xy=mdt&&mdt.d.crs&&mdt.d.crs!==crs?reproj(crs,mdt.d.crs,x,y):[x,y];
-      const slope=mdt?(isC?cSlopePct:cnSlopePct)(mdt.d,xy[0],xy[1]):null,dc=isC?{id:!Number.isFinite(slope)?0:slope<=5?1:slope<=10?2:slope<=30?3:4}:cnDeclClasse(slope);
+      const slope=mdt?(isC?cSlopePct:cnSlopePct)(mdt.d,xy[0],xy[1],noSlopeData):null,dc=isC?{id:!Number.isFinite(slope)?0:fhwaSlope?(slope<=2?1:slope<=7?2:3):slope<=5?1:slope<=10?2:slope<=30?3:4}:cnDeclClasse(slope);
       if(dc.id){slopeZ[k]=dc.id;decls[dc.id]++;}
       const idLocal=cadastro?.locais?.[k]||0;
-      if(idLocal<0&&terrain)throw Error('Dois polígonos cadastrados atribuem superfícies ou valores de C diferentes à mesma área. Confira a sobreposição.');
-      const registro=idLocal>0?cadastro.records[idLocal]:null;
+      if(isC&&(idLocal<0||!idLocal&&cadastro?.mask?.[k]===5)){pendingPixels++;conflictPixels++;addMissing('conflict',areaCell);continue;}
+      let registro=idLocal>0?cadastro.records[idLocal]:null;
+      let vizinhoCadastro=false;
+      if(usarVizinho&&!registro&&cadastro?.locais&&A<8&&!cadastro.mask?.[k]){
+        const j=cVizinhoComDado(k,w,h,dentro,cs,csy,i=>cadastro.locais[i]>0);
+        if(j>=0){registro=cadastro.records[cadastro.locais[j]];vizinhoCadastro=true;}
+      }
       let det;
       if(registro){
-        det=registro.det;pixelsDnit++;
-        if(det.key==='imperv')pixelsCadastrados++;
+        det=registro.det;pixelsDnit++;surveyArea+=areaCell;
+        if(det.key==='imperv'){pixelsCadastrados++;impervArea+=areaCell;}
       }else if(cadastro?.mask?.[k]){
-        det=impermeavel;pixelsCadastrados++;
+        det=impermeavel;pixelsCadastrados++;impervArea+=areaCell;
+      }else if(isC&&A<8&&cSettings.voidCover!=='vizinha'){
+        if(!voidCover){addMissing('image',areaCell);pendingPixels++;continue;}
+        det=voidCover;voidArea+=areaCell;
       }else{
-        const f=cnFeat(D,w,h,k);let q=0,bd=Infinity;
+        let sample=k;
+        if(isC&&A<8){
+          sample=cVizinhoComDado(k,w,h,dentro,cs,csy,j=>D[j*4+3]>=8);
+          if(sample<0){addMissing('image',areaCell);pendingPixels++;continue;}
+          voidArea+=areaCell;
+        }
+        const f=cnFeat(D,w,h,sample,sampleInside);let q=0,bd=Infinity;
         for(let j=0;j<centros.length;j++){const ds=cnDist(f,centros[j]);if(ds<bd){bd=ds;q=j;}}
-        det=isC?cCoberturaPixel(D,w,h,k,f,tipo[q],vals.grupo,lim.rings.length?dentro:null):cnDetalhe(tipo[q],f,slope,vals.grupo);
+        det=isC?cCoberturaPixel(D,w,h,sample,f,tipo[q],vals.grupo,lim.rings.length||exclusions.length?dentro:null):cnDetalhe(tipo[q],f,slope,vals.grupo);
       }
       const c=det.broad;
       if(isC)detail[k]=cCoverIds[det.key];
       if(c===3)nv++;else if(c===2)na++;else nr++;
-      let coefficient=null;
+      let coefficient=null,missingSlope=false;
       if(isC){try{
         const material=registro?.surface||cMateriaisCadastro[cadastro?.mask?.[k]||0];
         const cacheKey=det.key+'|'+dc.id+'|'+(material||'')+'|'+idLocal;
@@ -4486,13 +5094,30 @@ async function gerarCnOrto(){
           coeficientes.set(cacheKey,coefficient);
         }
       }catch(e){
-        if(e.code!=='C_SLOPE_MISSING')throw e;
+        if(e.code!=='C_SLOPE_MISSING')throw e;missingSlope=true;
+      }
+      if(!coefficient&&!missingSlope&&usarVizinho&&cadastro?.locais){
+        const j=cVizinhoComDado(k,w,h,dentro,cs,csy,i=>cadastro.locais[i]>0);
+        if(j>=0){
+          const vizinho=cadastro.records[cadastro.locais[j]];
+          coefficient=cRationalValue(vizinho.det.key,slope,cSettings,vizinho.surface);
+          if(coefficient)vizinhoCadastro=true;
+        }
       }
       if(!coefficient){
-        pendingPixels++;if(idLocal<0)conflictPixels++;cls[k]=c;
+        pendingPixels++;addMissing(missingSlope?'slope':det.key,areaCell);cls[k]=c;
         if((k&65535)===0){await new Promise(r=>setTimeout(r,0));check();}
         continue;
       }}
+      if(isC){
+        if(registro?.group&&!vizinhoCadastro)areaEnquadrada+=areaCell;
+        if(vizinhoCadastro)areaVizinha+=areaCell;
+        if(coefficient.assumed||vizinhoCadastro)assumedArea+=areaCell;
+        if(coefficient.slopeBand!=null){
+          if(Number.isFinite(slope))areaDeclividadeMDT+=areaCell;
+          else areaDeclividadeInformada+=areaCell;
+        }
+      }
       const surface=isC&&cTiposDnit[coefficient.dnitMaterial];
       if(surface){
         const title=GeoMineRationalProfile.materials[coefficient.dnitMaterial].label;
@@ -4503,46 +5128,49 @@ async function gerarCnOrto(){
         const row=source.rows[coefficient.sourceClass];det={...det,...cSurfaceDetail(row)};detail[k]=row[0];
       }
       const detailKey=isC?[detail[k],coefficient.value,coefficient.slopeBand,coefficient.reference,coefficient.criterion].join('|'):det.key;
-      const rec=detalhes.get(detailKey)||{...det,...(isC?{coverId:detail[k],c:coefficient.value,cReference:coefficient.reference,...(coefficient.sourceClass?{sourceClass:coefficient.sourceClass,criterion:coefficient.criterion}:{}),...(coefficient.dnitMaterial?{dnitMaterial:coefficient.dnitMaterial,dnitRange:coefficient.dnitRange,criterion:coefficient.criterion}:{}),slopeBand:coefficient.slopeBand,components:coefficient.components,infiltration:coefficient.infiltration,storage:coefficient.storage}:{}),count:0};rec.count++;detalhes.set(detailKey,rec);
+      const rec=detalhes.get(detailKey)||{...det,...(isC?{coverId:detail[k],c:coefficient.value,cReference:coefficient.reference,...(coefficient.sourceClass?{sourceClass:coefficient.sourceClass,criterion:coefficient.criterion}:{}),...(coefficient.dnitMaterial?{dnitMaterial:coefficient.dnitMaterial,dnitRange:coefficient.dnitRange,criterion:coefficient.criterion}:{}),slopeBand:coefficient.slopeBand,components:coefficient.components,infiltration:coefficient.infiltration,storage:coefficient.storage}:{}),count:0};rec.count++;if(isC)rec.areaM2=(rec.areaM2||0)+areaCell;detalhes.set(detailKey,rec);
       cls[k]=c;z[k]=isC?coefficient.value:det.cn;
       if((k&65535)===0){await new Promise(r=>setTimeout(r,0));check();}
     }
-    check();const n=nr+na+nv;if(!n)throw Error('Não há pixels válidos na área escolhida.');
-    if(isC&&n===pendingPixels)throw Error(terrain?'Não há área com C válido disponível. Escolha um MDT com dados de declividade para esta região.':'Nenhuma superfície recebeu C. Informe as classes em Ajustes de C ou nos polígonos cadastrados.');
+    check();
+    if(exclusions.length&&maskStamp!==cExclusionStamp(cnLimiteAtual(),cResolveExclusions()))
+      throw Object.assign(Error('A área de análise ou de exclusão mudou.'),{name:'AbortError'});
+    if(isC&&pendingPixels)throw Object.assign(Error(cCoverageMissing(missing)),{code:'C_INCOMPLETE',missing});
+    const n=nr+na+nv;if(!n)throw Error('Não há pixels válidos na área escolhida.');
     const d={nc:w,nr:h,cs,csy,xll:b[0],yll:b[1],crs,native:true,resampled:1,z,_cnClass:cls};
     if(detail)d._coverDetail=detail;
     const classes=[...detalhes.values()].map(entry=>{if(!isC)return entry;const {cn,...cover}=entry;return cover;});
-    const rasterClasses=classes.slice().sort((a,b)=>isC?b.c-a.c:b.cn-a.cn).map(x=>({
-      value:isC?Math.fround(x.c):x.cn,...(isC?{coverId:x.coverId}:{}),label:isC?`C ${x.c.toFixed(3)} — ${x.nome}`:`CN ${x.cn} — ${x.nome}`,color:x.cor,count:x.count,vis:true}));
-    if(isC){
-      const unique=new Map();for(const entry of rasterClasses){const key=entry.coverId+'|'+entry.value,old=unique.get(key);
-        if(old)old.count+=entry.count;else unique.set(key,entry);}
-      rasterClasses.splice(0,rasterClasses.length,...unique.values());
-    }
+    const rasterClasses=classesTematicasCobertura(classes,isC);
     const metadata={product,sourceOrthoId:selected.id,sourceOrthoName:I.name||'Ortofoto',workCRS:crs,pixelCRS,cellSize:cs,cellSizeY:csy,
       coverCodes:cnCoverPack(cls),grupo:vals.grupo,rock:vals.rock,ant:vals.ant,veg:vals.veg,limite:lim.nome,
       algoritmo:'K-means RGB+ExG+saturação+luminosidade+textura',mdt:mdt?mdt.name:null,classes,
       counts:{rock:nr,ant:na,veg:nv,nodata:nd}};
     if(isC)Object.assign(metadata,{method:'rational-coverage',profile:cSettings.profile,settings:cSettings,sourceLabel:source.label,
       algoritmo:(usarCadastro?'Polígonos impermeáveis cadastrados e classificação RGB':'Classificação RGB')+' por célula, vizinhança e agrupamento espectral',
-      imperviousEvidence:{enabled:usarCadastro,sources:cadastro?.sources||[],pixels:pixelsCadastrados,areaM2:pixelsCadastrados*cs*csy},
-      surveyedSurfaces:{pixels:pixelsDnit,areaM2:pixelsDnit*cs*csy,sources:cadastro?.explicitSources||[]},
+      imperviousEvidence:{enabled:usarCadastro,sources:cadastro?.sources||[],pixels:pixelsCadastrados,areaM2:impervArea},
+      surveyedSurfaces:{pixels:pixelsDnit,areaM2:surveyArea,sources:cadastro?.explicitSources||[]},
       coverDetailCodes:cnCoverPack(detail,8),
       guidanceReference:source.url||null,
       reference:!terrain?(source.url||null):classes.some(c=>c.dnitMaterial)?GeoMineRationalProfile.reference:classes.some(c=>String(c.cReference).startsWith('TxDOT'))?GeoMineRationalProfile.componentsReference:null,
       componentsReference:classes.some(c=>String(c.cReference).startsWith('TxDOT'))?GeoMineRationalProfile.componentsReference:null,
       soilReference:terrain?GeoMineRationalProfile.soilReference:null,
       soilDescription:terrain?GeoMineRationalProfile.soil(cSettings.soil):null,
-      assumptions:cSettings.profile===GeoMineRationalProfile.legacyId?GeoMineRationalProfile.assumptions.slice(3):terrain?GeoMineRationalProfile.assumptions:[source.label+' · '+source.table,'Áreas sem enquadramento ficam fora da média.'],
+      assumptions:cSettings.profile===GeoMineRationalProfile.legacyId?GeoMineRationalProfile.assumptions.slice(3):terrain?GeoMineRationalProfile.assumptions:[source.label+' · '+source.table,'Média ponderada pela área de cada classe dentro do limite escolhido.'],
       rangePolicy:cSettings.profile===C_SJC?'table':cSettings.profile===C_CUSTOM?'project':cSettings.profile===C_FHWA?'FHWA-midpoint':cSettings.profile===GeoMineRationalProfile.id?'DNIT-midpoint':'upper',
       mdtId:mdt?.id??null,pendingPixels,conflictPixels,pendingReason:pendingPixels?(terrain?'NO_SLOPE':'NO_CLASS'):null,analysisPixels:n,
-      meanScope:'available-valid-area',meanAreaM2:(n-pendingPixels)*cs*csy,
-      weightedC:classes.reduce((sum,x)=>sum+x.count*x.c,0)/(n-pendingPixels)});
+      meanScope:'entire-selected-area',meanAreaM2:domain.area,targetAreaM2:domain.area,
+      ...(domain.exclusions?{exclusions:domain.exclusions}:{}),
+      surveyScenarioAreaM2:areaEnquadrada,surveyNeighborAreaM2:areaVizinha,
+      slopeMdtAreaM2:areaDeclividadeMDT,slopeFallbackAreaM2:areaDeclividadeInformada,
+      assumedAreaM2:assumedArea,voidCoverAreaM2:voidArea,slopeCriterion:cCriterioTerreno(cSettings.profile),
+      weightedC:classes.reduce((sum,x)=>sum+x.areaM2*x.c,0)/classes.reduce((sum,x)=>sum+x.areaM2,0)});
     const r={id:rid++,name:`${isC?(cSettings.profile===GeoMineRationalProfile.id?'C (Racional)':'C ('+source.short+')'):'CN'} — ${I.name||'Ortofoto'}${isC?'':' — grupo '+vals.grupo}`,d,
       src:{kind:isC?'runoff-ortho':'cn-ortho',file:I.name||'ortofoto',orthoId:selected.id,at:new Date().toISOString()},
       quantity:isC?'runoffCoefficient':'curveNumber',unit:isC?'dimensionless':'CN',
-      style:{mode:'cn',opacity:.68,classes:rasterClasses},visible:true,overlay:null,
+      style:{mode:isC?'c':'cn',opacity:.68,classes:rasterClasses},visible:true,overlay:null,
       _cnOrto:!isC,_runoffOrto:isC,cnMeta:isC?null:metadata,runoffMeta:isC?metadata:null};
+    if(isC&&areaEnquadrada)r.name+=' (cenário)';
+    if(domain?.exclusions)r.name+=' (com exclusões)';
     S.rasters.push(r);placeProductAbove(r,I);if(isC){S._runoffRaster=r;S.hidro.cZoneRasterId=r.id;}else S._cnRaster=r;renderRaster(r);S.selRaster=r;
     // The authored grid is portable in .ccmgis; the C GeoTIFF is written from it after the run.
     const gl=document.getElementById('hLamGrupo');if(!isC&&gl)gl.value=vals.grupo;
@@ -4555,6 +5183,7 @@ async function gerarCnOrto(){
           {value:3,label:isC?'Acima de 10 a 30%':'Moderado — 8 a 20%',color:'#fdae61'},
           {value:4,label:isC?'Acima de 30%':'Íngreme — acima de 20%',color:'#d7191c'}]},
         visible:false,overlay:null,_cnSlope:true};
+      if(fhwaSlope)rd.style.classes=[{value:1,label:'Até 2%',color:'#2c7bb6'},{value:2,label:'Acima de 2% a 7%',color:'#abd9e9'},{value:3,label:'Acima de 7%',color:'#fdae61'}];
       S.rasters.push(rd);placeProductAbove(rd,mdt);renderRaster(rd);
 
     }
@@ -4564,13 +5193,38 @@ async function gerarCnOrto(){
       [['hCnRock',vals.rock],['hCnAnt',vals.ant],['hCnVeg',vals.veg]].forEach(([id,v])=>{const e=document.getElementById(id);if(e)e.value=v;});
       metadata.weightedCN=classes.reduce((sum,x)=>sum+x.count*x.cn,0)/n;
     }else{delete metadata.grupo;delete metadata.rock;delete metadata.ant;delete metadata.veg;}
-    metadata.areaM2=n*cs*csy;metadata.validPixels=n-pendingPixels;
+    metadata.areaM2=isC?domain.area:n*cs*csy;metadata.validPixels=n-pendingPixels;
     cnOrtoOutput(r);
     refreshUI();zApply();toast((isC?(pendingPixels?'C gerado com áreas pendentes: ':'C gerado: '):'CN gerado: ')+(I.name||'Ortofoto'));
-    if(isC)gerado=r;
+    if(isC){
+      gerado=r;
+      finalLog='■ C médio '+fmtNum(metadata.weightedC,4)+' · '+fmtNum(metadata.targetAreaM2,2)+' m² · '+source.short+
+        (domain.exclusions?' líquidos · '+fmtNum(domain.exclusions.excludedAreaM2,2)+' m² excluídos':'')+(areaEnquadrada?' · cenário do projeto':'');
+    }
     return r;
-  }catch(e){if(isC){const box=document.getElementById('hCCoefficients');if(box)box.open=true;}console.warn('CN/C pela ortofoto:',e);toast('Falha ao estimar CN/C: '+(e.message||e));return false;}
-  finally{cnOrtoBusy=false;controls.forEach(e=>e.disabled=false);cnOrtoRefresh();hideLoad();
+  }catch(e){
+    const cancelado=e.name==='AbortError',incompleta=e.code==='C_INCOMPLETE';
+    outcome=cancelado?'cancel':'error';
+    finalLog=cancelado?'■ Classificação cancelada':isC?'■ GeoTIFF de C não gerado':'■ Falha ao gerar CN';
+    if(isC&&!cancelado){
+      cAtualizarGrupos();const grupos=cInput('hCGruposMunicipais');
+      aviso.hidden=false;aviso.textContent=e.message||String(e);
+      if(incompleta){
+        const alvos=[...cInput('hCGruposLista').querySelectorAll('select')].filter(s=>!s.value);
+        if(e.missing.slope){
+          aviso.textContent+='\nConfira a cobertura do MDT selecionado.'+(terrain?' Se a faixa for conhecida, indique-a em “Declividade sem MDT / sem dado”.':' Para gramados, também é possível indicar a faixa conhecida em Ajustes de C.');
+        }
+        if(e.missing.image)aviso.textContent+='\nPara os trechos sem imagem dentro do limite, use uma ortofoto com cobertura ou indique a cobertura conhecida em Ajustes de C.';
+        if(alvos.length)aviso.textContent+='\nConfira o enquadramento de '+alvos.map(s=>s.getAttribute('aria-label')).join(', ')+'.';
+        else if(Object.keys(e.missing).some(key=>key!=='image'&&key!=='slope'))aviso.textContent+='\nConfira o cadastro e as opções de cobertura.';
+        if(grupos.hidden||!alvos.length)cInput('hCCoefficients').open=true;
+      }
+      cInput('hCnOrtoOut').hidden=true;
+    }
+    if(!incompleta&&!cancelado)console.warn('CN/C pela ortofoto:',e);
+    toast(incompleta?aviso.textContent.split('\n')[0]:e.message||String(e));return false;
+  }
+  finally{cnOrtoBusy=false;controls.forEach(e=>e.disabled=false);cnOrtoRefresh();hideLoad(outcome,finalLog);
     // A camada já está no mapa; o download não segura o painel nem altera o resultado da geração.
     if(gerado)void window.GeoMineCZonal?.downloadTiff(gerado,{automatic:true});}
 }
@@ -5059,15 +5713,16 @@ function laminaAcaoUI(){
   cnMdtRefresh();
   cnOrtoRefresh();
   const productChoice=document.getElementById('hCnProduct');
-  if(productChoice)productChoice.onchange=()=>{cnOrtoRefresh();window.GeoMineSessionAutosave?.markDirty('produto CN/C');};
+  if(productChoice)productChoice.onchange=()=>{cLimparFalha();cnOrtoRefresh();cAtualizarGrupos();window.GeoMineSessionAutosave?.markDirty('produto CN/C');};
   cSourceEvents();
   const orthoChoice=document.getElementById('hCnOrtoSource');
-  if(orthoChoice)orthoChoice.onchange=()=>{S.hidro.cnOrthoId=orthoChoice.value||null;cnOrtoRefresh();window.GeoMineSessionAutosave?.markDirty('ortofoto do CN');};
+  if(orthoChoice)orthoChoice.onchange=()=>{cLimparFalha();S.hidro.cnOrthoId=orthoChoice.value||null;cnOrtoRefresh();window.GeoMineSessionAutosave?.markDirty('ortofoto do CN');};
   const info=document.getElementById('btnCnInfo'),infoText=document.getElementById('hCnInfo');
   if(info&&infoText)info.onclick=e=>{e.stopPropagation();infoText.hidden=!infoText.hidden;info.setAttribute('aria-expanded',String(!infoText.hidden));};
   const sCnLim=document.getElementById('hCnLimite'),bCnLim=document.getElementById('btnCnLimite');
   const cnLimUI=cnLimiteRefresh;
-  if(sCnLim)sCnLim.onchange=cnLimUI;
+  cExclusionEvents();
+  if(sCnLim)sCnLim.onchange=()=>{cLimparFalha();cnOrtoRefresh();};
   if(bCnLim)bCnLim.onclick=()=>{
     const m=sCnLim?sCnLim.value:'selecionado';
     if(m==='orto'){cnLimUI();toast('A classificação usará toda a extensão válida da ortofoto');return;}

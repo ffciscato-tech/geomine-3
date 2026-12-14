@@ -170,7 +170,7 @@ function projectData(options){
         source=typeof projectNativeRasterGradeToSave==='function'?projectNativeRasterGradeToSave(r):r.d,
         // Calculated geostatistical grids have no external TIFF to recover
         // later. Persist every authored cell at its selected resolution.
-        g=(source?._coverDetail||window.GeoMineCZonal?.isC(r))?source:['geostatistics','cava2-clipped','cava2-clipped-terrain','cava2-terrain-reference'].includes(r.src?.kind)?source:gradeParaSalvar(source);
+        g=(source?._coverDetail||window.GeoMineCZonal?.isC(r))?source:['raster-mask-clip','geostatistics','cava2-clipped','cava2-clipped-terrain','cava2-terrain-reference'].includes(r.src?.kind)?source:gradeParaSalvar(source);
       /* Se a grade Original foi editada sem alterar a prévia de tela, estas
          células precisam sobreviver mesmo quando a cópia TIFF não pode ser
          gravada. Um simples cache Original não muda a grade portátil. */
@@ -191,6 +191,8 @@ function projectData(options){
       tinAutoClip:typeof r._tinAutoClip==='boolean'?r._tinAutoClip:null,
       exactClipRings:r._exactClipRings||null, v3:r._v3?{...r._v3}:null,
       style:(s=>({mode:s.mode, opacity:s.opacity, classes:s.classes||null,
+             ...(s.coverClasses?.length?{coverClasses:s.coverClasses}:{}),
+             ...(s.rangeClasses?.length?{rangeClasses:s.rangeClasses}:{}),
              solidColor:s.solidColor||null,localRelief:s.localRelief?{...s.localRelief}:null}))((c&&c.style)||r.style),
       cnMeta:r.cnMeta||null, cnOrto:!!r._cnOrto,runoffMeta:r.runoffMeta||null,runoffOrto:!!r._runoffOrto,
       srcName:r.srcName||null,
@@ -638,7 +640,7 @@ function preparaRecortesDoProjeto(p){
 
 function loadProject(d){
   d=preparaRecortesDoProjeto(d);
-  S._cubAbaDoComando=null;S._origemFaixaMineracao=null;
+  S._cubAbaDoComando=null;S._origemFaixaMineracao=null;S._grupoDeDestino=null;S._camadaDeDestino=null;
   window.GeoMineCZonal?.cancel();
   window.GeoMineCadHatch?.cancel();
   window.GeoMineFeatureStyleEditor?.close();
@@ -804,7 +806,7 @@ function loadProject(d){
        símbolo. Ao abrir, a biblioteca reconhece o campo e migra cada valor
        para sua placa, sem alterar camadas pontuais comuns. */
     try{if(window.GeoMinePointSymbols)window.GeoMinePointSymbols.autoApplyLayer(L);}catch(e){}
-    S.layers.push(L); GeoMineProjectOpening.restore(L,'L');
+    S.layers.push(L);window.GeoMinePerfilDinamico?.camada(L); GeoMineProjectOpening.restore(L,'L');
   });
   // rasters (MDE GeoTIFF)
   /* Tiles dinamicos fecham sobre o objeto raster que existia quando foram
@@ -848,6 +850,8 @@ function loadProject(d){
       groupId:o.groupId??null,
       style:{mode:(o.style&&o.style.mode)||'hipso_hs', opacity:(o.style&&o.style.opacity)??0.8,
              classes:(o.style&&o.style.classes)||null,
+             ...(o.style?.coverClasses?.length?{coverClasses:o.style.coverClasses}:{}),
+             ...(o.style?.rangeClasses?.length?{rangeClasses:o.style.rangeClasses}:{}),
              solidColor:(o.style&&o.style.solidColor)||null,
              localRelief:o.style?.localRelief?{...o.style.localRelief}:null},
       overlay:null, cnMeta:o.cnMeta||null, _cnOrto:!!o.cnOrto,runoffMeta:o.runoffMeta||null,_runoffOrto:!!o.runoffOrto,
@@ -856,6 +860,7 @@ function loadProject(d){
       _exactClipRings:Array.isArray(o.exactClipRings)?o.exactClipRings:null,
       _v3:o.v3?{...o.v3}:null};
     if(window.GeoMineCZonal?.isC(r)){
+      if((r.style.mode==='cn'||r.style.mode==='c')&&rasClassesCoberturaC(r).length)rasMudarEstilo(r,'c');
       for(const field of ['noData','nodata','_nd'])if(o.d[field]!=null||o[field]!=null)g[field]=o.d[field]??o[field];
     }
     if(r._runoffOrto&&r.runoffMeta?.method==='rational-coverage')S._runoffRaster=r;
@@ -1113,6 +1118,8 @@ function loadProject(d){
     if(document.getElementById('hCnProduct'))document.getElementById('hCnProduct').value=d.hidro.cnProduct==='c'?'c':'cn';
     const ref=d.projectMeta?.runoffReference,portable=ref?.version===1&&!Object.hasOwn(d.hidro,'cClient');
     cCoverageRestore(portable?ref.settings:d.hidro.cSettings,portable?ref.alternatives:d.hidro.cSourceAlternatives,portable?ref.client:d.hidro.cClient);
+    cRestaurarCenarioPatioEngemix(d);
+    cExclusaoInicialEngemix(d);
     if(document.getElementById('hCnGrupoOrto')&&['A','B','C','D'].includes(d.hidro.cnGroup))document.getElementById('hCnGrupoOrto').value=d.hidro.cnGroup;
     S._cnRaster=S.rasters.find(r=>r._cnOrto&&String(r.id)===String(d.hidro.cnRasterId))||S._cnRaster;
     S._runoffRaster=S.rasters.find(r=>r._runoffOrto&&r.runoffMeta?.method==='rational-coverage'&&String(r.id)===String(d.hidro.cRasterId))||S._runoffRaster;

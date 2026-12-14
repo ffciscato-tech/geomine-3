@@ -21,7 +21,10 @@
     const d=r.d,fonte=rasterGradeDaFonte(d);
     document.getElementById('rasFonteOriginal').hidden=!!r.tinPuro;
     const grade=rasterMedidaDaCelula(d.cs,d.csy||d.cs,d.crs||d.srcCRS||S.workCRS);
-    document.getElementById('rasResolucaoProjeto').textContent='Grade do projeto: '+grade;
+    const previa=!r.tinPuro&&rasterTemPrevia(d,fonte);
+    document.getElementById('rasResolucaoProjeto').textContent=(previa?'Prévia do projeto: ':'Grade do projeto: ')+grade;
+    document.getElementById('rasResolucaoNoMapa').innerHTML=previa?'Exibição no mapa 2D: '+estadoMapaMDTHTML(r)+botaoPixelsMDT(r,fonte):'';
+    religar.textContent=fonte?.origem==='tiff'?'Trocar arquivo original':'Selecionar arquivo original';
     const rotulo=fonte?.origem==='tiff'?'GeoTIFF original':fonte?.origem==='memoria'?'Grade integral em memória':'Original informado no projeto (a conferir)';
     const nome=fonte?.origem==='tiff'&&(r._projectSourceRaw?.name||r.srcName);
     document.getElementById('rasResolucaoOriginal').textContent=fonte

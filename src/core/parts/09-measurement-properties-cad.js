@@ -2075,6 +2075,9 @@ function gmUndoProdutoDesfaz(ult){
   toast(grupo.length>1?'Desfeito: '+grupo.length+' camadas de resultado removidas':'Desfeito: camada “'+grupo[0].L.name+'” removida');
 }
 function doUndo(){
+  if(S.tool==='baciaRampa'&&typeof BACIA_RAMPA!=='undefined'&&BACIA_RAMPA){
+    setTool('select');toast('Posicionamento da rampa cancelado.');return;
+  }
   // prioridade 1: vértice do traçado em andamento
   if(['line','poly'].includes(S.tool) && S.drawBuf.length){
     const L=GeoMineDrawingSession.layer();if(L&&typeof canEditLayer==='function'&&!canEditLayer(L,false)){canEditLayer(L,true);return;}
@@ -2086,6 +2089,7 @@ function doUndo(){
   const produto=gmUndoProdutoPendente();
   if(produto){gmUndoProdutoDesfaz(produto);return;}
   const proxima=S.undo[S.undo.length-1];
+  if(proxima?.t==='boxramp'){baciaDesfazRampa(proxima);return;}
   if(proxima?.t==='profdecor'){
     const {L,f,antes,depois,projeto}=proxima;
     if(projeto===S.projectId&&S.layers.includes(L)&&L.features.includes(f)&&f.profileDecor===depois){
@@ -2100,6 +2104,7 @@ function doUndo(){
   if(proxima?.t==='blastingresult'&&window.GeoMineBlasting){GeoMineBlasting.undo(proxima);return;}
   if(proxima?.t==='linejoin'&&window.GeoMineLineJoin){GeoMineLineJoin.undo(proxima);return;}
   if(proxima?.t==='featurestylebrush'&&window.GeoMineFeatureStyleBrush){GeoMineFeatureStyleBrush.undo(proxima);return;}
+  if(proxima?.t==='rasterstylepaste'){rasTransferirEstilo.desfazer(proxima);return;}
   if(proxima?.t==='layerstyletransfer'&&window.GeoMineStyleTransfer){GeoMineStyleTransfer.undo(proxima);return;}
   if(proxima?.t==='vectorresult'&&window.GeoMineVectorDestination){GeoMineVectorDestination.undo(proxima);return;}
   if(proxima?.t==='floodresult'&&window.GeoMineNativeFloodDestination){GeoMineNativeFloodDestination.undo(proxima);return;}

@@ -705,7 +705,7 @@ async function infoClick(latlng){
       tela();
     }else{
       if(c.r&&(c.r._cnOrto||c.r._runoffOrto)){
-        const cs=c.r.style?.classes||[],d=c.r.d,cl=cs[cCoverClassFinder(cs)(d,I.lin*d.nc+I.col)];
+        const cs=window.GeoMineCZonal?.isC(c.r)?rasClassesCoberturaC(c.r):c.r.style?.classes||[],d=c.r.d,cl=cs[cCoverClassFinder(cs)(d,I.lin*d.nc+I.col)];
         li(c.r._runoffOrto?'C de deflúvio':'CN',n(I.zc,c.r._runoffOrto?3:0),'var(--amber)');
         if(cl)li('Classe',esc(cl.label||''));
       }else if(rasEhDeclividade(c.r)){

@@ -496,7 +496,7 @@ function layoutPlotCandidates(bounds,model=window.GeoMineLayoutLive?.model()){
       if(!d?.z?.length){catalog.keys.add(key);continue;}
       const col0=Math.max(0,Math.floor((bounds[0]-b[0])/(b[2]-b[0])*d.nc)),col1=Math.min(d.nc-1,Math.floor((bounds[2]-b[0])/(b[2]-b[0])*d.nc));
       const row0=Math.max(0,Math.floor((b[3]-bounds[3])/(b[3]-b[1])*d.nr)),row1=Math.min(d.nr-1,Math.floor((b[3]-bounds[1])/(b[3]-b[1])*d.nr));
-      const classified=classes.length&&['cn','slopeclass','classes'].includes(s.mode),findCN=s.mode==='cn'?cCoverClassFinder(classes):null;
+      const classified=classes.length&&['c','cn','slopeclass','classes'].includes(s.mode),findCover=(s.mode==='c'||s.mode==='cn')?cCoverClassFinder(classes):null;
       const nodata=[d.noData,d.nodata,d._nd,o.noData].filter(v=>v!=null).map(Number);
       let found=false;
       cells:for(let row=row0;row<=row1;row++)for(let col=col0;col<=col1;col++){
@@ -508,7 +508,7 @@ function layoutPlotCandidates(bounds,model=window.GeoMineLayoutLive?.model()){
         }
         if(!classified){found=true;break cells;}
         let i;
-        if(findCN)i=findCN(d,row*d.nc+col);
+        if(findCover)i=findCover(d,row*d.nc+col);
         else if(s.mode==='slopeclass'){i=classes.findIndex(c=>c.value===Math.round(z));if(i<0)i=0;}
         else i=rasterClassRangeFind(classes,z)?.index??-1;
         if(i>=0&&classes[i].vis!==false){found=true;catalog.classKeys.add(legendClassKey(n,'class',classes[i],i));}
@@ -581,7 +581,7 @@ function legendNodeParts(n,catalog=null){
   }
   if(n.t==='R'){
     const s=o.style||{},m=s.mode,classes=s.classes||[];
-    if(classes.length&&(m==='cn'||m==='slopeclass'||m==='classes'))return classes.map((c,i)=>({
+    if(classes.length&&(m==='c'||m==='cn'||m==='slopeclass'||m==='classes'))return classes.map((c,i)=>({
       key:legendClassKey(n,'class',c,i),
       label:GeoMineNumberFormat.raster(o,c),c,i
     })).filter(x=>x.c.vis!==false&&(!catalog?.classKeys||catalog.classKeys.has(x.key)));
@@ -651,7 +651,7 @@ function legendItems(catalog=layoutLegendCatalog(),model=window.GeoMineLayoutLiv
     const ind=it.depth;
     if(it.kind==='raster'){
       const rc=o.style&&o.style.classes;
-      if(rc&&rc.length&&(o.style.mode==='cn'||o.style.mode==='slopeclass'||o.style.mode==='classes')){
+      if(rc&&rc.length&&(o.style.mode==='c'||o.style.mode==='cn'||o.style.mode==='slopeclass'||o.style.mode==='classes')){
         const visParts=(legendNodeParts(n,catalog)||[]).filter(p=>legendVisibilityOn(p.key,legendState));
         if(!visParts.length)return;
         items.push({label:o.name||'Raster classificado',header:true,indent:ind});
@@ -3673,12 +3673,13 @@ function askDrawDest(tool, then){
     !compat?`(é de ${A.gtype==='point'?'pontos':A.gtype==='line'?'linhas':'polígonos'} — incompatível com ${GT_LABEL[tool]})`:
     '(a nova feição usará os campos e atributos desta camada)';
   rA.disabled=!compat;
-  rA.checked=compat; rN.checked=!compat;
+  const usarAtiva=compat&&!S.groups.includes(S._grupoDeDestino);
+  rA.checked=!!usarAtiva;rN.checked=!usarAtiva;
   const box=document.getElementById('ddNovaBox');
   box.style.display=rN.checked?'block':'none';
   document.getElementById('ddNome').value='';
   const gs=document.getElementById('ddGrupo');
-  gs.innerHTML='<option value="">(sem grupo)</option>'+
+  gs.innerHTML='<option value="">Usar seleção em Camadas</option><option value="root">Sem grupo</option>'+
     S.groups.map(g=>`<option value="${g.id}">${esc(g.name)}</option>`).join('');
   const sync=()=>{ box.style.display=rN.checked?'block':'none'; };
   rA.onchange=rN.onchange=sync;
@@ -3687,11 +3688,12 @@ function askDrawDest(tool, then){
   document.getElementById('ddOk').onclick=()=>{
     if(rN.checked){
       const nome=(document.getElementById('ddNome').value||'').trim()||('desenho_'+GT_LABEL[tool]);
-      addLayer({name:nome, gtype:need, crs:S.workCRS, features:[],
+      const gv=gs.value,grupo=S.groups.find(g=>String(g.id)===gv);
+      const destino=gv==='root'?{groupId:null}:grupo?{treeDestination:'G:'+grupo.id}:{};
+      addLayer({...destino,name:nome, gtype:need, crs:S.workCRS, features:[],
         fields:[{name:'FID',type:'N',length:9,decimal:0},{name:'NOME',type:'C',length:60,decimal:0},
                 {name:'OBS',type:'C',length:120,decimal:0}]});
-      const gv=document.getElementById('ddGrupo').value;
-      if(gv){ const L=activeLayer(); L.groupId=+gv; refreshUI(); }
+
     } else if(A){ S.activeId=A.id; }
     bg.classList.remove('on');
     then();

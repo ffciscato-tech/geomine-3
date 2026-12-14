@@ -82,6 +82,50 @@ function gridParaGeoTIFF(g, crs, nodata, info){
 /* Pasta de trabalho local. O File System Access API exige uma escolha explícita
    do usuário; o handle autorizado é guardado no IndexedDB para ser reutilizado. */
 let PROJECT_DIR_HANDLE=null;
+/* Resumo portátil para o conector MCP. A lista segue a árvore do projeto. */
+function nomeDoProjetoMcp(){
+  return projectNameDisplay(S.auto?.name||S.currentProjectName||S.projectMeta?.name)||'Projeto sem título';
+}
+function resumoProjetoMcp(){
+  const tipo={L:'vetor',R:'raster',I:'ortofoto',S:'sólido',W:'WMS'};
+  const grade=(g,crs)=>{
+    if(!g||!(g.nc>0&&g.nr>0&&g.cs>0))return null;
+    const y=g.csy||g.cs;
+    return {colunas:g.nc,linhas:g.nr,passoX:g.cs,passoY:y,crs:crs||null,
+      resolucao:rasterMedidaDaCelula(g.cs,y,crs)};
+  };
+  const nome=nomeDoProjetoMcp();
+  if(!S.projectId)throw Error('Abra um projeto para exportar o resumo MCP.');
+  const caminhos=new Map(S.groups.map(g=>[String(g.id),groupPath(g.id).map(p=>p.name)]));
+  const camadas=treeSelectableNodes().map(n=>{
+    const o=n.o,d=o.d,crs=n.t==='R'?(d?.crs||d?.srcCRS||S.workCRS):(o.crs||o._crsFixo||o._sourceCRS||null);
+    const c={id:nodeKey(n.t,n.id),nome:o.name||o.nome||tipo[n.t],tipo:tipo[n.t],
+      grupos:caminhos.get(String(o.groupId))||[],visivel:treeNodeShown(n),crs:crs||null};
+    if(n.t==='L'){c.geometria=o.gtype||null;c.feicoes=o.features?.length??null;}
+    if(n.t==='R'&&d){
+      c.gradeProjeto=grade(d,crs);
+      const fonte=rasterGradeDaFonte(d);
+      if(fonte){
+        c.gradeOriginal=grade(fonte,fonte.crs);
+        c.origemDaGrade={tiff:'GeoTIFF vinculado',memoria:'Grade integral em memória',registro:'Dimensões registradas no projeto'}[fonte.origem];
+      }else if(d.native===true&&!d.resampled){
+        c.gradeOriginal=c.gradeProjeto;c.origemDaGrade='Grade nativa salva no projeto';
+      }
+      if(window.GeoMineCZonal?.isC(o))c.coeficiente=GeoMineCZonal.dadosDoCoeficiente(o);
+    }
+    return c;
+  });
+  return {formato:'geomine-mcp/1',id:String(S.projectId),nome,crs:S.workCRS||null,
+    geradoEm:new Date().toISOString(),camadas};
+}
+async function exportarProjetoMcp(){
+  try{
+    const resumo=resumoProjetoMcp(),nome=projectSafeName(resumo.nome,'.geomine-mcp.json');
+    const blob=new Blob([JSON.stringify(resumo)],{type:'application/json'});
+    if(await download(blob,nome))toast('Resumo MCP exportado. Importe o arquivo no conector privado GeoMine MCP.');
+  }catch(e){toast(e.message||'Falha ao exportar o resumo MCP.');}
+}
+
 function projectSafeName(s,ext){
   const b=String(s||'produto').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
     .replace(/[^\w.-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,90)||'produto';
@@ -585,7 +629,9 @@ async function projectAutoSaveRaster(r,askPermission,queued=false){
       // antigo e desfazer uma edição/reprojeção. A grade atual é a autoridade.
       grade=projectNativeRasterLargestCurrentGrid(r);
       try{ if(fonteConfirmada&&precisaFonte(r.d)) grade=await demFull(r.d); }catch(e){ grade=projectNativeRasterLargestCurrentGrid(r); }
-      arquivoNativo=new Blob([gridParaGeoTIFF(grade,S.workCRS,-9999)],{type:'image/tiff'});
+      const recorteC=window.GeoMineCZonal?.isC(r)&&r.runoffMeta?.meanScope==='clipped-valid-area';
+      const bytes=recorteC?GeoMineCZonal.tiffFile(r,grade).buffer:gridParaGeoTIFF(grade,grade.crs||S.workCRS,-9999);
+      arquivoNativo=new Blob([bytes],{type:'image/tiff'});
     }
     if(!current())return false;
     const saved=await projectNativeWrite(ds,r,arquivoNativo,'raster',current);
@@ -946,7 +992,7 @@ async function exportaMDT(r){
   try{
     const base=(r.name||'MDT').replace(/[^\w.-]+/g,'_');
     if(fmt==='tif'){
-      const buf=gridParaGeoTIFF(g, S.workCRS, -9999);
+      const buf=r.runoffMeta?.meanScope==='clipped-valid-area'?GeoMineCZonal.tiffFile(r,g).buffer:gridParaGeoTIFF(g,g.crs||S.workCRS,-9999);
       await download(new Blob([buf],{type:'application/octet-stream'}), base+'.tif');
     } else if(fmt==='asc'){
       await download(new Blob([gridParaASC(g,-9999)],{type:'application/octet-stream'}), base+'.asc');

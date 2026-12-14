@@ -28,13 +28,12 @@ function prepared(mp){
  }
  if(!(area>0))throw Error('Polígono sem área válida.');return {rings,area,xmin,xmax,ymin,ymax};
 }
-async function integrate(d,mp,control={}){
- const shape=prepared(mp),dx=d.cs,dy=d.csy||d.cs,cell=dx*dy,missingValues=control.noData||coefficientNoData(d);
+async function visitMaskCells(d,mp,control,visit){
+ const shape=prepared(mp),dx=d.cs,dy=d.csy||d.cs,cell=dx*dy;
  if(!Number.isSafeInteger(d.nc)||!Number.isSafeInteger(d.nr)||d.z?.length!==d.nc*d.nr||!(dx>0&&dy>0))throw Error('Grade C inválida.');
  const top=d.yll+d.nr*dy,c0=Math.max(0,Math.floor((shape.xmin-d.xll)/dx)),c1=Math.min(d.nc-1,Math.ceil((shape.xmax-d.xll)/dx)-1),
   r0=Math.max(0,Math.floor((top-shape.ymax)/dy)),r1=Math.min(d.nr-1,Math.ceil((top-shape.ymin)/dy)-1),
   tiny=Math.max(1e-12,cell*1e-12),eps=Math.max(1e-9,Math.max(dx,dy)*1e-9);
- let covered=0,weighted=0,areaInGrid=0,invalid=0,count=0,min=Infinity,max=-Infinity;
  for(let row=r0;row<=r1;row++){
   control.check?.();const y1=top-row*dy,y0=y1-dy,ym=(y0+y1)/2,strips=[],crossings=[],boundary=new Uint8Array(Math.max(0,c1-c0+1));
   for(const rec of shape.rings){
@@ -53,12 +52,23 @@ async function integrate(d,mp,control={}){
    while(crossing<crossings.length&&crossings[crossing]<=xm){inside=!inside;crossing++;}
    let area=inside?cell:0;
    if(boundary[col-c0]){area=0;for(const rec of strips){const ring=clipAxis(clipAxis(rec.ring,0,x0,true),0,x1,false);area+=rec.sign*Math.abs(ringArea(ring));}area=Math.max(0,Math.min(cell,area));}
-   if(area<=tiny)continue;areaInGrid+=area;const value=d.z[row*d.nc+col];
-   if(!Number.isFinite(value)||missingValues.has(value))continue;if(value<0||value>1){invalid+=area;continue;}
-   covered+=area;weighted+=area*value;count++;min=Math.min(min,value);max=Math.max(max,value);
+   if(area<=tiny)continue;
+   const index=row*d.nc+col;visit(index,area);
+   if(control.onEdge&&boundary[col-c0]&&!inside)control.onEdge(index,cAmostraDeBorda(strips,x0,x1,y0,y1));
   }
   if((row-r0)%12===0){control.progress?.((row-r0+1)/Math.max(1,r1-r0+1));await new Promise(resolve=>setTimeout(resolve,0));control.check?.();}
  }
+ return shape;
+}
+async function integrate(d,mp,control={}){
+ const missingValues=control.noData||coefficientNoData(d),cell=d.cs*(d.csy||d.cs);
+ let covered=0,weighted=0,areaInGrid=0,invalid=0,count=0,min=Infinity,max=-Infinity;
+ const shape=await visitMaskCells(d,mp,control,(index,area)=>{
+   areaInGrid+=area;control.onArea?.(index,area);const value=d.z[index];
+   if(!Number.isFinite(value)||missingValues.has(value))return;
+   if(value<0||value>1){invalid+=area;return;}
+   covered+=area;weighted+=area*value;count++;min=Math.min(min,value);max=Math.max(max,value);
+ });
  const tolerance=Math.max(1e-6,shape.area*1e-8,cell*1e-7),missing=Math.max(0,shape.area-covered),complete=missing<=tolerance&&invalid<=tolerance&&covered>0;
  return {area:shape.area,covered,missing,areaInGrid,invalid,pixels:count,percent:Math.min(100,100*covered/shape.area),
   mean:covered>0&&invalid<=tolerance?weighted/covered:null,min:count?min:null,max:count?max:null,complete,
@@ -96,10 +106,11 @@ const gridCache=new WeakMap();
 function gridInfo(raster){
   const d=raster.d,z=d.z,dx=d.cs,dy=d.csy||dx;
   const missing=coefficientNoData(d,raster);
-  const key=[raster._dataRev,d._rev,d.nc,d.nr,dx,dy,...missing].join('|');
+  const key=[raster._dataRev,d._rev,d.nc,d.nr,d.xll,d.yll,dx,dy,...missing].join('|');
   const prior=gridCache.get(raster);
   if(prior&&prior.grid===d&&prior.z===z&&prior.key===key&&raster._geomInfo===prior.stats)return prior.stats;
   let count=0,invalid=0,sum=0,min=Infinity,max=-Infinity;
+  let westCol=d.nc,eastCol=-1,northRow=d.nr,southRow=-1;
   const usable=Number.isSafeInteger(d.nc)&&d.nc>0&&Number.isSafeInteger(d.nr)&&d.nr>0&&
     dx>0&&dy>0&&Number.isFinite(dx*dy)&&z?.length===d.nc*d.nr;
   if(usable)for(let i=0;i<z.length;i++){
@@ -107,32 +118,82 @@ function gridInfo(raster){
     if(!Number.isFinite(c)||missing.has(c))continue;
     if(c<0||c>1){invalid++;continue;}
     sum+=c;count++;min=Math.min(min,c);max=Math.max(max,c);
+    const col=i%d.nc,row=Math.floor(i/d.nc);
+    westCol=Math.min(westCol,col);eastCol=Math.max(eastCol,col);
+    northRow=Math.min(northRow,row);southRow=row;
   }
+  // z começa no norte. Inclui a célula inteira também em grades com um único valor.
+  const validBounds=count&&Number.isFinite(d.xll)&&Number.isFinite(d.yll)
+    ?[d.xll+westCol*dx,d.yll+(d.nr-1-southRow)*dy,d.xll+(eastCol+1)*dx,d.yll+(d.nr-northRow)*dy]:null;
   // Todas as células desta grade regular têm a mesma área no plano da projeção.
-  const stats={nc:d.nc,nr:d.nr,csx:dx,csy:dy,nVal:count,invalid,usable,
+  const stats={nc:d.nc,nr:d.nr,csx:dx,csy:dy,nVal:count,invalid,usable,validBounds,
     area2D:usable?count*dx*dy:null,mean:count&&!invalid?sum/count:null,
     zmin:count?min:null,zmax:count?max:null};
   raster._geomInfo=stats;raster._geomInfoKey=z?.length;
   gridCache.set(raster,{grid:d,z,key,stats});
   return stats;
 }
-function rasterSummary(raster,compact=false){
+function classifiedMapBounds(raster){
+  const extent=gridInfo(raster).validBounds;
+  if(!extent)return null;
+  const [w,s,e,n]=extent,crs=rasterCRS(raster);
+  try{
+    const corners=[[w,s],[w,n],[e,s],[e,n]].map(point=>proj4(crs,'EPSG:4326',point));
+    if(corners.every(([lng,lat])=>Number.isFinite(lng)&&Number.isFinite(lat)&&Math.abs(lat)<=90&&Math.abs(lng)<=180))
+      return L2.latLngBounds(corners.map(([lng,lat])=>[lat,lng]));
+  }catch(_){}
+  return null;
+}
+function metricasCoeficiente(raster){
   const s=gridInfo(raster),factor=metresSquared(rasterCRS(raster));
   let message='';
   if(!s.usable)message='Grade C indisponível.';
   else if(s.invalid)message='A grade contém coeficientes fora da faixa de 0 a 1.';
   else if(!s.nVal)message='A grade está sem células com C válido.';
   else if(factor==null)message='Use um CRS projetado para ponderar o C pela área.';
-  let html=ppMetricLine(raster.runoffMeta?.pendingReason==='NO_CLASS'?'C médio da área classificada':'C médio',message?'Indisponível':fmtNum(s.mean,3));
+  const inteiro=raster.runoffMeta?.meanScope==='entire-selected-area'?raster.runoffMeta:null;
+  const recorte=raster.runoffMeta?.meanScope==='clipped-valid-area'?raster.runoffMeta:null;
+  const media=message?null:recorte?recorte.weightedC:inteiro?.weightedC??s.mean;
+  const area=s.usable&&factor!=null?(recorte?.meanAreaM2??inteiro?.meanAreaM2??s.area2D*factor):null;
+  return {s,inteiro,recorte,message,media,area};
+}
+function dadosDoCoeficiente(raster){
+  const {s,inteiro,message,media,area}=metricasCoeficiente(raster),m=raster.runoffMeta;
+  const fonte=m&&cSourceInfo(m.settings||{profile:m.profile});
+  return {medio:media,minimo:s.nVal?s.zmin:null,maximo:s.nVal?s.zmax:null,
+    areaValidaM2:area,celulasValidas:s.nVal,abrangencia:m?.meanScope==='clipped-valid-area'?'área válida do recorte ponderada pela interseção das células':inteiro?'área selecionada com exclusões descontadas':'células classificadas',
+    limite:m?.limite?String(m.limite):null,referencia:fonte?[fonte.short,fonte.table].filter(Boolean).join(' · '):null,
+    observacao:message||null};
+}
+function rasterSummary(raster,compact=false){
+  const {s,inteiro,recorte,message,media,area}=metricasCoeficiente(raster);
+  let html=ppMetricLine(raster.runoffMeta?.pendingReason==='NO_CLASS'?'C médio da área classificada':'C médio',message?'Indisponível':fmtNum(media,3));
   if(message)html+='<div class="hint">'+message+'</div>';
   if(compact)return html;
   if(s.nVal){
     html+=ppMetricLine('C mínimo',fmtNum(s.zmin,3))+ppMetricLine('C máximo',fmtNum(s.zmax,3));
   }
-  if(s.usable&&factor!=null)html+=ppMetricLine('Área com C válido',fmtNum(s.area2D*factor,2)+' m²');
+  if(area!=null)html+=ppMetricLine('Área com C válido',fmtNum(area,2)+' m²');
+  if(recorte?.targetAreaM2>0)html+=ppMetricLine('Cobertura do recorte',fmtNum(Math.min(100,100*area/recorte.targetAreaM2),2)+'%');
+ if(inteiro)html+=ppMetricLine('Cobertura da área analisada','100%');
+  if(inteiro?.exclusions)html+=ppMetricLine('Área bruta',fmtNum(inteiro.exclusions.grossAreaM2,2)+' m²')+
+    ppMetricLine('Área excluída',fmtNum(inteiro.exclusions.excludedAreaM2,2)+' m²')+
+    ppMetricLine('Polígonos de exclusão',esc(inteiro.exclusions.names.join(', ')));
   const m=raster.runoffMeta;
   if(s.nVal&&m?.validPixels===s.nVal&&m.analysisPixels>s.nVal&&m.analysisPixels<=s.nc*s.nr)
     html+=ppMetricLine('Cobertura da área analisada',fmtNum(100*s.nVal/m.analysisPixels,2)+'%');
+  return html;
+}
+function sourcePhotoNode(raster){
+  const id=raster.runoffMeta?.sourceOrthoId||raster.src?.orthoId;
+  return id&&S.img?.url&&S.img._ortoId===id?{t:'I',id:0,o:S.img}:null;
+}
+function mapButtons(raster,info){
+  if(!info.validBounds)return '';
+  const id=esc(String(raster.id)),photo=sourcePhotoNode(raster);
+  let html='<button type="button" class="tbtn gm-c-map" data-c-map="'+id+'">Ver área classificada</button>';
+  if(photo&&!treeNodeShown(photo))
+    html+='<button type="button" class="tbtn gm-c-map" data-c-photo="'+id+'">Mostrar ortofoto de origem</button>';
   return html;
 }
 function rasterProperties(raster){
@@ -147,7 +208,7 @@ function rasterProperties(raster){
     ppMetricLine('Células com C válido',info.nVal.toLocaleString('pt-BR'))+ppMetricLine('CRS',esc(String(crs)));
   return '<label class="field">Propriedades — coeficiente de escoamento</label>'+
     ppCardHTML('Método Racional',name+reference+rasterSummary(raster)+area+(meta?.pendingReason==='NO_CLASS'?ppMetricLine('Área a enquadrar',fmtArea(meta.pendingPixels*info.csx*info.csy)):''),'data-c-raster')+
-    ppCardHTML('Grade e resolução',grid+tiffButton(raster));
+    ppCardHTML('Grade e resolução',grid+mapButtons(raster,info)+tiffButton(raster));
 }
 function preferredRaster(rasters=S.rasters.filter(isC)){
   return rasters.find(r=>String(r.id)===String(S.hidro?.cZoneRasterId))||
@@ -216,11 +277,15 @@ function polygonProperties(layer){
       const mean=Number.isFinite(stats.mean);
       entry.body=ppMetricLine(!stats.complete&&raster.runoffMeta?.pendingReason==='NO_CLASS'?'C médio da área classificada':'C médio',mean?fmtNum(stats.mean,3):'Indisponível')+
         (stats.invalid>0&&!mean?hint('Há coeficientes fora da faixa de 0 a 1.'):
+          !stats.covered&&stats.excludedArea>0&&stats.netPercent===null?hint('O polígono está integralmente na área de exclusão.'):
           !stats.covered?hint('O polígono está sem cobertura de C.'):
           !stats.complete?hint('A média considera a parte do polígono com C válido.'):'')+
         ppMetricLine('Área do polígono',fmtNum(stats.area*factor,2)+' m²')+
+        (stats.excludedArea>0?ppMetricLine('Área excluída',fmtNum(stats.excludedArea*factor,2)+' m²')+
+          ppMetricLine('Área líquida',fmtNum(stats.netArea*factor,2)+' m²'):'')+
         ppMetricLine('Área com C válido',fmtNum(stats.covered*factor,2)+' m²')+
-        ppMetricLine('Cobertura',fmtNum(stats.percent,2)+'%');
+        (stats.excludedArea>0?ppMetricLine('Cobertura da área líquida',stats.netPercent===null?'—':fmtNum(stats.netPercent,2)+'%'):
+          ppMetricLine('Cobertura',fmtNum(stats.percent,2)+'%'));
     }catch(e){
       if(e.name==='AbortError'){
         if(dockQuery===entry){
@@ -293,7 +358,23 @@ async function forFeature(raster,base,feature,control={}){
  if(!isC(raster))throw Error('Escolha uma camada C do Método Racional.');
  const project=S.projectId,work=S.workCRS,generation=root.GeoMineSessionAutosave?.state?.generation,version=root.GeoMineSessionAutosave?.state?.version,d=raster.d,z=d.z;
  const check=()=>{if(S.projectId!==project||S.workCRS!==work||root.GeoMineSessionAutosave?.state?.generation!==generation||root.GeoMineSessionAutosave?.state?.version!==version||!S.rasters.includes(raster)||raster.d!==d||d.z!==z)throw abortError();control.check?.();};
- check();if(proj4.defs(rasterCRS(raster))?.projName==='longlat')throw Error('A grade C precisa estar em um CRS projetado para calcular áreas.');const result=await integrate(d,polygonMP(base,feature,rasterCRS(raster)),{...control,noData:coefficientNoData(d,raster),check});return {...result,r:raster};
+ check();if(proj4.defs(rasterCRS(raster))?.projName==='longlat')throw Error('A grade C precisa estar em um CRS projetado para calcular áreas.');const query=polygonMP(base,feature,rasterCRS(raster));
+ const options={...control,noData:coefficientNoData(d,raster),check};
+ let mask=raster.runoffMeta?.exclusions;
+ if(!mask&&raster.src?.kind==='raster-mask-clip'&&raster._exactClipRings?.length)
+   mask={kept:polygonMP({crs:S.workCRS},{multi:true,geom:raster._exactClipRings},rasterCRS(raster)),removed:[]};
+ if(!mask)return {...await integrate(d,query,options),r:raster};
+ // Reintersecta os limites reais nas consultas: a parte excluída de uma célula de borda nunca recebe seu C.
+ const gross=prepared(query).area,intersection=polygonClipping.intersection(query,mask.kept);
+ const removed=mask.removed.length?GeoMineTPIRefineGeometry.area(polygonClipping.intersection(query,mask.removed)):0;
+ const net=Math.max(0,gross-removed),stats=intersection.length?await integrate(d,intersection,options):
+   {covered:0,areaInGrid:0,invalid:0,pixels:0,mean:null,min:null,max:null,status:'SEM_DADOS'};
+ const tolerance=Math.max(1e-6,gross*1e-8),missing=Math.max(0,gross-stats.covered);
+ // Consumidores que exigem cobertura de toda a bacia continuam distinguindo a área bruta da contribuinte.
+ const complete=stats.covered>0&&missing<=tolerance&&stats.invalid<=tolerance;
+ return {...stats,area:gross,excludedArea:removed,netArea:net,missing,complete,r:raster,
+   percent:Math.min(100,100*stats.covered/gross),netPercent:net>tolerance?Math.min(100,100*stats.covered/net):null,
+   status:stats.invalid>tolerance?'VALOR_C_INVALIDO':!stats.covered?'SEM_DADOS':complete?'CALCULADO':'CALCULADO_AREA_DISPONIVEL'};
 }
 /* GeoTIFF do C. Sai a grade da própria classificação — a mesma que o projeto
    grava —, em Float32 de uma banda: CRS, canto, número de células e tamanho da
@@ -307,11 +388,29 @@ function tiffButton(raster){
 function tiffName(raster){
  const base=String(raster.name||'C').replace(/\.(tiff?|png|jpe?g|jp2|webp|ecw)$/i,'');
  const repeated=S.rasters.some(r=>r!==raster&&isC(r)&&r.name===raster.name);
- return projectSafeName(base+(repeated?' '+raster.id:''),'.tif');
+ const s=raster.src;
+ const nome=s?.kind==='raster-mask-clip'&&s.clipField?[s.clipField,s.clipValue??'sem valor',s.file].join(' '):base;
+ return projectSafeName((repeated?raster.id+' ':'')+nome,'.tif');
 }
-function tiffFile(raster){
+function restoreRunoffTiff(r){
+ let tag;try{tag=r.d?._img0?.getGDALMetadata?.();}catch(_){return;}
+ if(tag?.SOFTWARE!=='GeoMine')return;
+ const recorte=tag.GEOMINE_PRODUTO==='C_RECORTE';
+ if(!recorte&&!String(tag.GRANDEZA||'').startsWith('Coeficiente de escoamento superficial C'))return;
+ const numero=k=>tag[k]==null||tag[k]===''?null:Number(tag[k]);
+ const media=numero('C_MEDIO'),alvo=numero('AREA_ALVO_M2'),area=recorte?numero('AREA_VALIDA_M2'):alvo;
+ r.quantity='runoffCoefficient';r.unit='dimensionless';
+ const profile=tag.PERFIL_C||Object.keys(C_SOURCES).find(k=>[C_SOURCES[k].label,C_SOURCES[k].table].filter(Boolean).join(' · ')===tag.FONTE_C);
+ r.runoffMeta={method:'rational-coverage',limite:tag.LIMITE,sourceLabel:tag.FONTE_C,profile,
+   sourceOrthoName:tag.ORTOFOTO,workCRS:r.d.crs||S.workCRS};
+ if(Number.isFinite(area)&&area>=0&&Number.isFinite(alvo)&&alvo>=0&&
+    (Number.isFinite(media)&&media>=0&&media<=1||recorte&&media==null&&area===0))
+   Object.assign(r.runoffMeta,{meanScope:recorte?'clipped-valid-area':'entire-selected-area',weightedC:media,meanAreaM2:area,targetAreaM2:alvo});
+ if(recorte)Object.assign(r.src,{clipField:tag.CAMPO,clipValue:tag.VALOR,maskLayer:tag.CAMADA_MASCARA});
+}
+function tiffFile(raster,grade){
  if(!isC(raster)||!S.rasters.includes(raster))throw Error('a camada C não está mais no projeto.');
- const g=typeof projectNativeRasterGradeToSave==='function'?projectNativeRasterGradeToSave(raster):raster.d;
+ const g=grade||(typeof projectNativeRasterGradeToSave==='function'?projectNativeRasterGradeToSave(raster):raster.d);
  const dx=Number(g.cs),dy=Number(g.csy||g.cs),crs=String(g.crs||rasterCRS(raster)||'');
  if(!Number.isSafeInteger(g.nc)||!Number.isSafeInteger(g.nr)||g.nc<1||g.nr<1||!(dx>0)||!(dy>0)||!Number.isFinite(dx*dy)||
     !Number.isFinite(g.xll)||!Number.isFinite(g.yll)||g.z?.length!==g.nc*g.nr)throw Error('a grade da camada está incompleta. Gere o C novamente.');
@@ -322,7 +421,16 @@ function tiffFile(raster){
    bandDescription:'C (Método Racional)',
    metadata:{CAMADA:raster.name,GRANDEZA:'Coeficiente de escoamento superficial C · Método Racional · adimensional',
      FONTE_C:source?[source.label,source.table].filter(Boolean).join(' · '):meta.sourceLabel,FONTE_C_URL:source?.url,
-     ORTOFOTO:meta.sourceOrthoName,LIMITE:meta.limite,CLASSIFICADO_EM:raster.src?.at,SOFTWARE:'GeoMine'}});
+     ORTOFOTO:meta.sourceOrthoName,LIMITE:meta.limite,CLASSIFICADO_EM:raster.src?.at,SOFTWARE:'GeoMine',
+     ...(meta.surveyScenarioAreaM2?{ENQUADRAMENTO:'Cenário do projeto, sujeito à confirmação do revestimento',CLASSES_DO_PROJETO:JSON.stringify(meta.settings.surveyClasses),
+       AREA_ENQUADRADA_M2:meta.surveyScenarioAreaM2,FRESTAS_M2:meta.surveyNeighborAreaM2}:{}),
+     ...(Number.isFinite(meta.slopeMdtAreaM2)?{CRITERIO_RELEVO:meta.slopeCriterion,AREA_C_COM_DECLIVIDADE_MDT_M2:meta.slopeMdtAreaM2,
+       AREA_C_COM_FAIXA_INFORMADA_M2:meta.slopeFallbackAreaM2}:{}),
+     ...(meta.exclusions?{POLIGONOS_EXCLUIDOS:meta.exclusions.names.join(' | '),AREA_BRUTA_M2:meta.exclusions.grossAreaM2,
+       AREA_EXCLUIDA_M2:meta.exclusions.excludedAreaM2,AREA_LIQUIDA_M2:meta.targetAreaM2}:{}),
+     ...(meta.meanScope==='clipped-valid-area'?{GEOMINE_PRODUTO:'C_RECORTE',C_MEDIO:meta.weightedC,AREA_VALIDA_M2:meta.meanAreaM2,
+       AREA_ALVO_M2:meta.targetAreaM2,CAMPO:raster.src?.clipField,VALOR:raster.src?.clipValue,CAMADA_MASCARA:raster.src?.maskLayer,PERFIL_C:meta.profile}:{}),
+     ...(meta.meanScope==='entire-selected-area'?{C_MEDIO:meta.weightedC,AREA_ALVO_M2:meta.targetAreaM2}:{})}});
  return {name:tiffName(raster),buffer,nc:g.nc,nr:g.nr,crs};
 }
 /* `automatic` é a chamada feita ao concluir "Gerar C". Uma falha aqui não
@@ -342,19 +450,24 @@ async function downloadTiff(raster,options={}){
 }
 function boot(){
  document.addEventListener('click',event=>{
-  const button=event.target.closest?.('[data-c-tiff]');if(!button)return;
+  const button=event.target.closest?.('[data-c-tiff],[data-c-map],[data-c-photo]');if(!button)return;
   event.preventDefault();
-  const raster=S.rasters.find(r=>String(r.id)===button.dataset.cTiff&&isC(r));
+  const {cTiff,cMap,cPhoto}=button.dataset;
+  const raster=S.rasters.find(r=>String(r.id)===(cTiff??cMap??cPhoto)&&isC(r));
   if(!raster){toast('A camada C não está mais no projeto.');return;}
-  void downloadTiff(raster);
+  if(cTiff!==undefined){void downloadTiff(raster);return;}
+  const node=cPhoto!==undefined?sourcePhotoNode(raster):{t:'R',id:raster.id,o:raster};
+  if(!node)return;
+  if(!treeNodeShown(node)){treeSetDisplayVisibility(node,true);zApply();refreshUI();}
+  if(cMap!==undefined)zoomRasterArvore(node);
  });
  document.addEventListener('change',event=>{
   const select=event.target.closest?.('[data-c-polygon-raster]');if(!select)return;
   S.hidro.cZoneRasterId=select.value||null;root.GeoMineSessionAutosave?.markDirty('camada C do polígono');propRefresh();
  });
 }
-root.GeoMineCZonal={forFeature,isC,openPolygon,gridInfo,valuesForSave,rasterProperties,rasterSummary,polygonProperties,
- preferredId,tiffFile,tiffButton,downloadTiff,cancel(){dockQuery=null;},leavePolygon(){dockQuery=null;},
- engine:{integrate,clipAxis,ringArea,polygonMP}};
+root.GeoMineCZonal={forFeature,isC,openPolygon,gridInfo,dadosDoCoeficiente,classifiedMapBounds,valuesForSave,rasterProperties,rasterSummary,polygonProperties,
+ preferredId,tiffFile,tiffButton,downloadTiff,restoreRunoffTiff,cancel(){dockQuery=null;},leavePolygon(){dockQuery=null;},
+ engine:{integrate,visitMaskCells,prepared,metresSquared,noDataValues:coefficientNoData,clipAxis,ringArea,polygonMP}};
 if(typeof document!=='undefined'){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();}
 })(typeof window!=='undefined'?window:globalThis);

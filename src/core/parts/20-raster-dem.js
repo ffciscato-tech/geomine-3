@@ -173,13 +173,13 @@ function rasterPainter(r,mn,rng){
   const modo=(r.style&&r.style.mode)||'hipso';
   const px=col=>{const c=String(col||'#777777');
     return [parseInt(c.slice(1,3),16)||0,parseInt(c.slice(3,5),16)||0,parseInt(c.slice(5,7),16)||0];};
-  if(modo==='cn'||modo==='slopeclass'||modo==='classes'){
+  if(modo==='c'||modo==='cn'||modo==='slopeclass'||modo==='classes'){
     const cs=(r.style.classes||[]).map(x=>({...x,rgb:px(x.color)})), fb=px('#777777');
-    if(modo==='cn'){
+    if(modo==='c'||modo==='cn'){
       const find=cCoverClassFinder(cs);
       return (d,k,z,out)=>{
-        if(!Number.isFinite(d.z[k]))return false;
-        const q=cs[find(d,k)];if(r._runoffOrto&&q?.vis===false)return false;
+        const v=d.z[k];if(!Number.isFinite(v)||(modo==='c'&&(v<0||v>1)))return false;
+        const q=cs[find(d,k)];if((modo==='c'||r._runoffOrto)&&q?.vis===false)return false;
         const c=q?q.rgb:fb;out[0]=c[0];out[1]=c[1];out[2]=c[2];return true;
       };
     }
@@ -313,7 +313,7 @@ function reduceGrid(g, maxCells, maxSide){
 async function rasterURLPlot(r,options={}){
   // Ajustar a escala da prévia usa a grade já carregada. TIFF nativo só é
   // necessário na saída em alta resolução, não a cada movimento da barra.
-  let g=options.preview&&r.d?.z?r.d:await gridProd(r,'plotar a superfície');
+  let g=rasGradeCobertura(r)||(options.preview&&r.d?.z?r.d:await gridProd(r,'plotar a superfície'));
   /* `_url` pertence exclusivamente ao Mapa 2D: renderRaster() reprojeta sua
      grade para Web Mercator antes de criar esse bitmap. Reutilizar `_url` na
      prancha e posicioná-lo nos bounds UTM deformava/deslocava o DEM em relação
@@ -648,7 +648,7 @@ function renderRaster(r,options={}){
      overlay fica apenas como prévia, ocultada quando a janela HD termina;
      não se desenha um segundo canvas nativo por cima dos mesmos pixels. */
   const usaTiles=demTilesAtivo(r);
-  let gsrc=r.dispFull&&!usaTiles?rasterGradeOriginalCanvas(r):null,
+  let gsrc=r.dispFull&&!usaTiles?(rasGradeCobertura(r)||rasterGradeOriginalCanvas(r)):null,
     nativoNoOverlay=!!gsrc;
   /* Se a grade original inteira cabe no canvas, ela ja e a fonte de maior
      detalhe. Manter tambem a GridLayer ativa desenharia o mesmo MDT duas
@@ -1220,6 +1220,7 @@ function rasterTileCacheGet(gl,cv,coords){
   if(!saved)return false;
   cache.delete(key);cache.set(key,saved);
   cv.getContext('2d').drawImage(saved.canvas,0,0);
+  if(saved.canvas._demReadMode)cv._demReadMode=saved.canvas._demReadMode;
   return true;
 }
 function rasterTileCachePut(gl,cv,coords){
@@ -1338,10 +1339,10 @@ function syncDemTiles(r){
       /* A previa aparece somente enquanto os tiles estao carregando. Quando
          a janela original fica pronta, some para nao somar duas opacidades
          (0,8 sobre 0,8 virava visualmente 0,96). */
-      gl.on('loading',()=>{if(vigente()){gl._demFallbackHole=false;demPreviewOpacity(R,false);}});
+      gl.on('loading',()=>{if(vigente()){gl._demFallbackHole=false;demPreviewOpacity(R,false);atualizarResolucaoMDTNoMapa(R);}});
       gl.on('load',()=>{if(vigente()){
         gl._demFallbackHole=demTileFallbackState(gl).hole;
-        demPreviewOpacity(R,!gl._demFallbackHole);
+        demPreviewOpacity(R,!gl._demFallbackHole);atualizarResolucaoMDTNoMapa(R);
         if(rasCur===R){rasResInfo();rasSyncResolutionControls(R);}
       }});
       _demGrids.set(id,gl);gl.addTo(map);
@@ -1376,8 +1377,9 @@ function demTilesRefresh(r){
   return true;
 }
 async function buildDemTile(cv,coords,r,forcaPrevia,job){
-  const d=(!r.d._img0&&r.d._full)?r.d._full:r.d, W0=d._W0||d.nc, H0=d._H0||d.nr;
-  const bb=d._bb||[d.xll,d.yll,d.xll+d.nc*d.cs,d.yll+d.nr*(d.csy||d.cs)];
+  const tematica=rasGradeCobertura(r),d=tematica||((!r.d._img0&&r.d._full)?r.d._full:r.d);
+  const W0=tematica?d.nc:d._W0||d.nc,H0=tematica?d.nr:d._H0||d.nr;
+  const bb=(!tematica&&d._bb)||[d.xll,d.yll,d.xll+d.nc*d.cs,d.yll+d.nr*(d.csy||d.cs)];
   const [Wb,Sb,Eb,Nb]=bb, gx=(Eb-Wb)/W0, gy=(Nb-Sb)/H0;     // m/pixel do NATIVO
   // grade de warp 9×9: pixel do tile -> pixel nativo do GeoTIFF
   const OUT=cv.width||256,N=9,stMapa=256/(N-1),st=OUT/(N-1),
@@ -1399,9 +1401,11 @@ async function buildDemTile(cv,coords,r,forcaPrevia,job){
   const stats=(r.dispFull&&d._sourceStats)||(r._st||(r._st=rasterStats(r.d))),
     mn=stats.mn, rng=(stats.mx-stats.mn)||1;
   // --- zoom afastado: a grade de tela já basta (nada é lido do arquivo) ---
-  if(forcaPrevia||!d._img0||(!r.dispFull&&dpp>=fPrev*0.95)){
+  if(tematica||forcaPrevia||!d._img0||(!r.dispFull&&dpp>=fPrev*0.95)){
     pintaTileDaGrade(cv,r,d,SX,SY,N,st,fPrev,mn,rng,W0,H0,
       clipAceita,Wb,Nb,gx,gy);
+    if(tematica){cv._demReadMode=dpp<=1?'full':'zoom';return 'native';}
+    cv._demReadMode=d===r.d._full?(dpp<=1?'full':'zoom'):'preview';
     return 'preview';
   }
   // --- pirâmide: a menor imagem que ainda atende esta densidade ---
@@ -1461,6 +1465,7 @@ async function buildDemTile(cv,coords,r,forcaPrevia,job){
     }
   }
   ctx.putImageData(id,0,0);
+  cv._demReadMode=f===1&&fY===1&&rw>=wx1-wx0&&rh>=wy1-wy0?'full':'zoom';
   return 'native';
 }
 function rasterTileClipper(r){
@@ -2717,6 +2722,7 @@ async function addRasterFromTIFF(f, fname, fsize,control){
     // The original always supplies native tiles. Import may hold that grid
     // until its durable source and workspace have been committed.
     demHD:true, dispFull:true};
+  GeoMineCZonal.restoreRunoffTiff(r);
   if(control?.deferNative)Object.defineProperty(r,'_nativeCopyPending',{value:true,writable:true,configurable:true});
   /* Mantém a fonte intacta nesta sessão. Com a pasta configurada, o
      salvamento automático copia este GeoTIFF sem reamostrar seus pixels. */
@@ -2932,7 +2938,7 @@ function rasGerarClasses(){
     const c={min:mn,max:mx,color:RAS_CLASS_COL[ci],vis:true,_autoLabel:true};
     c.label=rasClassRangeLabel(c,rasCur);cs.push(c);
   }
-  rasCur.style.classes=cs;rasCur.style.mode='classes';
+  rasMudarEstilo(rasCur,'classes');rasCur.style.classes=cs;
   rasClassDraft=rasClassClone(cs);rasClassDraftOk=true;
   document.getElementById('rasMode').value='classes';rasClassListRender();
   toast(`${N} classes geradas — os limites, nomes e cores podem ser editados`);
@@ -2951,6 +2957,11 @@ function openRasProps(r){
     });
   }
   const isRunoff=window.GeoMineCZonal?.isC(r),summary=document.getElementById('rasCMedia');
+  const menuEstilo=document.getElementById('rasMode');
+  const temCoberturaC=!!isRunoff&&rasClassesCoberturaC(r).length>0;
+  menuEstilo.querySelector('[value="c"]').disabled=!temCoberturaC;
+  menuEstilo.querySelector('[value="cn"]').disabled=!!isRunoff;
+  if(temCoberturaC&&(r.style.mode==='cn'||r.style.mode==='c'))rasMudarEstilo(r,'c');
   summary.hidden=!isRunoff;
   summary.innerHTML=isRunoff?GeoMineCZonal.rasterSummary(r,true)+GeoMineCZonal.tiffButton(r):'';
   document.getElementById('rasRename').value=r.name;
@@ -3336,12 +3347,16 @@ function bindRasModal(){
     const md=document.getElementById('rasMode'), bx=document.getElementById('rasSolidaBox');
     if(bx) bx.style.display=(md&&md.value==='solida')?'':'none';
   };
+  document.getElementById('rasEstiloCopiar').onclick=()=>rasTransferirEstilo.copiar(rasCur);
+  document.getElementById('rasEstiloColar').onclick=()=>rasTransferirEstilo.colar(rasCur);
   const rmd=document.getElementById('rasMode');
   if(rmd)rmd.onchange=()=>{
     if(rasCur){
-      rasCur.style=rasCur.style||{};rasCur.style.mode=rmd.value;
-      if(rmd.value==='classes'&&!Array.isArray(rasClassDraft))
+      rasMudarEstilo(rasCur,rmd.value);
+      if(rmd.value==='classes'){
         rasClassDraft=rasClassClone(rasCur.style.classes);
+        rasClassDraftOk=rasClassValidate(rasClassDraft).ok;
+      }else rasClassDraft=null;
     }
     rasClassListRender();rasSolidaSync();
   };
@@ -3630,7 +3645,7 @@ function bindRasModal(){
     if(!rasCur)return;
     const novoModo=document.getElementById('rasMode').value;
     if(novoModo==='classes'&&!rasClassCommitDraft(true))return;
-    rasCur.style.mode=novoModo;
+    rasMudarEstilo(rasCur,novoModo);
     rasCur.style.opacity=+document.getElementById('rasOp').value;
     { const cs=document.getElementById('rasSolidaCor');
       if(cs) rasCur.style.solidColor=cs.value; }
@@ -3660,7 +3675,7 @@ function bindRasModal(){
         if(!rasCur) return;
         const md=document.getElementById('rasMode'), op=document.getElementById('rasOp'),
               sc=document.getElementById('rasSolidaCor');
-        if(md) rasCur.style.mode=md.value;
+        if(md)rasMudarEstilo(rasCur,md.value);
         if(op) rasCur.style.opacity=+op.value;
         if(sc) rasCur.style.solidColor=sc.value;
         rasCur._urlHi=null;rasCur._hiKey=null;

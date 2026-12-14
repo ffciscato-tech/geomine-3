@@ -19,7 +19,7 @@
     // unlabelled TIFF measures bare earth, bathymetry or vertical metres.
     return ![r,r.d,r.d._full].filter(Boolean).some(v=>nonElevation.has(tag(v.quantity))||
       nonElevationUnits.has(tag(v.unit))||v._cnOrto||v._cnSlope||v._cnClass||v._d8Source)&&
-      !['cn','slopeclass'].includes(tag(r.style?.mode));
+      !['c','cn','slopeclass'].includes(tag(r.style?.mode));
   }
   function generatedInWorkCRS(r){
     return [r,r.d,r.d?._full].filter(Boolean).some(v=>v._lidarGroundMDT===true||

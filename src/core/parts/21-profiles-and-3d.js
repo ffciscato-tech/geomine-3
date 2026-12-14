@@ -1131,6 +1131,7 @@ async function build3D(){
        a malha inteira desaparecia, restando apenas vetores sobre fundo vazio. */
     const isCava=(pv.papel==='cava'||pv.papel==='dce'||pv.papel==='estrada');
     const solid=(tex3d==='solida')?hexToRGB01(pv.cor||'#8d5524'):null;
+    const corCobertura=!solid?v3CorCobertura(R):null;
     /* Resolve o limite antes dos dois caminhos de malha. A versão anterior
        só o aplicava à grade visual; uma TIN exata ignorava o limite e deixava
        triângulos inteiros sobrar na borda (os “dentes” do 3D). */
@@ -1173,7 +1174,7 @@ async function build3D(){
       if(!m.indices||!m.indices.length)continue;
       const src=m.positions,idx=m.indices,
         modo3=(R.style&&R.style.mode)||'hipso_hs',
-        indexed3=!['classes','cn','slopeclass'].includes(modo3);
+        indexed3=!['classes','c','cn','slopeclass'].includes(modo3);
       if(src.length%3||idx.length%3)throw new Error('TIN com estrutura de faces inválida.');
       for(let i=0;i<src.length;i++)if(!Number.isFinite(src[i]))throw new Error('TIN com coordenada inválida.');
       for(let i=0;i<idx.length;i++)if(!Number.isInteger(idx[i])||idx[i]<0||idx[i]>=src.length/3)
@@ -1189,7 +1190,7 @@ async function build3D(){
       if(indexed3){
         for(let vi=0;vi<nv;vi++){
           const X=src[3*vi],Y=src[3*vi+1],Z=src[3*vi+2],q=3*vi,
-            fc=v3RasterStyleColor(R,Z,zmn,zmx,solid);
+            fc=corCobertura?.(X,Y)||v3RasterStyleColor(R,Z,zmn,zmx,solid);
           pos[q]=X-OX;pos[q+1]=Z-zmnG;pos[q+2]=-(Y-OY);
           col[q]=fc[0];col[q+1]=fc[1];col[q+2]=fc[2];
           if(uv)drape.writeUV(X,Y,uv,2*vi);
@@ -1199,7 +1200,8 @@ async function build3D(){
       }else for(let t=0;t<nT;t++){
         const a=idx[3*t],b=idx[3*t+1],c=idx[3*t+2],
           zm=(src[3*a+2]+src[3*b+2]+src[3*c+2])/3,
-          fc=v3RasterStyleColor(R,zm,zmn,zmx,solid);
+          fc=corCobertura?.((src[3*a]+src[3*b]+src[3*c])/3,(src[3*a+1]+src[3*b+1]+src[3*c+1])/3)
+             ||v3RasterStyleColor(R,zm,zmn,zmx,solid);
         [a,b,c].forEach((vi,k)=>{
           const X=src[3*vi],Y=src[3*vi+1],Z=src[3*vi+2],q=(3*t+k)*3;
           pos[q]=X-OX;pos[q+1]=Z-zmnG;pos[q+2]=-(Y-OY);
@@ -1298,7 +1300,7 @@ async function build3D(){
         reserveGeometry(nv*(36+(db?8:0))+tile.indices.byteLength);
         const pos=new Float32Array(src.length),col=new Float32Array(src.length),uv=db?new Float32Array(nv*2):null;
         for(let i=0;i<nv;i++){
-          const X=src[3*i],Y=src[3*i+1],Z=src[3*i+2],fc=v3RasterStyleColor(R,Z,zmn,zmx,solid);
+          const X=src[3*i],Y=src[3*i+1],Z=src[3*i+2],fc=corCobertura?.(X,Y)||v3RasterStyleColor(R,Z,zmn,zmx,solid);
           pos[3*i]=X-OX;pos[3*i+1]=Z-zmnG;pos[3*i+2]=-(Y-OY);
           col[3*i]=fc[0];col[3*i+1]=fc[1];col[3*i+2]=fc[2];
           if(uv)drape.writeUV(X,Y,uv,2*i);

@@ -324,14 +324,14 @@ function showLoad(t){
   if(base!==_loadBase){ _loadBase=base;
     if(typeof cmdLog==='function') cmdLog('▶ '+t,'etapa'); }
 }
-function hideLoad(outcome){
+function hideLoad(outcome,finalLog){
   window.GeoMineLoadProgress?.end();
   const projectActive=window.GeoMineLoadProgress?.projectActive?.();
   const st=document.getElementById('cmdStatus'); if(st&&!projectActive) st.style.display='none';
   const px=document.getElementById('cmdStatusPct'); if(px&&!projectActive) px.textContent='';
   document.getElementById('loading').classList.remove('on');
   progEnd(); _loadBase=null;
-  if(outcome!=='awaiting-drive'&&typeof cmdLog==='function') cmdLog(outcome==='error'?'■ importação encerrada com falha':outcome==='cancel'?'■ cancelado':'■ concluído',outcome==='error'?'erro':outcome==='cancel'?'avisa':'ok');
+  if(outcome!=='awaiting-drive'&&typeof cmdLog==='function') cmdLog(finalLog||(outcome==='error'?'■ importação encerrada com falha':outcome==='cancel'?'■ cancelado':'■ concluído'),outcome==='error'?'erro':outcome==='cancel'?'avisa':'ok');
 }
 /* --------------------------------------------------------------------------
    PROGRESSO COM TEMPO RESTANTE

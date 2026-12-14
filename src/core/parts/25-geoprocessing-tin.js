@@ -1185,102 +1185,257 @@ function refreshGtPanel(){
   refreshClipPanel();
   refreshPubList();
 }
-/* ===========================================================================
-   RECORTE DE RASTER POR MÁSCARA (Geoproc)
-   Varredura por linha (scanline, regra par-ímpar): para cada linha da grade,
-   cruza a cota Y do centro das células com todas as arestas dos polígonos,
-   ordena as interseções e preenche os trechos ímpares. Custo O(linhas×arestas),
-   não O(células×vértices) — por isso roda na grade nativa sem travar. Buracos
-   (anéis internos) e multipartes saem de graça na regra par-ímpar.
-   =========================================================================== */
-function clipGridByRings(g, rings, opt){
-  const {invert=false, crop=true, buf=0}=opt||{};
-  const csy=g.csy||g.cs;
-  // bbox dos anéis
-  let mnX=Infinity,mnY=Infinity,mxX=-Infinity,mxY=-Infinity;
-  rings.forEach(r=>r.forEach(([x,y])=>{ if(x<mnX)mnX=x; if(x>mxX)mxX=x;
-    if(y<mnY)mnY=y; if(y>mxY)mxY=y; }));
-  if(!isFinite(mnX)) throw new Error('máscara sem geometria válida');
-  mnX-=buf; mnY-=buf; mxX+=buf; mxY+=buf;
-
-  // recorte da janela de saída (em índices da grade de entrada)
-  const cx = c => g.xll+(c+0.5)*g.cs, cy = r => g.yll+(g.nr-0.5-r)*csy;
-  let c0=0, c1=g.nc-1, r0=0, r1=g.nr-1;
-  if(crop && !invert){
-    c0=Math.max(0, Math.floor((mnX-g.xll)/g.cs));
-    c1=Math.min(g.nc-1, Math.ceil((mxX-g.xll)/g.cs));
-    r0=Math.max(0, Math.floor((g.yll+g.nr*csy-mxY)/csy));
-    r1=Math.min(g.nr-1, Math.ceil((g.yll+g.nr*csy-mnY)/csy));
-    if(c1<c0||r1<r0) throw new Error('a máscara não intersecta o raster');
-  }
-  const nc=c1-c0+1, nr=r1-r0+1;
-  const z=new Float32Array(nc*nr); z.fill(NaN);
-
-  // arestas
-  const E=[];
-  rings.forEach(r=>{ for(let i=0;i<r.length-1;i++){
-    const a=r[i], b=r[i+1];
-    if(a[1]!==b[1]) E.push([a[0],a[1],b[0],b[1]]);
-  }
-  // fecha o anel se vier aberto
-  const a=r[r.length-1], b=r[0];
-  if(a && b && (a[0]!==b[0]||a[1]!==b[1]) && a[1]!==b[1]) E.push([a[0],a[1],b[0],b[1]]);
-  });
-
-  let dentro=0;
-  const xs=[];
-  for(let r=r0;r<=r1;r++){
-    const yc=cy(r);
-    xs.length=0;
-    for(let k=0;k<E.length;k++){
-      const [x1,y1,x2,y2]=E[k];
-      if((y1<=yc)!==(y2<=yc)) xs.push(x1+(yc-y1)*(x2-x1)/(y2-y1));
+const rasRecorte=(()=>{
+  const el=id=>document.getElementById(id),engine=()=>GeoMineCZonal.engine;
+  let ocupado=false;
+  function grupos(L,campo){
+    const mapa=new Map();
+    for(const f of L.features){
+      const valor=campo?f.props?.[campo]:null;
+      const chave=valor==null||valor===''?null:valor;
+      if(!mapa.has(chave))mapa.set(chave,{valor:chave,nome:campo?String(chave??'(sem valor)'):L.name,features:[]});
+      mapa.get(chave).features.push(f);
     }
-    xs.sort((a,b)=>a-b);
-    const dst=(r-r0)*nc;
-    if(!invert){
-      for(let i=0;i+1<xs.length;i+=2){
-        /* Inclui qualquer célula tocada pelo intervalo do polígono. A máscara
-           vetorial aplicada em rasterCanvas remove a meia célula excedente e
-           entrega a borda final exatamente sobre o limite. */
-        let ca=Math.max(c0, Math.floor((xs[i]-g.xll)/g.cs));
-        let cb=Math.min(c1, Math.ceil((xs[i+1]-g.xll)/g.cs)-1);
-        for(let c=ca;c<=cb;c++){ const v=g.z[r*g.nc+c];
-          z[dst+(c-c0)]=v; if(!isNaN(v)) dentro++; }
-      }
-    } else {                       // inverter: começa cheio e apaga o que está dentro
-      for(let c=c0;c<=c1;c++){ const v=g.z[r*g.nc+c]; z[dst+(c-c0)]=v; }
-      for(let i=0;i+1<xs.length;i+=2){
-        let ca=Math.max(c0, Math.floor((xs[i]-g.xll)/g.cs));
-        let cb=Math.min(c1, Math.ceil((xs[i+1]-g.xll)/g.cs)-1);
-        for(let c=ca;c<=cb;c++) z[dst+(c-c0)]=NaN;
-      }
-      for(let c=c0;c<=c1;c++) if(!isNaN(z[dst+(c-c0)])) dentro++;
+    return [...mapa.values()].sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR',{numeric:true}));
+  }
+  function campos(){
+    const L=S.layers.find(l=>String(l.id)===el('clMask').value),select=el('clField'),antigo=select.value;
+    const nomes=L?attrFilterFields(L):[];
+    select.replaceChildren(new Option('Máscara inteira — um GeoTIFF',''),...nomes.map(n=>new Option(n,n)));
+    select.value=nomes.includes(antigo)?antigo:'';previa();
+  }
+  function previa(){
+    const L=S.layers.find(l=>String(l.id)===el('clMask').value),campo=el('clField').value,hint=el('clFieldHint');
+    hint.textContent='';
+    if(L&&campo){
+      const itens=grupos(L,campo),nomes=itens.slice(0,8).map(g=>g.nome);
+      hint.textContent=itens.length+' valor(es) em '+campo+' · '+nomes.join(', ')+(itens.length>8?'…':'');
     }
   }
-  /* A varredura horizontal já é "all touched" em X. Complete também a
-     vizinhança vertical de uma célula para que cantos e segmentos oblíquos
-     não fiquem recuados até o centro da linha seguinte. A expansão não vaza
-     no desenho: rasterCanvas recorta este anel pela geometria vetorial exata. */
-  if(!invert){
-    const centro=z.slice();
-    for(let rr=0;rr<nr;rr++) for(let cc=0;cc<nc;cc++){
-      const oi=rr*nc+cc;
-      if(Number.isFinite(centro[oi])) continue;
-      const gv=Number(g.z[(r0+rr)*g.nc+(c0+cc)]);
-      if(!Number.isFinite(gv)) continue;
-      let toca=false;
-      for(let dr=-1;dr<=1&&!toca;dr++) for(let dc=-1;dc<=1;dc++){
-        if(!dr&&!dc) continue;
-        const ar=rr+dr,ac=cc+dc;
-        if(ar>=0&&ar<nr&&ac>=0&&ac<nc&&Number.isFinite(centro[ar*nc+ac])){toca=true;break;}
+  function geometria(L,grupo,crs){
+    const polys=[];
+    for(const f of grupo.features){
+      if(!f.geom?.length)continue;
+      const partes=engine().polygonMP(L,f,crs);
+      for(const p of partes)polys.push(p);
+    }
+    return polys.length?polygonClipping.union(polys):[];
+  }
+  function janela(g,mp,cortar,folga){
+    const dx=g.cs,dy=g.csy||dx,top=g.yll+g.nr*dy;
+    let esq=0,dir=g.nc,ini=0,fim=g.nr;
+    if(cortar){
+      const {xmin,ymin,xmax,ymax}=engine().prepared(mp);
+      esq=Math.max(0,Math.floor((xmin-folga-g.xll)/dx));
+      dir=Math.min(dir,Math.ceil((xmax+folga-g.xll)/dx));
+      ini=Math.max(0,Math.floor((top-ymax-folga)/dy));
+      fim=Math.min(fim,Math.ceil((top-ymin+folga)/dy));
+    }
+    return {col:esq,row:ini,nc:dir-esq,nr:fim-ini,xll:g.xll+esq*dx,yll:top-fim*dy};
+  }
+  function grade(g,jan,crs){
+    const n=jan.nc*jan.nr;
+    const d={nc:jan.nc,nr:jan.nr,xll:jan.xll,yll:jan.yll,cs:g.cs,csy:g.csy||g.cs,crs,
+      native:true,z:new Float32Array(n).fill(NaN)};
+    if(g._coverDetail)d._coverDetail=new Uint8Array(n);
+    if(g._cnClass)d._cnClass=new Uint8Array(n);
+    return d;
+  }
+  function classesLocais(meta,g,isC){
+    const chave=(codigo,v)=>codigo+'|'+Math.fround(v);
+    const tabela=new Map(),totais=new Map();
+    for(const cls of meta?.classes||[]){
+      const valor=isC?cls.c:cls.cn;
+      if(!Number.isFinite(valor))continue;
+      const cod=isC&&g._coverDetail?cls.coverId||0:!isC&&g._cnClass?cls.broad||0:0;
+      const k=chave(cod,valor);
+      if(!tabela.has(k))tabela.set(k,cls);
+    }
+    return {
+      somar(k,v,a){
+        const codigo=isC?g._coverDetail?.[k]:g._cnClass?.[k],key=chave(codigo||0,v);
+        const base=tabela.get(key);if(!base)return;
+        if(!totais.has(key)){
+          const cl={};
+          for(const campo of ['key','nome','cor','broad','coverId','cn','c','sourceClass','dnitMaterial','cReference'])
+            if(base[campo]!=null)cl[campo]=base[campo];
+          totais.set(key,{...cl,count:0,areaM2:0});
+        }
+        const cl=totais.get(key);cl.count++;cl.areaM2+=a;
+      },
+      lista:()=>[...totais.values()]
+    };
+  }
+  function simbolos(estilo,classes,isC){
+    const s=structuredClone(estilo||{mode:'hipso_hs',opacity:.8});
+    if(!classes)return s;
+    const totais=new Map(classes.map(c=>[(isC?(c.coverId??''):'')+'|'+Math.fround(isC?c.c:c.cn),c.count]));
+    for(const k of ['classes','coverClasses']){
+      if(!rasTemClassesCobertura(s[k]))continue;
+      s[k]=s[k].map(c=>({...c,count:totais.get((isC?(c.coverId??''):'')+'|'+Math.fround(c.value))||0})).filter(c=>c.count>0);
+    }
+    return s;
+  }
+  function metadados(meta,d,classes){
+    const m={};
+    for(const k of ['method','product','profile','settings','sourceLabel','sourceOrthoId','sourceOrthoName','pixelCRS',
+      'reference','componentsReference','guidanceReference','soilReference','soilDescription','rangePolicy','slopeCriterion',
+      'mdt','mdtId','grupo','rock','ant','veg','algoritmo','assumptions']){
+      if(meta?.[k]!=null)m[k]=structuredClone(meta[k]);
+    }
+    Object.assign(m,{classes,workCRS:d.crs,cellSize:d.cs,cellSizeY:d.csy});
+    if(d._cnClass)m.coverCodes=cnCoverPack(d._cnClass);
+    if(d._coverDetail)m.coverDetailCodes=cnCoverPack(d._coverDetail,8);
+    return m;
+  }
+  async function recortar(r,L,grupo,op){
+    const {g,crs,isC,fator,inteira,origem,exclusoes,check}=op;
+    const mascara=geometria(L,grupo,crs);
+    if(!mascara.length)return {nome:grupo.nome,aviso:'Sem geometria de polígono'};
+    const alvo=op.inverter?polygonClipping.difference(inteira,mascara):mascara;
+    let area=alvo.length?polygonClipping.intersection(origem,alvo):[];
+    if(!area.length)return {nome:grupo.nome,aviso:'Sem interseção com o raster'};
+    let removed=[];
+    if(exclusoes){
+      removed=exclusoes.removed?.length?polygonClipping.intersection(alvo,exclusoes.removed):[];
+      area=polygonClipping.intersection(area,exclusoes.kept);
+      if(!area.length)return {nome:grupo.nome,aviso:'Sem área após as exclusões'};
+    }
+    const jan=janela(g,area,op.cortar&&!op.inverter,op.folga);
+    const d=grade(g,jan,crs),semDado=op.semDado,cn=r._cnOrto||r.quantity==='curveNumber',
+      meta=isC||r._runoffOrto?r.runoffMeta:cn?r.cnMeta:null;
+    const categorias=meta?.classes?.length?classesLocais(meta,g,isC):null;
+    let celulas=0;
+    const guardar=(k,a)=>{
+      const v=g.z[k];if(!Number.isFinite(v)||semDado.has(v))return;
+      const i=(Math.floor(k/g.nc)-jan.row)*jan.nc+(k%g.nc-jan.col);
+      d.z[i]=v;celulas++;
+      if(d._cnClass)d._cnClass[i]=g._cnClass[k];
+      if(d._coverDetail)d._coverDetail[i]=g._coverDetail[k];
+      categorias?.somar(k,v,a*(fator||1));
+    };
+    let stats;
+    if(isC)stats=await engine().integrate(g,area,{check,onArea:guardar,noData:semDado});
+    else await engine().visitMaskCells(g,area,{check},guardar);
+    check();
+    const setor=op.campo?op.campo+' '+grupo.nome:L.name;
+    const nome=r.name+' — '+(op.inverter?'fora de ':'')+setor;
+    const classes=categorias?.lista(),agora=new Date().toISOString();
+    const rings=area.flat().map(ring=>crs===S.workCRS?ring:ring.map(p=>proj4(crs,S.workCRS,p)));
+    const produto={name:nome,d,quantity:r.quantity,unit:r.unit,style:simbolos(r.style,classes,isC),
+      src:{kind:'raster-mask-clip',file:r.name,at:agora,maskLayer:L.name,clipField:op.campo,clipValue:grupo.valor,
+        inverted:op.inverter},visible:true,overlay:null,_exactClipRings:rings,_tinAutoClip:false};
+    if(isC||cn||r._runoffOrto){
+      const m=metadados(meta,d,classes||[]);
+      m.limite=op.campo?L.name+' · '+setor:setor;
+      if(isC){
+        produto.quantity='runoffCoefficient';produto.unit='dimensionless';produto._runoffOrto=!!r._runoffOrto;
+        const bruta=engine().prepared(alvo).area*fator,excluida=removed.length?engine().prepared(removed).area*fator:0;
+        Object.assign(m,{meanScope:'clipped-valid-area',weightedC:stats.mean,meanAreaM2:stats.covered*fator,
+          targetAreaM2:Math.max(0,bruta-excluida)});
+        if(removed.length)m.exclusions={kept:area,removed,grossAreaM2:bruta,excludedAreaM2:excluida,names:[...(exclusoes.names||[])]};
+        produto.runoffMeta=m;
+      }else if(cn){produto._cnOrto=true;produto.cnMeta=m;}
+      else{produto._runoffOrto=true;produto.runoffMeta=m;}
+    }
+    return {nome:grupo.nome,produto,celulas};
+  }
+  function arquivo(r){
+    if(GeoMineCZonal.isC(r))return GeoMineCZonal.tiffFile(r);
+    const nome=r.src.clipField?[r.src.clipField,r.src.clipValue??'sem valor',r.src.file].join(' '):r.name;
+    return {name:projectSafeName(nome,'.tif'),buffer:gridParaGeoTIFF(r.d,r.d.crs||S.workCRS,-9999,{
+      metadata:{CAMADA:r.name,CAMADA_MASCARA:r.src.maskLayer,CAMPO:r.src.clipField,VALOR:r.src.clipValue}})};
+  }
+  async function baixar(lista){
+    try{
+      if(lista.some(r=>!S.rasters.includes(r)))throw Error('O recorte já não está no projeto.');
+      if(lista.length===1){
+        const f=arquivo(lista[0]);return await download(new Blob([f.buffer],{type:'image/tiff'}),f.name);
       }
-      if(toca){z[oi]=gv;dentro++;}
+      const zip=new JSZip(),usados=new Set();
+      for(const r of lista){
+        const f=arquivo(r);let nome=f.name,indice=2;
+        while(usados.has(nome.toLowerCase())){nome=f.name.replace(/\.tif$/i,'_'+indice+'.tif');indice++;}
+        usados.add(nome.toLowerCase());zip.file(nome,f.buffer);
+      }
+      const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:1}});
+      return await download(blob,projectSafeName('Recortes '+lista[0].src.maskLayer,'.zip'));
+    }catch(e){toast('Falha ao baixar o recorte. '+e.message);return false;}
+  }
+  function saida(itens,isC,campo){
+    const box=el('clOut'),rs=itens.flatMap(i=>i.produto?[i.produto]:[]);
+    box.replaceChildren();
+    for(const item of itens){
+      const row=document.createElement('div'),r=item.produto;
+      const nome=campo?item.nome:(r?.name||item.nome);
+      if(!r){row.textContent=nome+' · '+item.aviso;box.append(row);continue;}
+      const c=r.runoffMeta?.weightedC;
+      row.textContent=nome+' · '+item.celulas.toLocaleString('pt-BR')+' células com dado'+
+        (isC?' · C médio '+(Number.isFinite(c)?fmtNum(c,3):'indisponível'):'');
+      box.append(row);
+    }
+    if(rs.length){
+      const b=document.createElement('button');b.className='tbtn';b.type='button';
+      b.textContent=rs.length===1?'Baixar GeoTIFF':'Baixar '+rs.length+' GeoTIFFs (.zip)';
+      b.onclick=async()=>{b.disabled=true;try{await baixar(rs);}finally{b.disabled=false;}};
+      box.append(b);
     }
   }
-  return {nc, nr, cs:g.cs, csy, xll:g.xll+c0*g.cs, yll:g.yll+(g.nr-1-r1)*csy, z,
-          native:true, dentro};
-}
+  async function executar(){
+    if(ocupado)return;
+    const r=S.rasters.find(x=>String(x.id)===el('clRaster').value),L=S.layers.find(l=>String(l.id)===el('clMask').value);
+    if(!r||!L||L.gtype!=='polygon'){toast('Escolha o raster e a camada de polígonos.');return;}
+    const campo=el('clField').value,gr=grupos(L,campo);
+    if(!gr.length){toast('A camada de máscara não contém feições.');return;}
+    const projeto=S.projectId,geracao=window.GeoMineSessionAutosave?.state.generation,base=r.d,origZ=base.z,rev=r._dataRev,
+      work=S.workCRS,camadaCRS=L.crs,destino=destinoNaArvore()||r;
+    const assinatura=()=>JSON.stringify(L.features.map(f=>[f.geom,f.multi,campo?f.props?.[campo]:null]));
+    const inicial=assinatura(),check=()=>{
+      if(projeto!==S.projectId||geracao!==window.GeoMineSessionAutosave?.state.generation||S.workCRS!==work||L.crs!==camadaCRS||
+        !S.rasters.includes(r)||!S.layers.includes(L)||r.d!==base||r.d.z!==origZ||r._dataRev!==rev)
+        throw Error('O projeto ou a origem mudou. Execute o recorte novamente.');
+    };
+    const cortar=el('clCrop').checked,inverter=el('clInv').checked,buf=Math.max(0,Number(el('clBuf').value)||0);
+    ocupado=true;el('btnClip').disabled=true;
+    try{
+      showLoad('Preparando o recorte…');await ensurePolyClip();
+      const isC=GeoMineCZonal.isC(r);
+      const g=(base._coverDetail||base._cnClass||isC&&r._runoffOrto)?base:await gridProd(r,'recortar o raster');
+      check();if(!g?.z)throw Error('Grade do raster indisponível.');
+      const crs=g.crs||base.crs||r.runoffMeta?.workCRS||S.workCRS,fator=engine().metresSquared(crs);
+      if((isC||buf>0)&&!fator)throw Error('Selecione um CRS projetado para calcular áreas ou aplicar a folga em metros.');
+      const [a,b,c,d]=rasterBounds(r,g),inteira=[[[[a,b],[c,b],[c,d],[a,d],[a,b]]]];
+      const sourceRings=rasterClipRings(r);
+      const origem=sourceRings?.length?polygonClipping.intersection(inteira,engine().polygonMP({crs:S.workCRS},{geom:sourceRings,multi:true},crs)):inteira;
+      const op={g,crs,isC,fator,campo,cortar,inverter,folga:buf/Math.sqrt(fator||1),inteira,origem,
+        exclusoes:r.runoffMeta?.exclusions,semDado:engine().noDataValues(g,r),check};
+      const itens=[];
+      for(const grupo of gr){
+        showLoad('Recortando '+grupo.nome+' ('+(itens.length+1)+' de '+gr.length+')…');
+        check();itens.push(await recortar(r,L,grupo,op));
+      }
+      check();if(assinatura()!==inicial)throw Error('A geometria ou o atributo da máscara mudou. Repita o recorte.');
+      const rasters=itens.flatMap(i=>i.produto?[i.produto]:[]);
+      try{
+        for(const novo of rasters){novo.id=rid++;S.rasters.push(novo);placeProductAbove(novo,destino);renderRaster(novo);}
+      }catch(e){
+        for(const novo of rasters)if(S.rasters.includes(novo))deleteRaster(novo,{groupedCut:true});
+        throw e;
+      }
+      if(rasters.length){
+        refreshUI();window.GeoMineSessionAutosave?.markDirty('recorte do raster');
+        for(const novo of rasters)void projectAutoSaveRaster(novo);
+        const limites=L2.latLngBounds([]);
+        for(const novo of rasters)if(novo.overlay?.getBounds)limites.extend(novo.overlay.getBounds());
+        if(limites.isValid())safeFit(limites);
+      }
+      saida(itens,isC,campo);toast(rasters.length+' recorte(s) gerado(s).');return itens;
+    }catch(e){el('clOut').textContent='Falha no recorte. '+e.message;toast(el('clOut').textContent);return null;}
+    finally{hideLoad();ocupado=false;el('btnClip').disabled=false;}
+  }
+  return {executar,campos,previa};
+})();
+
 function refreshClipPanel(){
   const rs=document.getElementById('clRaster'), ms=document.getElementById('clMask');
   if(!rs||!ms) return;
@@ -1294,50 +1449,9 @@ function refreshClipPanel(){
     ? pol.map(l=>`<option value="${l.id}">${esc(l.name)} (${l.features.length})</option>`).join('')
     : '<option value="">— nenhuma camada de polígonos —</option>';
   if(pol.some(l=>String(l.id)===cm)) ms.value=cm;
+  rasRecorte.campos();
 }
-async function runClip(){
-  const r=S.rasters.find(x=>String(x.id)===document.getElementById('clRaster').value);
-  const L=S.layers.find(x=>String(x.id)===document.getElementById('clMask').value);
-  if(!r){ toast('Selecione o raster'); return; }
-  if(!L || L.gtype!=='polygon'){ toast('Selecione uma camada de polígonos'); return; }
-  const crop=document.getElementById('clCrop').checked;
-  const invert=document.getElementById('clInv').checked;
-  const buf=Math.max(0,+document.getElementById('clBuf').value||0);
-
-  const g=await gridProd(r,'recortar a superfície');
-  showLoad(`Recortando ${g.nc}×${g.nr}…`);
-  await new Promise(rs=>setTimeout(rs,10));
-  const t0=performance.now();
-  let out, rings=[];
-  try{
-    L.features.forEach(f=>gtRings(L,f).forEach(rg=>{ if(rg.length>=3) rings.push(rg); }));
-    if(!rings.length) throw new Error('a camada não tem anéis de polígono');
-    out=clipGridByRings(g, rings, {invert, crop, buf});
-  }catch(e){ hideLoad(); toast('Falha no recorte: '+e.message); return; }
-  const t1=performance.now();
-  if(!out.dentro){ hideLoad(); toast('Nenhuma célula sobrou — confira o CRS da máscara'); return; }
-
-  const nr2={id:rid++, name:r.name+' — recorte '+L.name, d:out,
-    src:{file:'clip('+(r.src?r.src.file:r.name)+')', size:0, at:new Date().toISOString()},
-    style:{mode:r.style.mode, opacity:r.style.opacity}, visible:true, overlay:null,
-    _exactClipRings:rings.map(a=>a.map(p=>[p[0],p[1]])),
-    _v3:{papel:'projeto',cor:(L.sym&&L.sym.color)||L.color||'#4f8b3a',limId:L.id}};
-  S.rasters.push(nr2);placeProductAbove(nr2,r); renderRaster(nr2); refreshUI();
-  projectAutoSaveRaster(nr2);
-  const b=nr2.overlay&&nr2.overlay.getBounds?nr2.overlay.getBounds():null;
-  if(b) safeFit(b);
-  hideLoad();
-
-  const areaHa=out.dentro*out.cs*out.cs/1e4;
-  document.getElementById('clOut').innerHTML=
-    `Entrada: <b>${g.nc}×${g.nr}</b> · ${g.cs.toFixed(2)} m (${g.native||!(r.d.resampled>1)?'nativa':'tela'})\n`+
-    `Saída: <b>${out.nc}×${out.nr}</b> · células com dado <b>${out.dentro.toLocaleString('pt-BR')}</b> `+
-    `(${(100*out.dentro/(out.nc*out.nr)).toFixed(1)}% do retângulo)\n`+
-    `Área recortada: <b>${areaHa.toLocaleString('pt-BR',{maximumFractionDigits:2})} ha</b>\n`+
-    `Redução de células: ${(g.nc*g.nr/1e6).toFixed(1)} M → <b>${(out.nc*out.nr/1e6).toFixed(2)} M</b> `+
-    `· tempo ${(t1-t0).toFixed(0)} ms`;
-  toast(`Recorte: ${out.nc}×${out.nr} · ${areaHa.toFixed(1)} ha`);
-}
+function runClip(){return rasRecorte.executar();}
 
 /* ---------------------------------------------------------------------------
    CURVAS DE NÍVEL (Geoproc) — marching squares sobre a grade NATIVA
@@ -1443,6 +1557,8 @@ async function runContour(){
 
 function bindGtPanel(){
   const bcl=document.getElementById('btnClip'); if(bcl) bcl.onclick=runClip;
+  document.getElementById('clMask').onchange=rasRecorte.campos;
+  document.getElementById('clField').onchange=rasRecorte.previa;
   const bc=document.getElementById('btnContour'); if(bc) bc.onclick=runContour;
   const cr=document.getElementById('ctRaster');   if(cr) cr.onchange=ctResInfo;
   const b1=document.getElementById('btnGtDens');  if(b1) b1.onclick=gtDensify;
@@ -3408,7 +3524,7 @@ function tinRecorte(L,estrito){
    taludes, pista), mas trazem uma feição específica que representa o único
    limite externo. Usá-la evita que os anéis internos virem falsos furos no
    recorte da TIN. */
-function tinRecorteEstrutural(L){
+function tinRecorteEstrutural(L,soFechados=false){
   if(!L || !L.features) return null;
   const reLim=/^(?:Limite(?:\s+externo)?|Contorno(?:\s+(?:externo|fundido))?|Boundary|Interseção única(?:\s*—.*)?)$/i;
   const sf=L.sym&&L.sym.mode==='cat'?L.sym.field:'';
@@ -3429,6 +3545,7 @@ function tinRecorteEstrutural(L){
       Object.values(p).some(v=>reLim.test(String(v==null?'':v).trim()));
   });
   if(!limites.length) return null;
+  if(soFechados)return tinAneisFechadosDeLinhas({...L,features:limites});
   const aneis=[];
   limites.forEach(f=>{
     const rs=(f.multi&&Array.isArray(f.geom&&f.geom[0]&&f.geom[0][0]))?f.geom:[f.geom];
@@ -3530,6 +3647,50 @@ async function tinAplicaRecorte(g, aneis){
   }
   return cortadas;
 }
+/* Uma camada de obra pode reunir linhas de fundo, cristas e eixo da rampa.
+   O contorno externo é a máscara; as demais linhas continuam fornecendo Z. */
+function tinAneisFechadosDeLinhas(L) {
+  const fechados=[], fragmentos=[];
+  const fechado=r=>r.length>=4 && Math.hypot(r[0][0]-r.at(-1)[0],r[0][1]-r.at(-1)[1])<=1e-5;
+  for(const f of L.features||[]){
+    if(!f.geom?.length)continue;
+    const partes=f.multi&&Array.isArray(f.geom[0]?.[0])?f.geom:[f.geom];
+    for(const parte of partes){
+      if(parte.length<2)continue;
+      const r=parte.map(p=>reproj(L.crs,S.workCRS,p[0],p[1]));
+      (fechado(r)?fechados:fragmentos).push(r);
+    }
+  }
+  if(fragmentos.length)fechados.push(...sewChains(fragmentos,1e-5).filter(fechado));
+  return fechados.filter(r=>Math.abs(measureRingSignedArea(r))>1e-12).map(r=>{
+    r[r.length-1]=r[0].slice();
+    return r;
+  });
+}
+
+function tinLimiteDaGeracao(L,modo){
+  if(!L||modo==='open')return null;
+  if(L.gtype==='polygon'&&modo==='layer'){
+    const partes=layerToMP(L);
+    return (partes.length>1?polygonClipping.union(partes):partes).flat();
+  }
+  if(L.gtype!=='line')return null;
+  const obra=L.tinSurface?.kind==='bacia-rampa-v1'||L.tinSurface?.limites?.length||L._tinClipRings?.length;
+  if(modo==='auto'&&!obra)return null;
+  const externo=tinRecorteEstrutural(L,true);
+  if(externo?.length)return externo;
+  const gravado=L.tinSurface?.limites?.length?L.tinSurface.limites:
+    L._tinClipRings?.length?L._tinClipRings:L.tinSurface?.daylightR?.length?[L.tinSurface.daylightR]:[];
+  if(gravado.length){
+    return gravado.filter(r=>Array.isArray(r)&&r.length>=3).map(r=>{
+      const q=r.map(p=>reproj(L.crs,S.workCRS,p[0],p[1]));
+      if(q[0][0]!==q.at(-1)[0]||q[0][1]!==q.at(-1)[1])q.push(q[0].slice());
+      return q;
+    }).filter(r=>Math.abs(measureRingSignedArea(r))>1e-12);
+  }
+  return modo==='layer'&&!obra?tinAneisFechadosDeLinhas(L):null;
+}
+
 function refreshTinClip(){
   const sel=document.getElementById('tinClip'); if(!sel) return;
   const v=sel.value;
@@ -3545,25 +3706,16 @@ function tinAtualizaModoLimite(){
   const st=document.getElementById('tinClipStatus'); if(!st)return;
   const srcSel=document.getElementById('tinLayer');
   const L=S.layers.find(l=>srcSel&&String(l.id)===String(srcSel.value));
-  let alvo=null, aneis=null, texto='';
-  if(modo==='open'){
-    texto='Sem recorte: todas as linhas/pontos 3D serão triangulados.';
-  }else if(modo==='layer'){
-    const id=(document.getElementById('tinClip')||{}).value||'';
-    alvo=S.layers.find(l=>String(l.id)===String(id));
-    aneis=alvo?tinRecorte(alvo,true):null;
-    texto=alvo?`Camada escolhida: ${alvo.name}`:'Escolha uma camada de limite.';
+  const alvo=modo==='layer'?S.layers.find(l=>String(l.id)===document.getElementById('tinClip').value):L;
+  let aneis;
+  try{aneis=tinLimiteDaGeracao(alvo,modo);}catch(_){aneis=null;}
+  if(aneis?.length){
+    st.innerHTML='<b>Limite aplicado</b> · '+esc(alvo.name)+' · '+aneis.length+' contorno(s).';
+  }else if(modo==='layer'||(modo==='auto'&&L?.tinSurface?.kind==='bacia-rampa-v1')){
+    st.textContent=alvo?'O limite precisa formar um contorno fechado. Escolha uma camada de limite válida.':'Escolha uma camada de limite.';
   }else{
-    /* Anéis existentes numa camada linear podem ser curvas de nível fechadas,
-       e portanto nunca são promovidos implicitamente a máscara externa. */
-    alvo=null; aneis=null;
-    texto=L?`Camada de entrada: ${L.name}. Todas as feições serão usadas como breaklines.`:
-      'Escolha a camada de entrada.';
+    st.textContent='Sem recorte. A superfície usará o domínio das linhas e pontos de entrada.';
   }
-  const ok=!!(aneis&&aneis.length);
-  st.innerHTML=ok
-    ?`<span style="color:var(--ok)"><b>✓ Limite fechado válido.</b></span><br>${esc(texto)} · ${aneis.length} contorno(s).`
-    :`<span style="color:var(--ok)"><b>✓ Linhas abertas aceitas.</b></span><br>${esc(texto)} A superfície será gerada sem recorte fechado.`;
 }
 
 /* Cavas importadas de softwares de mina costumam chegar como uma rede 3D de
@@ -3881,16 +4033,17 @@ async function runTIN(){
      fechados existentes no arquivo real são bancos internos, não um limite
      de recorte. O MDT fica reservado à ferramenta explícita de interseção. */
   const recortePorTerreno=!!cavaFinalPorTerreno;
-  /* Nunca interpreta anéis da camada linear como limite externo automático:
-     eles podem ser apenas curvas de nível fechadas misturadas às abertas. */
-  const estrutPlanejado=null;
-  const aneisPlanejados=recortePorTerreno?null:
-    (limiteModo==='layer'?(LcPlanejado?tinRecorte(LcPlanejado,true):null):estrutPlanejado);
-  /* Um limite é apenas uma máscara opcional. Linhas abertas, curvas de nível
-     abertas e pontos sempre seguem para a Delaunay. Quando o usuário escolhe
-     uma máscara inválida, ignora-se o recorte sem impedir a superfície. */
-  if(limiteModo==='layer'&&(!aneisPlanejados||!aneisPlanejados.length))
-    toast('A camada escolhida não forma um limite fechado; gerando a superfície pelas linhas abertas, sem recorte.');
+  const alvoLimite=limiteModo==='layer'?LcPlanejado:L;
+  let aneisPlanejados;
+  try{aneisPlanejados=tinLimiteDaGeracao(alvoLimite,limiteModo);}
+  catch(e){toast('Falha ao ler o limite da superfície. '+e.message);return;}
+  if(!aneisPlanejados?.length){
+    if(limiteModo==='layer'||(limiteModo==='auto'&&L.tinSurface?.kind==='bacia-rampa-v1')){
+      const aviso='Escolha uma camada com um polígono ou contorno fechado válido para gerar a superfície.';
+      document.getElementById('tinOut').textContent=aviso;toast(aviso);return;
+    }
+    aneisPlanejados=null;
+  }
 
   showLoad(L.gtype==='point'?'Coletando pontos…':'Preparando breaklines com densificação adaptativa…');
   await new Promise(r=>setTimeout(r,10));
@@ -3994,28 +4147,27 @@ async function runTIN(){
   }
   // RECORTE PELO CONTORNO — remove os triângulos que a triangulação estende
   // sobre as concavidades (fecho convexo). Feito na grade, não na malha.
-  let nCort=0, nomeClip=null, LcTIN=LcPlanejado, aneisTIN=aneisPlanejados;
-  if(recortePorTerreno){
-    showLoad('Recortando a Cava Final pela superfície do MDT…');
-    const corte=await tinRecortaCavaNoTerreno(g,cavaFinalPorTerreno.d);
-    nCort=corte.removidas;
-    nomeClip=`${cavaFinalPorTerreno.name} · encontro projeto × terreno`;
-    LcTIN=null;aneisTIN=null;
-    if(corte.validas<3){
-      hideLoad();toast('A Cava Final não possui área válida abaixo do MDT — confira o CRS e as cotas.');return;
-    }
-  }else if(aneisTIN&&aneisTIN.length){
-    /* Quando o usuário escolhe uma máscara, o mesmo recorte é aplicado à
-       grade e à malha exata. Sem máscara, a superfície permanece livre. 
-       A versão anterior supunha que tinCavaToGrid já nascia limitada e,
-       por isso, ignorava silenciosamente a camada escolhida no seletor.
-       Na realidade a interpolação ainda ocupava o retângulo/fecho convexo,
-       originando exatamente as grandes faces externas vistas no 3D. */
-    nCort=await tinAplicaRecorte(g, aneisTIN);
-    nomeClip=LcTIN?LcTIN.name:null;
-  }else{
-    nCort=0;nomeClip=null;LcTIN=null;aneisTIN=null;
+  const aneisTIN=aneisPlanejados,LcTIN=aneisTIN?alvoLimite:null;
+  let nCort=0;
+  const nomesRecorte=[];
+  if(aneisTIN){
+    showLoad('Recortando a grade no contorno de '+LcTIN.name+'…');
+    nCort=await tinAplicaRecorte(g,aneisTIN);
+    nomesRecorte.push(LcTIN.name);
   }
+  if(recortePorTerreno){
+    showLoad('Recortando a superfície no encontro com o MDT…');
+    const corte=await tinRecortaCavaNoTerreno(g,cavaFinalPorTerreno.d);
+    nCort+=corte.removidas;
+    nomesRecorte.push(cavaFinalPorTerreno.name+' (encontro com o terreno)');
+    if(corte.validas<3){
+      hideLoad();toast('O recorte pelo terreno deixou menos de três células válidas na área da superfície.');return;
+    }
+  }
+  if(aneisTIN&&!g.z.some(Number.isFinite)){
+    hideLoad();toast('O limite escolhido não contém células válidas nesta resolução.');return;
+  }
+  const nomeClip=nomesRecorte.join(' e ');
   /* O GeoTIFF abaixo permanece uma grade. A cena 3D recebe, em paralelo, a
      malha de faces originais — nunca uma reamostragem bilinear da grade. */
   let malhaTIN=null;
@@ -4023,6 +4175,9 @@ async function runTIN(){
     showLoad(aneisTIN?'Cortando triângulos exatamente no limite…':'Preservando faces originais do TIN…');
     await new Promise(rs=>setTimeout(rs,10));
     malhaTIN=await tinMalhaExata(X,Y,Zv,D.triangles,edgeGuard.value,aneisTIN);
+    if(aneisTIN&&!malhaTIN?.exactClip){
+      hideLoad();toast('O limite não formou uma máscara válida para a superfície.');return;
+    }
   }
   const t2=performance.now();
 
@@ -4065,8 +4220,8 @@ async function runTIN(){
     if(!isNaN(v)){ nCells++; if(v<zmn)zmn=v; if(v>zmx)zmx=v; } }
 
   let out=`Produto: <b>${r.tinPuro?'Malha TIN com faces triangulares':'Imagem Raster / MDT em grade regular'}</b>\n`+
-          (nCort? `<b>Recortado por “${esc(nomeClip)}”</b>: ${nCort.toLocaleString('pt-BR')} célula(s) `+
-            `removida(s) fora do contorno.<br>` : '')+
+          (nomeClip? `<b>Recortado por “${esc(nomeClip)}”</b>: ${nCort.toLocaleString('pt-BR')} célula(s) `+
+            `removida(s) pelos recortes selecionados.<br>` : '')+
           (col.densifyStep
             ?`Pré-processamento: <b>linhas densificadas a ${col.densifyStep.toFixed(2).replace('.',',')} m${col.densifyAdaptive?' (passo adaptativo)':''}</b>`+
              ` · ${col.nOrig.toLocaleString('pt-BR')} vértices originais → `+
@@ -5820,6 +5975,7 @@ function profDefaultVectorAxis(layer){
   if(parts.length===1&&parts[0].xy.length>=2){S.prof.axisPick=String(layer.id)+':0:'+parts[0].partIdx;profRenderAxisChoices();}
 }
 function profInvalidateResult(){
+  delete S.prof.eixoEmAtualizacao;
   profLeituraAtual?.abort();
   S.prof.revision=(S.prof.revision||0)+1;
   S.prof.result=null;
@@ -6237,6 +6393,22 @@ function profEscolhaDaGrade(r,erro,ctx){
   });
 }
 async function profResolveFonte(r,ctx,problema){
+  if(ctx.gradesDoPerfil){
+    profChecaLeitura(ctx);
+    const grade=ctx.gradesDoPerfil.get(r);
+    if(grade?.kind==='resampled'){
+      if(!profGradeValida(r.d))throw Error('A grade reamostrada de “'+r.name+'” está indisponível.');
+      return profFonteComGrade(r,r.d,'resampled');
+    }
+    try{
+      if(problema)throw problema;
+      return await profAbreNativa(r,ctx);
+    }catch(e){
+      if(e.name==='AbortError')throw e;
+      const erro=Error('Não foi possível ler as cotas de “'+r.name+'”. '+e.message);
+      erro.rasterDoPerfil=r;throw erro;
+    }
+  }
   for(;;){
     profChecaLeitura(ctx);
     if(!problema){
@@ -6296,6 +6468,29 @@ async function profComFontes(rasters,ctx,prepara,metodo){
   }finally{for(const fonte of fontes)fonte.close?.();}
 }
 
+async function profAmostraDoEixo(ptsCRS,rs,ls,opcoes,axisSelection,ctx){
+  const manual=opcoes.step,mth=opcoes.method==='near'?'near':'bilinear',workCRS=S.workCRS;
+  let csMin,step,prof;
+  const sampled=await profComFontes(rs,ctx,fontes=>{
+    csMin=fontes.reduce((min,f)=>Math.min(min,f.resolution),Infinity);
+    step=manual>0?manual:fontes.length?csMin:1;
+    if(!(step>0&&Number.isFinite(step)))throw Error('Resolução da fonte inválida para o perfil.');
+    const vectorProfile=ls.length?sampleProfileLines(ptsCRS,ls,step,axisSelection):null;
+    const p=GeoMineLongitudinalComparison.sample({points:ptsCRS,vectorProfile,step,method:mth,workCRS,
+      exactStep:fontes.length>0,maxStations:Math.max(50000,Math.floor(500000/Math.max(1,rs.length+ls.length)))});
+    if(!p)throw Error('O eixo precisa ter comprimento maior que zero.');
+    return p;
+  },mth);
+  prof=sampled.plano;prof.series=sampled.series.concat(prof.series);
+  if(rs.length)prof.source=ls.length?'comparacao':'raster';
+  step=prof.effectiveStep||step;
+  prof.samplingStep=step;
+  prof.samplingOptions={method:mth,step:manual>0?manual:null};
+  prof.vertices=ptsCRS.map(q=>[q[0],q[1]]);
+  prof.vertDist=profDistVertices(ptsCRS);
+  return {prof,csMin};
+}
+
 async function runProfile(){
   if(profExageroVertical(true)==null)return;
   profSyncEixoMapa();
@@ -6323,6 +6518,7 @@ async function runProfile(){
   }
   if(!ptsCRS||ptsCRS.length<2){toast('Trace o eixo do perfil ou selecione uma linha');return;}
   const origem=axisSelection?.layer.features[axisSelection.idx],geometria=origem?.geom;
+  const assinaturaInicial=origem&&profChaveDaGeometria(axisSelection.layer,origem);
   const controller=new AbortController(),progress=document.getElementById('prGradeProgresso');
   profLeituraAtual=controller;
   const current=()=>!controller.signal.aborted&&S.prof===profileState&&S.prof.revision===revision&&
@@ -6330,40 +6526,34 @@ async function runProfile(){
     (!axisSelection||S.layers.includes(axisSelection.layer)&&axisSelection.layer.features[axisSelection.idx]===origem&&origem.geom===geometria);
   const ctx={current,signal:controller.signal,status:msg=>{if(current())progress.textContent=msg;}};
   const VE=profExageroVertical(true),mth=document.getElementById('prMethod').value||'bilinear';
-  let prof,step,csMin;
+  let prof,csMin;
   try{
     const stepInput=document.getElementById('prStep'),manual=stepInput.valueAsNumber;
     if(stepInput.validity.badInput||stepInput.value!==''&&!(manual>0))
       throw Error('Informe um passo maior que zero ou deixe o campo vazio para usar a célula do MDT.');
-    const sampled=await profComFontes(rs,ctx,fontes=>{
-      csMin=fontes.reduce((min,f)=>Math.min(min,f.resolution),Infinity);
-      step=manual>0?manual:fontes.length?csMin:1;
-      if(!(step>0&&Number.isFinite(step)))throw Error('Resolução da fonte inválida para o perfil.');
-      const vectorProfile=ls.length?sampleProfileLines(ptsCRS,ls,step,axisSelection):null;
-      const p=GeoMineLongitudinalComparison.sample({points:ptsCRS,vectorProfile,step,method:mth,workCRS,
-        exactStep:fontes.length>0,maxStations:Math.max(50000,Math.floor(500000/Math.max(1,rs.length+ls.length)))});
-      if(!p)throw Error('O eixo precisa ter comprimento maior que zero.');
-      return p;
-    },mth);
-    prof=sampled.plano;prof.series=sampled.series.concat(prof.series);
-    if(rs.length)prof.source=ls.length?'comparacao':'raster';
-    step=prof.effectiveStep||step;
-    prof.samplingStep=step;
+    ({prof,csMin}=await profAmostraDoEixo(ptsCRS,rs,ls,{step:manual,method:mth},axisSelection,ctx));
   }catch(e){
     if(profLeituraAtual===controller)toast(e.name==='AbortError'?'Geração do perfil interrompida.':e.message);
     return;
   }finally{
     if(profLeituraAtual===controller){profLeituraAtual=null;progress.textContent='';}
   }
+  if(origem&&profChaveDaGeometria(axisSelection.layer,origem)!==assinaturaInicial){toast('O eixo mudou durante a leitura das cotas.');return;}
   if(!prof.series.some(s=>s.z.some(Number.isFinite))){toast('O eixo não encontra cotas válidas nas fontes marcadas');return;}
   prof.nome=profNome();
-  prof.vertices=ptsCRS.map(q=>[q[0],q[1]]);        // para rotular as quebras
-  prof.vertDist=profDistVertices(ptsCRS);
   S.prof.bishop=null;
   S.prof.result=prof; S.prof.line=ptsCRS;
   S.prof.hist=S.prof.hist||[];
   if(!S.prof.hist.includes(prof.nome)) S.prof.hist.push(prof.nome);
   profSalvaLinha(prof,ptsCRS,VE,axisSelection);
+  profMostraResultado(prof,rs,ls,csMin);
+  // desarma a ferramenta: cliques no mapa não devem mais acrescentar vértices
+  // ao traçado já processado (era isso que impedia gerar um segundo perfil)
+  try{setTool('select');}catch(e){S.tool='select';map.getContainer().style.cursor='default';}
+  toast('Perfil gerado. Para gerar outro, selecione a próxima linha ou toque em Traçar no mapa.');
+}
+function profMostraResultado(prof,rs,ls,csMin){
+  const step=prof.samplingStep,mth=prof.method;
   profAtualizaEditorEstilos(prof);
   const RT=profRotulos(prof.nome);
   const _nv=(prof.vertDist||[]).length||2, _VL=profRotulosVertices(prof.nome,_nv);
@@ -6392,19 +6582,12 @@ async function runProfile(){
   })();
   refreshBishopPanel();
   if(typeof drawBishopFig==='function') drawBishopFig();   // limpa a figura da ruptura
-  // desarma a ferramenta: cliques no mapa não devem mais acrescentar vértices
-  // ao traçado já processado (era isso que impedia gerar um segundo perfil)
-  try{setTool('select');}catch(e){S.tool='select';map.getContainer().style.cursor='default';}
-  toast('Perfil gerado. Para gerar outro, selecione a próxima linha ou toque em Traçar no mapa.');
 }
 /* Salva o alinhamento do perfil como camada de linha, no padrão do app.
    O eixo conserva sua camada ao regenerar, inclusive após renomear ou mover.
    Os atributos e as demais feições da camada continuam associados a ela.     */
-function profSalvaLinha(prof, ptsCRS, ve=profExageroVertical(true), eixo=S.prof.axisSelection){
-  if(!ptsCRS||ptsCRS.length<2||ve==null)return null;
-  const V=profRotulosVertices(prof.nome, ptsCRS.length);
-  const par=`${V[0]}-${V[V.length-1]}`;
-  const nome=/^[A-Za-z0-9]{1,3}$/.test(prof.nome)?`Perfil ${par}`:prof.nome;
+function profAtributosDoEixo(prof,V){
+  const par=V[0]+'-'+V[V.length-1];
   const props={PERFIL:par, INICIO:V[0], FIM:V[V.length-1],
     VERTICES:V.join('-'),                       // ex.: A-B-C-D-E
     COMPR_M:+(prof.total||0).toFixed(1),
@@ -6412,6 +6595,14 @@ function profSalvaLinha(prof, ptsCRS, ve=profExageroVertical(true), eixo=S.prof.
   let lo=Infinity,hi=-Infinity;
   prof.series.forEach(sr=>{for(const z of sr.z)if(Number.isFinite(z)){lo=Math.min(lo,z);hi=Math.max(hi,z);}});
   if(Number.isFinite(lo)){props.Z_MIN=+lo.toFixed(2);props.Z_MAX=+hi.toFixed(2);}
+  return props;
+}
+function profSalvaLinha(prof, ptsCRS, ve=profExageroVertical(true), eixo=S.prof.axisSelection){
+  if(!ptsCRS||ptsCRS.length<2||ve==null)return null;
+  const V=profRotulosVertices(prof.nome, ptsCRS.length);
+  const par=`${V[0]}-${V[V.length-1]}`;
+  const nome=/^[A-Za-z0-9]{1,3}$/.test(prof.nome)?`Perfil ${par}`:prof.nome;
+  const props=profAtributosDoEixo(prof,V);
   const fields=[{name:'PERFIL',type:'C',length:20},{name:'INICIO',type:'C',length:5},
     {name:'FIM',type:'C',length:5},{name:'VERTICES',type:'C',length:60},
     {name:'COMPR_M',type:'N',length:12,decimal:1},
@@ -6466,7 +6657,8 @@ function profDadosDoGrafico(prof,ve,bishop){
     nome:prof.nome,layerTitle:prof.layerTitle,ve,total:prof.total,dist:prof.dist,vertDist:prof.vertDist,
     ...(prof.axisDecor?{axisDecor:prof.axisDecor}:{}),...(prof.axisSignature?{axisSignature:prof.axisSignature}:{}),
     ...(prof.samplingStep>0?{samplingStep:prof.samplingStep}:{}),
-    series:prof.series.map((s,i)=>({name:s.name,sourceKey:s.sourceKey,z:s.z,...(s.gridSource?{gridSource:{...s.gridSource}}:{}),style:{...(s.style||profEstiloPadrao(i))}}))
+    ...(prof.samplingOptions?{samplingOptions:{...prof.samplingOptions}}:{}),
+    series:prof.series.map((s,i)=>({name:s.name,sourceName:s.sourceName||s.name,sourceKey:s.sourceKey,z:s.z,...(s.gridSource?{gridSource:{...s.gridSource}}:{}),style:{...(s.style||profEstiloPadrao(i))}}))
   };
   if(bishop?.circle){
     const {FS,circle,xa,xb,dist,zb,zw}=bishop;
@@ -6513,6 +6705,7 @@ function profAtualizaGraficoSalvo(prof,ve){
   const alvo=S.prof.savedAxis;
   if(alvo?.result!==prof||alvo.name!==prof.nome||!S.layers.includes(alvo.layer)||
      !alvo.layer.features.includes(alvo.feature)||!canEditLayer(alvo.layer))return;
+  if(prof.axisSignature&&prof.axisSignature!==profChaveDaGeometria(alvo.layer,alvo.feature))return;
   alvo.feature.profileChart=profDadosDoGrafico(prof,ve,S.prof.bishop);
   profGuardaPNG(alvo.layer,alvo.feature);
   window.GeoMineSessionAutosave?.markDirty('gráfico do perfil');
@@ -6649,8 +6842,9 @@ async function profImagensParaGravar(){
     if(L.gtype!=='line')continue;
     for(const f of L.features){
       if(S.prof!==sessao)return imagens;
+      if(profEixoSalvo(f)&&!await GeoMinePerfilDinamico.aguardar(L,f))continue;
       const g=f.profileChart,titulo=L.name;
-      if(!g||profPngComCabecalho(g,titulo)||(!g.png&&(!g.series?.length||!g.dist?.length)))continue;
+      if(!g||g.noValidSamples||profPngComCabecalho(g,titulo)||(!g.png&&(!g.series?.length||!g.dist?.length)))continue;
       try{
         const {url}=await profImagem(g,titulo,f);
         if(!imagens.has(L))imagens.set(L,new Map());
@@ -6871,11 +7065,216 @@ async function profVinculaPNG(L,f,arquivo){
   try{
     const grafico=await profGraficoDoArquivo(arquivo);
     if(!S.layers.includes(L)||!L.features.includes(f)||f.profileChart!==anterior||!canEditLayer(L,true))return;
-    f.profileChart=grafico;
+    grafico.axisSignature=profChaveDaGeometria(L,f);f.profileChart=grafico;
     window.GeoMineSessionAutosave?.markDirty('imagem do perfil');
     if(activeLayer()===L)propRefresh();
   }catch(e){toast('Falha ao vincular o PNG: '+e.message);}
 }
+
+/* O gráfico pertence à geometria e às fontes do próprio eixo, inclusive após
+   reabrir o projeto. Uma leitura antiga nunca pode substituir uma edição nova. */
+window.GeoMinePerfilDinamico=(()=>{
+  const origens=new WeakMap(), trabalhos=new WeakMap();
+  let painelAgendado=false;
+
+  function avisar(L){
+    if(painelAgendado||activeLayer()!==L||document.body.classList.contains('prop-dock-collapsed'))return;
+    painelAgendado=true;
+    requestAnimationFrame(()=>{painelAgendado=false;propRefresh();});
+  }
+  function fontesDoGrafico(g){
+    if(!g?.series?.length)throw Error('Este perfil foi salvo como imagem. Escolha as fontes para calcular o gráfico na nova posição.');
+    return g.series.map(serie=>{
+      const chave=serie.sourceKey;
+      let candidatas;
+      if(chave?.startsWith('R:'))candidatas=S.rasters.filter(r=>'R:'+r.id===chave&&r.d);
+      else if(chave?.startsWith('L:'))candidatas=S.layers.filter(l=>'L:'+l.id===chave&&l.gtype==='line');
+      else{
+        const nome=serie.sourceName||serie.name;
+        candidatas=[...S.rasters.filter(r=>r.d),...S.layers.filter(l=>l.gtype==='line'&&profLinhaTemZ(l))].filter(o=>o.name===nome);
+      }
+      if(candidatas.length!==1){
+        const erro=Error('Confira a fonte de “'+serie.name+'” para atualizar este perfil.');
+        erro.definirFontes=true;throw erro;
+      }
+      return {serie,origem:candidatas[0]};
+    });
+  }
+  function eixoVetorial(L,f,linhas){
+    if(linhas.includes(L))return {layer:L,idx:L.features.indexOf(f),partIdx:0};
+    const ref=f.profileAxisSource;
+    const origem=ref&&linhas.find(l=>String(l.id)===String(ref.layerId));
+    return origem?.features[ref.idx]?{layer:origem,idx:ref.idx,partIdx:ref.partIdx}:null;
+  }
+  async function recalcular(L,f,t){
+    const g=t.grafico,projeto=S.projectId,sessao=S.prof,crs=S.workCRS;
+    const partes=profPartesDoEixo(f);
+    if(partes.length!==1||partes[0].length<2)throw Error('O perfil precisa de um traçado contínuo com pelo menos dois vértices.');
+    const pontos=partes[0].map(([x,y])=>reproj(L.crs||crs,crs,x,y).slice(0,2));
+    t.pontos=pontos;
+    const fontes=fontesDoGrafico(g),rs=fontes.filter(o=>S.rasters.includes(o.origem)).map(o=>o.origem),
+      ls=fontes.filter(o=>S.layers.includes(o.origem)).map(o=>o.origem);
+    const atual=()=>!t.controller.signal.aborted&&trabalhos.get(f)===t&&S.prof===sessao&&
+      S.projectId===projeto&&S.workCRS===crs&&f.profileChart===g&&S.layers.includes(L)&&L.features.includes(f)&&
+      rs.every(r=>S.rasters.includes(r))&&ls.every(l=>S.layers.includes(l));
+    const ctx={current:atual,signal:t.controller.signal,gradesDoPerfil:new Map(fontes.map(o=>[o.origem,o.serie.gridSource]))};
+    const opcoes=g.samplingOptions||{step:g.samplingStep,method:g.method||'bilinear'};
+    const {prof,csMin}=await profAmostraDoEixo(pontos,rs,ls,opcoes,eixoVetorial(L,f,ls),ctx);
+    const series=new Map(prof.series.map(s=>[s.sourceKey,s]));
+    prof.series=fontes.map(({origem,serie})=>{
+      const s=series.get((rs.includes(origem)?'R:':'L:')+origem.id);
+      return {...s,sourceName:origem.name,name:serie.name,style:serie.style};
+    });
+    // As cotas que o usuário escolheu para as anotações também pertencem à posição do eixo.
+    const decor=f.profileDecor,rd=decor?.raster;
+    let novasCotas;
+    if(rd&&decor.fonte==='raster:'+rd.id&&(decor.z||decor.graus||decor.desnivel||decor.percentual)){
+      const r=S.rasters.find(o=>String(o.id)===String(rd.id));
+      if(r){
+        const mesma=prof.series.find(s=>s.sourceKey==='R:'+r.id&&s.method==='bilinear'&&
+          s.gridSource?.kind===rd.gridSource?.kind);
+        if(mesma)novasCotas={cotas:prof.vertDist.map(d=>profCotaNaEstacao(prof.dist,mesma.z,d)),gridSource:mesma.gridSource};
+        else{
+          try{
+            const leitura=await profComFontes([r],{...ctx,gradesDoPerfil:new Map([[r,rd.gridSource]])},()=>({pts:pontos}),'bilinear');
+            novasCotas={cotas:leitura.series[0].z.map(z=>Number.isFinite(z)?z:null),gridSource:leitura.series[0].gridSource};
+          }catch(e){profChecaLeitura(ctx);} // Uma anotação sem cota usa o traço de dado ausente.
+        }
+      }
+    }
+    profChecaLeitura(ctx);
+    if(profChaveDaGeometria(L,f)!==t.assinatura){observar(L,f);return;}
+    if(!canEditLayer(L))throw Error('Desbloqueie a camada para atualizar o perfil.');
+    if(novasCotas&&f.profileDecor===decor)decor.raster={...rd,...novasCotas,geometria:t.assinatura};
+    prof.nome=g.nome||f.profileAxisName||f.props?.INICIO||'A';
+    prof.layerTitle=L.name;prof.axisSignature=t.assinatura;
+    const atributos=profAtributosDoEixo(prof,profNomesDosVertices(f,pontos.length,null));
+    const ve=g.ve>0?g.ve:2;
+    const novo=profDadosDoGrafico(prof,ve,null);
+    if(atributos.Z_MIN===null)novo.noValidSamples=true;
+    Object.assign(f.props||={},atributos);
+    f.profileChart=novo;
+    const folha=profFolhaDecoracao(L,f);
+    if(folha)novo.axisDecor=prof.axisDecor=folha;
+    trabalhos.delete(f);
+    const salvo=sessao.savedAxis;
+    if(salvo?.feature===f&&(sessao.eixoEmAtualizacao===f||sessao.result&&salvo.result===sessao.result)){
+      sessao.bishop=null;sessao.line=pontos;
+      if(!novo.noValidSamples){
+        delete sessao.eixoEmAtualizacao;
+        salvo.result=sessao.result=prof;
+        profMostraResultado(prof,rs,ls,csMin);
+        drawProfChart(prof,ve);
+      }else suspenderComando(f,'O eixo está fora das áreas com cotas válidas.');
+    }
+    if(!S._vtxDragging&&!(typeof ED!=='undefined'&&ED.drag)&&f.profileDecor)drawLayer(L);
+    window.GeoMineSessionAutosave?.markDirty('perfil recalculado');
+    avisar(L);
+  }
+  function suspenderComando(f,mensagem){
+    const s=S.prof;
+    if(s.savedAxis?.feature!==f||!(s.eixoEmAtualizacao===f||s.result&&s.result===s.savedAxis.result))return;
+    s.eixoEmAtualizacao=f;s.result=null;s.bishop=null;
+    for(const id of ['profChart','prBtns','prStyleBox'])document.getElementById(id).style.display='none';
+    document.getElementById('prOut').textContent=mensagem;
+    document.getElementById('bshOut').textContent='Nenhuma análise executada.';
+    refreshBishopPanel();
+  }
+  function observar(L,f){
+    if(!profEixoSalvo(f)||!S.layers.includes(L))return null;
+    const g=f.profileChart,assinatura=profChaveDaGeometria(L,f);
+    const origem=g?.axisSignature||f.profileArchiveAxis||origens.get(f)||assinatura;
+    origens.set(f,origem);
+    const anterior=trabalhos.get(f);
+    if(assinatura===origem){
+      if(anterior){
+        anterior.controller.abort();trabalhos.delete(f);avisar(L);
+        if(g?.series?.length&&canEditLayer(L)){
+          const nomes=profNomesDosVertices(f,profPartesDoEixo(f)[0].length,null);
+          Object.assign(f.props||={},profAtributosDoEixo(g,nomes));
+        }
+        const salvo=S.prof.savedAxis;
+        if(S.prof.eixoEmAtualizacao===f&&salvo?.feature===f&&salvo.result?.axisSignature===assinatura){
+          delete S.prof.eixoEmAtualizacao;
+          S.prof.result=salvo.result;S.prof.line=salvo.result.vertices;
+          document.getElementById('prBtns').style.display='block';
+          document.getElementById('prOut').textContent='Extensão do perfil: '+fmtLen(g.total);
+          profAtualizaEditorEstilos(salvo.result);drawProfChart(salvo.result,g.ve);
+        }
+      }
+      return null;
+    }
+    if(anterior?.assinatura===assinatura&&anterior.grafico===g){
+      const d=anterior.raster?.d;
+      const desbloqueado=anterior.bloqueado&&canEditLayer(L);
+      if(!desbloqueado&&(!d||d===anterior.grade&&d._img0===anterior.imagem&&d._full===anterior.integral))return anterior;
+    }
+    anterior?.controller.abort();
+    // Arquivos anteriores à assinatura guardam a posição conhecida antes da primeira edição.
+    if(g&&!g.axisSignature)g.axisSignature=origem;
+    if(!g&&!f.profileArchiveAxis)f.profileArchiveAxis=origem;
+    const controller=new AbortController();
+    const t={assinatura,grafico:g,controller,prazo:anterior?.prazo||performance.now()+100};
+    trabalhos.set(f,t);
+    const mensagem='Atualizando o perfil para a nova posição…';
+    if(!anterior||anterior.erro){suspenderComando(f,mensagem);avisar(L);}
+    t.promessa=(async()=>{
+      await new Promise(resolve=>{
+        const timer=setTimeout(resolve,Math.max(0,t.prazo-performance.now()));
+        controller.signal.addEventListener('abort',()=>{clearTimeout(timer);resolve();},{once:true});
+      });
+      t.prazo=0;
+      if(controller.signal.aborted||!S.layers.includes(L)||!L.features.includes(f))return;
+      try{
+        if(!canEditLayer(L))throw Error('Desbloqueie a camada para atualizar o perfil.');
+        await recalcular(L,f,t);
+      }catch(e){
+        if(controller.signal.aborted||trabalhos.get(f)!==t||!S.layers.includes(L)||!L.features.includes(f))return;
+        t.erro=e.message||'Não foi possível ler as cotas do perfil.';
+        t.bloqueado=!canEditLayer(L);
+        if(!t.bloqueado&&g?.series?.length&&t.pontos){
+          const total=profDistVertices(t.pontos).at(-1),nomes=profNomesDosVertices(f,t.pontos.length,null);
+          Object.assign(f.props||={},profAtributosDoEixo({total,series:[]},nomes));
+        }
+        t.raster=e.rasterDoPerfil;
+        t.definirFontes=e.definirFontes||!g?.series?.length;
+        t.grade=t.raster?.d;t.imagem=t.grade?._img0;t.integral=t.grade?._full;
+        suspenderComando(f,t.erro);avisar(L);
+      }
+    })();
+    return t;
+  }
+  function camada(L){
+    if(L?.gtype==='line')for(const f of L.features)if(f.profileChart||profEixoSalvo(f))observar(L,f);
+  }
+  async function aguardar(L,f){
+    for(;;){
+      const t=observar(L,f);
+      if(!t)return true;
+      await t.promessa;
+      if(!S.layers.includes(L)||!L.features.includes(f)||trabalhos.get(f)===t)return false;
+    }
+  }
+  function mostrar(corpo,L,f,t){
+    const texto=t?.erro||(t?'Atualizando o perfil para a nova posição…':'O eixo está fora das áreas com cotas válidas.');
+    if(corpo._perfilStatus===texto&&corpo._perfilTrabalho===t)return;
+    delete corpo._perfilExibido;
+    corpo._perfilStatus=texto;corpo._perfilTrabalho=t;
+    const status=document.createElement('div');status.className='hint';status.setAttribute('role','status');status.textContent=texto;
+    corpo.replaceChildren(status);
+    if(!t?.erro||!canEditLayer(L))return;
+    const botao=document.createElement('button');botao.type='button';botao.className='mini';
+    botao.textContent=t.raster?'Localizar MDT':t.definirFontes?'Definir fontes do perfil':'Tentar novamente';
+    botao.onclick=async()=>{
+      if(t.raster&&!await GeoMineRasterSourceUI.choose(t.raster,'raster',{preserveCommand:true}))return;
+      if(trabalhos.get(f)!==t||!S.layers.includes(L)||!L.features.includes(f))return;
+      if(t.definirFontes)return profGerarPeloEixo(L,f);
+      trabalhos.delete(f);observar(L,f);
+    };
+    corpo.append(botao);
+  }
+  return {observar,camada,aguardar,mostrar};
+})();
 
 const profEscolhaDaCamada=new WeakMap();
 function profFichaDaCamada(host,L,perfis){
@@ -6897,9 +7296,14 @@ function profFichaDaCamada(host,L,perfis){
   mostrar(atual);
 
   function mostrar(f,avisar=false){
+    const trabalho=GeoMinePerfilDinamico.observar(L,f);
     const corpo=card.querySelector('[data-prof-corpo]'),grafico=f.profileChart||profImagensAnteriores.get(f)?.grafico;
     corpo.dataset.profIndice=String(L.features.indexOf(f));
     profEditorDoEixo(card,L,f);
+    if(trabalho||grafico?.noValidSamples){
+      GeoMinePerfilDinamico.mostrar(corpo,L,f,trabalho);return;
+    }
+    delete corpo._perfilStatus;delete corpo._perfilTrabalho;
     const titulo=L.name,nome=profArquivoDaCamada(L,f,perfis);
     const exibido=corpo._perfilExibido;
     if(exibido?.f===f&&exibido.grafico===grafico&&exibido.titulo===titulo&&exibido.nome===nome)return;
@@ -6913,6 +7317,7 @@ function profFichaDaCamada(host,L,perfis){
     profImagem(grafico,titulo,f).then(imagem=>{
       const {url,blob}=imagem;
       if(!status.isConnected||activeLayer()!==L||L.name!==titulo||(f.profileChart||profImagensAnteriores.get(f)?.grafico)!==grafico)return;
+      if(GeoMinePerfilDinamico.observar(L,f))return;
       profRegistraImagem(L,f,grafico,titulo,url);
       const img=new Image();img.className='pr-miniatura';img.alt='Gráfico de '+L.name+' · '+(f.props?.PERFIL||grafico.nome);img.src=url;
       const acoes=document.createElement('div');acoes.className='pr-acoes';

@@ -697,10 +697,11 @@ const CATS=[
   set('inicio',[
     /* Primeiro grupo reproduz a hierarquia visual indicada pelo usuário. */
     G('Projeto',[['novo-projeto','Novo Projeto'],['abrir','Abrir'],['salvar','Salvar'],['salvar-como','Salvar Como']]),
-    G('Dados e saída',[['importar','Importar'],['exportar','Exportar'],['projetos-recentes','Recuperar'],['imprimir','Layout']]),
+    G('Dados e saída',[['importar','Importar'],['exportar','Exportar'],['exportar-mcp','Exportar MCP'],['projetos-recentes','Recuperar'],['imprimir','Layout']]),
     G('Navegação',[['zoom-in','Zoom In'],['zoom-out','Zoom Out'],['zoom-total','Zoom Total'],['zoom-anterior','Voltar Vista'],['zoom-proximo','Avançar Vista'],['pan','Pan']]),
     G('Vista',[['centralizar','Centralizar'],['atualizar','Atualizar'],['tela-cheia','Tela Cheia']]),
     G('Seleção',[['selecionar','Selecionar'],['selecionar-multiplos','Seleção Múltipla'],['selecionar-poligono','Por Polígono'],['limpar-selecao','Limpar Seleção']]),
+    G('Integração',[['compartilhar-chatgpt','Compartilhar com ChatGPT']]),
   ]);
   set('gis',[
     /* A faixa antiga de Gerenciamento/Consulta ocupava quase toda a largura
@@ -1023,6 +1024,8 @@ const CATS=[
   comando('inicio','abrir',()=>openProjectFile());
   comando('inicio','salvar',()=>saveProject(false));
   comando('inicio','salvar-como',()=>saveProject(true));
+  comando('inicio','exportar-mcp',exportarProjetoMcp);
+  comando('inicio','compartilhar-chatgpt',()=>window.GeoMineChatGPT.abrir());
   comando('inicio','fechar',()=>{
     if(!confirm('Fechar o projeto atual? Salve antes de continuar.')) return;
     try{ window.close(); }catch(e){}
@@ -1836,7 +1839,7 @@ const CATS=[
     hidroAbreId(btn,'secHidroInund','Simulação de Inundação','btnInundRun'));
   comando('hidrologia','mancha-inundacao',btn=>
     hidroAbreId(btn,'secHidroMancha','Mancha de Inundação'));
-  comando('hidrologia','cn',btn=>{cnOrtoRefresh();cnMdtRefresh();
+  comando('hidrologia','cn',btn=>{cnOrtoRefresh();cnMdtRefresh();cAtualizarGrupos();
     hidroAbreId(btn,'secCNOrto','CN / C pela ortofoto','btnCnOrto');});
   comando('hidrologia','secao-hidraulica',btn=>
     hidroAbreId(btn,'secHidroVazao','Seção Hidráulica','btnCanal'));
@@ -2675,6 +2678,8 @@ const RIB_PNG_SPRITE="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAwAAAANgCAYA
 const RIB_PNG={"novo-projeto":[0,0],"abrir":[1,0],"salvar":[2,0],"salvar-como":[3,0],"fechar":[4,0],"importar":[5,0],"exportar":[6,0],"imprimir":[7,0],"pdf":[8,0],"configurar-pagina":[9,0],"projetos-recentes":[10,0],"propriedades-projeto":[11,0],"compartilhar":[12,0],"compactar":[13,0],"descompactar":[14,0],"zoom-in":[15,0],"zoom-out":[0,1],"zoom-total":[1,1],"zoom-anterior":[2,1],"zoom-proximo":[3,1],"pan":[4,1],"extensao-anterior":[5,1],"extensao-proxima":[6,1],"rotacionar":[7,1],"inclinar":[8,1],"selecionar-vista":[9,1],"selecionar-camada":[10,1],"centralizar":[11,1],"atualizar":[12,1],"tela-cheia":[13,1],"selecionar":[14,1],"selecionar-multiplos":[15,1],"limpar-selecao":[0,2],"inverter-selecao":[1,2],"selecionar-poligono":[2,2],"selecionar-linha":[3,2],"selecionar-raio":[4,2],"selecionar-atributo":[5,2],"consulta":[6,2],"identificar":[7,2],"tabela-atributos":[8,2],"consulta-espacial":[9,2],"medir-distancia":[10,2],"medir-area":[11,2],"estatisticas":[12,2],"adicionar-camada":[13,2],"remover-camada":[14,2],"mover-acima":[15,2],"mover-abaixo":[0,3],"salvar-simbologia":[1,3],"propriedades":[2,3],"visibilidade":[3,3],"bloquear":[4,3],"renomear":[5,3],"duplicar":[6,3],"agrupar":[7,3],"desagrupar":[8,3],"expandir-grupo":[9,3],"recolher-grupo":[10,3],"filtro":[11,3],"ponto":[12,3],"linha":[13,3],"polilinha":[14,3],"poligono":[15,3],"retangulo":[0,4],"circulo":[1,4],"elipse":[2,4],"arco":[3,4],"spline":[4,4],"texto":[5,4],"excluir":[6,4],"mover":[7,4],"copiar":[8,4],"offset":[9,4],"buffer":[10,4],"intersecao":[11,4],"uniao":[12,4],"diferenca":[13,4],"clip":[14,4],"dissolver":[15,4],"explodir":[0,5],"unir":[1,5],"simplificar":[2,5],"suavizar":[3,5],"converter":[4,5],"mdt":[5,5],"mds":[6,5],"curvas-nivel":[7,5],"pontos-cotados":[8,5],"quebrar-linha":[9,5],"perfil-longitudinal":[10,5],"secoes-transversais":[11,5],"perfil-transversal":[12,5],"talude":[13,5],"rampa":[14,5],"volume-corte-aterro":[15,5],"volume-superficies":[0,6],"calculo-volume":[1,6],"balanco-massa":[2,6],"triangular-tin":[3,6],"grade":[4,6],"declividade":[5,6],"aspecto":[6,6],"exposicao-solar":[7,6],"sombreado":[8,6],"curvas-indice":[9,6],"curvas-intermediarias":[10,6],"curvas-mestre":[11,6],"curvas-depressao":[12,6],"editar-curvas":[13,6],"litologia":[14,6],"contato-geologico":[15,6],"falha":[0,7],"dobra":[1,7],"acamamento":[2,7],"xistosidade":[3,7],"fratura":[4,7],"veio":[5,7],"dique":[6,7],"zona-cisalhamento":[7,7],"sondagem":[8,7],"spt":[9,7],"trincheira":[10,7],"afloramento":[11,7],"ponto-amostra":[12,7],"log-sondagem":[13,7],"testemunho":[14,7],"dominio-geologico":[15,7],"modelo-geologico-3d":[0,8],"secao-geologica":[1,8],"mapa-estrutural":[2,8],"estereograma":[3,8],"lineacao":[4,8],"foliacao":[5,8],"plunging":[6,8],"cava":[7,8],"pit-otimizado":[8,8],"banco":[9,8],"rampa-mina":[10,8],"estrada":[11,8],"pilha":[12,8],"estoque":[13,8],"lavra":[14,8],"frente-lavra":[15,8],"perfuracao":[0,9],"mina-subterranea":[1,9],"galeria":[2,9],"poco":[3,9],"chamine":[4,9],"shaft":[5,9],"modelo-blocos":[6,9],"estimativa":[7,9],"reserva":[8,9],"recursos":[9,9],"teor":[10,9],"secao-mina":[11,9],"long-section":[12,9],"controle-producao":[13,9],"planejamento":[14,9],"relatorio-lavra":[15,9],"bacia-hidrografica":[0,10],"rio-curso":[1,10],"direcao-fluxo":[2,10],"acumulacao-fluxo":[3,10],"rede-drenagem":[4,10],"declividade-hidrica":[5,10],"tempo-concentracao":[6,10],"idf":[7,10],"chuva":[8,10],"evaporacao":[9,10],"inundacao":[10,10],"mancha-inundacao":[11,10],"secao-hidraulica":[12,10],"obra-arte-corrente":[13,10],"bueiro":[14,10],"barragem":[15,10],"dique-geotecnia":[0,11],"talude-geotecnia":[1,11],"secao-geotecnica":[2,11],"estabilidade-fs":[3,11],"piezometro":[4,11],"inclinometro":[5,11],"marco-superficial":[6,11],"dreno":[7,11],"nivel-agua":[8,11],"instrumentacao":[9,11],"monitoramento":[10,11],"deformacao":[11,11],"analise-sismica":[12,11],"relatorio-geotecnico":[13,11],"nuvem-pontos":[14,11],"las":[15,11],"laz":[0,12],"classificar-pontos":[1,12],"filtros-lidar":[2,12],"recortar-nuvem":[3,12],"regiao-interesse":[4,12],"amostragem":[5,12],"densidade":[6,12],"converter-lidar":[7,12],"perfil-nuvem":[8,12],"voxel":[9,12],"malha-3d":[10,12],"intensidade":[11,12],"colorizar-rgb":[12,12],"drone":[13,12],"planejar-voo":[14,12],"missao":[15,12],"fotos":[0,13],"rtk-ppk":[1,13],"fotogrametria":[2,13],"ortomosaico":[3,13],"dsm":[4,13],"nuvem-densa":[5,13],"relatorio-voo":[6,13],"gcp":[7,13],"check-point":[8,13],"camera":[9,13],"processar":[10,13],"metadados-drone":[11,13],"shapefile":[12,13],"geopackage":[13,13],"kml-kmz":[14,13],"dxf":[15,13],"dwg":[0,14],"geotiff":[1,14],"png":[2,14],"jpeg":[3,14],"csv":[4,14],"txt":[5,14],"las-export":[6,14],"laz-export":[7,14],"obj":[8,14],"stl":[9,14],"ifc":[10,14],"postgis":[11,14],"conectar-bd":[12,14],"tabela-bd":[13,14],"sql":[14,14],"importar-tabela":[15,14],"exportar-tabela":[0,15],"backup":[1,15],"restaurar":[2,15],"usuarios":[3,15],"permissoes":[4,15],"calculadora":[5,15],"regua":[6,15],"grade-ferramenta":[7,15],"alinhar":[8,15],"snap":[9,15],"georreferenciar":[10,15],"converter-crs":[11,15],"transformar":[12,15],"unidades":[13,15],"metadados":[14,15],"script-python":[15,15],"macro":[0,16],"personalizar":[1,16],"atalhos":[2,16],"opcoes":[3,16],"layout":[4,16],"novo-layout":[5,16],"adicionar-mapa":[6,16],"legenda":[7,16],"escala-grafica":[8,16],"titulo":[9,16],"tabela-relatorio":[10,16],"imagem":[11,16],"carimbo":[12,16],"notas":[13,16],"visualizar-impressao":[14,16],"exportar-pdf":[15,16],"enviar-relatorio":[0,17],"configurar-impressao":[1,17],"historico-impressao":[2,17],"ajuda":[3,17],"manual":[4,17],"tutoriais":[5,17],"novidades":[6,17],"suporte":[7,17],"sobre":[8,17],"licenca":[9,17],"verificar-atualizacoes":[10,17],"feedback":[11,17],"ativar":[12,17]};
 /* Ícones hidrológicos derivados exclusivamente da paleta azul da biblioteca
    oficial. Os aliases permitem nomes por algoritmo sem introduzir outro estilo. */
+RIB_PNG['exportar-mcp']=RIB_PNG['compartilhar'];
+RIB_PNG['compartilhar-chatgpt']=RIB_PNG['compartilhar'];
 RIB_PNG['serie-historica']=RIB_PNG['chuva'];
 RIB_PNG['extremos-gev']=RIB_PNG['idf'];
 RIB_PNG['mde-hidrologico']=RIB_PNG['declividade-hidrica'];
@@ -2833,6 +2838,11 @@ function ribTooltipBind(el,cmd,grupo,categoria){
       '<small>'+esc(categoria)+' · '+esc(grupo||'Comandos')+'</small>'+
       (cmd.desc?'<small style="margin-top:4px">'+esc(cmd.desc)+'</small>':'')+
       (indisponivel?'<small class="tip-soon">Em breve</small>':'<small style="margin-top:3px;color:#71c892">Comando disponível</small>');
+    if(el.id==='gmMcpComando'){
+      const dica=document.createElement('small');dica.className='gm-mcp-dica';
+      dica.textContent=document.getElementById('gmMcpEstadoIcone').textContent;
+      t.appendChild(dica);
+    }
     t.classList.add('on');
     const r=el.getBoundingClientRect();
     const w=t.offsetWidth, h=t.offsetHeight, m=7;
@@ -3048,7 +3058,9 @@ function ribbonBuild(){
     const g=document.createElement('div'); g.className='ribgrp'+(cat.id==='editor'?' ribgrp-grid':'');
     const items=document.createElement('div'); items.className='items';
     (grp.it||[]).forEach(cmd=>{
-      const b=document.createElement('div'); b.className='rbtn'; b.title=cmd.nome;
+      const compartilhar=cmd.ic==='compartilhar-chatgpt';
+      const b=document.createElement(compartilhar?'button':'div'); b.className='rbtn'; b.title=cmd.nome;
+      if(compartilhar){b.type='button';b.id='gmMcpComando';b.setAttribute('aria-describedby','gmMcpEstadoIcone');}
       b.dataset.commandId=cmd.commandId||'';
       b.setAttribute('aria-label',cmd.nome);
       b.innerHTML='<span class="ric">'+ribIcon(cmd)+'</span><span>'+esc(cmd.nome)+'</span>';
@@ -3438,13 +3450,13 @@ function rasterGradeDaFonte(d){
     let escala;
     try{escala=d._img0.getResolution?.();}catch(_){}
     return {cs:Math.abs(escala?.[0])||(leste-oeste)/d._W0,csy:Math.abs(escala?.[1])||(norte-sul)/d._H0,
-      crs:d.srcCRS||crs,origem:'tiff'};
+      nc:d._W0,nr:d._H0,crs:d.srcCRS||crs,origem:'tiff'};
   }
-  if(d._full)return {cs:d._full.cs,csy:d._full.csy||d._full.cs,crs:d._full.crs||crs,origem:'memoria'};
+  if(d._full)return {cs:d._full.cs,csy:d._full.csy||d._full.cs,nc:d._full.nc,nr:d._full.nr,crs:d._full.crs||crs,origem:'memoria'};
   const dims=d.srcDims;
   if(Array.isArray(dims)&&dims.length===2&&dims.every(n=>Number.isSafeInteger(n)&&n>0)&&
      (dims[0]!==d.nc||dims[1]!==d.nr))
-    return {cs:d.cs*d.nc/dims[0],csy:(d.csy||d.cs)*d.nr/dims[1],crs,origem:'registro'};
+    return {cs:d.cs*d.nc/dims[0],csy:(d.csy||d.cs)*d.nr/dims[1],nc:dims[0],nr:dims[1],crs,origem:'registro'};
   return null;
 }
 function rasterMedidaDaCelula(x,y,crs){
@@ -3456,6 +3468,68 @@ function rasterMedidaDaCelula(x,y,crs){
   return (a===b?a:a+' × '+b)+' '+unidade+'/célula';
 }
 
+function rasterTemPrevia(d,fonte){
+  return fonte && fonte.nc>=d.nc && fonte.nr>=d.nr && (fonte.nc>d.nc || fonte.nr>d.nr);
+}
+
+function resolucaoMDTNoMapa(r){
+  if(r.visible===false||treeGroupHidden(r))return 'Camada oculta';
+  if(r.style?.mode==='relevo_local')return 'Relevo local';
+  const d=r.d,grade=_demGrids.get(String(r.id));
+  if(r._nativeCopyPending||r._nativeSourceHolds?.size)return 'Carregando o original…';
+  if(!d._img0&&!d._full)return 'Prévia do projeto';
+  if(!grade)return r.overlay?.options.className==='geomine-raster-native-pixels'?'Grade integral em memória':'Prévia do projeto';
+  const tiles=Object.values(grade._tiles||{}).filter(t=>t.current!==false && t.coords.z===grade._tileZoom && !t.el._tileCancelled);
+  if(tiles.some(t=>t.el._demPreviewFallback))return 'Prévia temporária · falha na leitura';
+  if(grade.isLoading())return 'Carregando o original…';
+  const modos=tiles.map(t=>t.el._demReadMode).filter(Boolean);
+  if(!modos.length)return 'Fora da vista';
+  if(modos.includes('preview'))return 'Prévia do projeto';
+  if(modos.includes('zoom'))return 'Original amostrado para o zoom';
+  const fonte=rasterGradeDaFonte(d);
+  return 'Original · '+rasterMedidaDaCelula(fonte.cs,fonte.csy,fonte.crs);
+}
+
+function atualizarResolucaoMDTNoMapa(r){
+  const itens=document.querySelectorAll('[data-dem-map-status]');
+  let valor;
+  for(const item of itens)if(item.dataset.demMapStatus===String(r.id)){
+    valor??=resolucaoMDTNoMapa(r);
+    if(item.textContent!==valor)item.textContent=valor;
+  }
+}
+
+function estadoMapaMDTHTML(r){
+  return '<span data-dem-map-status="'+esc(String(r.id))+'">'+esc(resolucaoMDTNoMapa(r))+'</span>';
+}
+function botaoPixelsMDT(r,fonte){
+  if(!fonte||fonte.origem==='registro'||r.style?.mode==='relevo_local'||(S._view&&S._view!=='map'))return '';
+  return '<button type="button" class="tbtn" style="width:100%;margin-top:5px" data-dem-native-zoom="'+esc(String(r.id))+'">Ver pixels do original</button>';
+}
+
+document.addEventListener('click',event=>{
+  const botao=event.target.closest?.('[data-dem-native-zoom]');
+  if(!botao)return;
+  const r=S.rasters?.find(item=>String(item.id)===botao.dataset.demNativeZoom);
+  if(!r)return;
+  const fonte=rasterGradeDaFonte(r.d);
+  if(!rasterTemPrevia(r.d,fonte)||fonte.origem==='registro')return;
+  const b=rasterVisibleBounds(r),centro=map.getCenter();
+  let [x,y]=fromWGS(S.workCRS,centro.lng,centro.lat);
+  if(x<b[0]||x>b[2]||y<b[1]||y>b[3]){x=(b[0]+b[2])/2;y=(b[1]+b[3])/2;}
+  const [lng,lat]=toWGS(S.workCRS,x,y),[sx,sy]=fromWGS(fonte.crs,lng,lat);
+  const zoom=map.getZoom(),p=map.project([lat,lng],zoom);
+  const pixelTela=(x,y)=>{const ll=toWGS(fonte.crs,x,y);return p.distanceTo(map.project([ll[1],ll[0]],zoom));};
+  const px=Math.min(pixelTela(sx+fonte.cs,sy),pixelTela(sx,sy+fonte.csy));
+  if(!(px>0&&Number.isFinite(px)))return;
+  // Dois pixels de tela por célula também acomodam a rotação da grade na projeção do mapa.
+  const destino=Math.min(map.getMaxZoom(),Math.max(zoom,Math.ceil(zoom+Math.log2(2/px))));
+  treeSetDisplayVisibility({t:'R',o:r,id:r.id},true);
+  if(!demTilesAtivo(r)||!r.dispFull||demTilesUsingFallback(r))renderRaster(r,{sourceOnly:true});
+  map.setView([lat,lng],destino,{animate:false});
+  zApply();refreshUI();atualizarResolucaoMDTNoMapa(r);
+});
+
 function ppRasterHTML(r){
   if(window.GeoMineCZonal?.isC(r))return GeoMineCZonal.rasterProperties(r);
   const g=rasterGeomInfo(r);
@@ -3464,14 +3538,26 @@ function ppRasterHTML(r){
     '<span style="color:var(--ink-dim)">'+k+'</span><b style="font-family:var(--mono);font-size:11px">'+v+'</b></div>'; };
   if(g && g.nVal){
     const d=r.d,fonte=rasterGradeDaFonte(d),crs=d.crs||d.srcCRS||S.workCRS;
-    li('Grade do projeto',g.nc+' × '+g.nr);
-    li('Resolução da grade do projeto',rasterMedidaDaCelula(g.csx,g.csy,crs));
-    if(!r.tinPuro){
-      li(fonte?.origem==='registro'?'Original informado no projeto':fonte?.origem==='memoria'?'Grade integral em memória':'Resolução do original',fonte?rasterMedidaDaCelula(fonte.cs,fonte.csy,fonte.crs):'a conferir no GeoTIFF');
-      if(fonte?.origem==='tiff')li('Fonte do original','GeoTIFF vinculado');
-      if(window.GeoMineRasterSourceUI)partes.grid+=GeoMineRasterSourceUI.nameHTML(r,'raster','Selecionar arquivo original');
+    const previa=!r.tinPuro&&rasterTemPrevia(d,fonte);
+    if(previa){
+      li(fonte.origem==='registro'?'Resolução original informada':'Resolução do original',rasterMedidaDaCelula(fonte.cs,fonte.csy,fonte.crs));
+      li('Grade original',fonte.nc.toLocaleString('pt-BR')+' × '+fonte.nr.toLocaleString('pt-BR'));
+      li('Fonte do original',fonte.origem==='tiff'?'GeoTIFF vinculado':fonte.origem==='memoria'?'Grade integral em memória':'Registro do projeto');
+      li('Exibição no mapa 2D',estadoMapaMDTHTML(r));
+      partes.grid+=botaoPixelsMDT(r,fonte);
+      li('Grade da prévia',g.nc.toLocaleString('pt-BR')+' × '+g.nr.toLocaleString('pt-BR'));
+      li('Resolução da prévia',rasterMedidaDaCelula(g.csx,g.csy,crs));
+    }else{
+      li('Grade do projeto',g.nc+' × '+g.nr);
+      li('Resolução da grade do projeto',rasterMedidaDaCelula(g.csx,g.csy,crs));
+      if(!r.tinPuro){
+        li(fonte?.origem==='registro'?'Original informado no projeto':fonte?.origem==='memoria'?'Grade integral em memória':'Resolução do original',fonte?rasterMedidaDaCelula(fonte.cs,fonte.csy,fonte.crs):'a conferir no GeoTIFF');
+        if(fonte?.origem==='tiff')li('Fonte do original','GeoTIFF vinculado');
+      }
     }
-    li('Células c/ dado', g.nVal.toLocaleString('pt-BR'));
+    if(!r.tinPuro&&window.GeoMineRasterSourceUI)partes.grid+=GeoMineRasterSourceUI.nameHTML(r,'raster',fonte?.origem==='tiff'?'Trocar arquivo original':'Selecionar arquivo original');
+    li(previa?'Células com dado na prévia':'Células c/ dado', g.nVal.toLocaleString('pt-BR'));
+    if(previa)partes.grid+='<div class="hint">As áreas e cotas abaixo foram calculadas na prévia.</div>';
     parte='area';
     li('Área 2D', fmtNum(g.area2D,2)+' m²');
     li('Área 2D (ha)', fmtNum(g.area2D/1e4,4));
