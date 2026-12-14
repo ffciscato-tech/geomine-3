@@ -3,14 +3,14 @@
 Código-fonte do GeoMine, o GIS web da CCM publicado em https://geomine-3.web.app/
 (projeto Firebase `geomine-3`).
 
-A raiz deste repositório corresponde à versão publicada em 14/12/2026 às 17h01
+A raiz deste repositório corresponde à versão publicada em 14/12/2026 às 17h19
 (horário de Brasília), e a montagem feita a partir daqui reproduz o site byte a
 byte:
 
 | Arquivo gerado | SHA-256 |
 |---|---|
-| `dist/GeoMine.html` | `03fab8c17926ecee0e369b502293dab25218c25c781f6f9289d00810ea65e0df` |
-| `public/index.html` | `dc1245a1f5f50542783046d2c37df4d033cce9353d03a708ccef5d5a80101312` |
+| `dist/GeoMine.html` | `fd47a5502d8935c5d5af15fa62b1ce2e339a9f623530bb6792182db9b39e20a3` |
+| `public/index.html` | `c7ff819edf55d76a63dd85a3b1329ba334c6e684940d8284dc4a90854913fd88` |
 
 Os mesmos valores estão em `CURRENT_RELEASE.json` (`distSha256` e
 `publishedSha256`), junto com o histórico de publicações e validações.
@@ -54,6 +54,11 @@ trazida para cá (56 trechos em 10 arquivos): nas bacias de contenção, o cart�
 lateral, seção e cotas, "Desenhar extravasor" e "Desfazer extravasor"), e Zoom
 In/Zoom Out agindo também na Visão 3D, com a aproximação ancorada no ponto
 indicado da cena. Os testes do repositório dão o mesmo resultado nas duas.
+Sobre ela foi publicada daqui, às 17h19, a versão atual (commit `86582af`), que
+acrescenta "Compartilhar com Claude" ao lado do "Compartilhar com ChatGPT" (veja
+"Compartilhar com Claude (controle ao vivo)" abaixo). Uma próxima atualização
+feita por fora precisa partir da página que está no ar, como as anteriores:
+montada sobre a das 17h01, ela tiraria esse recurso do site.
 Os textos abaixo descrevem a base de 01/12: onde a versão de fora mudou o
 comportamento, vale o código.
 
