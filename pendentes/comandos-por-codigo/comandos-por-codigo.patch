@@ -1,0 +1,1222 @@
+From 4d3f3a2673e23944fdddd0e77b1fd2e2fc77ad50 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 20 Dec 2026 17:18:40 +0000
+Subject: [PATCH] =?UTF-8?q?Compartilhar=20com=20Claude:=20comandos=20por?=
+ =?UTF-8?q?=20c=C3=B3digo=20(ainda=20n=C3=A3o=20publicado=20no=20site)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Operar o GeoMine toque a toque é lento: cada passo é um pedido, e o Claude
+só vê o resultado por fotos da tela. A ação "executar" manda o corpo de uma
+função assíncrona, que roda na página da pessoa e devolve o resultado em um
+pedido só.
+
+- Só roda depois que a pessoa permite no aparelho: pergunta no primeiro
+  pedido ("Agora não" / "Permitir") ou a chave "Permitir comandos por
+  código" do painel. A pergunta e o painel ficam fora do alcance de qualquer
+  assistente (data-gm-mcp-local).
+- Cada comando leva uma descrição, que aparece na pergunta, no painel e na
+  caixa de comandos.
+- alert, confirm e prompt não abrem durante o comando: são respondidos pelo
+  que veio no pedido e relatados na resposta, junto com as linhas novas da
+  caixa de comandos, as anotações do script e os erros da página.
+- tools/operar_geomine.py: "executar SCRIPT.js" (espera o toque em Permitir e
+  repete o pedido) e "funcao NOME PARAMETROS" (funções nativas do conector).
+- tools/ensaiar_comando.cjs ensaia o comando numa cópia local do GeoMine,
+  com uma cópia do projeto; tools/receitas/inventario.js é a primeira receita.
+
+Bateria: 665 testes, 451 passam, 192 falham e 22 são cancelados — as mesmas
+falhas da versão no ar (663/449/192/22), mais os dois testes novos, que passam.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BYsGEKBWxSqCWDBJpYC2HW
+---
+ CLAUDE.md                                     |   8 +
+ README.md                                     |  69 +++++-
+ .../integration/claude-share.browser.test.cjs | 196 +++++++++++++++++
+ src/modules/integration/claude-share.js       | 199 +++++++++++++++++-
+ src/modules/integration/claude-share.test.cjs | 125 +++++++++++
+ src/styles/modules/claude-share.css           |  11 +
+ tools/ensaiar_comando.cjs                     | 145 +++++++++++++
+ tools/operar_geomine.py                       | 115 +++++++++-
+ tools/receitas/inventario.js                  |  48 +++++
+ 9 files changed, 897 insertions(+), 19 deletions(-)
+ create mode 100644 tools/ensaiar_comando.cjs
+ create mode 100644 tools/receitas/inventario.js
+
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 8151072..d8fdbff 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -34,5 +34,13 @@ permanentes.
+   Claude" no `README.md`). Olhe a tela (`capturar`) antes de agir e depois de
+   cada passo que a muda, faça só o que ele pediu e avise o que foi feito. O
+   GeoMine precisa estar visível no aparelho dele.
++- **Comandos por código:** para tarefas de vários passos prefira
++  `operar_geomine.py executar SCRIPT.js` (um pedido só, resultado em JSON, sem
++  toque a toque) ou `funcao NOME '{…}'` (funções nativas). O script roda na
++  página dele com tudo o que ela alcança: ensaie antes numa cópia local do
++  projeto com `tools/ensaiar_comando.cjs`, dê uma descrição clara (ele a vê no
++  aparelho e precisa permitir no primeiro comando), comece por leitura
++  (`tools/receitas/inventario.js`), não salve nem apague nada que ele não tenha
++  pedido e confira o resultado antes de avisar que ficou pronto.
+ - **Segredos:** nunca grave chaves, tokens ou senhas no repositório, em
+   relatórios ou em logs, nem peça que sejam colados no chat.
+diff --git a/README.md b/README.md
+index a6ca02e..1fb533e 100644
+--- a/README.md
++++ b/README.md
+@@ -1769,6 +1769,62 @@ Ações: `interface`, `comandos`, `comando`, `acionar`, `preencher`, `tecla`,
+ um elemento), `esperar`, `encerrar` e `lote` (até 12 passos em um pedido). A
+ ajuda do script (`--help`) descreve cada uma. `limpar` apaga sessões paradas.
+ 
++**Comandos por código** (20/12/2026 — "não seria melhor e mais rápido mexer
++pelos comandos, já que você tem o código?"; "vamos focar no MCP para operar o
++GeoMine"). Operar toque a toque é lento: cada passo é um pedido, e o Claude só
++vê o resultado por fotos da tela. A ação `executar` manda o corpo de uma função
++assíncrona, que roda na página do GeoMine da pessoa e devolve o resultado em um
++pedido só:
++
++    python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json executar tools/receitas/inventario.js
++    python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json executar meu_comando.js --dados '{"grupo":"CAIXA 01 SW"}' --limite 300
++    python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json funcao camadas.definir_visibilidade '{"camada":"L:205","visivel":false}'
++
++- O script recebe `gm` e `dados` (o JSON de `--dados`) e enxerga o que a página
++  enxerga: `S`, as funções do GeoMine, o DOM. `gm.pausa(ms)`, `gm.livre(ms)`
++  (espera o GeoMine terminar o que está carregando), `gm.conferir()` (lança se a
++  sessão acabou ou o tempo venceu — para laços longos), `gm.log(...)`,
++  `gm.estado()` e `gm.resumo()`. O que ele devolve com `return` precisa ser JSON.
++- A resposta traz `resultado` e, quando houver, `dialogos`, `registro` (as
++  linhas novas da caixa de comandos — os avisos do GeoMine passam por lá),
++  `notas` (`gm.log`), `erros` da página e `ms`. Se o script falha, a ferramenta
++  sai com código 2 e mostra o motivo, o que ele juntou até ali e a pilha.
++- **Permissão da pessoa, por aparelho.** O código alcança tudo o que a página
++  alcança (as proteções do operador não valem para ele); por isso só roda
++  depois que a pessoa permite: no primeiro pedido o GeoMine mostra a pergunta
++  "Claude: comandos por código", com a descrição do comando e os botões "Agora
++  não" e "Permitir", e a ferramenta espera o toque (`--aguarda-permissao`, 120 s)
++  e repete o pedido. A mesma permissão é a chave "Permitir comandos por código"
++  do painel. Fica guardada no aparelho (`localStorage`); a pergunta e o painel
++  têm `data-gm-mcp-local`, então nenhum assistente consegue permitir a si mesmo.
++  "Agora não" vale até o fim da sessão. `estado` devolve `comandosPorCodigo`.
++- **Rastro.** Todo comando leva uma descrição (o primeiro comentário do script
++  ou `--descricao`), que aparece na pergunta, no painel ("Último pedido…") e na
++  caixa de comandos: "Claude: comando por código — <descrição>".
++- **Janelas do navegador.** Durante o comando, `alert`, `confirm` e `prompt`
++  (também os dos quadros de mesma origem, como o da Cava) não abrem — travariam
++  a página à espera de um toque. São respondidas, na ordem, pelo que veio em
++  `--dialogos` (`true`/`false` para confirm, texto para prompt; sem resposta,
++  confirm dá `false` e prompt dá `null`) e relatadas em `dialogos`.
++- **Limites.** 60 s por comando (`--limite`, até 600). Vencido o tempo, a
++  resposta volta como falha, mas o que o script já disparou pode continuar
++  rodando na página: confira o estado antes de repetir. Pedido de até 200 KB e
++  resposta de até 950 KB (um documento do Firestore). Em `lote`, `executar` é um
++  passo como os outros, mas a ferramenta não espera a permissão.
++- **Ensaio.** `tools/ensaiar_comando.cjs SCRIPT.js --projeto COPIA.ccmgis` roda o
++  mesmo executor (`GeoMineClaude.ensaiar`) numa cópia local do GeoMine, sem
++  login, banco nem Drive: o comando é ensaiado numa cópia do projeto antes de ir
++  para o aparelho da pessoa. `--depois OUTRO.js` confere o que o primeiro deixou;
++  `--foto` grava a janela. Receitas prontas ficam em `tools/receitas/`
++  (`inventario.js`: camadas por grupo, tipos, contagens e volumes dos sólidos).
++- **Funções nativas.** As do conector MCP (`funcoesGeoMine`, no operador — hoje
++  `camadas.listar_feicoes`, `camadas.definir_visibilidade`,
++  `mapa.enquadrar_camada` e `topografia.gerar_perfil`) também chegam por aqui:
++  `funcao NOME '{…}'`. A lista vem no fim de `comandos`. Não pedem a permissão
++  dos comandos por código: têm parâmetros validados e fazem só aquilo.
++- O GeoMine aberto antes de a página ganhar o recurso responde "Ação
++  desconhecida." a `executar`; a ferramenta avisa que é preciso recarregar.
++
+ **Como trafega**
+ 
+     aparelho ── cria ───────────────▶ claudeSessions/{sessão}            uid, projeto, nome, aparelho, código
+@@ -1805,15 +1861,20 @@ finos entre os ladrilhos do mapa são da captura, não do mapa. A resposta intei
+ cabe em um documento do Firestore (1 MiB): a qualidade do JPEG cede antes.
+ 
+ **Arquivos**: `src/modules/integration/claude-share.js` (sessão, pedidos,
+-captura), `src/styles/modules/claude-share.css`, o ícone e o comando em
+-`src/core/parts/10-ribbon-ui-preferences.js`, o acesso ao banco em
++captura, comandos por código), `src/styles/modules/claude-share.css`, o ícone e
++o comando em `src/core/parts/10-ribbon-ui-preferences.js`, o acesso ao banco em
+ `web/gate.template.html` (`GeoMineCloudProvider.claudeSession*`),
+-`firestore.rules` e `tools/operar_geomine.py`.
++`firestore.rules`, `tools/operar_geomine.py`, `tools/ensaiar_comando.cjs` e
++`tools/receitas/`.
+ 
+ **Testes**: `src/modules/integration/claude-share.test.cjs` (peças ligadas,
+ regras e a ferramenta contra um Firestore de mentira) e
+ `claude-share.browser.test.cjs` (página montada, com o banco em memória: sessão,
+-pedidos, proteções, captura, relógio adiantado, troca de projeto e de conta). As
++pedidos, proteções, captura, relógio adiantado, troca de projeto e de conta; e
++os comandos por código: permissão pela pergunta e pela chave do painel, pergunta
++fora do alcance do operador, execução com `dados` e `gm`, janelas do navegador
++da página e de um quadro, falhas de sintaxe, de execução, de tempo e de tamanho,
++lote, funções nativas e `ensaiar`). As
+ regras de verdade são conferidas no emulador
+ (`firebase emulators:start --only firestore,auth --project demo-geomine` e
+ `node validation/regras-firestore-claude.emulador.cjs`, 48 casos). Em 14/12/2026
+diff --git a/src/modules/integration/claude-share.browser.test.cjs b/src/modules/integration/claude-share.browser.test.cjs
+index 857f24e..8197dbc 100644
+--- a/src/modules/integration/claude-share.browser.test.cjs
++++ b/src/modules/integration/claude-share.browser.test.cjs
+@@ -264,3 +264,199 @@ test('Compartilhar com Claude: ícone ao lado do ChatGPT, sessão, pedidos, prot
+     await new Promise(ok=>servidor.close(ok));
+   }
+ });
++
++/* COMANDOS POR CÓDIGO (20/12/2026): a ação "executar" roda na página o corpo de
++   uma função e devolve o resultado em um pedido só. Só depois que a pessoa
++   permite — e a permissão não pode ser dada pelo próprio controle remoto. */
++test('Comandos por código: permissão da pessoa, execução, janelas do navegador, falhas e funções nativas',{skip:pular,timeout:300000},async()=>{
++  const servidor=http.createServer((req,res)=>{res.setHeader('content-type','text/html; charset=utf-8');fs.createReadStream(DIST).pipe(res);});
++  await new Promise(ok=>servidor.listen(0,'127.0.0.1',ok));
++  const url='http://127.0.0.1:'+servidor.address().port+'/';
++  const browser=await playwright.chromium.launch();
++  try{
++    const contexto=await browser.newContext({viewport:{width:1194,height:834},hasTouch:true}),page=await contexto.newPage(),erros=[],nativas=[];
++    page.on('pageerror',e=>erros.push(e.message));
++    page.on('dialog',d=>{nativas.push(d.type()+': '+d.message());d.dismiss().catch(()=>{});});   // nenhuma janela do navegador pode abrir durante um comando
++    await page.route(/^https?:\/\/(?!127\.0\.0\.1)/,r=>r.abort());
++    await page.goto(url);
++    await page.waitForFunction(()=>window.GeoMineSessionAutosave?.state?.booted,null,{timeout:120000});
++    await page.evaluate(()=>{GeoMineSessionAutosave.cancelRestore?.('teste');});
++    await page.evaluate(bancoFalso);
++    const compartilha=async()=>{await page.click('#gmClaudeComando');await page.waitForFunction(()=>GeoMineClaude.state.ativa,null,{timeout:15000});};
++    const pede=async(entrada,extra)=>{
++      const id=await page.evaluate(([e,x])=>__claude.pedir(e,x),[entrada,extra||{}]);
++      await page.waitForFunction(i=>__claude.resposta(i),id,{timeout:90000});
++      return page.evaluate(i=>__claude.resposta(i),id);
++    };
++    const roda=(codigo,extra)=>pede({acao:'executar',descricao:'Teste',codigo,...extra});
++    const pergunta=()=>page.evaluate(()=>{const d=document.getElementById('gmClaudePermissao');return d?{texto:d.innerText.replace(/\s+/g,' '),quantas:document.querySelectorAll('#gmClaudePermissao').length}:null;});
++    const registro=async()=>(await pede({acao:'registro',linhas:40})).resultado.linhas.map(l=>l.texto);
++    await compartilha();
++
++    /* ---- sem a permissão da pessoa nada roda: o GeoMine pergunta a ela ---- */
++    let r=await pede({acao:'estado'});
++    assert.equal(r.resultado.comandosPorCodigo,false,'desligado até a pessoa permitir');
++    r=await pede({acao:'executar',codigo:'window.__rodou=1;return 1'});
++    assert.equal(r.ok,false);assert.match(r.resultado.erro,/Informe a descrição/);
++    assert.equal(await pergunta(),null,'pedido sem descrição nem chega a perguntar');
++    r=await pede({acao:'executar',descricao:'Sólido entre o MDT e a Caixa 01 NE',codigo:'window.__rodou=1;return 1'});
++    assert.equal(r.ok,false);assert.equal(r.resultado.permissao,'pedida');assert.match(r.resultado.erro,/ainda não foram permitidos/);
++    assert.equal(await page.evaluate(()=>window.__rodou),undefined,'o código não rodou');
++    let q=await pergunta();
++    assert.match(q.texto,/O Claude pediu para executar um comando do GeoMine por código neste projeto: “Sólido entre o MDT e a Caixa 01 NE”/);
++    assert.match(q.texto,/Agora não/);assert.match(q.texto,/Permitir/);
++    r=await roda('return 2');
++    assert.equal(r.resultado.permissao,'pedida');assert.equal((await pergunta()).quantas,1,'uma pergunta só na tela');
++    // O controle remoto não responde à pergunta: nem como controle, nem por toque, nem por leitura.
++    r=await pede({acao:'interface',filtro:'permitir'});
++    assert.deepEqual(r.resultado.itens,[],'a pergunta não é oferecida como controle');
++    r=await pede({acao:'ler',id:'gmClaudePermissao'});
++    assert.equal(r.ok,false);assert.match(r.resultado.erro,/inacessível/);
++    const centro=await page.evaluate(()=>{const b=document.querySelector('#gmClaudePermissao [data-claude=sim]').getBoundingClientRect();return [b.left+b.width/2,b.top+b.height/2];});
++    r=await pede({acao:'gesto',x:centro[0],y:centro[1]});
++    assert.equal(r.ok,false,'o toque remoto em Permitir é recusado: '+JSON.stringify(r.resultado));
++    r=await pede({acao:'tecla',valor:'Enter'});
++    assert.equal((await pede({acao:'estado'})).resultado.comandosPorCodigo,false,'continua desligado');
++    assert.ok(await pergunta(),'a pergunta continua esperando a pessoa');
++
++    /* ---- "Agora não" vale para a sessão: não pergunta de novo ---- */
++    await page.click('#gmClaudePermissao [data-claude=nao]');
++    assert.equal(await pergunta(),null);
++    r=await roda('window.__rodou=1;return 3');
++    assert.equal(r.ok,false);assert.equal(r.resultado.permissao,'recusada');assert.match(r.resultado.erro,/não permitiu comandos por código nesta sessão/);
++    assert.equal(await pergunta(),null,'recusado, o GeoMine não insiste');
++    assert.equal(await page.evaluate(()=>window.__rodou),undefined);
++
++    /* ---- a pessoa liga no painel; a permissão fica no aparelho ---- */
++    await page.click('#gmClaudeComando');
++    const painel=await page.evaluate(()=>{const c=document.querySelector('#gmClaudeCompartilhar [data-claude=porcodigo]'),b=c.getBoundingClientRect();
++      return {visivel:b.width>=18&&b.height>=18,ligado:c.checked,rotulo:c.closest('label').innerText.trim(),nota:document.querySelector('#gmClaudeCompartilhar [data-claude=porcodigo-nota]').textContent};});
++    assert.deepEqual(painel,{visivel:true,ligado:false,rotulo:'Permitir comandos por código',nota:'Desligado: o Claude só opera a tela, toque a toque.'});
++    await page.click('#gmClaudeCompartilhar [data-claude=porcodigo]');
++    assert.match(await page.evaluate(()=>document.querySelector('#gmClaudeCompartilhar [data-claude=porcodigo-nota]').textContent),/^Ligado: o Claude executa funções do GeoMine direto/);
++    assert.equal(await page.evaluate(()=>localStorage.getItem('geomine.claude.comandos-por-codigo.v1')),'1');
++    r=await pede({acao:'estado'});
++    assert.equal(r.resultado.comandosPorCodigo,true);
++
++    /* ---- execução: um pedido, o resultado de volta ---- */
++    r=await pede({acao:'executar',descricao:'Soma de teste',dados:{a:2,b:40},
++      codigo:'gm.log("começou",{n:1});await gm.pausa(20);return {soma:dados.a+gm.dados.b,projeto:S.projectId,vista:gm.estado().vista,livre:await gm.livre(2000),resumo:gm.resumo().id,isto:this===window};'});
++    assert.equal(r.ok,true,JSON.stringify(r.resultado));
++    const projeto=await page.evaluate(()=>S.projectId);
++    assert.deepEqual(r.resultado.resultado,{soma:42,projeto,vista:'map',livre:true,resumo:projeto,isto:true});
++    assert.deepEqual(r.resultado.notas,['começou {"n":1}']);
++    assert.ok(Number.isInteger(r.resultado.ms)&&r.resultado.ms>=20,'tempo do comando');
++    assert.equal(await page.evaluate(()=>document.getElementById('gmClaudeCompartilhar').hidden),true);
++    let linhas=await registro();
++    assert.ok(linhas.some(l=>l==='Claude: comandos por código permitidos neste aparelho.'),'a permissão fica na caixa de comandos');
++    assert.ok(linhas.some(l=>l==='Claude: comando por código — Soma de teste'),'cada comando fica na caixa de comandos com a descrição: '+linhas.slice(-4).join(' | '));
++    // O aviso do GeoMine (toast) e o que ele escreve na caixa de comandos voltam em "registro".
++    r=await roda('toast("Sólido criado: 2.693,73 m³");cmdLog("⚠ atenção","avisa");return null;');
++    assert.equal(r.ok,true);assert.equal(r.resultado.resultado,null);
++    assert.deepEqual(r.resultado.registro,[{tipo:'info',texto:'Sólido criado: 2.693,73 m³'},{tipo:'avisa',texto:'⚠ atenção'}]);
++    r=await roda('return undefined');
++    assert.equal(r.resultado.resultado,null);assert.equal('registro' in r.resultado,false);
++
++    /* ---- janelas do navegador: respondidas pelo pedido, nunca abertas ---- */
++    r=await roda('const a=confirm("Apagar a camada?");const n=prompt("Nome do sólido","Sólido 1");alert("Pronto");return {a,n};',{dialogos:[true,'Sólido 9']});
++    assert.deepEqual(r.resultado.resultado,{a:true,n:'Sólido 9'});
++    assert.deepEqual(r.resultado.dialogos,[{tipo:'confirm',texto:'Apagar a camada?',resposta:true},{tipo:'prompt',texto:'Nome do sólido',resposta:'Sólido 9'},{tipo:'alert',texto:'Pronto'}]);
++    r=await roda('return {a:confirm("Apagar?"),n:prompt("Nome?","x"),p:prompt("Aceita o padrão?","padrão")};',{dialogos:[]});
++    assert.deepEqual(r.resultado.resultado,{a:false,n:null,p:null},'sem resposta no pedido, confirm recusa e prompt cancela');
++    r=await roda('return prompt("Aceita o padrão?","padrão")',{dialogos:[true]});
++    assert.equal(r.resultado.resultado,'padrão');
++    // A janela de um quadro da página (como o motor da aba Cava) também é respondida.
++    await page.evaluate(()=>{const f=document.createElement('iframe');f.id='qaQuadro';f.srcdoc='<p>quadro</p>';f.style.cssText='position:fixed;left:0;top:300px;width:60px;height:40px;z-index:8000';document.body.appendChild(f);return new Promise(ok=>{f.onload=ok;});});
++    r=await roda('return document.getElementById("qaQuadro").contentWindow.confirm("No quadro?")',{dialogos:[true]});
++    assert.equal(r.resultado.resultado,true);assert.equal(r.resultado.dialogos[0].texto,'No quadro?');
++    assert.deepEqual(await page.evaluate(()=>[window.alert,window.confirm,window.prompt,document.getElementById('qaQuadro').contentWindow.confirm].map(f=>/\[native code\]/.test(String(f)))),[true,true,true,true],'depois do comando as janelas voltam a ser as do navegador');
++    await page.evaluate(()=>document.getElementById('qaQuadro').remove());
++    assert.deepEqual(nativas,[],'nenhuma janela do navegador abriu');
++
++    /* ---- falhas: o motivo e o que foi juntado até ali ---- */
++    r=await roda('return (;');
++    assert.equal(r.ok,false);assert.match(r.resultado.erro,/^Código com erro de sintaxe: /);
++    r=await roda('gm.log("antes");toast("meio");confirm("Certo?");throw new Error("a camada MDT não existe");');
++    assert.equal(r.ok,false);assert.equal(r.resultado.erro,'O comando falhou: a camada MDT não existe');
++    assert.deepEqual(r.resultado.notas,['antes']);assert.deepEqual(r.resultado.registro,[{tipo:'info',texto:'meio'}]);
++    assert.deepEqual(r.resultado.dialogos,[{tipo:'confirm',texto:'Certo?',resposta:false}]);
++    assert.match(r.resultado.pilha,/a camada MDT não existe/);
++    linhas=await registro();
++    assert.ok(linhas.some(l=>l==='Claude: comando por código — Teste — recusado: O comando falhou: a camada MDT não existe'),linhas.slice(-3).join(' | '));
++    r=await roda('funcaoQueNaoExiste()');
++    assert.equal(r.ok,false);assert.match(r.resultado.erro,/funcaoQueNaoExiste is not defined/);
++    r=await roda('await gm.pausa(4000);window.__tarde=1;return 1',{limiteMs:1000});
++    assert.equal(r.ok,false);assert.match(r.resultado.erro,/O comando não terminou em 1 s\. Ele pode continuar rodando no GeoMine/);
++    r=await roda('for(let i=0;i<400;i++){gm.conferir();await gm.pausa(10);}return "inteiro"',{limiteMs:1000});
++    assert.equal(r.ok,false,'gm.conferir() interrompe o laço quando o tempo vence');
++    r=await roda('const a={};a.a=a;return a');
++    assert.equal(r.ok,false);assert.match(r.resultado.erro,/não pôde ser lido \(precisa ser JSON\)/);
++    r=await roda('return "x".repeat(1200000)');
++    assert.equal(r.ok,false);assert.match(r.resultado.erro,/Resposta grande demais/);
++    r=await roda('setTimeout(()=>{throw new Error("erro tardio")},0);await gm.pausa(120);return 1');
++    assert.equal(r.ok,true);assert.deepEqual(r.resultado.erros,['Uncaught Error: erro tardio']);
++    r=await roda('   ');
++    assert.equal(r.ok,false);assert.match(r.resultado.erro,/Informe o código/);
++    erros.length=0;                                  // o "erro tardio" foi provocado pelo teste
++
++    /* ---- em lote, com outras ações ---- */
++    r=await pede({passos:[{acao:'executar',descricao:'Conta as camadas',codigo:'window.__lote=(window.__lote||0)+1;return {vez:window.__lote,camadas:S.layers.length+S.rasters.length}'},{acao:'estado'}]});
++    assert.equal(r.ok,true,JSON.stringify(r.resultado));
++    assert.deepEqual(r.resultado.passos[0].resultado.resultado,{vez:1,camadas:r.resultado.passos[1].resultado.camadas});
++    r=await pede({passos:[{acao:'executar',descricao:'Falha',codigo:'throw Error("não deu")'},{acao:'estado'}]});
++    assert.equal(r.ok,false);assert.equal(r.resultado.passos.length,1);assert.equal(r.resultado.passos[0].resultado.erro,'O comando falhou: não deu');
++
++    /* ---- funções nativas do conector (funcoesGeoMine), pelo mesmo canal ---- */
++    r=await pede({acao:'comandos',filtro:'zoom total'});
++    assert.ok(r.resultado.funcoesNativas.includes('camadas.definir_visibilidade')&&r.resultado.funcoesNativas.includes('topografia.gerar_perfil'),JSON.stringify(r.resultado.funcoesNativas));
++    r=await pede({acao:'comando',alvo:'funcao:camadas.listar_feicoes',parametros:{camada:'L:999999'}});
++    assert.equal(r.ok,false);assert.match(r.resultado.erro,/Camada indisponível no projeto: L:999999/);
++    r=await pede({acao:'comando',alvo:'funcao:camadas.listar_feicoes',parametros:{}});
++    assert.equal(r.ok,false);assert.match(r.resultado.erro,/Informe o parâmetro camada/);
++    r=await pede({acao:'comando',alvo:'funcao:camadas.listar_feicoes',valor:'{"camada":"L:999999","filtro":"VA 08"}'});
++    assert.match(r.resultado.erro,/Camada indisponível/,'os parâmetros também chegam como texto JSON, como no conector');
++    r=await pede({acao:'comando',alvo:'funcao:apagar.tudo',parametros:{}});
++    assert.equal(r.ok,false);assert.match(r.resultado.erro,/Função nativa desconhecida/);
++
++    /* ---- a permissão é do aparelho: vale na próxima sessão; desligada, volta a perguntar ---- */
++    r=await pede({acao:'encerrar'});
++    await page.waitForFunction(()=>!GeoMineClaude.state.ativa,null,{timeout:10000});
++    await compartilha();
++    r=await roda('return "de novo"');
++    assert.equal(r.ok,true);assert.equal(r.resultado.resultado,'de novo');assert.equal(await pergunta(),null);
++    await page.click('#gmClaudeComando');
++    await page.click('#gmClaudeCompartilhar [data-claude=porcodigo]');
++    assert.equal(await page.evaluate(()=>localStorage.getItem('geomine.claude.comandos-por-codigo.v1')),null);
++    r=await roda('return "não roda"',{descricao:'Depois de desligar'});
++    assert.equal(r.resultado.permissao,'pedida');
++    await page.click('#gmClaudePermissao [data-claude=sim]');
++    assert.equal(await pergunta(),null);
++    assert.match(await page.evaluate(()=>document.getElementById('toast').textContent),/Comandos por código permitidos/);
++    r=await roda('return "permitido na pergunta"');
++    assert.equal(r.resultado.resultado,'permitido na pergunta');
++    // Sessão encerrada com a pergunta na tela: a pergunta sai junto.
++    await page.evaluate(()=>{localStorage.removeItem('geomine.claude.comandos-por-codigo.v1');});
++    await page.reload();
++    await page.waitForFunction(()=>window.GeoMineSessionAutosave?.state?.booted,null,{timeout:120000});
++    await page.evaluate(()=>{GeoMineSessionAutosave.cancelRestore?.('teste');});
++    await page.evaluate(bancoFalso);
++    await compartilha();
++    r=await roda('return 1');
++    assert.equal(r.resultado.permissao,'pedida');assert.ok(await pergunta());
++    await page.evaluate(()=>GeoMineClaude.encerrar());
++    assert.equal(await pergunta(),null,'encerrar o controle tira a pergunta da tela');
++
++    /* ---- ensaio local: o mesmo executor, sem sessão (tools/ensaiar_comando.cjs) ---- */
++    const ensaio=await page.evaluate(()=>GeoMineClaude.ensaiar({codigo:'return dados.x*2',dados:{x:21}}));
++    assert.equal(ensaio.ok,true);assert.equal(ensaio.resultado,42);
++    const falha=await page.evaluate(()=>GeoMineClaude.ensaiar({codigo:'throw Error("ensaio")'}));
++    assert.equal(falha.ok,false);assert.equal(falha.erro,'O comando falhou: ensaio');
++
++    assert.deepEqual(nativas,[],'nenhuma janela do navegador abriu');
++    assert.deepEqual(erros,[],'sem erros de página');
++    await contexto.close();
++  }finally{
++    await browser.close();
++    await new Promise(ok=>servidor.close(ok));
++  }
++});
+diff --git a/src/modules/integration/claude-share.js b/src/modules/integration/claude-share.js
+index e89795e..6e1c700 100644
+--- a/src/modules/integration/claude-share.js
++++ b/src/modules/integration/claude-share.js
+@@ -18,7 +18,22 @@
+    (web/gate.template.html, GeoMineCloudProvider.claudeSession*).
+ 
+    A sessão vale para a conta, o projeto e a carga do projeto em que foi
+-   aberta: trocar de projeto ou de conta encerra o controle. */
++   aberta: trocar de projeto ou de conta encerra o controle.
++
++   COMANDOS POR CÓDIGO (20/12/2026 — "não seria melhor e mais rápido mexer pelos
++   comandos, já que você tem o código?"; "vamos focar no MCP para operar o
++   GeoMine"). Operar toque a toque é lento: cada passo é um pedido, e o Claude só
++   vê o resultado por fotos da tela. A ação "executar" recebe o corpo de uma
++   função assíncrona, roda na página e devolve o resultado num pedido só. Quem
++   manda continua sendo só a conta de serviço, numa sessão que a pessoa abriu.
++   Como o código alcança tudo o que a página alcança (as proteções do operador
++   não valem para ele), só roda depois que a pessoa permite neste aparelho — na
++   pergunta que aparece no primeiro pedido ou no painel — e cada comando fica na
++   caixa de comandos com a descrição que veio no pedido. Durante o comando as
++   janelas do navegador (alert, confirm, prompt) não abrem: são respondidas com
++   o que veio em "dialogos" e relatadas na resposta.
++   As funções nativas do conector MCP (funcoesGeoMine, no operador) também
++   chegam por aqui: "comando" com alvo "funcao:<nome>" e "parametros". */
+ (function(root){
+ 'use strict';
+ if(root.GeoMineClaude)return;
+@@ -29,7 +44,10 @@ const CAPTURA_LADO=1568,CAPTURA_AMPLIA=3,CAPTURA_MAX=820000,CAPTURA_QUALIDADES=[
+ const ALFABETO='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // sem I, O, 0 e 1: o código é ditado e digitado
+ const ACOES_DO_OPERADOR=['interface','comandos','comando','acionar','preencher','tecla','gesto','mapa','rolar','atualizar'];
+ const GESTOS=['toque','duplo','direito','arrastar'];
+-let sessao=null,box=null;
++// Comando por código: tempo padrão e máximo de um comando, e onde fica a permissão dada neste aparelho.
++const CODIGO_PADRAO_MS=60000,CODIGO_MAX_MS=10*60000,CODIGO_CHAVE='geomine.claude.comandos-por-codigo.v1';
++const FuncaoAssincrona=Object.getPrototypeOf(async function(){}).constructor;
++let sessao=null,box=null,pergunta=null,codigoNaMemoria=false;
+ 
+ const provedor=()=>{const p=root.GeoMineCloudProvider;return p&&typeof p.claudeSessionStart==='function'?p:null;};
+ const conta=()=>{try{return root.GeoMineCloudProvider?.user?.uid||null;}catch(_){return null;}};
+@@ -67,6 +85,8 @@ function painel(){
+     '<button type="button" class="tbtn" data-claude="copiar">Copiar aviso</button> <button type="button" class="tbtn" data-claude="enviar">Compartilhar aviso</button>'+
+     '<p class="gm-claude-nota">Deixe o GeoMine visível enquanto o Claude opera (no iPad, em tela dividida). Este painel se recolhe quando ele começa; o que ele faz aparece na caixa de comandos.</p></div>'+
+     '<p class="gm-claude-nota" data-claude="ultima" hidden></p>'+
++    '<label class="gm-claude-liga"><input type="checkbox" data-claude="porcodigo"><span>Permitir comandos por código</span></label>'+
++    '<p class="gm-claude-nota" data-claude="porcodigo-nota"></p>'+
+     '<div class="gm-claude-acoes"><button type="button" class="tbtn" data-claude="tentar">Compartilhar de novo</button> <button type="button" class="tbtn" data-claude="fim">Encerrar controle</button></div>';
+   document.body.appendChild(box);
+   elemento('fechar').onclick=()=>{box.hidden=true;};
+@@ -79,6 +99,48 @@ function painel(){
+   elemento('enviar').onclick=()=>navigator.share({title:'GeoMine',text:elemento('aviso').value}).catch(e=>{if(e.name!=='AbortError')toast('Use Copiar aviso.');});
+   elemento('tentar').onclick=()=>abrir(true);
+   elemento('fim').onclick=()=>encerrar('Controle encerrado neste aparelho.');
++  elemento('porcodigo').onchange=e=>permitirCodigo(e.target.checked);
++}
++/* ---------- permissão dos comandos por código ----------
++   Fica neste aparelho (localStorage): quem liga é a pessoa, no painel ou na
++   pergunta que o primeiro comando faz aparecer. Nenhum assistente alcança o
++   painel nem a pergunta (data-gm-mcp-local), então a permissão não pode ser
++   dada pelo próprio controle remoto. */
++function codigoPermitido(){
++  try{const v=root.localStorage.getItem(CODIGO_CHAVE);if(v!=null||!codigoNaMemoria)return v==='1';}catch(_){}
++  return codigoNaMemoria;
++}
++function permitirCodigo(sim){
++  sim=!!sim;codigoNaMemoria=sim;
++  try{if(sim)root.localStorage.setItem(CODIGO_CHAVE,'1');else root.localStorage.removeItem(CODIGO_CHAVE);}catch(_){}
++  // A pessoa abriu o painel para mexer na chave: ele sai da frente de novo no próximo pedido.
++  if(sessao){sessao.codigoRecusado=false;sessao.recolheu=false;}
++  if(sim)fecharPergunta();
++  try{cmdLog('Claude: comandos por código '+(sim?'permitidos':'desligados')+' neste aparelho.','info');}catch(_){}
++  marcas();
++}
++function fecharPergunta(){if(pergunta){pergunta.remove();pergunta=null;}}
++function perguntar(s,descricao){
++  if(pergunta)return;
++  const d=document.createElement('section');pergunta=d;
++  d.id='gmClaudePermissao';d.dataset.gmMcpLocal='1';      // nenhum assistente responde por ela
++  d.setAttribute('role','alertdialog');d.setAttribute('aria-label','Comandos por código do Claude');
++  d.innerHTML='<strong>Claude: comandos por código</strong>'+
++    '<p>O Claude pediu para executar um comando do GeoMine por código neste projeto<span data-claude="oque"></span>.</p>'+
++    '<p>É mais rápido que operar toque a toque: ele chama as funções do GeoMine direto e pode criar, alterar e apagar camadas.</p>'+
++    '<div class="gm-claude-acoes"><button type="button" class="tbtn" data-claude="nao">Agora não</button><button type="button" class="tbtn" data-claude="sim">Permitir</button></div>'+
++    '<p class="gm-claude-nota">A permissão vale neste aparelho. Para desligar, toque em Compartilhar com Claude.</p>';
++  if(descricao)d.querySelector('[data-claude=oque]').textContent=': “'+descricao+'”';
++  d.querySelector('[data-claude=sim]').onclick=()=>{
++    permitirCodigo(true);
++    try{toast('Comandos por código permitidos. O Claude já pode executar.');}catch(_){}
++  };
++  d.querySelector('[data-claude=nao]').onclick=()=>{
++    fecharPergunta();
++    if(sessao===s)s.codigoRecusado=true;
++    try{cmdLog('Claude: comandos por código recusados nesta sessão.','info');}catch(_){}
++  };
++  document.body.appendChild(d);
+ }
+ function estado(texto){
+   if(!box)return;
+@@ -100,6 +162,10 @@ function marcas(){
+     if(dica)dica.textContent=descricao;
+   }
+   if(!box)return;
++  const porCodigo=codigoPermitido(),chave=elemento('porcodigo'),nota=elemento('porcodigo-nota');
++  if(chave.checked!==porCodigo)chave.checked=porCodigo;
++  const explica=porCodigo?'Ligado: o Claude executa funções do GeoMine direto neste projeto, sem toque a toque.':'Desligado: o Claude só opera a tela, toque a toque.';
++  if(nota.textContent!==explica)nota.textContent=explica;
+   if(ativa)estado(operando?descricao:'Compartilhamento ativo. O Claude já pode operar este projeto.');
+   elemento('partilha').hidden=!ativa;
+   elemento('fim').hidden=!s;elemento('tentar').hidden=!!s;
+@@ -130,7 +196,7 @@ function encerrar(motivo,opcoes){
+   const s=sessao,apagar=!opcoes||opcoes.apagar!==false;
+   let retirada=Promise.resolve();
+   if(s){
+-    sessao=null;
++    sessao=null;fecharPergunta();
+     clearInterval(s.batida);clearInterval(s.verificacao);clearTimeout(s.timerIcone);clearTimeout(s.religar);
+     try{s.parar&&s.parar();}catch(_){}
+     try{s.trava&&s.trava.release().catch(()=>{});}catch(_){}
+@@ -246,8 +312,14 @@ function finalizarAtividade(s){
+ function nomeDaAcao(a){
+   if(Array.isArray(a?.passos))return a.passos.length+' passos ('+a.passos.slice(0,4).map(p=>String(p?.acao||'?')).join(', ')+(a.passos.length>4?'…':'')+')';
+   const acao=String(a?.acao||'?');
++  if(acao==='executar')return 'comando por código — '+(String(a.descricao==null?'':a.descricao).replace(/\s+/g,' ').trim().slice(0,120)||'sem descrição');
+   return acao+(a?.alvo&&acao==='comando'?' '+String(a.alvo).slice(0,60):'');
+ }
++/* O motivo de uma recusa, com o que o comando por código juntou até falhar. */
++function recusa(erro){
++  const extra=erro&&erro.detalhes&&typeof erro.detalhes==='object'?erro.detalhes:null;
++  return {erro:String(erro?.message||erro).slice(0,500),...extra};
++}
+ async function atender(s,q){
+   const inicio=performance.now();
+   let resposta,encerrarDepois=false,entrada=null;
+@@ -257,7 +329,7 @@ async function atender(s,q){
+     s.recolheu=true;
+     if(box&&!box.hidden){
+       box.hidden=true;
+-      try{toast('Claude conectado. Toque em Compartilhar com Claude para ver o estado ou encerrar.');}catch(_){}
++      if(!s.avisou){s.avisou=true;try{toast('Claude conectado. Toque em Compartilhar com Claude para ver o estado ou encerrar.');}catch(_){}}
+     }
+   }
+   iniciarAtividade(s);
+@@ -284,7 +356,7 @@ async function atender(s,q){
+     if(bytes>LIMITE_RESPOSTA)throw Error('Resposta grande demais ('+Math.round(bytes/1024)+' KB). Peça menos de cada vez.');
+     resposta={ok,resultado:texto};
+   }catch(erro){
+-    resposta={ok:false,resultado:JSON.stringify({erro:String(erro?.message||erro).slice(0,500)})};
++    resposta={ok:false,resultado:JSON.stringify(recusa(erro))};
+   }finally{
+     finalizarAtividade(s);
+   }
+@@ -326,7 +398,7 @@ async function emLote(s,entrada,conferir){
+     conferir();
+     try{saida.push({ok:true,acao:String(passo?.acao||''),resultado:await umaAcao(s,passo,conferir,capturas)});}
+     catch(erro){
+-      saida.push({ok:false,acao:String(passo?.acao||''),resultado:{erro:String(erro?.message||erro).slice(0,500)}});
++      saida.push({ok:false,acao:String(passo?.acao||''),resultado:recusa(erro)});
+       if(entrada.continuar!==true)break;
+     }
+     await pausa(60);
+@@ -348,7 +420,11 @@ function paraOOperador(a){
+   if(acao==='interface'||acao==='comandos'){
+     e.filtro=String(a.filtro==null?'':a.filtro).slice(0,200);
+     const inicio=Math.floor(Number(a.inicio));e.inicio=Number.isFinite(inicio)&&inicio>0?inicio:0;
+-  }else if(acao==='comando'||acao==='acionar')e.alvo=texto(a.alvo,'o alvo');
++  }else if(acao==='comando'){
++    e.alvo=texto(a.alvo,'o alvo');
++    // Função nativa do conector (funcoesGeoMine): os parâmetros seguem em JSON, como o operador espera.
++    if(e.alvo.startsWith('funcao:'))e.valor=typeof a.valor==='string'?a.valor.slice(0,20000):JSON.stringify(a.parametros==null?{}:a.parametros).slice(0,20000);
++  }else if(acao==='acionar')e.alvo=texto(a.alvo,'o alvo');
+   else if(acao==='preencher'){e.alvo=texto(a.alvo,'o alvo');e.valor=texto(a.valor,'o valor',20000);}
+   else if(acao==='tecla'){e.valor=texto(a.valor,'a tecla',40);if(a.alvo!=null)e.alvo=texto(a.alvo,'o alvo');}
+   else if(acao==='gesto'||acao==='mapa'){
+@@ -364,7 +440,8 @@ function estadoDaTela(){
+     largura:innerWidth,altura:innerHeight,visivel:!document.hidden,carregando:carregando(),
+     textoDoCarregamento:carregando()?String(document.getElementById('loadTxt')?.textContent||'').slice(0,200):null,
+     aviso:aviso&&aviso.classList.contains('show')?String(aviso.textContent||'').slice(0,400):null,
+-    alteracoesNaoSalvas:!!root.GeoMineSessionAutosave?.state?.dirty,camadas:(S.layers?.length||0)+(S.rasters?.length||0)};
++    alteracoesNaoSalvas:!!root.GeoMineSessionAutosave?.state?.dirty,camadas:(S.layers?.length||0)+(S.rasters?.length||0),
++    comandosPorCodigo:codigoPermitido()};
+ }
+ function registro(a){
+   const n=Math.max(1,Math.min(200,Math.floor(Number(a.linhas))||20));
+@@ -415,6 +492,103 @@ async function esperar(a,conferir){
+   }
+   return {esperou:Math.round(performance.now()-inicio),carregando:carregando()};
+ }
++/* ---------- comandos por código ----------
++   O pedido traz o corpo de uma função assíncrona que recebe (gm, dados):
++     gm.dados      o mesmo valor de "dados"
++     gm.pausa(ms)  espera; gm.livre(ms) espera o GeoMine terminar o que está carregando
++     gm.conferir() lança se a sessão acabou ou o tempo do comando venceu (para laços longos)
++     gm.log(...)   anotação devolvida em "notas"
++     gm.estado()   o mesmo da ação "estado"; gm.resumo() o resumo do projeto
++   O que ela devolve volta em "resultado" (precisa ser JSON). Junto vão as
++   janelas do navegador respondidas, as linhas novas da caixa de comandos (os
++   avisos do GeoMine passam por lá) e os erros da página durante o comando. */
++function janelasDaPagina(){
++  const lista=[root];
++  for(const w of lista){
++    let quadros=[];
++    try{quadros=Array.from(w.document.querySelectorAll('iframe'));}catch(_){}
++    for(const f of quadros){try{const c=f.contentWindow;if(c&&c.document&&!lista.includes(c))lista.push(c);}catch(_){}}
++  }
++  return lista;
++}
++function textoSeguro(v){
++  if(typeof v==='string')return v;
++  try{const t=JSON.stringify(v);return t===undefined?String(v):t;}catch(_){return String(v);}
++}
++async function rodarCodigo(a,conferir){
++  const codigo=typeof a.codigo==='string'?a.codigo:'';
++  if(!codigo.trim())throw Error('Informe o código do comando.');
++  const limite=Math.max(1000,Math.min(CODIGO_MAX_MS,Math.floor(Number(a.limiteMs))||CODIGO_PADRAO_MS));
++  let funcao;
++  try{funcao=new FuncaoAssincrona('gm','dados',codigo);}
++  catch(erro){throw Error('Código com erro de sintaxe: '+String(erro?.message||erro).slice(0,300));}
++  const respostas=Array.isArray(a.dialogos)?a.dialogos.slice(0,40):[],dialogos=[],notas=[],erros=[];
++  const temRegistro=typeof CMD==='object'&&Array.isArray(CMD.linhas),marco=temRegistro?CMD.linhas.at(-1):null,inicio=performance.now();
++  let vencido=false,relogio=0;
++  const vivo=()=>{conferir();if(vencido)throw Error('Tempo do comando esgotado.');};
++  const anota=(tipo,mensagem,resposta)=>{
++    if(dialogos.length<60)dialogos.push({tipo,texto:String(mensagem==null?'':mensagem).slice(0,400),...(resposta===undefined?null:{resposta})});
++  };
++  // As janelas do navegador travariam a página à espera de um toque: respondem pelo que veio no pedido.
++  const trocas=janelasDaPagina().map(w=>{
++    const antes={w,alert:w.alert,confirm:w.confirm,prompt:w.prompt};
++    try{
++      w.alert=m=>{anota('alert',m);};
++      w.confirm=m=>{const r=respostas.length?respostas.shift()===true:false;anota('confirm',m,r);return r;};
++      w.prompt=(m,padrao)=>{
++        const v=respostas.length?respostas.shift():null,r=v==null||v===false?null:v===true?String(padrao==null?'':padrao):String(v);
++        anota('prompt',m,r);return r;
++      };
++    }catch(_){}
++    return antes;
++  });
++  const aoErro=e=>{if(erros.length<20)erros.push(String(e?.message||e?.reason?.message||e?.reason||'erro').slice(0,300));};
++  root.addEventListener('error',aoErro);root.addEventListener('unhandledrejection',aoErro);
++  const gm={dados:a.dados,pausa,conferir:vivo,
++    livre:async ms=>!(await esperar({ms:ms==null?30000:ms,livre:true},vivo)).carregando,
++    log:(...partes)=>{if(notas.length<200)notas.push(partes.map(textoSeguro).join(' ').slice(0,600));},
++    estado:estadoDaTela,resumo:()=>resumoProjetoMcp()};
++  let valor,falha=null;
++  try{
++    valor=await Promise.race([Promise.resolve().then(()=>funcao.call(root,gm,a.dados)),
++      new Promise((_,recusar)=>{relogio=setTimeout(()=>{
++        vencido=true;
++        recusar(Error('O comando não terminou em '+Math.round(limite/1000)+' s. Ele pode continuar rodando no GeoMine: confira o estado antes de repetir.'));
++      },limite);})]);
++  }catch(erro){falha=erro||Error('falha sem mensagem');}
++  finally{
++    clearTimeout(relogio);
++    root.removeEventListener('error',aoErro);root.removeEventListener('unhandledrejection',aoErro);
++    for(const t of trocas)for(const k of ['alert','confirm','prompt'])try{t.w[k]=t[k];}catch(_){}
++  }
++  const extras={ms:Math.round(performance.now()-inicio)};
++  if(dialogos.length)extras.dialogos=dialogos;
++  if(notas.length)extras.notas=notas;
++  if(temRegistro){
++    const novas=CMD.linhas.slice(marco?CMD.linhas.lastIndexOf(marco)+1:0).slice(-60);
++    if(novas.length)extras.registro=novas.map(l=>({tipo:l.tipo,texto:String(l.msg).slice(0,400)}));
++  }
++  if(erros.length)extras.erros=erros;
++  if(falha){
++    const pilha=String(falha.stack||'').split('\n').slice(0,6).join('\n').slice(0,900);
++    throw Object.assign(Error('O comando falhou: '+String(falha.message||falha).slice(0,400)),{detalhes:{...extras,...(pilha?{pilha}:null)}});
++  }
++  let limpo;
++  try{const t=JSON.stringify(valor);limpo=t===undefined?null:JSON.parse(t);}
++  catch(erro){throw Object.assign(Error('O resultado do comando não pôde ser lido (precisa ser JSON): '+String(erro?.message||erro).slice(0,200)),{detalhes:extras});}
++  return {resultado:limpo,...extras};
++}
++function executarCodigo(s,a,conferir){
++  const descricao=String(a.descricao==null?'':a.descricao).replace(/\s+/g,' ').trim().slice(0,160);
++  if(!descricao)throw Error('Informe a descrição do comando: é ela que a pessoa vê na caixa de comandos.');
++  if(typeof a.codigo!=='string'||!a.codigo.trim())throw Error('Informe o código do comando.');
++  if(!codigoPermitido()){
++    if(s.codigoRecusado)throw Object.assign(Error('A pessoa não permitiu comandos por código nesta sessão. Ela pode ligar em Compartilhar com Claude › Permitir comandos por código.'),{detalhes:{permissao:'recusada'}});
++    perguntar(s,descricao);
++    throw Object.assign(Error('Comandos por código ainda não foram permitidos neste aparelho. A pergunta está na tela do GeoMine: repita o pedido depois que a pessoa tocar em Permitir.'),{detalhes:{permissao:'pedida'}});
++  }
++  return rodarCodigo(a,conferir);
++}
+ /* ---------- captura ----------
+    A imagem é o que o Claude enxerga do GeoMine. Usa o mesmo html2canvas e as
+    mesmas proteções do conector do ChatGPT (portão, painéis de compartilhamento
+@@ -565,6 +739,7 @@ async function umaAcao(s,a,conferir,capturasNoLote){
+     case 'registro':return registro(a);
+     case 'ler':return ler(s,a);
+     case 'esperar':return esperar(a,conferir);
++    case 'executar':return executarCodigo(s,a,conferir);
+     case 'encerrar':return {encerrado:true};
+   }
+   if(!ACOES_DO_OPERADOR.includes(a.acao))throw Error('Ação desconhecida.');
+@@ -594,8 +769,14 @@ function boot(){
+   root.addEventListener('online',()=>{const s=sessao;if(s){escutar(s);void bater(s);}});
+   document.addEventListener('visibilitychange',()=>{const s=sessao;if(s&&!document.hidden){void manterTelaAcesa(s);void bater(s);}});
+   root.addEventListener('pagehide',e=>{if(sessao&&!e.persisted)encerrar('Controle encerrado.',{calado:true});});
++  // A permissão dos comandos por código vale para o aparelho: outra aba pode ter ligado ou desligado.
++  root.addEventListener('storage',e=>{if(e.key===CODIGO_CHAVE){codigoNaMemoria=e.newValue==='1';if(codigoNaMemoria)fecharPergunta();marcas();}});
+ }
++/* "ensaiar" roda um comando por código nesta página, sem sessão: é o mesmo
++   executor do canal, para os testes e para ensaiar um comando numa cópia local
++   (tools/ensaiar_comando.cjs) antes de mandá-lo ao aparelho da pessoa. */
+ root.GeoMineClaude={abrir,encerrar:()=>encerrar('Controle encerrado neste aparelho.'),
+-  get state(){const s=sessao;return s?{ativa:conectada(s),codigo:s.codigo,projeto:s.projeto,operando:s.emExecucao>0,fila:s.fila.length,pendentes:s.pendentes.size}:{ativa:false};}};
++  ensaiar:a=>rodarCodigo(a&&typeof a==='object'?a:{},()=>{}).then(r=>({ok:true,...r}),erro=>({ok:false,...recusa(erro)})),
++  get state(){const s=sessao;return s?{ativa:conectada(s),codigo:s.codigo,projeto:s.projeto,operando:s.emExecucao>0,fila:s.fila.length,pendentes:s.pendentes.size,comandosPorCodigo:codigoPermitido()}:{ativa:false,comandosPorCodigo:codigoPermitido()};}};
+ if(document.body)boot();else document.addEventListener('DOMContentLoaded',boot,{once:true});
+ })(window);
+diff --git a/src/modules/integration/claude-share.test.cjs b/src/modules/integration/claude-share.test.cjs
+index ad07665..d4054ec 100644
+--- a/src/modules/integration/claude-share.test.cjs
++++ b/src/modules/integration/claude-share.test.cjs
+@@ -30,6 +30,12 @@ test('o operador da interface não aciona nem mostra os próprios comandos de co
+   assert.match(modelo,/compartilhar-com-\(chatgpt\|claude\)/,'o comando de compartilhar é recusado pelo id');
+   const modulo=le('src/modules/integration/claude-share.js');
+   assert.match(modulo,/box\.dataset\.gmMcpLocal='1'/,'o painel do Claude fica fora do alcance de qualquer assistente');
++  // A permissão dos comandos por código é da pessoa: a chave está no painel e a pergunta também é protegida.
++  assert.match(modulo,/d\.id='gmClaudePermissao';d\.dataset\.gmMcpLocal='1'/,'a pergunta dos comandos por código não pode ser respondida por um assistente');
++  assert.match(modulo,/data-claude="porcodigo"/);
++  // Só dois caminhos ligam a permissão, e os dois são toques da pessoa: a chave do painel e o botão Permitir.
++  assert.deepEqual(modulo.match(/permitirCodigo\([^)]*\)/g),['permitirCodigo(e.target.checked)','permitirCodigo(sim)','permitirCodigo(true)']);
++  assert.match(modulo,/d\.querySelector\('\[data-claude=sim\]'\)\.onclick=\(\)=>\{\s*permitirCodigo\(true\);/);
+   assert.match(modulo,/ignoreElements:el=>el\.matches\?\.\(op\.protegido\)/,'a captura omite o que é protegido');
+ });
+ 
+@@ -182,3 +188,122 @@ test('ferramenta: lista as sessões, grava o pedido como o GeoMine espera e devo
+     await new Promise(ok=>b.servidor.close(ok));
+   }
+ });
++
++test('ferramenta: comandos por código (executar) e funções nativas (funcao)',{skip:semPython,timeout:180000},async()=>{
++  const b=banco();await new Promise(ok=>b.servidor.listen(0,'127.0.0.1',ok));
++  const url='http://127.0.0.1:'+b.servidor.address().port;
++  const pasta=fs.mkdtempSync(path.join(os.tmpdir(),'geomine-claude-codigo-'));
++  const grava=(nome,conteudo)=>{const arquivo=path.join(pasta,nome);fs.writeFileSync(arquivo,conteudo);return arquivo;};
++  // Como roda(), com o script chegando pela entrada padrão.
++  const rodaCom=(entrada,...args)=>new Promise(pronto=>{
++    const filho=execFile('python3',['-I','-X','utf8',FERRAMENTA,'--emulador',url,...args],{timeout:60000,maxBuffer:20e6},
++      (erro,saida,avisos)=>pronto({codigo:erro?erro.code:0,saida,avisos}));
++    filho.stdin.end(entrada);
++  });
++  try{
++    b.sessao('11111111-1111-4111-8111-111111111111','ABC234',5);
++    const ultimo=()=>b.pedidos.at(-1),validade=()=>ultimo().escrita.update.fields.validadeMs.integerValue;
++
++    /* ---- o pedido: código, descrição, dados, respostas às janelas e tempo ---- */
++    b.aoPedido=p=>b.responder(p.pid,true,{resultado:{camadas:3},ms:41});
++    const conta=grava('conta_camadas.js','\n// Conta as camadas do projeto\nreturn {camadas:S.layers.length};\n');
++    let r=await roda(url,'executar',conta);
++    assert.equal(r.codigo,0,r.avisos);assert.deepEqual(JSON.parse(r.saida),{resultado:{camadas:3},ms:41});
++    assert.deepEqual(ultimo().entrada,{acao:'executar',codigo:fs.readFileSync(conta,'utf8'),descricao:'Conta as camadas do projeto',limiteMs:60000});
++    assert.equal(validade(),'75000','o pedido vale pelo tempo do comando e mais uma folga');
++
++    // comentário em bloco como descrição; sem comentário, vale o nome do arquivo
++    r=await roda(url,'executar',grava('bloco.js','/* Lista os sólidos */\nreturn 1'));
++    assert.equal(ultimo().entrada.descricao,'Lista os sólidos');
++    r=await roda(url,'executar',grava('sem_comentario.js','return 1 // fim'));
++    assert.equal(ultimo().entrada.descricao,'sem_comentario');
++
++    const dados=grava('dados.json','{"nomes":["Caixa 1","Caixa 2"]}');
++    r=await roda(url,'--espera','20','executar',conta,'--descricao','  Renomeia as caixas  ','--dados','@'+dados,'--dialogos','[true,"Novo nome",false]','--limite','300');
++    assert.equal(r.codigo,0,r.avisos);
++    assert.deepEqual(ultimo().entrada,{acao:'executar',codigo:fs.readFileSync(conta,'utf8'),descricao:'Renomeia as caixas',limiteMs:300000,
++      dados:{nomes:['Caixa 1','Caixa 2']},dialogos:[true,'Novo nome',false]});
++    assert.equal(validade(),'315000');
++    r=await roda(url,'executar',conta,'--dados','{"cota":812.5}','--limite','2.5');
++    assert.deepEqual(ultimo().entrada.dados,{cota:812.5});assert.equal(ultimo().entrada.limiteMs,2500);
++    assert.equal(validade(),'45000','um comando curto não encurta a espera normal');
++
++    // pela entrada padrão
++    r=await rodaCom('return gm.estado()','executar','-');
++    assert.equal(r.codigo,0,r.avisos);assert.deepEqual(ultimo().entrada,{acao:'executar',codigo:'return gm.estado()',descricao:'comando',limiteMs:60000});
++
++    // enganos na linha de comando não chegam ao GeoMine
++    const feitos=b.pedidos.length;
++    for(const [args,motivo] of [[[grava('vazio.js','  \n')],/O script está vazio/],[[conta,'--limite','0'],/--limite vai de 1 a 600 segundos/],[[conta,'--limite','601'],/--limite vai de 1 a 600 segundos/],
++      [[conta,'--dialogos','{"a":1}'],/--dialogos é uma lista JSON/],[[conta,'--dados','{cota'],/Não consegui ler --dados como JSON/],[[conta,'--dados','@'+path.join(pasta,'falta.json')],/Não consegui ler --dados como JSON/]]){
++      r=await roda(url,'executar',...args);
++      assert.equal(r.codigo,1,args.join(' '));assert.match(r.avisos,motivo);
++    }
++    assert.equal(b.pedidos.length,feitos);
++
++    /* ---- em lote: a espera soma os comandos por código e as esperas ---- */
++    r=await roda(url,'lote','[{"acao":"executar","descricao":"a","codigo":"return 1","limiteMs":120000},{"acao":"esperar","ms":5000},{"acao":"estado"}]');
++    assert.equal(validade(),'155000');
++
++    /* ---- a pessoa ainda não permitiu: a ferramenta espera o toque e repete o pedido ---- */
++    const pedida={erro:'Comandos por código ainda não foram permitidos neste aparelho. A pergunta está na tela do GeoMine: repita o pedido depois que a pessoa tocar em Permitir.',permissao:'pedida'};
++    let estados=0;const vistos=[];
++    b.aoPedido=p=>{
++      vistos.push(p.entrada.acao);
++      if(p.entrada.acao==='estado')return b.responder(p.pid,true,{projeto:'gm_teste',comandosPorCodigo:++estados>=2});
++      if(estados<2)return b.responder(p.pid,false,pedida);
++      b.responder(p.pid,true,{resultado:'feito',ms:7,registro:[{tipo:'ok',texto:'Camada criada.'}]});
++    };
++    r=await roda(url,'executar',conta);
++    assert.equal(r.codigo,0,r.avisos);
++    assert.match(r.avisos,/O GeoMine perguntou à pessoa se permite comandos por código\. Aguardando o toque em Permitir \(até 120 s\)/);
++    assert.deepEqual(vistos,['executar','estado','estado','executar']);
++    assert.deepEqual(JSON.parse(r.saida),{resultado:'feito',ms:7,registro:[{tipo:'ok',texto:'Camada criada.'}]});
++
++    // sem esperar (--aguarda-permissao 0): devolve a recusa na hora, com o motivo
++    vistos.length=0;b.aoPedido=p=>{vistos.push(p.entrada.acao);b.responder(p.pid,false,pedida);};
++    r=await roda(url,'executar',conta,'--aguarda-permissao','0');
++    assert.equal(r.codigo,2);assert.deepEqual(vistos,['executar']);
++    assert.match(r.saida,/RECUSADO pelo GeoMine: Comandos por código ainda não foram permitidos neste aparelho/);assert.match(r.saida,/"permissao": "pedida"/);
++
++    // a pessoa tocou em "Agora não": não adianta esperar
++    vistos.length=0;b.aoPedido=p=>{vistos.push(p.entrada.acao);b.responder(p.pid,false,{erro:'A pessoa não permitiu comandos por código nesta sessão.',permissao:'recusada'});};
++    r=await roda(url,'executar',conta);
++    assert.equal(r.codigo,2);assert.deepEqual(vistos,['executar']);assert.match(r.saida,/RECUSADO pelo GeoMine: A pessoa não permitiu/);assert.match(r.saida,/"permissao": "recusada"/);
++
++    /* ---- o comando falhou: sai o motivo e o que ele juntou até ali ---- */
++    b.aoPedido=p=>b.responder(p.pid,false,{erro:'O comando falhou: camada não encontrada',ms:12,dialogos:[{tipo:'confirm',texto:'Apagar a camada?',resposta:false}],
++      registro:[{tipo:'avisa',texto:'Nada selecionado.'}],pilha:'Error: camada não encontrada\n    at eval (eval at rodarCodigo)'});
++    r=await roda(url,'executar',conta);
++    assert.equal(r.codigo,2);assert.match(r.saida,/^RECUSADO pelo GeoMine: O comando falhou: camada não encontrada$/m);
++    const detalhes=JSON.parse(r.saida.slice(r.saida.indexOf('\n')+1));
++    assert.deepEqual(Object.keys(detalhes).sort(),['dialogos','ms','pilha','registro']);assert.equal(detalhes.dialogos[0].texto,'Apagar a camada?');
++
++    // o GeoMine aberto no aparelho é de antes dos comandos por código: a ferramenta diz o que fazer
++    b.aoPedido=p=>b.responder(p.pid,false,{erro:'Ação desconhecida.'});
++    r=await roda(url,'executar',conta);
++    assert.equal(r.codigo,2);assert.match(r.saida,/RECUSADO pelo GeoMine: Ação desconhecida\./);
++    assert.match(r.avisos,/é de antes dos comandos por código: peça para a pessoa recarregar a página e compartilhar de novo/);
++
++    /* ---- funções nativas do conector ---- */
++    b.aoPedido=p=>b.responder(p.pid,true,{ok:true});
++    r=await roda(url,'funcao','camadas.definir_visibilidade','{"camada":"L:205","visivel":false}');
++    assert.equal(r.codigo,0,r.avisos);
++    assert.deepEqual(ultimo().entrada,{acao:'comando',alvo:'funcao:camadas.definir_visibilidade',parametros:{camada:'L:205',visivel:false}});
++    r=await roda(url,'funcao','camadas.listar_feicoes');
++    assert.deepEqual(ultimo().entrada,{acao:'comando',alvo:'funcao:camadas.listar_feicoes',parametros:{}});
++    r=await roda(url,'funcao','topografia.gerar_perfil','@'+grava('perfil.json','{"mdt":"R:7","pontos":[[1,2],[3,4]]}'));
++    assert.deepEqual(ultimo().entrada.parametros,{mdt:'R:7',pontos:[[1,2],[3,4]]});
++    r=await roda(url,'funcao','camadas.listar_feicoes','[1,2]');
++    assert.equal(r.codigo,1);assert.match(r.avisos,/Os parâmetros da função são um objeto JSON/);
++
++    b.aoPedido=p=>b.responder(p.pid,true,{total:1,inicio:0,proximoInicio:null,itens:[{id:'inicio:zoom-total',nome:'Zoom total',aba:'INÍCIO',grupo:'Navegar'}],
++      funcoesNativas:['camadas.listar_feicoes','camadas.definir_visibilidade','mapa.enquadrar_camada','topografia.gerar_perfil']});
++    r=await roda(url,'comandos');
++    assert.match(r.saida,/inicio:zoom-total\s+Zoom total\s+INÍCIO › Navegar/);
++    assert.match(r.saida,/funções nativas \(use 'funcao NOME PARAMETROS'\): camadas\.listar_feicoes, camadas\.definir_visibilidade, mapa\.enquadrar_camada, topografia\.gerar_perfil/);
++  }finally{
++    await new Promise(ok=>b.servidor.close(ok));
++    fs.rmSync(pasta,{recursive:true,force:true});
++  }
++});
+diff --git a/src/styles/modules/claude-share.css b/src/styles/modules/claude-share.css
+index 6f0cff3..68b126c 100644
+--- a/src/styles/modules/claude-share.css
++++ b/src/styles/modules/claude-share.css
+@@ -13,6 +13,17 @@
+ #gmClaudeCompartilhar .gm-claude-codigo{font-size:13px;margin:8px 0 6px}
+ #gmClaudeCompartilhar .gm-claude-codigo b{font-size:19px;letter-spacing:.14em;font-variant-numeric:tabular-nums;margin-left:4px;user-select:all;-webkit-user-select:all}
+ #gmClaudeCompartilhar .gm-claude-nota{font-size:12px;color:var(--ink-dim,#5b7083)}
++/* Chave "Permitir comandos por código" (a regra geral de input do painel é para o campo do aviso). */
++#gmClaudeCompartilhar .gm-claude-liga{display:flex;align-items:center;gap:8px;min-height:34px;margin-top:8px;padding-top:6px;border-top:1px solid var(--line,#cdd8df);font-size:13px;color:inherit;cursor:pointer}
++#gmClaudeCompartilhar .gm-claude-liga input{display:inline-block;flex:none;width:20px;height:20px;margin:0;padding:0}
++/* Pergunta do primeiro comando por código: no alto e no meio, acima do painel. */
++#gmClaudePermissao{position:fixed;z-index:9100;top:clamp(70px,16vh,170px);left:50%;transform:translateX(-50%);width:min(430px,calc(100vw - 24px));max-height:74vh;overflow:auto;box-sizing:border-box;background:var(--panel,#fff);color:var(--ink,#19313f);border:2px solid #c96f1e;border-radius:10px;padding:14px;box-shadow:0 8px 30px #172e4055;font-size:14px}
++#gmClaudePermissao strong{font-size:16px}
++#gmClaudePermissao p{margin:8px 0;line-height:1.4}
++#gmClaudePermissao .gm-claude-acoes{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
++#gmClaudePermissao .tbtn{display:inline-flex;align-items:center;min-height:40px;padding:6px 16px}
++#gmClaudePermissao .tbtn[data-claude=sim]{background:var(--amber,#f0a030);color:#1a1206;border-color:var(--amber,#f0a030);font-weight:600}
++#gmClaudePermissao .gm-claude-nota{font-size:12px;color:var(--ink-dim,#5b7083)}
+ body.gm-claude-ativo{--gm-claude-cor-icone:#65d9a6}
+ body.light.gm-claude-ativo{--gm-claude-cor-icone:#08734b}
+ body.gm-claude-operando{--gm-claude-cor-icone:#ffc05e}
+diff --git a/tools/ensaiar_comando.cjs b/tools/ensaiar_comando.cjs
+new file mode 100644
+index 0000000..2902797
+--- /dev/null
++++ b/tools/ensaiar_comando.cjs
+@@ -0,0 +1,145 @@
++#!/usr/bin/env node
++/* Ensaia um comando por código numa cópia local do GeoMine, antes de mandá-lo
++   ao aparelho da pessoa com `tools/operar_geomine.py executar`.
++
++   Abre dist/GeoMine.html (monte antes com tools/build.py) no Chromium do
++   Playwright, opcionalmente carrega uma CÓPIA do projeto (.ccmgis) pelo mesmo
++   campo do "Abrir projeto", e roda o script com o mesmo executor do canal
++   (GeoMineClaude.ensaiar): mesmo objeto gm, mesmas respostas às janelas do
++   navegador, mesmo relato (resultado, dialogos, registro, notas, erros).
++   Nada sai desta máquina: não há login, banco nem Drive na página local.
++
++     NODE_PATH=$(npm root -g) node tools/ensaiar_comando.cjs SCRIPT.js [opções]
++
++     --projeto ARQ.ccmgis     cópia do projeto a abrir antes do comando
++     --dados JSON|@arq.json   valor entregue ao script em "dados"
++     --dialogos JSON          respostas às janelas do navegador, na ordem
++     --limite S               segundos que o script pode levar (padrão 60, máximo 600)
++     --aparelho ipad|desktop|LARGURAxALTURA   (padrão ipad: 1194×834 com toque)
++     --tema claro|escuro      (padrão: o do GeoMine, escuro)
++     --foto SAIDA.png         imagem da janela depois do comando
++     --depois OUTRO.js        outro script, rodado em seguida na mesma página (repetível):
++                              serve para conferir o que o primeiro deixou
++     --espera-projeto S       segundos de espera pela abertura do projeto (padrão 900)
++     --rede                   deixa a página buscar mapas de fundo e fontes na internet
++     --pagina ARQ.html        outra montagem (padrão dist/GeoMine.html)
++
++   A saída é o JSON de cada comando, na ordem. Código de saída: 0 quando todos
++   terminaram bem, 2 quando algum falhou, 1 em erro de uso ou da própria página. */
++'use strict';
++const fs = require('node:fs'), http = require('node:http'), path = require('node:path');
++
++const RAIZ = path.resolve(__dirname, '..');
++function uso(motivo) {
++  if (motivo) console.error(motivo);
++  console.error('Uso: node tools/ensaiar_comando.cjs SCRIPT.js [--projeto ARQ.ccmgis] [--dados JSON|@arq] [--dialogos JSON] [--limite S]\n' +
++    '       [--aparelho ipad|desktop|LARGURAxALTURA] [--tema claro|escuro] [--foto SAIDA.png] [--depois OUTRO.js] [--rede] [--pagina ARQ.html]');
++  process.exit(1);
++}
++function argumentos(lista) {
++  const a = { scripts: [], limite: 60, aparelho: 'ipad', tema: null, esperaProjeto: 900, rede: false, pagina: path.join(RAIZ, 'dist/GeoMine.html') };
++  const comValor = { '--projeto': 'projeto', '--dados': 'dados', '--dialogos': 'dialogos', '--limite': 'limite', '--aparelho': 'aparelho', '--tema': 'tema',
++    '--foto': 'foto', '--espera-projeto': 'esperaProjeto', '--pagina': 'pagina' };
++  for (let i = 0; i < lista.length; i++) {
++    const item = lista[i];
++    if (item === '--rede') a.rede = true;
++    else if (item === '--depois') { if (lista[i + 1] == null) uso('Falta o arquivo de --depois.'); a.scripts.push(lista[++i]); }
++    else if (Object.hasOwn(comValor, item)) { if (lista[i + 1] == null) uso('Falta o valor de ' + item + '.'); a[comValor[item]] = lista[++i]; }
++    else if (item.startsWith('--')) uso('Opção desconhecida: ' + item);
++    else if (!a.script) a.script = item;
++    else uso('Só um script por vez (use --depois para o seguinte).');
++  }
++  if (!a.script) uso();
++  a.scripts.unshift(a.script);
++  a.limite = Number(a.limite); a.esperaProjeto = Number(a.esperaProjeto);
++  if (!(a.limite >= 1 && a.limite <= 600)) uso('--limite vai de 1 a 600 segundos.');
++  if (!(a.esperaProjeto > 0)) uso('--espera-projeto é um número de segundos.');
++  if (a.tema != null && !['claro', 'escuro'].includes(a.tema)) uso('--tema é claro ou escuro.');
++  return a;
++}
++function jsonOuArquivo(texto, nome) {
++  try { return JSON.parse(texto.startsWith('@') ? fs.readFileSync(texto.slice(1), 'utf8') : texto); }
++  catch (erro) { uso('Não consegui ler ' + nome + ' como JSON: ' + erro.message); }
++}
++function janela(aparelho) {
++  // iPad Pro de 11" deitado, como o Safari o apresenta; o toque liga os caminhos de tablet do GeoMine.
++  if (aparelho === 'ipad') return { viewport: { width: 1194, height: 834 }, hasTouch: true, isMobile: false,
++    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15' };
++  if (aparelho === 'desktop') return { viewport: { width: 1366, height: 900 } };
++  const m = /^(\d{3,4})x(\d{3,4})$/i.exec(aparelho);
++  if (!m) uso('--aparelho é ipad, desktop ou LARGURAxALTURA.');
++  return { viewport: { width: Number(m[1]), height: Number(m[2]) } };
++}
++
++(async () => {
++  const a = argumentos(process.argv.slice(2));
++  for (const arquivo of [a.pagina, ...a.scripts, ...(a.projeto ? [a.projeto] : [])])
++    if (!fs.existsSync(arquivo)) uso('Não existe: ' + arquivo + (arquivo === a.pagina ? ' (monte com python3 -I -X utf8 tools/build.py)' : ''));
++  const codigos = a.scripts.map(arquivo => fs.readFileSync(arquivo, 'utf8'));
++  const dados = a.dados == null ? undefined : jsonOuArquivo(a.dados, '--dados');
++  const dialogos = a.dialogos == null ? undefined : jsonOuArquivo(a.dialogos, '--dialogos');
++  if (dialogos !== undefined && !Array.isArray(dialogos)) uso('--dialogos é uma lista JSON, na ordem em que as janelas aparecem.');
++  let playwright;
++  try { playwright = require(process.env.GEOMINE_PLAYWRIGHT || 'playwright'); }
++  catch (_) { uso('O Playwright não foi encontrado. Rode com NODE_PATH=$(npm root -g) ou aponte GEOMINE_PLAYWRIGHT para o módulo.'); }
++
++  const servidor = http.createServer((req, res) => { res.setHeader('content-type', 'text/html; charset=utf-8'); fs.createReadStream(a.pagina).pipe(res); });
++  await new Promise(ok => servidor.listen(0, '127.0.0.1', ok));
++  const navegador = await playwright.chromium.launch({ args: ['--js-flags=--max-old-space-size=8192', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
++  let saida = 0;
++  try {
++    const contexto = await navegador.newContext({ ...janela(a.aparelho), deviceScaleFactor: 1, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo' });
++    const pagina = await contexto.newPage(), errosDaPagina = [];
++    pagina.setDefaultTimeout(0);
++    pagina.on('pageerror', e => errosDaPagina.push(String(e && e.message || e).slice(0, 300)));
++    // Fora do comando (na abertura do projeto) as janelas do navegador são aceitas; dentro dele quem responde é o executor.
++    pagina.on('dialog', d => { console.error('janela do navegador fora do comando (' + d.type() + '): ' + d.message().slice(0, 200)); d.accept().catch(() => {}); });
++    if (!a.rede) await pagina.route(/^https?:\/\/(?!127\.0\.0\.1)/, r => r.abort());
++    await pagina.goto('http://127.0.0.1:' + servidor.address().port + '/');
++    await pagina.waitForFunction(() => window.GeoMineSessionAutosave?.state?.booted, null, { timeout: 180000 });
++    await pagina.evaluate(() => { try { GeoMineSessionAutosave.cancelRestore?.('ensaio'); } catch (_) {} });
++    if (await pagina.evaluate(() => typeof window.GeoMineClaude?.ensaiar) !== 'function')
++      throw Error('Esta montagem não tem os comandos por código (GeoMineClaude.ensaiar). Monte de novo com tools/build.py.');
++    if (a.tema) await pagina.evaluate(tema => applyTheme(tema, BG_DEF[tema]), a.tema === 'claro' ? 'light' : 'dark');
++
++    if (a.projeto) {
++      const tamanho = fs.statSync(a.projeto).size, inicio = Date.now();
++      console.error('abrindo ' + path.basename(a.projeto) + ' (' + (tamanho / 1048576).toFixed(1) + ' MB)…');
++      const marco = await pagina.evaluate(() => CMD.linhas.length);
++      await pagina.setInputFiles('#projIn', a.projeto);
++      // A abertura termina com um aviso, que também cai na caixa de comandos.
++      const fim = await pagina.waitForFunction(n => {
++        const linha = CMD.linhas.slice(n).find(l => /^Projeto aberto|^Não foi possível abrir/.test(String(l.msg)));
++        return linha ? String(linha.msg) : null;
++      }, marco, { timeout: a.esperaProjeto * 1000, polling: 250 }).then(h => h.jsonValue());
++      if (!/^Projeto aberto/.test(fim)) throw Error('O GeoMine não abriu o projeto: ' + fim);
++      // Depois do aviso ainda há camadas sendo desenhadas: espera a tela sossegar.
++      await pagina.evaluate(async () => {
++        const carregando = () => !!document.getElementById('loading')?.classList.contains('on');
++        for (let calmo = 0, voltas = 0; calmo < 5 && voltas < 600; voltas++) { calmo = carregando() ? 0 : calmo + 1; await new Promise(r => setTimeout(r, 100)); }
++      });
++      console.error('projeto aberto em ' + ((Date.now() - inicio) / 1000).toFixed(1) + ' s: ' +
++        await pagina.evaluate(() => (S.layers?.length || 0) + ' camadas vetoriais, ' + (S.rasters?.length || 0) + ' superfícies, ' + (S.solidos?.length || 0) + ' sólidos'));
++    }
++
++    for (const [k, codigo] of codigos.entries()) {
++      const r = await pagina.evaluate(x => GeoMineClaude.ensaiar(x),
++        { codigo, limiteMs: Math.round(a.limite * 1000), ...(k === 0 && dados !== undefined ? { dados } : null), ...(k === 0 && dialogos !== undefined ? { dialogos } : null) });
++      if (codigos.length > 1) console.log('// ' + a.scripts[k]);
++      console.log(JSON.stringify(r, null, 1));
++      if (!r.ok) { saida = 2; break; }
++    }
++    if (a.foto) {
++      await pagina.screenshot({ path: a.foto, type: /\.jpe?g$/i.test(a.foto) ? 'jpeg' : 'png' });
++      console.error('foto: ' + a.foto);
++    }
++    if (errosDaPagina.length) console.error('erros da página (' + errosDaPagina.length + '): ' + errosDaPagina.slice(0, 8).join(' | '));
++  } catch (erro) {
++    console.error('Ensaio interrompido: ' + String(erro && erro.message || erro).slice(0, 800));
++    saida = 1;
++  } finally {
++    await navegador.close().catch(() => {});
++    await new Promise(ok => servidor.close(ok));
++  }
++  process.exit(saida);
++})();
+diff --git a/tools/operar_geomine.py b/tools/operar_geomine.py
+index 1b9b7ed..27906f9 100644
+--- a/tools/operar_geomine.py
++++ b/tools/operar_geomine.py
+@@ -19,6 +19,8 @@ navegador), e só o dono da sessão os lê. Não há e-mail nem segredo na sess
+     python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json acionar u12
+     python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json preencher u7 "0,25"
+     python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json lote '[{"acao":"comando","alvo":"inicio:zoom-total"},{"acao":"capturar"}]'
++    python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json executar tools/receitas/inventario.js
++    python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json funcao camadas.definir_visibilidade '{"camada":"L:205","visivel":false}'
+ 
+ Ações (as mesmas do conector do ChatGPT, mais as marcadas com *):
+   interface  controles visíveis: alvo (u1, u2…), rótulo, tipo, centro, valor, opções
+@@ -42,6 +44,16 @@ Ações (as mesmas do conector do ChatGPT, mais as marcadas com *):
+   esperar*   aguarda (ms) ou até o GeoMine terminar o que está carregando
+   estado*    projeto, vista, aba, janela e se há algo carregando
+   encerrar*  encerra a sessão no aparelho
++  executar*  COMANDO POR CÓDIGO: roda no GeoMine da pessoa o corpo de uma função assíncrona (arquivo .js) e
++             devolve o que ela retornar, em um pedido só — sem toque a toque nem fotos. O script recebe
++             "gm" (gm.dados, gm.pausa(ms), gm.livre(ms), gm.conferir(), gm.log(...), gm.estado(), gm.resumo())
++             e "dados" (--dados), e enxerga o que a página enxerga (S, as funções do GeoMine, o DOM). A resposta
++             traz "resultado" e, quando houver, "dialogos" (janelas alert/confirm/prompt, respondidas com
++             --dialogos; sem resposta, confirm dá false e prompt dá null), "registro" (linhas novas da caixa
++             de comandos, onde caem os avisos), "notas" (gm.log) e "erros" da página. Só roda depois que a
++             pessoa permite no aparelho: no primeiro pedido o GeoMine pergunta, e a ferramenta espera o toque.
++             Ensaie antes numa cópia local com tools/ensaiar_comando.cjs. Receitas prontas em tools/receitas/.
++  funcao*    função nativa do conector (a lista vem em "comandos"): NOME e os parâmetros em JSON
+ 
+ O GeoMine precisa estar visível no aparelho (no iPad, em tela dividida com o
+ Claude): em segundo plano o navegador suspende a página e o pedido vence.
+@@ -70,6 +82,7 @@ PERFIL = "geomine-claude/1"
+ VIVA_S = 100                # sessão sem sinal há mais tempo que isto é tratada como parada
+ LIMITE_PEDIDO = 200_000     # bytes do JSON de um pedido
+ LEITURAS = ("interface", "comandos", "capturar", "resumo", "registro", "ler", "estado", "esperar")
++LIMITE_CODIGO_S = 600       # o GeoMine não deixa um comando por código passar disto
+ 
+ 
+ class Banco:
+@@ -296,6 +309,8 @@ def mostrar_comandos(r: dict) -> None:
+           + (f" · continue com --inicio {r['proximoInicio']}" if r.get("proximoInicio") is not None else ""))
+     for c in r.get("itens", []):
+         print(f"  {c.get('id'):48}  {curto(c.get('nome'), 40):40}  {c.get('aba')} › {c.get('grupo')}")
++    if r.get("funcoesNativas"):
++        print("funções nativas (use 'funcao NOME PARAMETROS'): " + ", ".join(r["funcoesNativas"]))
+ 
+ 
+ def mostrar(entrada: dict, resposta: dict, cru: bool, saida: str | None) -> None:
+@@ -313,8 +328,14 @@ def mostrar(entrada: dict, resposta: dict, cru: bool, saida: str | None) -> None
+     if not resposta["ok"]:
+         erro = resultado.get("erro") if isinstance(resultado, dict) else resultado
+         print(f"RECUSADO pelo GeoMine: {erro}")
++        if isinstance(entrada, dict) and entrada.get("acao") == "executar" and str(erro).startswith("Ação desconhecida"):
++            print("O GeoMine aberto no aparelho é de antes dos comandos por código: peça para a pessoa recarregar a página "
++                  "e compartilhar de novo.", file=sys.stderr)
+         if passos:
+             print(json.dumps(passos, ensure_ascii=False, indent=1))
++        elif isinstance(resultado, dict) and len(resultado) > 1:
++            # um comando por código que falhou conta o que juntou até ali (janelas, registro, pilha)
++            print(json.dumps({k: v for k, v in resultado.items() if k != "erro"}, ensure_ascii=False, indent=1))
+         raise SystemExit(2)
+     acao = entrada.get("acao") if isinstance(entrada, dict) else None
+     if not cru and acao == "interface" and isinstance(resultado, dict):
+@@ -386,9 +407,84 @@ def montar(a: argparse.Namespace):
+         e["ms"] = a.ms
+         if a.livre:
+             e["livre"] = True
++    elif c == "executar":
++        codigo = sys.stdin.read() if a.script == "-" else Path(a.script).read_text(encoding="utf-8")
++        if not codigo.strip():
++            raise SystemExit("O script está vazio.")
++        e["codigo"] = codigo
++        e["descricao"] = (a.descricao or descricao_do_script(codigo) or ("comando" if a.script == "-" else Path(a.script).stem)).strip()
++        if not 1 <= a.limite <= LIMITE_CODIGO_S:
++            raise SystemExit(f"--limite vai de 1 a {LIMITE_CODIGO_S} segundos.")
++        e["limiteMs"] = int(a.limite * 1000)
++        if a.dados is not None:
++            e["dados"] = json_ou_arquivo(a.dados, "--dados")
++        if a.dialogos is not None:
++            e["dialogos"] = json_ou_arquivo(a.dialogos, "--dialogos")
++            if not isinstance(e["dialogos"], list):
++                raise SystemExit("--dialogos é uma lista JSON, na ordem em que as janelas aparecem.")
++    elif c == "funcao":
++        parametros = json_ou_arquivo(a.parametros, "os parâmetros") if a.parametros is not None else {}
++        if not isinstance(parametros, dict):
++            raise SystemExit("Os parâmetros da função são um objeto JSON.")
++        return {"acao": "comando", "alvo": "funcao:" + a.nome, "parametros": parametros}
+     return e
+ 
+ 
++def json_ou_arquivo(texto: str, nome: str):
++    try:
++        return json.loads(Path(texto[1:]).read_text(encoding="utf-8") if texto.startswith("@") else texto)
++    except (OSError, json.JSONDecodeError) as erro:
++        raise SystemExit(f"Não consegui ler {nome} como JSON: {erro}")
++
++
++def descricao_do_script(codigo: str) -> str:
++    """Primeiro comentário do script: é o que a pessoa lê na caixa de comandos do GeoMine."""
++    for linha in codigo.splitlines():
++        linha = linha.strip()
++        if not linha:
++            continue
++        if linha.startswith("//"):
++            return linha.lstrip("/ ").strip()[:160]
++        if linha.startswith("/*"):
++            return linha.lstrip("/* ").split("*/")[0].strip()[:160]
++        break
++    return ""
++
++
++def tempo_do_pedido(entrada, espera: float) -> float:
++    """Quanto esperar pela resposta: o pedido pode trazer esperas e comandos por código demorados."""
++    passos = entrada.get("passos") if isinstance(entrada, dict) and isinstance(entrada.get("passos"), list) else [entrada]
++    soma = 0.0
++    for q in passos:
++        if not isinstance(q, dict):
++            continue
++        if q.get("acao") == "esperar":
++            soma += float(q.get("ms", 0)) / 1000
++        elif q.get("acao") == "executar":
++            soma += min(LIMITE_CODIGO_S, float(q.get("limiteMs", 60000)) / 1000)
++    return max(espera, soma + (30 if len(passos) > 1 else 15)) if soma else espera
++
++
++def pedir_com_permissao(banco: Banco, sessao: dict, entrada, espera: float, aguarda: float) -> dict:
++    """Pedido; se o GeoMine perguntar à pessoa pelos comandos por código, espera o toque e repete."""
++    resposta = pedir(banco, sessao, entrada, espera)
++    resultado = resposta["resultado"]
++    if resposta["ok"] or not isinstance(resultado, dict) or resultado.get("permissao") != "pedida" or aguarda <= 0:
++        return resposta
++    print(f"O GeoMine perguntou à pessoa se permite comandos por código. Aguardando o toque em Permitir (até {aguarda:.0f} s)…",
++          file=sys.stderr, flush=True)
++    fim = time.time() + aguarda
++    while time.time() < fim:
++        time.sleep(3)
++        try:
++            estado = pedir(banco, sessao, {"acao": "estado"}, 20)
++        except SystemExit:
++            continue                      # GeoMine fora da frente por um instante: tenta de novo até o prazo
++        if estado["ok"] and isinstance(estado["resultado"], dict) and estado["resultado"].get("comandosPorCodigo"):
++            return pedir(banco, sessao, entrada, espera)
++    return resposta
++
++
+ def main() -> None:
+     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+     p.add_argument("--credencial")
+@@ -437,6 +533,17 @@ def main() -> None:
+     q = sub.add_parser("esperar")
+     q.add_argument("--ms", type=int, default=1000)
+     q.add_argument("--livre", action="store_true", help="espera o GeoMine terminar o que está carregando (até --ms)")
++    q = sub.add_parser("executar", help="comando por código: roda um script no GeoMine da pessoa, em um pedido só")
++    q.add_argument("script", help="arquivo .js com o corpo de uma função assíncrona (recebe gm e dados); - lê da entrada padrão")
++    q.add_argument("--descricao", help="o que o comando faz (a pessoa vê na caixa de comandos); padrão: o primeiro comentário do script")
++    q.add_argument("--dados", help="JSON entregue ao script em 'dados', ou @arquivo.json")
++    q.add_argument("--dialogos", help="lista JSON com as respostas às janelas do navegador, na ordem (confirm: true/false; prompt: texto)")
++    q.add_argument("--limite", type=float, default=60, help="segundos que o script pode levar (padrão 60, máximo 600)")
++    q.add_argument("--aguarda-permissao", type=float, default=120, dest="aguarda_permissao",
++                   help="segundos de espera pelo toque em Permitir, quando o GeoMine pergunta (padrão 120; 0 não espera)")
++    q = sub.add_parser("funcao", help="função nativa do conector (veja 'comandos')")
++    q.add_argument("nome", help="ex.: camadas.listar_feicoes")
++    q.add_argument("parametros", nargs="?", help="objeto JSON, ou @arquivo.json")
+     q = sub.add_parser("lote", help="várias ações em um pedido só")
+     q.add_argument("passos", help="lista JSON de ações, ou @arquivo.json")
+     q.add_argument("--saida", help="arquivo .jpg da captura do lote")
+@@ -472,12 +579,8 @@ def main() -> None:
+ 
+     entrada = montar(a)
+     sessao = escolher(banco, a.sessao)
+-    espera = max(5.0, a.espera)
+-    if isinstance(entrada, dict) and entrada.get("acao") == "esperar":
+-        espera = max(espera, float(entrada.get("ms", 0)) / 1000 + 15)
+-    if isinstance(entrada, dict) and isinstance(entrada.get("passos"), list):
+-        espera = max(espera, sum(float(q.get("ms", 0)) / 1000 for q in entrada["passos"] if isinstance(q, dict) and q.get("acao") == "esperar") + 30)
+-    resposta = pedir(banco, sessao, entrada, espera)
++    espera = tempo_do_pedido(entrada, max(5.0, a.espera))
++    resposta = pedir_com_permissao(banco, sessao, entrada, espera, getattr(a, "aguarda_permissao", 0))
+     mostrar(entrada, resposta, a.cru, getattr(a, "saida", None))
+ 
+ 
+diff --git a/tools/receitas/inventario.js b/tools/receitas/inventario.js
+new file mode 100644
+index 0000000..0384acc
+--- /dev/null
++++ b/tools/receitas/inventario.js
+@@ -0,0 +1,48 @@
++// Inventário do projeto: camadas por grupo, tipos, contagens e o que está selecionado
++/* Receita de comando por código (só leitura). Uso:
++     python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json executar tools/receitas/inventario.js
++     node tools/ensaiar_comando.cjs tools/receitas/inventario.js --projeto COPIA.ccmgis
++   Com --dados '{"grupo":"Caixa"}' só entram os grupos cujo caminho contém o texto;
++   com --dados '{"tipo":"sólido"}' só as camadas desse tipo (vetor, raster, ortofoto, sólido, WMS). */
++const pedido = dados || {};
++const semAcento = t => String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
++const filtroGrupo = semAcento(pedido.grupo), filtroTipo = semAcento(pedido.tipo);
++const resumo = gm.resumo();
++const selecionadas = new Set(Array.from(S._layerMulti || []));
++const porChave = new Map(treeSelectableNodes().map(n => [nodeKey(n.t, n.id), n]));
++const totais = {}, grupos = new Map();
++for (const c of resumo.camadas) {
++  totais[c.tipo] = (totais[c.tipo] || 0) + 1;
++  const caminho = c.grupos.length ? c.grupos.join(' › ') : '(sem grupo)';
++  if (filtroGrupo && !semAcento(caminho).includes(filtroGrupo)) continue;
++  if (filtroTipo && semAcento(c.tipo) !== filtroTipo) continue;
++  const linha = { id: c.id, nome: c.nome, tipo: c.tipo };
++  if (!c.visivel) linha.oculta = true;
++  if (selecionadas.has(c.id)) linha.selecionada = true;
++  if (c.geometria) linha.geometria = c.geometria;
++  if (c.feicoes != null) linha.feicoes = c.feicoes;
++  const grade = c.gradeOriginal || c.gradeProjeto;
++  if (grade) linha.grade = grade.colunas + '×' + grade.linhas + ' · ' + (grade.resolucao || grade.passoX);
++  if (c.crs && c.crs !== resumo.crs) linha.crs = c.crs;
++  const o = porChave.get(c.id)?.o;
++  if (c.tipo === 'sólido' && o) {
++    // O que o sólido guarda varia com a origem (entre superfícies, cava, importado): só números soltos.
++    for (const k of ['volume', 'vol', 'corte', 'aterro', 'area'])
++      if (Number.isFinite(o[k])) linha[k] = Math.round(o[k] * 100) / 100;
++  }
++  if (!grupos.has(caminho)) grupos.set(caminho, []);
++  grupos.get(caminho).push(linha);
++}
++// Grupos vazios também existem na árvore (um destino recém-criado, por exemplo).
++for (const g of S.groups || []) {
++  const caminho = groupPath(g.id).map(p => p.name).join(' › ');
++  if (!grupos.has(caminho) && (!filtroGrupo || semAcento(caminho).includes(filtroGrupo)) && !filtroTipo) grupos.set(caminho, []);
++}
++const estado = gm.estado();
++return {
++  projeto: { id: resumo.id, nome: resumo.nome, crs: resumo.crs },
++  vista: estado.vista,
++  alteracoesNaoSalvas: estado.alteracoesNaoSalvas,
++  totais,
++  grupos: Array.from(grupos, ([caminho, camadas]) => ({ grupo: caminho, camadas })),
++};
+-- 
+2.43.0
+
