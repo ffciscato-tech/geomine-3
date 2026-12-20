@@ -1643,6 +1643,34 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   `CCMGISCava2.selectDesign`/`selectVariant` e a abertura do projeto. Não
   acrescente outro `trocaDesenho(…, true)` nem tire o terceiro argumento dos
   dois que existem. Teste em `mining/cava2-troca-de-aba-zoom.browser.test.cjs`.
+- **Na aba Cava, o retorno inverte o sentido da rampa e as linhas seguintes
+  acompanham.** Pedido de 20/12/2026, prints IMG_1043, IMG_1044 e IMG_1046 (uma
+  DCE de 5 bancadas, rampa de 10 m a 10 %): "o algoritmo deve entender que o
+  sentido da rampa muda a partir dali [e] todas as feições que virão na
+  sequência deverão seguir o novo desenho com o retorno"; "tem que ser assim e
+  poder fazer com raio menor que 10 — até o momento com raio menor que 10 ele
+  buga"; "quando eu coloquei um retorno a rampa deve mudar o sentido de horário
+  para anti-horário e vice-versa"; o raio digitado "é interno". Antes o gancho
+  era só um desenho por cima da pista: a rampa seguia no mesmo sentido e as
+  cristas e pés não o contornavam. Agora (`retornoDaRampa`, chamada por
+  `geraDesignCompleto`): (1) toca-se no **lance** em que a rampa deve virar
+  (rampa do painel ou rota R1, R2…); o gancho nasce no **fim desse lance**,
+  plano, no patamar da bancada; (2) dali em diante a rampa segue no **sentido
+  contrário** e cada crista e cada pé é o afastamento exato da linha que
+  contorna o patamar; (3) o "Raio mín. de curva" do painel é, no retorno, o
+  **raio interno** da curva (a borda de fora tem esse raio mais a largura da
+  rampa); qualquer valor serve — abaixo da metade do espaço entre as duas
+  pernas (a berma) vale essa metade, e o aviso diz o raio usado; (4) vários
+  retornos fazem zigue-zague, um por lance; no último lance não há retorno ("é
+  o último lance da rampa: não há bancada depois dele"); quando não cabe, a
+  marca não fica e a nota diz o motivo; (5) tocar no gancho remove o retorno;
+  (6) no começo da rampa de baixo a linha do retorno abre em reta, com o
+  comprimento da concordância de uma partida, e os lados dessa abertura ficam
+  em `est.retorno.abertura` para o passe final dos afastamentos não a desfazer.
+  Sem marca de retorno o desenho é idêntico ao de antes. Não volte a desenhar o
+  gancho por cima de uma rampa que segue no mesmo sentido, nem a tratar o raio
+  do painel como raio do eixo no retorno. Teste em
+  `mining/cava2/cava-retorno.test.cjs`.
 - **Baixar satélite (GIS › Serviços e bases).** O satélite do mapa de fundo
   vira a camada de imagem do projeto **sem reamostrar**: os quadros do provedor
   são emendados pixel a pixel e os limites gravados são as bordas desses pixels.
