@@ -3,14 +3,14 @@
 Código-fonte do GeoMine, o GIS web da CCM publicado em https://geomine-3.web.app/
 (projeto Firebase `geomine-3`).
 
-A raiz deste repositório corresponde à versão publicada em 20/12/2026 às 13h12
+A raiz deste repositório corresponde à versão publicada em 20/12/2026 às 14h30
 (horário de Brasília), e a montagem feita a partir daqui reproduz o site byte a
 byte:
 
 | Arquivo gerado | SHA-256 |
 |---|---|
-| `dist/GeoMine.html` | `941dc44f163231f2d277ec242c26678e319445fd835ef50172d2ef2d6e576c8e` |
-| `public/index.html` | `b740a02d3f326f3d4724385209228465592ad23bced7c63b8e875a65a872b25d` |
+| `dist/GeoMine.html` | `670c38864423d359db42d83177d987f27b7185bdd491da12a4b6439b20757dfc` |
+| `public/index.html` | `3d1bb7b7a79e7cd255dc771ae314079d571c2740b3c851505a024d48afe8e105` |
 
 Os mesmos valores estão em `CURRENT_RELEASE.json` (`distSha256` e
 `publishedSha256`), junto com o histórico de publicações e validações.
@@ -76,6 +76,12 @@ em JSON). A bateria do repositório dá 449 de 663 nessa versão (515 na de 14/1
 as falhas novas estão em testes de módulos que a versão de fora alterou sem
 ajustar os testes (retomada da sessão, importação e religação de TIFF, cor da
 ortofoto, prévia 3D).
+Sobre ela foi publicada daqui, em 20/12 às 14h30, a correção da aba Cava pedida
+nesse dia (commit `51c5e73`, versão `5ae8e4daf462826c` do Hosting): trocar de
+aba — Bruta/Recortada ou outro desenho — conserva o zoom e a posição da vista
+(veja "Na aba Cava, trocar de aba não mexe no zoom" nos requisitos). Como
+sempre, uma próxima atualização feita por fora precisa partir da página que
+está no ar; montada sobre a das 13h12, ela desfaria essa correção.
 Os textos abaixo descrevem a base de 01/12: onde a versão de fora mudou o
 comportamento, vale o código.
 
