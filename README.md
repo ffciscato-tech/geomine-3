@@ -1621,6 +1621,22 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   antigo (produto da pessoa, não saída reescrita pelo motor). (4)
   `feicoesPreenchimentoDoDesign` continua existindo: as pistas de rampa do corte
   pelo MDT saem dela. Teste em `mining/cava2-sem-preenchimento.test.cjs`.
+- **Na aba Cava, trocar de aba não mexe no zoom.** Pedido de 20/12/2026, print
+  das 13h39 no projeto de Cantagalo, com as abas "Bruta DCE 1 A", "Recortada
+  DCE 1 A", "Bruta DCE 1 B"…: "toda a vez que mudo de aba na cava ele muda o
+  zoom". `aplicaDesenho` (`cava2-workspace.js`) terminava sempre em "Ajustar
+  vista ao desenho", inclusive na troca de aba. Agora o toque numa aba de
+  desenho (Bruta ou Recortada) e a escolha na lista de desenhos **conservam a
+  escala e a posição da vista** (`trocaDesenho(id, variante, true)`:
+  `vistaDaCava` antes de trocar e `setView({…, vistaManual:true})` depois),
+  mesmo que a vista estivesse no enquadramento automático. Se o desenho
+  escolhido ficar fora da vista, a vista não pula: aparece o aviso "… está fora
+  da vista. Toque em Ajustar vista ao desenho para enquadrar." Continuam
+  enquadrando, de propósito: desenho novo, cópia de linha para outro desenho,
+  abrir a Bruta pela árvore de camadas (`abreBrutaNaCava`),
+  `CCMGISCava2.selectDesign`/`selectVariant` e a abertura do projeto. Não
+  acrescente outro `trocaDesenho(…, true)` nem tire o terceiro argumento dos
+  dois que existem. Teste em `mining/cava2-troca-de-aba-zoom.browser.test.cjs`.
 - **Baixar satélite (GIS › Serviços e bases).** O satélite do mapa de fundo
   vira a camada de imagem do projeto **sem reamostrar**: os quadros do provedor
   são emendados pixel a pixel e os limites gravados são as bordas desses pixels.

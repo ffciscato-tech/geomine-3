@@ -197,7 +197,7 @@ function criaInterface(){
   const abas=document.getElementById('cava2DesignTabs'),novo=document.getElementById('cava2NewDesign'),listaAbas=document.getElementById('cava2DesignList');
   novo.onchange=()=>{const v=novo.value;novo.value='';if(!v)return;const [tipo,de]=v.split(':');if(v==='copia')abreCopiaDeLinha();else if(de==='feicao')novoDesenhoDaFeicao(tipo);else criaNovoDesenho(tipo);};
   document.getElementById('cava2RestoreDeleted').onclick=restauraApagadas;
-  listaAbas.onchange=()=>{const opt=listaAbas.selectedOptions[0];if(opt?.dataset.designId)trocaDesenho(opt.dataset.designId,opt.dataset.variant);};
+  listaAbas.onchange=()=>{const opt=listaAbas.selectedOptions[0];if(opt?.dataset.designId)trocaDesenho(opt.dataset.designId,opt.dataset.variant,true);};
   for(const [id,sentido] of [['cava2TabsPrev',-1],['cava2TabsNext',1]])document.getElementById(id).onclick=()=>{
     abas.scrollBy({left:sentido*Math.max(80,abas.clientWidth*.8),behavior:'auto'});
   };
@@ -922,7 +922,7 @@ function renderAbas(){
     b.innerHTML=`<span class="cava2-tab-kind">${esc(versao)}</span><span class="cava2-tab-name">${esc(d.nome)}</span>`;
     b.title=`${d.nome} — ${versao}`;b.setAttribute('aria-label',b.title);
     b.setAttribute('role','tab');b.setAttribute('aria-selected',String(b.classList.contains('on')));b.tabIndex=b.classList.contains('on')?0:-1;
-    b.onclick=()=>trocaDesenho(d.id,variante);box.appendChild(b);
+    b.onclick=()=>trocaDesenho(d.id,variante,true);box.appendChild(b);
     if(b.classList.contains('on')){
       const editar=document.createElement('button');
       editar.type='button';editar.className='cava2-tab-rename';editar.textContent='✎';
@@ -971,16 +971,25 @@ function iniciaDesenho(tipo){
   if(!rasterDoDesenho(desenhoAtual())){exigeMdt();return false;}
   return api()?.beginDrawing?.(tipo);
 }
-function trocaDesenho(id,variante){
+/* TROCAR DE ABA NÃO MEXE NO ZOOM (20/12/2026, print do iPad com as abas Bruta/Recortada das DCEs
+   1 A, 1 B e 1 C: "toda vez que mudo de aba na cava ele muda o zoom"). Aplicar o desenho da outra
+   aba acionava o "Ajustar vista ao desenho", e o enquadramento em que a pessoa comparava as abas
+   se perdia a cada toque. Pelas abas e pela lista de desenhos (manterVista) a vista que está na
+   tela é conservada; se o desenho da aba nova ficou todo fora dela, um aviso lembra o botão
+   Ajustar. Quem pede para abrir um desenho ("Abrir Bruta na Cava", na árvore) continua
+   recebendo o desenho enquadrado. */
+function trocaDesenho(id,variante,manterVista){
   if(estado.busyCut){status('Aguarde o recorte terminar para trocar de aba.');return false;}
   const d=estado.desenhos.find(x=>x.id===id);if(!d)return;
   if(d.somenteRecortada)variante='recortada';
   if(id===estado.desenhoId&&(!variante||variante===d.variante))return;
+  const vista=manterVista?vistaDaCava():null;
   salvaAtual(true);
   if(variante)d.variante=variante==='recortada'&&resultadoCavaDisponivel(d)?'recortada':'bruta';
-  estado.desenhoId=id;aplicaDesenho(d,false);renderAbas();salvaRegistroLocal();
+  estado.desenhoId=id;aplicaDesenho(d,false,vista);renderAbas();salvaRegistroLocal();
   if(typeof refreshUI==='function')refreshUI();
   status(`${tipoNome(d.tipo)} “${d.nome}” ativa.`);
+  if(vista&&desenhoForaDaVista()&&typeof toast==='function')toast(`“${d.nome}” está fora da vista. Toque em Ajustar vista ao desenho para enquadrar.`);
 }
 function renomeiaAtual(nome){
   const d=desenhoAtual();if(!d)return;
@@ -2356,7 +2365,29 @@ function carregaMotor(d){
   }finally{estado.restaurando=false;}
   return true;
 }
-function aplicaDesenho(d,publicar){
+/* A vista (zoom e posição) que está na tela da Cava, quando há uma para conservar: com a área 2D
+   fora da tela o motor ainda não tem enquadramento que valha a pena guardar. */
+function vistaDaCava(){
+  const A=api(),cv=doc2D()?.getElementById('cv');
+  if(!A||typeof A.getView!=='function'||typeof A.setView!=='function'||!cv?.clientWidth||!cv.clientHeight)return null;
+  const v=A.getView();
+  return v&&v.escala>0&&[v.escala,v.ox,v.oy].every(Number.isFinite)?{escala:v.escala,ox:v.ox,oy:v.oy}:null;
+}
+/* O desenho ativo tem linhas e nenhuma delas alcança a área visível? */
+function desenhoForaDaVista(){
+  const A=api(),cv=doc2D()?.getElementById('cv');
+  if(!A||typeof A.worldToScreen!=='function'||!cv?.clientWidth||!cv.clientHeight)return false;
+  let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
+  for(const o of Object.values(A.objs||{})){
+    const aneis=o?.design?.aneis?.length?o.design.aneis.map(a=>a.P):[o?.base];
+    for(const P of aneis)for(const q of P||[]){
+      const [x,y]=A.worldToScreen(q.x,q.y);
+      if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+    }
+  }
+  return x0<=x1&&(x1<0||x0>cv.clientWidth||y1<0||y0>cv.clientHeight);
+}
+function aplicaDesenho(d,publicar,vista){
   if(!d)return false;atualizaCampos(d);if(!carregaMotor(d))return false;
   if(publicar)publicaDesenho(d,designRuntime(d),false);
   const zSalvo=d.baseZ;
@@ -2369,7 +2400,9 @@ function aplicaDesenho(d,publicar){
   }
   cava2RegistraMotorDaBruta(d);
   if(d.mdtId&&d.engine&&d.variante!=='recortada')agendarSincronizacao();
-  try{doc2D()?.getElementById('b_ajustar')?.click();}catch(e){}
+  // Com uma vista a conservar (troca de aba), ela volta como estava; sem ela, o desenho é enquadrado.
+  if(vista){try{api().setView({...vista,vistaManual:true});agendaFundoCava();}catch(e){}}
+  else try{doc2D()?.getElementById('b_ajustar')?.click();}catch(e){}
   return true;
 }
 function reconstroiCamadasAusentes(){
