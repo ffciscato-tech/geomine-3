@@ -197,6 +197,9 @@ function install(){
   const simplify=alias(ed('simplif'),'cad','Simplificar'),smooth=alias(ed('suaviz'),'cad','Suavizar');
   replace('editor',[
     group('Editar',[ed('sel',{nome:'Selecionar para editar'})]),
+    group('Pontos',[{ic:'pontos-cotados',nome:'Pontos cotados',commandId:'editor:pontos-cotados',
+      aliases:['Cota do MDT na camada de pontos','Extrair cota do raster','Z do MDT'],
+      _catalogCanonical:true,sourceIds:[],act:cotAbrirAtributo}]),
     group('Vértices',[ed('vadd',{nome:'Inserir vértice'}),ed('vdel',{nome:'Apagar vértice'}),ed('vmove',{nome:'Mover vértice'}),ed('vz'),ed('vzf'),ed('terreno')]),
     group('Segmentos',['sdel','quebrar','trecho'].map(k=>ed(k))),
     group('Geometria',[simplify,ed('densif'),smooth])

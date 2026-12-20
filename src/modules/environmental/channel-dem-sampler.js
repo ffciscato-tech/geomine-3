@@ -99,7 +99,7 @@
     if(signal?.aborted)throw aborted();
     if(typeof isCurrent==='function'&&!isCurrent())throw aborted('A fonte do MDT mudou.');
     if(!d)throw new Error('Selecione uma camada raster de MDT.');
-    if(typeof topoMultirres==='function'&&topoMultirres(r))
+    if(typeof topoMultirres==='function'&&topoMultirres(r)&&!(options.gradeSalvaDosPontos&&options.contourGrid===d))
       throw new Error('Este cálculo requer uma grade regular. Em Mesclar Rasters, escolha Gerar uma grade uniforme e a célula de cálculo.');
     const profile=options.profileOriginal===true;
     if(!profile&&!isElevation(r))throw new Error('Esta camada contém declividade, orientação ou outro índice, não cotas de terreno. Selecione um MDT com altitudes em metros.');

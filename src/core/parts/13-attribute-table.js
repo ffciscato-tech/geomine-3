@@ -482,6 +482,13 @@ function attrDeleteFields(L,names){
   const state=keys.map(k=>({k,has:Object.prototype.hasOwnProperty.call(L,k),value:structuredClone(L[k])}));
   const values=L.features.map(f=>({f,values:[...removed].map(k=>({k,has:Object.prototype.hasOwnProperty.call(f.props||{},k),value:structuredClone(f.props?.[k])}))}));
   undoPush({t:'attrfieldsdelete',L,state,values});
+  attrRetirarColunas(L,removed);
+  L._rev=(+L._rev||0)+1;drawLayer(L);refreshUI();
+  if(activeLayer()===L)openAttr();
+  if(S._view==='v3d'&&typeof v3Auto==='function')v3Auto();
+  toast(removed.size+' coluna(s) excluída(s). Use Desfazer para restaurar.');return true;
+}
+function attrRetirarColunas(L,removed){
   L.fields=L.fields.filter(f=>!removed.has(f.name));
   L.features.forEach(f=>{if(f.props)removed.forEach(k=>delete f.props[k]);});
   if(L.sym&&removed.has(L.sym.field)){L.sym.mode='single';L.sym.field='';L.sym.cats=[];L.sym.classes=[];}
@@ -494,10 +501,6 @@ function attrDeleteFields(L,names){
   if(L.sym?.pt)for(const k of ['rotField','dipField'])if(removed.has(L.sym.pt[k]))L.sym.pt[k]='';
   const filters=[L.attrFilter,...(L.attrFilter?.rules||[]),...(L.attrFilterRules||[])];
   if(filters.some(r=>r&&removed.has(r.field))){L.attrFilter=null;L.attrFilterRules=null;}
-  L._rev=(+L._rev||0)+1;drawLayer(L);refreshUI();
-  if(activeLayer()===L)openAttr();
-  if(S._view==='v3d'&&typeof v3Auto==='function')v3Auto();
-  toast(removed.size+' coluna(s) excluída(s). Use Desfazer para restaurar.');return true;
 }
 function attrUndoDeleteFields(a){
   if(!S.layers.includes(a.L)){toast('A camada não está mais no projeto');return;}

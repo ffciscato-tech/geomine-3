@@ -2328,6 +2328,7 @@ function doUndo(){
   const a=S.undo.pop();
   if(!a){ toast('Nada para desfazer'); return; }
   if(a.t==='cava2CutDeleted'){window.CCMGISCava2?.undoCutDeletion(a);return;}
+  if(a.t==='cotcoluna'){cotDesfazerZMDT(a);return;}
   if(a.t==='attrfieldsdelete'){attrUndoDeleteFields(a);return;}
   if(a.t==='feat'){
     const i=a.L.features.indexOf(a.feat);

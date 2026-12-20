@@ -1147,7 +1147,8 @@ function labelValor(L, f, fld, c, pointIndex=0){
   /* Shapefile/GeoJSON 3D pode trazer o Z na geometria, sem preencher COTA no
      DBF. Para um campo claramente altimétrico, usa esse Z apenas quando o
      atributo está vazio; um ponto realmente sem Z continua sem rótulo. */
-  if((v==null||v==='')&&L.gtype==='point'&&labelCampoEhCota(fld))v=geomValor(L,f,'$Z',pointIndex);
+  if((v==null||v==='')&&L.gtype==='point'&&labelCampoEhCota(fld)&&
+      !L.fields?.some(fd=>fd.name===fld&&fd.rasterElevation===true))v=geomValor(L,f,'$Z',pointIndex);
   if(v==null || v==='') return null;
   if(c.dec>=0 || (fld==='COTA_TXT' && f.props?.CLASSE==='MESTRA')){
     const n=labelNumericValue(v,fld==='COTA_TXT' && f.props?.CLASSE==='MESTRA');

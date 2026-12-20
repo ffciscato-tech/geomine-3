@@ -219,6 +219,8 @@ function projectData(options){
          crs:g.crs||r.d.crs||null,srcCRS:g.srcCRS||r.d.srcCRS||null,
          ...((profGradeIntegral(r,g)||topoFonteDoProjeto(r,g))?{profileNativeGrid:true}:{}),
          native: (g.native!==undefined ? !!g.native : !!r.d.native),
+         ...Object.fromEntries((cotEhRasterDeCotas(r)?['noData','nodata','_nd']:[]).map(k=>[k,g[k]??r.d[k]??r[k]])
+           .filter(([,v])=>v!=null&&String(v).trim()!==''&&Number.isFinite(Number(v)))),
          z:f32ToB64(window.GeoMineCZonal?.isC(r)?GeoMineCZonal.valuesForSave(g,r):g.z instanceof Float32Array?g.z:Float32Array.from(g.z))
        }))(g)
     });}),
@@ -871,6 +873,8 @@ function loadProject(d){
       _v3:o.v3?{...o.v3}:null};
     if(window.GeoMineCZonal?.isC(r)){
       if((r.style.mode==='cn'||r.style.mode==='c')&&rasClassesCoberturaC(r).length)rasMudarEstilo(r,'c');
+    }
+    if(cotEhRasterDeCotas(r)||window.GeoMineCZonal?.isC(r)){
       for(const field of ['noData','nodata','_nd'])if(o.d[field]!=null||o[field]!=null)g[field]=o.d[field]??o[field];
     }
     if(r._runoffOrto&&r.runoffMeta?.method==='rational-coverage')S._runoffRaster=r;

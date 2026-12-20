@@ -2375,6 +2375,23 @@
               <b>E</b> e <b>N</b>, e com a cota também na geometria (Z), pronta para perfis e 3D.</div>
           </div>
         </div>
+        <div id="secCotAtributo" class="hsec" style="display:none">
+          <h2>Cota do MDT na camada de pontos</h2>
+          <div class="hbody">
+            <label class="field" for="cotCamadaPontos">Camada de pontos</label>
+            <select id="cotCamadaPontos" data-explicit-source="true"></select>
+            <label class="field" for="cotRasterAtributo">Raster de cotas (MDT)</label>
+            <select id="cotRasterAtributo" data-explicit-source="true"></select>
+            <label class="field" for="cotCampoAtributo">Nome da nova coluna</label>
+            <input id="cotCampoAtributo" type="text" maxlength="80" autocomplete="off" spellcheck="false">
+            <div class="hint" style="margin:6px 0">Cada ponto recebe a cota da célula do MDT na sua posição. Pontos fora do raster ou em células sem dados ficam com a coluna em branco.</div>
+            <button type="button" id="btnCotGravarAtributo" class="tbtn gm-card-primary" style="width:100%;justify-content:center">Gravar cotas na camada</button>
+            <div id="cotAtributoOut" class="hout" role="status" aria-live="polite"></div>
+            <button type="button" id="btnCotUsarGradeSalva" class="tbtn" style="display:none;width:100%;justify-content:center">Gravar usando a grade salva</button>
+            <button type="button" id="btnCotLocalizarOriginal" class="tbtn" style="display:none;width:100%;justify-content:center">Localizar MDT original</button>
+            <button type="button" id="btnCotVerTabela" class="tbtn" style="display:none;width:100%;justify-content:center">Abrir tabela de atributos</button>
+          </div>
+        </div>
         <div class="hsec">
           <h2>Ferramentas de geometria</h2>
           <label class="field">Camada de entrada</label>

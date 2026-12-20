@@ -3271,6 +3271,10 @@ function ribbonOpen(sec,btn,tit,persistent=true){
   const x=document.getElementById('ribX'); if(x) x.onclick=ribbonClose;
 }
 function ribbonClose(){
+  if(RIB.sec?.id==='secCotAtributo'&&cotAtributoEmAndamento){
+    cotAtributoEmAndamento.abort();
+    cotAtributoEmAndamento=null;
+  }
   if(RIB.sec?.id==='secDique')window.GeoMinePainelDique?.fechar();
   if(RIB.sec?.id==='secBarragem'){ultimaGradeCompostaBarragem=null;window.GeoMinePainelBarragem?.fechar();}
   if(RIB.sec?.id==='secHydraulicStairs')queueMicrotask(()=>propRefresh());

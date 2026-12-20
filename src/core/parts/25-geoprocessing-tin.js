@@ -1096,7 +1096,7 @@ function contourMemoryGrid(r){
   return null;
 }
 
-async function contourNativeSource(r,{signal,isCurrent=()=>true,onProgress,finalidade='gerar as curvas de nível',obterGradeUniforme=topoPedirGrade}={}){
+async function contourNativeSource(r,{signal,isCurrent=()=>true,onProgress,finalidade='gerar as curvas de nível',obterGradeUniforme=topoPedirGrade,gradeEmMemoria=contourMemoryGrid}={}){
   const workCRS=S.workCRS,project=S.projectId,generation=window.GeoMineSessionAutosave?.state?.generation;
   const current=()=>!signal?.aborted&&isCurrent()&&S.workCRS===workCRS&&S.projectId===project&&
     window.GeoMineSessionAutosave?.state?.generation===generation&&S.rasters.includes(r);
@@ -1116,10 +1116,10 @@ async function contourNativeSource(r,{signal,isCurrent=()=>true,onProgress,final
     const valid=()=>current()&&r.d===d&&d._rev===gridRev&&d._full?._rev===fullRev&&r._rev===revision&&
       r.src===source&&r._nativeSourceChoice===choice&&(!composite||linked===topoRevisoesVinculadas(r));
     const reader=await GeoMineChannelDEM.prepare(item,{workCRS,signal,isCurrent:valid,onProgress,
-      profileOriginal:true,contours:true,contourGrid:contourMemoryGrid(item)});
+      profileOriginal:true,contours:true,contourGrid:gradeEmMemoria(item)});
     if(!reader.isCurrent()){reader.close();throw new DOMException('A fonte das curvas mudou.','AbortError');}
     return {grid:Object.freeze({...reader.grid,crs:reader.sourceCRS}),readWindow:reader.readWindow,toWork:reader.toWork,
-      close:reader.close,isCurrent:reader.isCurrent,origin:composite?'uniform':'native'};
+      locate:reader.locate,cells:reader.cells,close:reader.close,isCurrent:reader.isCurrent,origin:composite?'uniform':'native'};
   };
   try{return await open();}
   catch(error){
@@ -6881,6 +6881,234 @@ function bindEstPanel(){
    Ao final, gera uma camada de pontos 3D com ID, COTA, E e N.              */
 S.cot = S.cot || {pts:[], ativo:false, camadaPrev:null};
 
+function cotCamposUsados(camada){
+  const usados=new Set();
+  for(const f of camada?.fields||[])usados.add(String(f.name??f).toUpperCase());
+  for(const f of camada?.features||[]){
+    for(const nome of Object.keys(f.props||{}))usados.add(nome.toUpperCase());
+  }
+  return usados;
+}
+
+function cotNomeCampoLivre(camada){
+  const usados=cotCamposUsados(camada);
+  let nome='Z_MDT',indice=2;
+  while(usados.has(nome))nome='Z_MDT_'+indice++;
+  return nome;
+}
+
+function cotAtualizarTabela(camada,motivo){
+  camada._rev=(Number(camada._rev)||0)+1;
+  window.GeoMineSessionAutosave?.markDirty(motivo);
+  refreshUI();
+  if(document.getElementById('attrPanel')?.classList.contains('open')&&
+      (attrView?.layer===camada||attrView?.selection?.has(camada))){
+    openAttr(undefined,{layer:attrView.layer,selection:attrView.selection});
+  }
+}
+
+function cotDesfazerZMDT(acao){
+  const camada=acao.L;
+  if(S.projectId!==acao.projeto||!S.layers.includes(camada)||!camada.fields?.includes(acao.campo))return;
+  const nome=acao.campo.name;
+  if(camada.features.some(f=>acao.valores.has(f)?!Object.is(f.props?.[nome],acao.valores.get(f)):f.props?.[nome]!=null)){
+    toast('A coluna '+nome+' foi editada depois do cálculo e foi preservada.');
+    return;
+  }
+  attrRetirarColunas(camada,new Set([nome]));
+  drawLayer(camada);
+  cotAtualizarTabela(camada,'cotas do MDT desfeitas');
+  toast('Criação da coluna '+nome+' desfeita.');
+}
+
+// A resolução de geração da superfície de cava é independente da célula do levantamento usado no corte.
+function cotGradeNumerica(g){
+  const z=g?.z;
+  if(!profGradeValida(g)||!Number.isFinite(g.cs)||!Number.isFinite(g.csy??g.cs))return false;
+  if(ArrayBuffer.isView(z))return !(z instanceof DataView||typeof z[0]==='bigint');
+  return Array.isArray(z)&&z.every(v=>typeof v==='number'||v===null);
+}
+
+function cotEhRasterDeCotas(r){
+  if(!infoEhCota(r))return false;
+  const imagens=['image','imagery','orthophoto','orthomosaic','ortho','ortofoto','orthoimage','rgb','rgba'];
+  const img=r.d._img0, foto=(img?.fileDirectory||img?.getFileDirectory?.())?.PhotometricInterpretation;
+  return ![r.quantity,r.d.quantity,r.src?.kind].some(v=>imagens.includes(String(v??'').toLowerCase()))
+    && ![2,6].includes(Number(foto));
+}
+
+const cotOfertasDeGrade=new WeakMap();
+function cotDescreverGradeSalva(r){
+  if(!r||!cotEhRasterDeCotas(r)||!cotGradeNumerica(r.d))return null;
+  const g=r.d,cs=g.cs,csy=g.csy??cs,crs=g.crs||r.crs||g.srcCRS||S.workCRS;
+  const dims=[g.srcDims,[g._W0,g._H0],g._sig?.dims,g._sig?.srcDims,r.src?.sig?.dims,r.src?.sig?.srcDims]
+    .filter(v=>v?.length===2&&v.every(n=>Number.isInteger(n)&&n>0));
+  const dimensoesMaiores=dims.find(([w,h])=>w>g.nc||h>g.nr);
+  const cava=r.src?.kind==='cava2-clipped';
+  const celula=cava?Number(r.src.cellSize??r.src.volumes?.cellSize):NaN;
+  const igual=(a,b)=>Math.abs(a-b)<=Math.abs(b)*1e-8;
+  const reduzida=!!dimensoesMaiores||g.resampled>1||g.ovr>0||
+    celula>0&&(cs>celula&&!igual(cs,celula)||csy>celula&&!igual(csy,celula));
+  const deProjeto=cava&&celula>0&&igual(cs,celula)&&igual(csy,celula)&&!reduzida&&
+    g.native!==false&&dims.every(([w,h])=>w===g.nc&&h===g.nr);
+  const info={tipo:deProjeto?'projeto':'previa',rasterId:r.id,nome:r.name,crs,
+    nc:g.nc,nr:g.nr,cs,csy,reduzida};
+  if(celula>0){info.csOriginal=celula;info.csyOriginal=celula;}
+  else if(dimensoesMaiores&&dimensoesMaiores[0]>=g.nc&&dimensoesMaiores[1]>=g.nr){
+    info.csOriginal=cs*g.nc/dimensoesMaiores[0];
+    info.csyOriginal=csy*g.nr/dimensoesMaiores[1];
+  }
+  const conservar=(obj,chaves)=>{
+    const inicial=chaves.map(k=>obj?.[k]);
+    return ()=>chaves.every((k,i)=>Object.is(inicial[i],obj?.[k]));
+  };
+  const mesmaCamada=conservar(r,['d','_rev','_dataRev','src','crs','_exactClipRings','noData','nodata','_nd']);
+  const mesmaGrade=conservar(g,['z','_rev','nc','nr','cs','csy','xll','yll','crs','srcCRS','clip','tin','noData','nodata','_nd']);
+  const mesmoTin=conservar(g.tin,['clip']);
+  cotOfertasDeGrade.set(info,()=>S.rasters.includes(r)&&mesmaCamada()&&mesmaGrade()&&mesmoTin());
+  return info;
+}
+
+function cotLeitorDeCelulas(leitor,info){
+  return {info,current:leitor.isCurrent,close:leitor.close,
+    read(pontos){return leitor.cells(pontos.map(p=>{
+      const cel=leitor.locate(p);
+      return cel?[cel.col,cel.row]:null;
+    }));}};
+}
+
+async function cotAbrirFonteDeCotas(r,{atual,signal,usarGradeSalva,gradeOferecida}){
+  await rasterRecortesPendentes.get(r);
+  if(!atual())throw new DOMException('A camada ou o MDT mudou.','AbortError');
+  const info=cotDescreverGradeSalva(r);
+  if(gradeOferecida){
+    const anterior=cotOfertasDeGrade.get(gradeOferecida);
+    if(!anterior?.()||!info||Object.keys(info).some(k=>info[k]!==gradeOferecida[k]))
+      throw new DOMException('A grade do MDT mudou. Leia novamente as fontes disponíveis.','AbortError');
+  }
+  const confirmarOrigem=!usarGradeSalva&&info?.tipo==='projeto'&&!r.d._img0&&!r.d._tiff;
+  const integral=r.d._full&&confirmarOrigem?contourMemoryGrid(r):null;
+  if(usarGradeSalva||confirmarOrigem&&!(integral&&integral===r.d._full)){
+    if(!info)throw Error('O projeto não contém uma grade numérica de cotas para este raster.');
+    const vigente=cotOfertasDeGrade.get(info);
+    const leitor=await GeoMineChannelDEM.prepare(r,{workCRS:S.workCRS,signal,
+      isCurrent:()=>atual()&&vigente(),contours:true,profileOriginal:true,contourGrid:r.d,gradeSalvaDosPontos:true});
+    return cotLeitorDeCelulas(leitor,info);
+  }
+  try{
+    if(topoMultirres(r)){
+      const nativa=await topoPerfilNativo(r,{current:atual,signal});
+      return {...nativa,info:{tipo:'composicao',rasterId:r.id,nome:r.name,crs:nativa.crs}};
+    }
+    const gradeEmMemoria=item=>{
+      const g=contourMemoryGrid(item);
+      // Uma prévia reduzida de uma obra pode carregar um selo antigo de grade nativa.
+      if(!cotGradeNumerica(g)||g===r.d&&info?.reduzida)return null;
+      return g;
+    };
+    const leitor=await contourNativeSource(r,{signal,isCurrent:atual,gradeEmMemoria,finalidade:'cotar a camada de pontos'});
+    const {nc,nr,cs,csy,crs}=leitor.grid;
+    return cotLeitorDeCelulas(leitor,{tipo:'nativa',rasterId:r.id,nome:r.name,nc,nr,cs,csy,crs});
+  }catch(erro){
+    const falta=erro.code==='CHANNEL_NATIVE_MISSING'||
+      topoMultirres(r)&&erro.message?.startsWith('Fonte da composição indisponível:');
+    if(falta&&info&&atual())erro.gradeSalva=info;
+    throw erro;
+  }
+}
+
+async function cotGravarZMDT(camada,raster,nomeCampo='Z_MDT',{signal,onProgress,usarGradeSalva=false,gradeOferecida}={}){
+  if(!S.layers.includes(camada)||camada.gtype!=='point'||!camada.features?.length)
+    throw Error('Escolha uma camada de pontos com feições.');
+  if(!canEditLayer(camada,false))throw Error('A camada de pontos está congelada. Descongele a camada para gravar as cotas.');
+  if(!S.rasters.includes(raster)||!cotEhRasterDeCotas(raster))throw Error('Escolha um raster de cotas do terreno.');
+  const campo=String(nomeCampo??'').trim();
+  if(!campo||campo.length>80||campo.startsWith('$')||/[\u0000-\u001f\u007f]/.test(campo)||['__proto__','constructor','prototype'].includes(campo.toLowerCase()))
+    throw Error('Informe um nome válido de até 80 caracteres para a nova coluna.');
+  const verificarCampo=()=>{
+    if(cotCamposUsados(camada).has(campo.toUpperCase()))
+      throw Error('Já existe uma coluna chamada '+campo+'. Escolha outro nome.');
+  };
+  verificarCampo();
+
+  const projeto=S.projectId,geracao=window.GeoMineSessionAutosave?.state?.generation,
+    crs=S.workCRS,crsCamada=camada.crs||crs,crsOriginal=camada.crs,lista=camada.features,
+    revisao=camada._rev,grade=raster.d;
+  const atual=()=>!signal?.aborted&&projeto===S.projectId&&geracao===window.GeoMineSessionAutosave?.state?.generation&&
+    crs===S.workCRS&&S.layers.includes(camada)&&S.rasters.includes(raster)&&raster.d===grade&&
+    camada.crs===crsOriginal&&camada.features===lista&&camada._rev===revisao&&canEditLayer(camada,false);
+  let fonte;
+  const verificar=()=>{
+    if(!atual()||(fonte?.current&&!fonte.current()))throw new DOMException('A camada de pontos, o MDT ou o projeto mudou.','AbortError');
+  };
+  verificar();
+  let conversor;
+  if(crsCamada!==crs){
+    try{conversor=proj4(crsCamada,crs);}
+    catch(e){throw Error('Não foi possível transformar o CRS da camada de pontos para o CRS do projeto.');}
+  }
+  const numero=v=>typeof v==='number'||typeof v==='string'&&v.trim()!==''?Number(v):NaN;
+  const linhas=lista.map(f=>({f,coords:pointGeomCoords(f.geom).map(p=>[numero(p[0]),numero(p[1])]),z:null,ambiguo:false}));
+  const valores=new Map();
+  try{
+    onProgress?.('Lendo as cotas de '+raster.name+'…');
+    fonte=await cotAbrirFonteDeCotas(raster,{atual,signal,usarGradeSalva,gradeOferecida});
+    verificar();
+    let lote=[],donos=[],ultimoQuadro=performance.now();
+    async function ler(){
+      const elevacoes=await fonte.read(lote,'near');
+      verificar();
+      if(elevacoes.length!==lote.length)throw Error('A leitura do MDT retornou um lote incompleto.');
+      for(let j=0;j<elevacoes.length;j++){
+        const linha=donos[j],z=elevacoes[j];
+        if(!Number.isFinite(z))linha.incompleta=true;
+        else if(linha.z===null)linha.z=z;
+        else if(linha.z!==z)linha.ambiguo=true;
+      }
+      lote=[];donos=[];
+    }
+    for(let i=0;i<linhas.length;i++){
+      const linha=linhas[i];
+      for(const xy of linha.coords){
+        if(!xy.every(Number.isFinite)){linha.incompleta=true;continue;}
+        const p=conversor?conversor.forward(xy.slice()):xy;
+        if(!p||!Number.isFinite(p[0])||!Number.isFinite(p[1]))throw Error('A reprojeção produziu coordenadas inválidas.');
+        lote.push(p);donos.push(linha);
+        if(lote.length===2048)await ler();
+      }
+      if(performance.now()-ultimoQuadro>80){
+        onProgress?.('Lendo as cotas · '+(i+1).toLocaleString('pt-BR')+' de '+linhas.length.toLocaleString('pt-BR')+' feições');
+        await cedeUI();verificar();ultimoQuadro=performance.now();
+      }
+    }
+    if(lote.length)await ler();
+    verificar();
+    // O editor permite mover pontos durante uma leitura assíncrona, inclusive mantendo a referência da geometria.
+    const geometriaAtual=linhas.length===lista.length&&linhas.every(({f,coords},i)=>{
+      if(f!==lista[i])return false;
+      const pts=pointGeomCoords(f.geom);
+      return pts.length===coords.length&&pts.every((p,j)=>Object.is(numero(p[0]),coords[j][0])&&Object.is(numero(p[1]),coords[j][1]));
+    });
+    if(!geometriaAtual)throw new DOMException('A geometria da camada mudou durante a leitura.','AbortError');
+    verificarCampo();
+    let comCota=0,multipontosAmbiguos=0;
+    for(const linha of linhas){
+      const valor=linha.incompleta||linha.ambiguo?null:linha.z;
+      if(valor!==null)comCota++;
+      if(linha.ambiguo)multipontosAmbiguos++;
+      valores.set(linha.f,valor);
+    }
+    const definicao={name:campo,type:'N',length:20,decimal:6,rasterElevation:true,rasterSource:{...fonte.info}};
+    const atributos=linhas.map(({f})=>({...f.props,[campo]:valores.get(f)}));
+    camada.fields=[...(camada.fields||[]),definicao];
+    linhas.forEach(({f},i)=>{f.props=atributos[i];});
+    undoPush({t:'cotcoluna',L:camada,projeto,campo:definicao,valores});
+    cotAtualizarTabela(camada,'coluna com cotas do MDT');
+    return {campo,total:linhas.length,comCota,semCota:linhas.length-comCota,multipontosAmbiguos,fonte:fonte.info};
+  }finally{fonte?.close?.();}
+}
+
+
 function refreshCotPanel(){
   const sel=document.getElementById('cotSurf'); if(!sel) return;
   const v=sel.value;
@@ -6998,6 +7226,161 @@ function cotLayer(){
   // encerra a coleta e limpa a pré-visualização
   if(S.cot.ativo) cotToggle();
   S.cot.pts=[]; cotRedraw(); cotOut();
+}
+
+let cotAtributoEmAndamento = null;
+
+function cotRotuloFonte(fonte){
+  const origem = {
+    previa: fonte.reduzida ? 'Prévia numérica reduzida' : 'Grade numérica salva',
+    projeto: 'Grade do projeto',
+    nativa: 'Grade original',
+    composicao: 'Composição de superfícies'
+  }[fonte.tipo] || 'Grade do MDT';
+  if (fonte.tipo === 'composicao' || !(fonte.cs > 0)) return origem;
+  return origem + ' · ' + rasterMedidaDaCelula(fonte.cs, fonte.csy || fonte.cs, fonte.crs);
+}
+
+function cotAbrirAtributo(btn){
+  const sec = document.getElementById('secCotAtributo');
+  if (RIB.sec === sec) return;
+  const camadas = document.getElementById('cotCamadaPontos');
+  const rasters = document.getElementById('cotRasterAtributo');
+  const campo = document.getElementById('cotCampoAtributo');
+  const gravar = document.getElementById('btnCotGravarAtributo');
+  const saida = document.getElementById('cotAtributoOut');
+  const tabela = document.getElementById('btnCotVerTabela');
+  const usarSalva = document.getElementById('btnCotUsarGradeSalva');
+  const localizar = document.getElementById('btnCotLocalizarOriginal');
+  let oferta = null;
+  function limparOferta(){
+    oferta = null;
+    usarSalva.style.display = localizar.style.display = 'none';
+  }
+
+  const pontos = S.layers.filter(l => l.gtype === 'point');
+  const superficies = S.rasters.filter(cotEhRasterDeCotas);
+
+  function preencher(select, lista, preferido, vazio){
+    select.replaceChildren();
+    if (!lista.length) select.add(new Option(vazio, ''));
+    for (const item of lista) select.add(new Option(item.name, String(item.id)));
+    if (lista.includes(preferido)) select.value = String(preferido.id);
+    select.disabled = !lista.length;
+  }
+  preencher(camadas, pontos, processingLayer(), 'Nenhuma camada de pontos');
+  preencher(rasters, superficies, superficies.includes(S.selRaster) ? S.selRaster :
+    superficies.find(r => String(r.id) === String(S.topoRasterId)), 'Nenhum MDT disponível');
+
+  const camadaAtual = () => S.layers.find(l => l.gtype === 'point' && String(l.id) === camadas.value);
+  const rasterAtual = () => S.rasters.find(r => String(r.id) === rasters.value);
+  function conferir(limpar=true){
+    const l = camadaAtual();
+    let aviso = '';
+    if (!l) aviso = 'Adicione uma camada de pontos ao projeto.';
+    else if (!canEditLayer(l)) aviso = 'Descongele a camada de pontos para editar a tabela.';
+    else if (!l.features?.length) aviso = 'A camada selecionada está vazia.';
+    else if (!rasterAtual()) aviso = 'Adicione um raster de cotas ao projeto.';
+    else if (!campo.value.trim()) aviso = 'Informe o nome da nova coluna.';
+    gravar.disabled = !!aviso;
+    if (limpar) {
+      limparOferta();
+      saida.textContent = aviso;
+      tabela.style.display = 'none';
+    }
+  }
+  function selecionar(){
+    const l = camadaAtual();
+    campo.value = l ? cotNomeCampoLivre(l) : '';
+    campo.disabled = !l;
+    conferir();
+  }
+  selecionar();
+  camadas.onchange = selecionar;
+  rasters.onchange = () => {
+    if (tabela.style.display !== 'none') selecionar();
+    else conferir();
+  };
+  campo.oninput = () => {
+    conferir(!oferta);
+    usarSalva.disabled = gravar.disabled;
+  };
+  const controles = [camadas, rasters, campo, gravar, usarSalva, localizar];
+  async function executar(acao){
+    if (cotAtributoEmAndamento || gravar.disabled) return;
+    const l = camadaAtual(), r = rasterAtual();
+    if (!l || !r) { conferir(); return; }
+    const usarGradeSalva = acao === 'salva';
+    const oferecida = oferta;
+    if (usarGradeSalva && (!oferecida || oferecida.raster !== r || oferecida.grade !== r.d ||
+        oferecida.z !== r.d.z || oferecida.inteira !== r.d._full || oferecida.zInteira !== r.d._full?.z)) {
+      conferir();
+      saida.textContent = 'O MDT mudou. Clique novamente em Gravar cotas na camada.';
+      return;
+    }
+    const controle = new AbortController();
+    cotAtributoEmAndamento = controle;
+    for (const item of controles) item.disabled = true;
+    tabela.style.display = 'none';
+    let criado = false;
+    try {
+      if (acao === 'localizar') {
+        // A abertura do seletor precisa permanecer no gesto de toque ou clique.
+        const vinculado = await rasEscolherNativoAgora(r, {signal:controle.signal, preserveCommand:true});
+        if (controle.signal.aborted) return;
+        if (vinculado) {
+          limparOferta();
+          saida.textContent = 'MDT original vinculado. Clique em Gravar cotas na camada.';
+        }
+        return;
+      }
+      limparOferta();
+      saida.textContent = 'Lendo as cotas do MDT…';
+      const opcoes = {
+        signal: controle.signal, usarGradeSalva, gradeOferecida: usarGradeSalva ? oferecida?.fonte : undefined,
+        onProgress: mensagem => { if (!controle.signal.aborted) saida.textContent = mensagem; }
+      };
+      const resultado = await cotGravarZMDT(l, r, campo.value.trim(), opcoes);
+      if (controle.signal.aborted) return;
+      criado = true;
+      const {campo:nome, total, comCota, semCota, multipontosAmbiguos, fonte} = resultado;
+      let mensagem = 'Coluna ' + nome + ' criada em ' + l.name + '. ' + comCota + ' de ' + total + ' com cota.';
+      if (semCota) mensagem += ' ' + semCota + ' em branco.';
+      if (multipontosAmbiguos) mensagem += ' ' + multipontosAmbiguos + ' multiponto(s) sem uma única cota.';
+      if (fonte) mensagem += ' ' + cotRotuloFonte(fonte) + ' (' + r.name + ').';
+      saida.textContent = mensagem;
+      tabela.style.display = '';
+      tabela.onclick = () => attrOpenLayer(l);
+    } catch (erro) {
+      if (controle.signal.aborted) return;
+      const fonte = erro.gradeSalva;
+      if (fonte) {
+        oferta = {raster:r, grade:r.d, z:r.d.z, inteira:r.d._full, zInteira:r.d._full?.z, fonte};
+        let mensagem = cotRotuloFonte(fonte) + '. ';
+        if (fonte.csOriginal > 0) {
+          mensagem += 'Resolução de origem registrada de ' +
+            rasterMedidaDaCelula(fonte.csOriginal, fonte.csyOriginal || fonte.csOriginal, fonte.crs) + '. ';
+        }
+        mensagem += fonte.reduzida ? 'O original está indisponível.' : 'A resolução de origem não pôde ser confirmada.';
+        saida.textContent = mensagem + ' Você pode gravar as cotas com a resolução salva.';
+        usarSalva.style.display = '';
+      } else {
+        saida.textContent = erro.message || 'Falha ao ler as cotas do MDT.';
+      }
+      if (erro.code === 'CHANNEL_NATIVE_MISSING') localizar.style.display = '';
+    } finally {
+      if (cotAtributoEmAndamento === controle) {
+        cotAtributoEmAndamento = null;
+        for (const item of controles) item.disabled = false;
+        conferir(false);
+        if (criado) gravar.disabled = true;
+      }
+    }
+  }
+  gravar.onclick = () => executar('original');
+  usarSalva.onclick = () => executar('salva');
+  localizar.onclick = () => executar('localizar');
+  ribbonOpen(sec, btn, 'Pontos cotados');
 }
 
 function bindCotPanel(){
