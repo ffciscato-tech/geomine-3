@@ -14,7 +14,7 @@ function sourceOpened(name){openedSource={name,projectId:S.projectId,generation:
 function needsReconnect(){return !!openedSource&&!currentHandle()&&openedSource.projectId===S.projectId&&openedSource.generation===generation()&&openedSource.owner===owner();}
 async function reconnect(){
  if(!needsReconnect())return null;
- const source=openedSource;
+ const source=openedSource,branch=S.projectFileBranch||null;
  if(typeof window.showOpenFilePicker!=='function')throw Error('Este navegador não permite vincular o arquivo original. Use Salvar Como para guardar suas alterações.');
  toast('Selecione o arquivo original para vincular a gravação. As alterações em tela serão mantidas.');
  const [handle]=await window.showOpenFilePicker({id:'geomine-link-original',multiple:false,types:[{description:'Projeto CCMGIS',accept:{'application/octet-stream':['.ccmgis','.alagis','.geocampo']}}]});
@@ -23,7 +23,7 @@ async function reconnect(){
  const file=await handle.getFile(),data=JSON.parse(await readProjectFileCompat(file));
  if(source!==openedSource||!needsReconnect())throw Error('O projeto mudou; vinculação cancelada.');
  if(!['ALAGIS','CCMGIS','CCMGeoCampo'].includes(data.app)||
-    (data.projectId?data.projectId!==source.projectId:file.name!==source.name))throw Error('O arquivo escolhido não corresponde ao projeto aberto. Nada foi sobrescrito.');
+    (data.projectId?(data.projectId!==source.projectId||(data.projectFileBranch||null)!==branch):file.name!==source.name))throw Error('O arquivo escolhido não corresponde ao projeto aberto. Nada foi sobrescrito.');
  startAutosave(file.name,handle);return handle;
 }
 function currentHandle(){

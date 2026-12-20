@@ -48,7 +48,7 @@ function capture(d){
     }else body(value);
   }
   parts.push(literal+'}');
-  return {parts,stampPart,projectId:d.projectId??null,blob:new Blob(parts,{type:'application/octet-stream'})};
+  return {parts,stampPart,projectId:d.projectId??null,projectFileBranch:d.projectFileBranch||null,blob:new Blob(parts,{type:'application/octet-stream'})};
 }
 // Content-defined boundaries re-synchronize after insertions in large vector
 // layers or encoded rasters. SHA-256 identifies and verifies the actual bytes.
@@ -266,7 +266,7 @@ async function commit(plan,snapshot,send,onProgress,check,phase){
     packs.push({...ref(pack),bytes:pack.size,version:pack.version});network=payload;stats=pack.stats;
   }
   guard();
-  const manifest={geoMineDrive:1,projectId:snapshot.projectId,folder,bytes:snapshot.blob.size,packs,blocks:records,order,time,commit:stamp};
+  const manifest={geoMineDrive:1,projectId:snapshot.projectId,projectFileBranch:snapshot.projectFileBranch||null,folder,bytes:snapshot.blob.size,packs,blocks:records,order,time,commit:stamp};
   validate(manifest);
   const index=new Blob([JSON.stringify(manifest)],{type:'application/octet-stream'});
   phase?.('Confirmando o índice do projeto no Google Drive…');
@@ -400,7 +400,7 @@ async function list(token,q,signal,size=25,fields=FIELDS,corpus){
 }
 
 // Lê só o começo do arquivo, onde fica o projectId.
-async function projectIdOf(token,file,signal){
+async function projectFileIdentity(token,file,signal){
   const url=new URL(FILES+'/'+encodeURIComponent(file.id));url.search=new URLSearchParams({alt:'media',supportsAllDrives:'true'});
   const r=await fetch(url,{headers:headers(token,file,{Range:'bytes=0-4095'}),signal,cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
   if(!r.ok)return null;
@@ -409,7 +409,7 @@ async function projectIdOf(token,file,signal){
   else{const decoder=new TextDecoder();let size=0;
     try{while(size<4096){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;text+=decoder.decode(part.value,{stream:true});}}
     finally{try{await reader.cancel();}catch(_){}}}
-  return /"projectId"\s*:\s*"([^"\\]{1,200})"/.exec(text)?.[1]||null;
+  return projectFileHeader(text);
 }
 async function folderName(token,id,signal){
   if(!ID.test(id||''))return '';
@@ -424,7 +424,8 @@ async function locate(token,hint,signal){
   const name=String(hint.name||'');if(!name||!hint.projectId)return {found:[]};
   const same=[];
   for(const file of await list(token,"name = '"+quote(name)+"' and trashed = false",signal)){
-    if(await projectIdOf(token,file,signal)===hint.projectId)same.push(file);
+    const fileId=await projectFileIdentity(token,file,signal);
+    if(fileId?.project===hint.projectId&&fileId.branch===(hint.branch||null))same.push(file);
     if(same.length>=8)break;
   }
   if(same.length<=1)return {found:same};
@@ -454,10 +455,16 @@ function binding(projectId){
 }
 /* Salvar Como: a janela do GeoMine (drive-folder-browser.js) abre na pasta do
    projeto, navega pelas pastas do Drive e pede o nome no mesmo lugar. */
-async function planSaveAs(token,name,signal,locateFolder){
-  const picked=await root.GeoMineDriveFolderBrowser.open({name,locate:locateFolder,fallbackFolder:root.GeoMineDriveProject.lastFolder?.()||''});
+async function planSaveAs(token,name,signal,locateFolder,copyOnly=false){
+  const existingFile=async(folder,filename)=>(await list(token,"name = '"+quote(filename)+"' and '"+quote(folder.id)+"' in parents and trashed = false",signal,5))[0];
+  const picked=await root.GeoMineDriveFolderBrowser.open({
+    name:copyOnly?name.replace(PROJECT,'')+' - cópia.ccmgis':name,
+    locate:locateFolder,fallbackFolder:root.GeoMineDriveProject.lastFolder?.()||'',
+    copyOnly,existingFile:copyOnly?existingFile:null
+  });
   const folder=picked.folder,chosen=picked.name;
-  const existing=(await list(token,"name = '"+quote(chosen)+"' and '"+folder.id+"' in parents and trashed = false",signal,5))[0];
+  if(copyOnly)return {mode:'create',folder,name:chosen};
+  const existing=await existingFile(folder,chosen);
   if(existing){
     if(!confirm('Já existe “'+chosen+'” na pasta “'+folder.name+'”. Gravar por cima dele?'))throw abort();
     if(!existing.editable)throw Error('Sua conta não tem permissão para alterar “'+chosen+'” nessa pasta.');
@@ -475,10 +482,10 @@ async function prepare(options){
   const projectFolder=async()=>{
     if(drive.isSource(record?.source))return (await metadata(token,record.source,signal))?.parent||'';
     if(!record)return '';
-    const r=await locate(token,{name:record.name||options.name,projectId,size:Number(record.source?.size)||0},signal);
+    const r=await locate(token,{name:record.name||options.name,projectId,branch:options.branch,size:Number(record.source?.size)||0},signal);
     return r.found[0]?.parent||'';
   };
-  if(options.saveAs===true)return planSaveAs(token,options.name,signal,projectFolder);
+  if(options.saveAs===true)return planSaveAs(token,options.name,signal,projectFolder,options.copyOnly===true);
   /* Projeto novo, que nunca veio de um arquivo. Se a pasta de trabalho foi escolhida no Google
      Drive ao criar o projeto (janela Novo projeto, 01/12/2026), o primeiro Salvar grava nela sem
      perguntar de novo; só pergunta se já houver um arquivo com o mesmo nome. Sem pasta escolhida,
@@ -500,7 +507,7 @@ async function prepare(options){
     base=Number(record.source.lastModified)||0;
   }
   if(!target){
-    const hint={name:record?.name||options.name,projectId,size:Number(record?.source?.size)||0};
+    const hint={name:record?.name||options.name,projectId,branch:options.branch,size:Number(record?.source?.size)||0};
     const r=await locate(token,hint,signal);
     target=r.ambiguous?await choose(token,r.found,signal):r.found[0]||null;
     base=Number(record?.source?.lastModified)||0;

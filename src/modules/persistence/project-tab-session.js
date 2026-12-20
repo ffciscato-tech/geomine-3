@@ -175,7 +175,7 @@ async function openDrive(bindCurrent=false){
   try{
     const source=await window.GeoMineDriveProject.pick(bindCurrent?undefined:{openProject:true});
     if(token!==operation||owner!==account||!current()||gen!==generation()||version!==session?.state?.version)return false;
-    return reopen({source,expectedProject:bindCurrent===true?S.projectId:null});
+    return reopen({source,expectedProject:bindCurrent===true?S.projectId:null,expectedBranch:S.projectFileBranch||null});
   }catch(error){if(error.name!=='AbortError')notify(error.message);return false;}
 }
 /* Recarga sem nada guardado neste aparelho e sem conseguir ler o Drive sozinho (em geral a
@@ -326,6 +326,8 @@ async function reopen(options){
     if(!valid())return false;
     const expectedProject=options?.expectedProject||(automatic&&remote&&target.projectId);
     if(expectedProject&&data.projectId!==expectedProject)throw Error('O arquivo escolhido corresponde a outro projeto. Selecione o original desta aba.');
+    if(options?.expectedProject&&(data.projectFileBranch||null)!==options.expectedBranch)
+      throw Error('O arquivo escolhido corresponde a outra cópia do projeto. Selecione o arquivo desta aba.');
     applyWorkspace(data,target);
     if(target.folder&&typeof PROJECT_DIR_HANDLE!=='undefined')PROJECT_DIR_HANDLE=target.folder;
     const restored=()=>{window.startAutosave(file.name||target.name,handle||null,source);pending=false;committed=true;hide();};

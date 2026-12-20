@@ -43,8 +43,8 @@ window.autosaveNowOriginal=window.autosaveNow;
 const TETO=536870888;                 /* limite de string do motor */
 const GRANDES=['layers','rasters','solidos'];   /* as listas que pesam (sólidos levam a geometria) */
 const TETO_IDB=200*1048576;           /* acima disto, sem cópia no navegador */
-const draftKey=projectId=>typeof autosaveStorageKey==='function'
-  ?autosaveStorageKey(projectId):'autosave';
+const draftKey=(projectId,branch)=>typeof autosaveStorageKey==='function'
+  ?autosaveStorageKey(projectId,branch):'autosave';
 const HANDLE_WRITE_QUEUES=new WeakMap();
 
 /* Gerador dos pedaços. Cada `yield` é um texto pequeno o bastante para
@@ -71,11 +71,12 @@ function* projectPedacos(d){
 
 /* Escreve os pedaços direto no arquivo e confere o tamanho gravado, do mesmo
    jeito que fileHandleWriteVerified faz — mas sem nunca ter o todo em mãos. */
-async function gravaPorPartesDireto(handle, d, rotulo, aoAndar){
+async function gravaPorPartesDireto(handle,d,rotulo,aoAndar,somenteNovo){
   const enc=new TextEncoder();
   let w=null, bytes=0, n=0,phase='open';
   try{
-    w=await handle.createWritable();
+    w=await (somenteNovo?handle.createWritable({mode:'exclusive'}):handle.createWritable());
+    if(somenteNovo)await verificaArquivoNovo(handle,null);
     phase='write';
     for(const p of projectPedacos(d)){
       const u=enc.encode(p);
@@ -101,10 +102,10 @@ async function gravaPorPartesDireto(handle, d, rotulo, aoAndar){
 
 /* Cliques sucessivos em Salvar usam uma fila por FileSystemFileHandle. Isso
    evita dois createWritable concorrentes sem atrasar a abertura do seletor. */
-async function gravaPorPartes(handle,d,rotulo,aoAndar){
+async function gravaPorPartes(handle,d,rotulo,aoAndar,somenteNovo=false){
   const anterior=HANDLE_WRITE_QUEUES.get(handle)||Promise.resolve();
   let atual;
-  atual=anterior.catch(()=>{}).then(()=>gravaPorPartesDireto(handle,d,rotulo,aoAndar));
+  atual=anterior.catch(()=>{}).then(()=>gravaPorPartesDireto(handle,d,rotulo,aoAndar,somenteNovo));
   HANDLE_WRITE_QUEUES.set(handle,atual);
   try{return await atual;}
   finally{if(HANDLE_WRITE_QUEUES.get(handle)===atual)HANDLE_WRITE_QUEUES.delete(handle);}
@@ -162,6 +163,17 @@ function lembraResolucao(projectId,cell){
   try{localStorage.setItem(CHAVE_RESOLUCAO+(projectId||''),cell==null?'nativa':String(cell));}catch(_){}
 }
 
+function nomeLocalDaCopia(name){
+  const stem=String(name).replace(/\.(ccmgis|geocampo|alagis)$/i,'')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').trim()||'Projeto';
+  return stem+' - cópia.ccmgis';
+}
+async function verificaArquivoNovo(handle,origem){
+  if(handle===origem||(origem&&await handle.isSameEntry?.(origem)))
+    throw Error('Este é o arquivo original. Escolha um nome novo para a cópia.');
+  if((await handle.getFile()).size>0)
+    throw Error('Esse arquivo já existe. Escolha um nome novo para a cópia.');
+}
 window.saveProject=async function(salvarComo,opcoes){
   /* opcoes.copiaLocal: comando explícito "Baixar cópia do projeto" — a única
      forma de o projeto sair por download onde o Salvar grava no Google Drive. */
@@ -195,10 +207,20 @@ window.saveProject=async function(salvarComo,opcoes){
   salvarComo = (salvarComo===true)||!handleAtual;
   const projectIdAtual=S.projectId||null,
     geracaoAtual=window.GeoMineSessionAutosave?.state?.generation;
-  const donoCopia=typeof autosaveOwnerUid==='function'?autosaveOwnerUid():null,
-    chaveCopia=draftKey(projectIdAtual);
+  const donoCopia=typeof autosaveOwnerUid==='function'?autosaveOwnerUid():null;
+  const copiaNomeada=pediuSalvarComo&&!copiaLocal;
+  const ramoAtual=S.projectFileBranch||null;
+  const ramoDoArquivo=copiaNomeada?crypto.randomUUID():ramoAtual;
+  const chaveCopia=draftKey(projectIdAtual,ramoDoArquivo);
   const mesmoProjeto=()=> (S.projectId||null)===projectIdAtual&&
-    window.GeoMineSessionAutosave?.state?.generation===geracaoAtual;
+    window.GeoMineSessionAutosave?.state?.generation===geracaoAtual&&
+    (typeof autosaveOwnerUid!=='function'||autosaveOwnerUid()===donoCopia);
+  // Vínculo com o destino escolhido. Um download não confirmado fica sem handle.
+  const vincularDestino=(nome,handle,origem)=>{
+    if(!mesmoProjeto())return;
+    S.projectFileBranch=ramoDoArquivo;
+    startAutosave(nome,handle,origem);
+  };
   const base=(S.auto&&S.auto.name)||S.currentProjectName||(S.projectMeta&&S.projectMeta.name)||'projeto';
   let fname=salvarComo
       ? String(base).replace(/[^\w.\-]/g,'_').replace(/\.(ccmgis|geocampo|alagis)$/i,'')+'.ccmgis'
@@ -211,6 +233,7 @@ window.saveProject=async function(salvarComo,opcoes){
   if(!salvarComo&&!await ensureRW(handleAtual,true)){
     toast('Sem permissão para atualizar '+fname+'. Autorize a escrita ou use Salvar Como.');return false;
   }
+  if(copiaNomeada)fname=nomeLocalDaCopia(base);
   const saveTarget=window.GeoMineProjectSaveTarget;
   /* GRAVAÇÃO DIRETA NO GOOGLE DRIVE (drive-project-save.js)
      Sem seletor de arquivos para escrita (iPad) ou com o projeto vinculado ao
@@ -222,10 +245,10 @@ window.saveProject=async function(salvarComo,opcoes){
   const seletorDeGravacao=saveTarget?saveTarget.available():!!(window.showSaveFilePicker&&(typeof fsApiOK!=='function'||fsApiOK()));
   let planoDrive=null,vinculoDrive=false;
   try{vinculoDrive=!!window.GeoMineDriveProject?.isSource(window.GeoMineProjectTabSession?.bindingFor?.(projectIdAtual)?.source);}catch(_){}
-  if(!copiaLocal&&!handleAtual&&window.GeoMineDriveSave?.available()&&(driveExplicito||!seletorDeGravacao||(!pediuSalvarComo&&(vinculoDrive||S.projectMeta?.driveFolder?.id)))){
+  if(!copiaLocal&&!handleAtual&&window.GeoMineDriveSave?.available()&&(driveExplicito||!seletorDeGravacao||vinculoDrive||(!pediuSalvarComo&&S.projectMeta?.driveFolder?.id))){
     try{
       /* No Drive o nome não precisa ser "limpo": vale o nome do projeto como a pessoa o vê. */
-      planoDrive=await GeoMineDriveSave.prepare({saveAs:pediuSalvarComo||(driveExplicito&&!vinculoDrive),name:String(base).replace(/\.(ccmgis|geocampo|alagis)$/i,'')+'.ccmgis',projectId:projectIdAtual,newProjectFolder:(S.projectMeta&&S.projectMeta.driveFolder)||null});
+      planoDrive=await GeoMineDriveSave.prepare({saveAs:pediuSalvarComo||(driveExplicito&&!vinculoDrive),copyOnly:copiaNomeada,name:String(base).replace(/\.(ccmgis|geocampo|alagis)$/i,'')+'.ccmgis',projectId:projectIdAtual,branch:ramoAtual,newProjectFolder:(S.projectMeta&&S.projectMeta.driveFolder)||null});
       fname=planoDrive.name||fname;
     }catch(error){
       if(error&&error.name==='AbortError'){toast('Salvamento cancelado');return false;}
@@ -242,11 +265,24 @@ window.saveProject=async function(salvarComo,opcoes){
     const opt={suggestedName:fname,excludeAcceptAllOption:true,
       types:[{description:'Projeto CCMGIS',accept:{'application/x-ccmgis':['.ccmgis']}}]};
     if(handleAtual)opt.startIn=handleAtual;else if(S._lastSaved)opt.startIn=S._lastSaved;
-    try{destinoNovo=await (saveTarget?saveTarget.pick(opt):pickSaveFile(opt));fname=destinoNovo.name||fname;}
-    catch(error){
+    try{
+      destinoNovo=await (saveTarget?saveTarget.pick(opt):pickSaveFile(opt));
+      if(copiaNomeada)await verificaArquivoNovo(destinoNovo,handleAtual);
+      fname=destinoNovo.name||fname;
+    }catch(error){
       if(error&&error.name==='AbortError'){toast('Salvamento cancelado');return false;}
+      if(copiaNomeada){toast('Salvar como: '+(error?.message||error));return false;}
       console.warn('[130] seletor indisponível',error);
     }
+  }else if(!planoDrive&&copiaNomeada){
+    const ext=/\.(ccmgis|geocampo|alagis)$/i;
+    const resposta=window.prompt('Nome da cópia para baixar (.ccmgis)',fname.replace(ext,''));
+    if(resposta===null)return false;
+    const nome=resposta.trim().replace(ext,'').trim();
+    if(!nome||/[<>:"/\\|?*\x00-\x1f]/.test(nome)||nome.localeCompare(String(base).replace(ext,''),'pt-BR',{sensitivity:'accent'})===0){
+      toast('Escolha um nome de arquivo válido e diferente do original.');return false;
+    }
+    fname=nome+'.ccmgis';
   }
   if(!mesmoProjeto()){toast('O projeto mudou; salvamento cancelado.');return false;}
 
@@ -308,7 +344,7 @@ window.saveProject=async function(salvarComo,opcoes){
     if(!mesmoProjeto())throw new Error('o projeto mudou durante a preparação; salvamento cancelado');
     const imagensPerfil=await profImagensParaGravar();
     if(!mesmoProjeto())throw new Error('O projeto mudou durante a preparação das imagens.');
-    d=projectData({borrowGeometry:!!planoDrive,imagensPerfil});d.projectFileName=fname;
+    d=projectData({borrowGeometry:!!planoDrive,imagensPerfil});d.projectFileName=fname;d.projectFileBranch=ramoDoArquivo;
     if(planoDrive){
       // Capture AND serialize in the same synchronous turn. No event/await
       // can edit borrowed geometry before it becomes an immutable Blob.
@@ -347,17 +383,17 @@ window.saveProject=async function(salvarComo,opcoes){
           (st.full?' · arquivo completo para preservar o acesso':(' · '+st.reused+' blocos reutilizados'))+' a '+(enviados*8/1e6/Math.max(ms/1000,0.001)).toFixed(1).replace('.',',')+' Mbps'+
           (st.partes?', '+st.partes+' partes':'')+(st.retomadas?', '+st.retomadas+' retomada(s) por falha de rede':'')+(st.maisLenta?', parte mais lenta '+seg(st.maisLenta):''));
         delete origem.stats; }
-      if(mesmoProjeto())startAutosave(origem.name||fname,null,origem);
+      vincularDestino(origem.name||fname,null,origem);
       toast((planoDrive.mode==='create'?'Projeto salvo no Google Drive como ':'Projeto atualizado no Google Drive: ')+(origem.name||fname)+' ('+(bytes/1048576).toFixed(1)+' MB)');
     } else if(destinoNovo&&await (async()=>{
       /* navegador que mostra o seletor mas recusa gravar no arquivo escolhido
          (painel do app Claude, outros Electron): cai no download logo abaixo */
       const h=destinoNovo;let r;
-      try{r=await gravaPorPartes(h,d,fname,andar);}
-      catch(e){if(typeof fsMarcaRecusa==='function'&&fsMarcaRecusa(e))return false;throw e;}
+      try{r=await gravaPorPartes(h,d,fname,andar,copiaNomeada);}
+      catch(e){if(typeof fsMarcaRecusa==='function'&&fsMarcaRecusa(e)&&!copiaNomeada)return false;throw e;}
       bytes=r.bytes;
       lembraLocal(h);
-      if(mesmoProjeto())startAutosave(h.name||fname,h);
+      vincularDestino(h.name||fname,h);
       toast('Projeto salvo como '+h.name+' ('+(bytes/1048576).toFixed(1)+' MB)');
       return true;
     })()){
@@ -367,8 +403,15 @@ window.saveProject=async function(salvarComo,opcoes){
       const outcome=await download(snapshotBlob,fname,{reportResult:true,skipPicker:true});
       if(outcome===false||outcome?.status==='canceled'){toast('Salvamento cancelado');return false;}
       if(outcome?.status==='written'&&outcome.handle){
-        if(mesmoProjeto())startAutosave(outcome.name||fname,outcome.handle);
+        vincularDestino(outcome.name||fname,outcome.handle);
       }else{
+        if(copiaNomeada){
+          if(mesmoProjeto()){
+            vincularDestino(fname,null);
+            window.GeoMineProjectFile?.downloadRequested(fname);
+          }
+          toast('Download solicitado: '+fname+'. Abra a cópia baixada para continuar trabalhando nela.');return false;
+        }
         if(mesmoProjeto())window.GeoMineProjectFile?.downloadRequested(fname);
         toast('Download iniciado: '+fname+'. Confira o novo arquivo em Downloads. O arquivo original não foi alterado; a gravação ainda não está confirmada.');
         return false;

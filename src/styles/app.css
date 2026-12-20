@@ -88,6 +88,7 @@
   .ribgrp-grid .rbtn .ric .ric-lib{width:17px;height:17px}
   .ribgrp .glabel{font-size:9px;color:var(--ink-dim);text-align:center;padding:3px 0 1px;
     letter-spacing:.3px;white-space:nowrap}
+  :where(button.rbtn-salvar){appearance:none;background:transparent;font-family:inherit}
   .rbtn{display:inline-flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:4px;
     min-width:var(--rbtnw,56px);max-width:calc(var(--rbtnw,56px) + 20px);padding:5px 5px 3px;border:1px solid transparent;border-radius:8px;cursor:pointer;
     font-size:var(--riclbl,9.5px);font-weight:500;color:var(--ink);user-select:none;text-align:center;transition:.12s;position:relative;line-height:1.15}

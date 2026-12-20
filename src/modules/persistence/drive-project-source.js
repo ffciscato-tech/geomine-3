@@ -206,13 +206,16 @@ async function latest(source,projectId,signal){
   const newer=(await listFolder(parent,info.driveId,signal))
     .filter(f=>f.id!==source.id&&PROJECT_FILE.test(f.name||'')&&time(f)>base)
     .sort((a,b)=>time(b)-time(a)).slice(0,8);
+  if(!newer.length)return null;
+  const original=projectFileHeader(await head(source,4096,signal));
+  if(original.project!==projectId)return null;
   for(const file of newer){
     const candidate={kind:'drive',id:file.id,resourceKey:file.resourceKey||''};
     if(!isSource(candidate))continue;
     let text='';
     try{text=await head(candidate,4096,signal);}catch(error){if(error.name==='AbortError')throw error;continue;}
-    const found=/"projectId"\s*:\s*"([^"\\]{1,200})"/.exec(text);
-    if(found&&found[1]===projectId)
+    const candidateHeader=projectFileHeader(text);
+    if(candidateHeader.project===projectId&&candidateHeader.branch===original.branch)
       return {...candidate,name:file.name,version:String(file.version||''),lastModified:time(file),size:Number(file.size)||0};
   }
   return null;

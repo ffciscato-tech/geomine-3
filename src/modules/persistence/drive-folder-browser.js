@@ -121,6 +121,10 @@ function css(){
 #gmDriveSaveAs .gdb-namebox{display:flex;align-items:center;gap:7px}
 #gmDriveSaveAs .gdb-namebox input{flex:1;min-width:0;height:30px}
 #gmDriveSaveAs .gdb-namebox span{color:var(--ink-dim);flex:none}
+#gmDriveSaveAs #gdb-copy-hint,#gmDriveSaveAs #gdb-copy-error{font-size:12px;line-height:1.35}
+#gmDriveSaveAs #gdb-copy-hint{color:var(--ink-dim)}
+#gmDriveSaveAs #gdb-copy-error{color:var(--ink)}
+#gmDriveSaveAs input[aria-invalid=true]{border-color:var(--amber)}
 #gmDriveSaveAs .gdb-foot{display:flex;gap:8px;align-items:center}
 #gmDriveSaveAs .gdb-msg{font-size:11.5px;color:var(--ink-dim);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #gmDriveSaveAs .gdb-ok{background:var(--amber);color:#1a1206;font-weight:600;border-color:var(--amber)}
@@ -182,6 +186,22 @@ function open(options={}){
     const extensao=options.imageName?.match(/(\.[a-z0-9]+)$/i)?.[1].toLowerCase()||'';
     const semExtensao=nome=>extensao?(nome.toLowerCase().endsWith(extensao)?nome.slice(0,-extensao.length):nome):nome.replace(PROJECT,'');
     nameInput.value=semExtensao(String(options.imageName||options.name||'projeto'));
+    const copyOnly=options.copyOnly===true;
+    let nameError=null;
+    if(copyOnly){
+      const box=$('.gdb-namebox'),top=$('.gdb-top');
+      top.before(box);
+      box.querySelector('span').textContent='Nome da cópia';
+      nameInput.setAttribute('aria-label','Nome da cópia');
+      const hint=document.createElement('small');
+      hint.id='gdb-copy-hint';
+      hint.textContent='O arquivo original fica guardado. Os próximos salvamentos serão feitos na cópia.';
+      nameError=document.createElement('small');
+      nameError.id='gdb-copy-error';nameError.setAttribute('role','alert');nameError.hidden=true;
+      box.after(hint,nameError);
+      nameInput.setAttribute('aria-describedby',hint.id+' '+nameError.id);
+      ok.textContent='Salvar cópia';
+    }
     if(extensao){
       $('.gdb-namebox span:last-child').textContent=extensao;
       bg.querySelector('.modal').setAttribute('aria-label',options.title);bg.querySelector('.modal-h b').textContent=options.title;
@@ -197,6 +217,12 @@ function open(options={}){
     /* mode: 'folder' (dentro de uma pasta), 'drives' (lista de drives
        compartilhados) ou 'search' (resultado da busca). */
     let mode='folder',trail=[],items={folders:[],files:[]},seq=0,done=false,label='';
+    let checkingName=false,folderReady=false;
+    function resetNameError(){
+      if(!nameError)return;
+      nameInput.removeAttribute('aria-invalid');
+      nameError.textContent='';nameError.hidden=true;
+    }
     /* BOTÃO VOLTAR (pedido de 01/12/2026: "e o botão voltar também"). Cada tela mostrada (pasta,
        busca, com estrela, drives) fica guardada; Voltar devolve a anterior como estava, sem
        consultar o Drive de novo. */
@@ -210,20 +236,21 @@ function open(options={}){
     }
     function controls(){
       const here=current(),canSave=!!here&&here.canAdd!==false;
-      ok.disabled=!canSave||(!soPasta&&!clean(nameInput.value));novo.disabled=!canSave;
+      ok.disabled=!canSave||(!soPasta&&!clean(nameInput.value))||(copyOnly&&(!folderReady||checkingName));novo.disabled=!canSave;
       bg.querySelectorAll('.gdb-root').forEach(b=>b.classList.toggle('gdb-atual',
         b.dataset.root==='starred'?mode==='starred':b.dataset.root==='shared'?mode==='drives'||(mode==='folder'&&!!trail[0]?.sharedDrive):mode==='folder'&&!!trail.length&&!trail[0].sharedDrive));
       msg.textContent=mode==='drives'?'Escolha um drive compartilhado.':mode==='starred'?'Escolha uma pasta com estrela.':mode==='search'?'Escolha uma pasta do resultado.':
         !here?'':here.canAdd===false?'Sua conta não pode gravar nesta pasta.':'';
     }
     function render(){
+      folderReady=true;resetNameError();
       {const bv=bg.querySelector('.gdb-back');if(bv)bv.disabled=!hist.length;}
       path.innerHTML=mode==='folder'
         ?trail.map((f,i)=>'<button type="button" class="gdb-crumb" data-i="'+i+'">'+html(f.name)+'</button>').join('<span class="gdb-sep">›</span>')
         :'<span class="gdb-crumb" style="cursor:default">'+html(label)+'</span>';
       const rows=items.folders.map((f,i)=>'<button type="button" class="gdb-row pasta" data-folder="'+i+'">'+(f.drive?ICON.drive:ICON.folder)+
           '<span class="gdb-nome">'+html(f.name)+'</span>'+ICON.go.replace('<svg','<svg class="gdb-go"')+'</button>')
-        .concat(items.files.map((f,i)=>'<button type="button" class="gdb-row arquivo" data-file="'+i+'" title="Usar este nome para gravar por cima">'+ICON.file+
+        .concat(items.files.map((f,i)=>'<button type="button" class="gdb-row arquivo" data-file="'+i+'" '+(copyOnly?'disabled title="Projeto existente"':'title="Usar este nome para gravar por cima"')+'>'+ICON.file+
           '<span class="gdb-nome">'+html(f.name)+'</span><span class="gdb-meta">'+html([megas(f.size),day(f.modified)].filter(Boolean).join(' · '))+'</span></button>'));
       list.innerHTML=rows.length?rows.join(''):'<div class="gdb-vazio">'+(mode==='search'?'Nenhuma pasta com esse nome.':mode==='starred'?'Nenhuma pasta com estrela. Marque a estrela de uma pasta na janela Abrir ou no Google Drive.':mode==='drives'?'Nenhum drive compartilhado nesta conta.':soPasta?'Pasta sem subpastas.':extensao?'Pasta sem subpastas e sem imagens deste formato.':'Pasta sem subpastas e sem projetos.')+'</div>';
       if(mode!=='search')$('.gdb-search').value='';
@@ -231,6 +258,7 @@ function open(options={}){
     }
     async function load(work,onError){
       const mine=++seq;
+      if(copyOnly){folderReady=false;resetNameError();controls();}
       list.innerHTML='<div class="gdb-vazio">Carregando…</div>';
       try{const next=await work();if(done||mine!==seq)return;const antes=temVista?{mode,trail,items,label}:null;next();if(antes&&!(antes.mode==='search'&&mode==='search')){hist.push(antes);if(hist.length>40)hist.shift();}temVista=true;render();}
       catch(error){
@@ -285,7 +313,7 @@ function open(options={}){
     bg.querySelectorAll('.gdb-root').forEach(b=>b.onclick=()=>b.dataset.root==='shared'?showDrives():b.dataset.root==='starred'?showStarred():enter('root'));
     $('.gdb-search').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();search(e.target.value);}});
     $('.gdb-search').addEventListener('search',e=>{if(e.target.value)search(e.target.value);});
-    nameInput.addEventListener('input',controls);
+    nameInput.addEventListener('input',()=>{resetNameError();controls();});
     nameInput.addEventListener('keydown',e=>{if(e.key==='Enter'&&!ok.disabled){e.preventDefault();ok.click();}});
     bg.querySelector('.gdb-back').onclick=()=>{const v=hist.pop();if(!v)return;++seq;mode=v.mode;trail=v.trail;items=v.items;label=v.label;render();};
     path.onclick=e=>{const b=e.target.closest('.gdb-crumb[data-i]');if(!b)return;const i=+b.dataset.i,chain=trail.slice(0,i+1);
@@ -305,12 +333,27 @@ function open(options={}){
         enterChild({id:f.id,name:f.name||name,canAdd:true});}
       catch(error){toast('Não foi possível criar a pasta: '+(error.message||error));}
     };
-    ok.onclick=()=>{
-      const here=current(),name=clean(nameInput.value);if(!here||here.canAdd===false)return;
+    ok.onclick=async()=>{
+      const here=current(),name=clean(nameInput.value);if(!here||here.canAdd===false||ok.disabled)return;
       if(soPasta){finish({folder:{id:here.id,name:here.name},path:trail.map(f=>f.name)});return;}
       if(!name)return;
-      const full=name+(extensao||'.ccmgis');
-      finish({folder:{id:here.id,name:here.name},name:full,existing:items.files.find(f=>f.name.toLowerCase()===full.toLowerCase())||null});
+      const folder={id:here.id,name:here.name},full=name+(extensao||'.ccmgis');
+      const listed=items.files.find(f=>f.name.toLowerCase()===full.toLowerCase())||null;
+      if(copyOnly){
+        const view=seq,stillCurrent=()=>!done&&seq===view&&clean(nameInput.value)===name;
+        let error='';
+        checkingName=true;controls();
+        try{
+          if(listed||await options.existingFile(folder,full))error='Já existe um arquivo com esse nome nesta pasta. Escolha outro nome para a cópia.';
+        }catch(e){error=String(e?.message||'Não foi possível verificar o nome no Google Drive. Tente de novo.');}
+        finally{checkingName=false;if(!done)controls();}
+        if(!stillCurrent())return;
+        if(error){
+          nameError.hidden=false;nameError.textContent=error;
+          nameInput.setAttribute('aria-invalid','true');nameInput.focus();nameInput.select();return;
+        }
+      }
+      finish({folder,name:full,existing:listed});
     };
     document.body.append(bg);
     // Começa na pasta do projeto; sem ela, na última pasta usada; por fim, em Meu Drive.

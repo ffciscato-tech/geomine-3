@@ -1,6 +1,12 @@
 /* ============================================================================
    PROJETO — salvar/carregar (.ccmgis)
    ========================================================================== */
+function projectFileHeader(text){
+  return {
+    project:/"projectId"\s*:\s*"([^"\\]{1,200})"/.exec(text)?.[1]||null,
+    branch:/"projectFileBranch"\s*:\s*"([\w-]{1,100})"/.exec(text)?.[1]||null
+  };
+}
 function projectData(options){
   /* O projeto nunca grava atributos de área anteriores à geometria atual. */
   autoAreaSyncAll();
@@ -46,6 +52,7 @@ function projectData(options){
   const data={
     app:'ALAGIS', v:1, savedAt:new Date().toISOString(),
     projectId:S.projectId||null,
+    projectFileBranch:S.projectFileBranch||null,
     projectFileName:S.auto?.name||S.currentProjectName||null,
     workCRS:S.workCRS,
     stairProfiles:window.GeoMineHydraulicStairs?.snapshotAbas()??null,
@@ -333,10 +340,10 @@ async function idbGet(k){ const db=await idb(); return new Promise((res,rej)=>{
 /* A versão contínua chaveia cada rascunho por conta e projeto. Durante o
    carregamento inicial (antes do módulo de sessão existir) conservamos a chave
    legada apenas como fallback; ela nunca é usada para restaurar outra conta. */
-function autosaveStorageKey(projectId){
+function autosaveStorageKey(projectId,branch=S.projectFileBranch){
   try{
     const api=window.GeoMineSessionAutosave;
-    if(api&&typeof api.draftKey==='function')return api.draftKey(projectId||S.projectId||null);
+    if(api&&typeof api.draftKey==='function')return api.draftKey(projectId||S.projectId||null)+(branch?':arquivo:'+branch:'');
   }catch(_){}
   return 'autosave';
 }
@@ -723,6 +730,7 @@ function loadProject(d){
     .map(o=>({...o,b:o.b.slice(),_llbounds:o._llbounds||null}));
 
   S.projectId=d.projectId||('gm_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10));
+  S.projectFileBranch=d.projectFileBranch||null;
   window.GeoMinePresentation?.restore(d.gisPresentation);
   window.GeoMineLicenses?.restore(d.environmentalLicenses);
   S.geology={schemaVersion:1,sections:[],settings:{}};

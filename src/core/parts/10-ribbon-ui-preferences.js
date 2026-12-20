@@ -3137,7 +3137,9 @@ function ribbonBuild(){
     (grp.it||[]).forEach(cmd=>{
       const compartilhar=cmd.ic==='compartilhar-chatgpt',claude=cmd.ic==='compartilhar-claude';
       const dique=cat.id==='barragens'&&cmd.ic==='dique-geotecnia';
-      const b=document.createElement(compartilhar||claude||dique?'button':'div'); b.className='rbtn'; b.title=cmd.nome;
+      const salvarProjeto=cmd.ic==='salvar'||cmd.ic==='salvar-como'||cmd.ic==='salvarcomo';
+      const b=document.createElement(compartilhar||claude||dique||salvarProjeto?'button':'div'); b.className='rbtn'; b.title=cmd.nome;
+      if(salvarProjeto){b.type='button';b.classList.add('rbtn-salvar');}
       if(dique){
         b.type='button';b.setAttribute('aria-haspopup','dialog');b.setAttribute('aria-controls','secDique');
         b.setAttribute('data-comando-sem-fonte','');

@@ -67,6 +67,7 @@ async function apply(head){
     const data=await download(head,current);
     if(!current())return false;
     if(!data||!APPS.includes(data.app)||data.projectId!==project)throw Error('A atualização é de outro projeto.');
+    data.projectFileBranch=S.projectFileBranch||null;
     // A vista do mapa continua onde estava, como na retomada da sessão.
     try{const screen=root.GeoMineProjectScreen?.capture?.();if(root.GeoMineProjectScreen?.validMap?.(screen?.map))data.screen=screen;}catch(_){}
     for(const r of data.rasters||[]){r.dispFull=true;r.demHD=true;}
