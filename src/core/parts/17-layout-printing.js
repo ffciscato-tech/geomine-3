@@ -143,6 +143,7 @@ function layoutSymbolConfig(raw){
   const choice=(options,value,fallback)=>Object.prototype.hasOwnProperty.call(options,value)?value:fallback;
   const height=Number(raw?.thickness);
   return {
+    ...(raw?.hideLegendScaleNorth===true?{hideLegendScaleNorth:true}:{}),
     bar:choice(LAYOUT_BAR_MODELS,raw?.bar,'alternating'),
     barPos:choice(LAYOUT_CORNER_NAMES,raw?.barPos,'bl'),
     thickness:Number.isFinite(height)&&height>0?Math.round(Math.min(8,Math.max(.5,height))*100)/100:3,
@@ -156,6 +157,18 @@ function layoutSymbolsPlate(){
 function layoutCurrentSymbols(){
   const plate=layoutSymbolsPlate();
   return layoutSymbolConfig(plate?plate.mapSymbols:S.layoutMapSymbols);
+}
+function setLayoutMapSymbol(key,value){
+  const settings=layoutSymbolConfig({...layoutCurrentSymbols(),[key]:value});
+  const plate=layoutSymbolsPlate();
+  if(plate)plate.mapSymbols=settings;else S.layoutMapSymbols=settings;
+  loBlobInvalida();
+  if(S.loFrozen)void layoutPresentationChange();
+  else{
+    layoutViewControlsSync();
+    window.GeoMineLayoutLive?.change();
+  }
+  window.GeoMineSessionAutosave?.markDirty?.('layout');
 }
 function layoutSymbolControls(panel){
   const value=layoutCurrentSymbols(),options=(entries,chosen)=>Object.entries(entries).map(([key,label])=>
@@ -174,6 +187,9 @@ function layoutSymbolControls(panel){
   panel.append(host);
   const get=key=>host.querySelector('[data-map-symbol="'+key+'"]');
   const slider=get('thickness'),number=host.querySelector('input[type=number]');
+  const position=get('northPos'),legendCorner=new Option('Canto superior direito da legenda','legend');
+  legendCorner.disabled=true;
+  position.add(legendCorner,0);
   let owner;
   function sync(committed=false){
     const settings=layoutCurrentSymbols();
@@ -182,16 +198,14 @@ function layoutSymbolControls(panel){
     if(committed||owner!==currentOwner||document.activeElement!==number)number.value=settings.thickness;
     owner=currentOwner;
     slider.disabled=number.disabled=get('barPos').disabled=settings.bar==='none';
-    get('northPos').disabled=settings.north==='none';
+    const anchored=!!document.querySelector('#sheetWrap [data-layout-role="compass"][data-anchor="legend"]');
+    legendCorner.hidden=!anchored;
+    if(anchored)position.value='legend';
+    position.disabled=anchored||settings.north==='none'||settings.hideLegendScaleNorth===true;
   }
   function change(key,v){
-    const settings=layoutSymbolConfig({...layoutCurrentSymbols(),[key]:v});
-    const plate=layoutSymbolsPlate();
-    if(plate)plate.mapSymbols=settings;else S.layoutMapSymbols=settings;
+    setLayoutMapSymbol(key,v);
     sync(true);
-    loBlobInvalida();
-    if(S.loFrozen)void layoutPresentationChange();else window.GeoMineLayoutLive?.change();
-    window.GeoMineSessionAutosave?.markDirty?.('layout');
   }
   for(const input of host.querySelectorAll('select'))input.onchange=()=>change(input.dataset.mapSymbol,input.value);
   slider.oninput=()=>change('thickness',slider.valueAsNumber);
@@ -202,8 +216,9 @@ function layoutSymbolControls(panel){
 }
 
 /* Posições em milímetros do papel, dentro da moldura, com espaço para a legenda e o outro símbolo. */
+const LAYOUT_SYMBOL_GAP=2,LAYOUT_SYMBOL_MARGIN=3;
 function layoutPlaceMapSymbol(frame,w,h,position,occupied){
-  const gap=2,margin=3;
+  const gap=LAYOUT_SYMBOL_GAP,margin=LAYOUT_SYMBOL_MARGIN;
   const left=frame.x+margin,top=frame.y+margin;
   const right=Math.max(left,frame.x+frame.w-margin-w),bottom=Math.max(top,frame.y+frame.h-margin-h);
   const side=position[1],x0=side==='l'?left:side==='r'?right:(left+right)/2;
@@ -219,6 +234,7 @@ function layoutPlaceMapSymbol(frame,w,h,position,occupied){
     const distance=(x-x0)**2+(y-y0)**2;
     if(area<overlap-1e-8||Math.abs(area-overlap)<1e-8&&distance<score){best={x,y,w,h};overlap=area;score=distance;}
   }
+  best.overlap=overlap;
   occupied.push(best);
   return best;
 }
@@ -250,7 +266,11 @@ function layoutScaleMarks(model,x,y,segment,n,h){
   return svg;
 }
 function layoutNorthDrawing(model,english){
-  if(model==='arrow')return {w:10,h:17,svg:'<path d="M5 1 7.4 12 5 9.6 2.6 12Z" fill="#111" stroke="#fff" stroke-width=".45"/><text x="5" y="16" text-anchor="middle">N</text>'};
+  if(model==='arrow'){
+    const arrow='<path d="M5 1 7.4 12 5 9.6 2.6 12Z" fill="#111" stroke="#fff" stroke-width=".45"/>';
+    return {w:10,h:17,svg:arrow+'<text x="5" y="16" text-anchor="middle">N</text>',
+      compact:{w:14,h:13,svg:arrow+'<text x="8.3" y="9.4" font-size="6">N</text>'}};
+  }
   const count=model==='eight'?8:4,center=11,outer=6.7,base=1.65;
   const point=(a,r)=>(center+r*Math.sin(a)).toFixed(3)+' '+(center-r*Math.cos(a)).toFixed(3);
   let svg='<circle cx="11" cy="11" r="4.8" fill="#fff" fill-opacity=".88" stroke="#222" stroke-width=".25"/>';
@@ -267,7 +287,7 @@ function layoutNorthDrawing(model,english){
 
 function layoutPresentationSignature(){
   return JSON.stringify([layoutBasemap(),document.getElementById('loSat')?.checked!==false,
-    layoutCoordFontFactor(document.getElementById('loCoordFS')?.value),S._loAppearanceEpoch||0,JSON.stringify(layoutCurrentSymbols())]);
+    layoutCoordFontFactor(document.getElementById('loCoordFS')?.value),S._loAppearanceEpoch||0,layoutSymbolsPlate()?.f?.loFolha||'',JSON.stringify(layoutCurrentSymbols())]);
 }
 function layoutPresentationDefaults(saved){
   const base=document.getElementById('loBasemap'),sat=document.getElementById('loSat');
@@ -337,7 +357,7 @@ function layoutGridSVG(g,factor){
   return svg+'</g>';
 }
 function layoutGridInputsSignature(){
-  return JSON.stringify([S.projectId,S.loMode,S.loCenter,S.loFrozen,S.plateId,
+  return JSON.stringify([S.projectId,S.loMode,S.loCenter,S.loFrozen,S.loMode==='fig'?S.figureId:S.plateId,
     Array.from(document.querySelectorAll('input[id],select[id],textarea[id]'))
       .filter(e=>/^(lo|img)/.test(e.id)&&!['loCoordFS','loZoom'].includes(e.id))
       .map(e=>[e.id,e.value,e.checked])]);
@@ -370,6 +390,16 @@ function layoutUpdateGridFont(){
   return true;
 }
 function layoutViewControlsSync(){
+  const button=document.getElementById('btnLoMapElements');
+  const hidden=layoutCurrentSymbols().hideLegendScaleNorth===true;
+  button.hidden=S.loMode==='prop';
+  button.setAttribute('aria-pressed',String(hidden));
+  button.classList.toggle('on',hidden);
+  const action=(hidden?'Mostrar':'Ocultar')+' legenda, escala gráfica e norte';
+  button.title=action;
+  button.dataset.tooltip=action;
+  button.dataset.alagisTip=action;
+  document.getElementById('layout').classList.toggle('lo-hide-map-elements',hidden&&!button.hidden);
   document.querySelector('#layoutQuickPanel .lo-symbol-controls')?.syncMapSymbols?.();
   const base=document.getElementById('loSat')?.checked===false?'Sem fundo':layoutBasemap();
   document.querySelectorAll('[data-lo-basemap]').forEach(b=>{
@@ -442,8 +472,9 @@ function layoutFeaturePlotted(L,f,b){
   if(!f?.geom||!featureVisible(L,f))return false;
   const st=featureStyle(L,f)||{},opacity=Number(st.opacity??1);
   if(opacity<=0)return false;
-  const stroke=Number(st.weight??layerStrokeWeight(L))>0,filled=L.gtype==='polygon'&&st.hatch!=='none'&&((st.hatch&&st.hatch!=='solid')||Number(st.fill??.35)>0);
-  const labels=typeof labelAtivo==='function'&&labelAtivo(L);
+  const stroke=Number(st.weight??layerStrokeWeight(L))>0&&Number(L.sym?.opacity??1)>0;
+  const filled=L.gtype==='polygon'&&polygonFillVisible(st)&&(st.absoluteFillOpacity||Number(L.sym?.opacity??1)>0);
+  const labels=typeof labelAtivo==='function'&&labelAtivo(L)&&Number(L.sym?.opacity??1)>0;
   // A linked hatch can be the only visible part of a transparent polygon or
   // closed polyline. Its actual segments must qualify it for the Layout too.
   const mapSym=Number(document.getElementById('loMapSym')?.value)||1;
@@ -485,7 +516,7 @@ function layoutPlotCandidates(bounds,model=window.GeoMineLayoutLive?.model()){
       const samples=commonLegendStyles(o,features);
       if(samples)catalog.featureStyles.set(o.id,samples);
     }else{
-      const b=n.t==='I'?layoutOrthoBoundsWork(o,S.workCRS):rasterBounds(o);
+      const b=n.t==='I'?layoutOrthoBoundsWork(o,S.workCRS):layoutUsesTerrain(o)?layoutTerrainBounds(o):rasterBounds(o);
       if(!layoutRectIntersects(b,bounds))continue;
       const rings=n.t==='R'?rasterClipRings(o):null;
       if(rings?.length&&!layoutPathsIntersect(rings,'polygon',bounds,true))continue;
@@ -493,7 +524,7 @@ function layoutPlotCandidates(bounds,model=window.GeoMineLayoutLive?.model()){
       if(Number(opacity)<=0)continue;
       if(n.t==='I'){if(o.url)catalog.keys.add(key);continue;}
       const d=o.d,s=o.style||{},classes=s.classes||[];
-      if(!d?.z?.length){catalog.keys.add(key);continue;}
+      if(layoutUsesTerrain(o)||!d?.z?.length){catalog.keys.add(key);continue;}
       const col0=Math.max(0,Math.floor((bounds[0]-b[0])/(b[2]-b[0])*d.nc)),col1=Math.min(d.nc-1,Math.floor((bounds[2]-b[0])/(b[2]-b[0])*d.nc));
       const row0=Math.max(0,Math.floor((b[3]-bounds[3])/(b[3]-b[1])*d.nr)),row1=Math.min(d.nr-1,Math.floor((b[3]-bounds[1])/(b[3]-b[1])*d.nr));
       const classified=classes.length&&['c','cn','slopeclass','classes'].includes(s.mode),findCover=(s.mode==='c'||s.mode==='cn')?cCoverClassFinder(classes):null;
@@ -572,12 +603,12 @@ function legendNodeParts(n,catalog=null){
   if(n.t==='L'){
     if(typeof containerCountLayerRole==='function'&&containerCountLayerRole(o))return null;
     const s=o.sym||{};
-    if(s.mode==='grad'&&s.classes&&s.classes.length)return s.classes.map((c,i)=>({
-      key:legendClassKey(n,'grad',c,i),label:GeoMineNumberFormat.category(o,c),c,i
-    })).filter(x=>x.c.vis!==false&&(!catalog?.classKeys||catalog.classKeys.has(x.key)));
-    if(s.mode==='cat'&&s.cats&&s.cats.length)return s.cats.map((c,i)=>({
-      key:legendClassKey(n,'cat',c,i),label:GeoMineNumberFormat.category(o,c),c,i
-    })).filter(x=>x.c.vis!==false&&(!catalog?.classKeys||catalog.classKeys.has(x.key)));
+    const classes=s.mode==='cat'?s.cats:s.mode==='grad'?s.classes:null;
+    if(classes?.length){
+      const rows=catalog?.classKeys?classes.map((c,i)=>({c,i})):filteredClassRows(o);
+      return rows.map(({c,i})=>({key:legendClassKey(n,s.mode,c,i),label:GeoMineNumberFormat.category(o,c),c,i}))
+        .filter(x=>x.c.vis!==false&&(!catalog?.classKeys||catalog.classKeys.has(x.key)));
+    }
   }
   if(n.t==='R'){
     const s=o.style||{},m=s.mode,classes=s.classes||[];
@@ -589,7 +620,7 @@ function legendNodeParts(n,catalog=null){
   return null;
 }
 function legendNodeMapVisible(n,catalog=null){
-  if(!n||!n.o||n.o.visible===false||catalog&&!catalog.keys.has(legendLayerKey(n)))return false;
+  if(!n||!n.o||n.o.visible===false||n.t==='W'&&n.o.protocol==='WMTS'||catalog&&!catalog.keys.has(legendLayerKey(n)))return false;
   /* cotas CAD são anotação do desenho, não tema do mapa: ficam fora da legenda */
   if(n.t==='L'&&globalThis.GeoMineDimensions?.isLayer?.(n.o))return false;
   const parts=legendNodeParts(n,catalog);
@@ -627,7 +658,6 @@ function legendControlRows(catalog=layoutLegendCatalog(),model=window.GeoMineLay
     const parts=legendNodeParts(n,catalog);
     if(parts)parts.forEach(p=>rows.push({kind:'item',key:p.key,label:p.label,parentKey:key,groupKey,groupKeys,depth:it.depth+1}));
   });
-  (model?.wms||S.wms||[]).forEach(w=>{if(w&&w.visible!==false&&(!catalog||catalog.keys.has('W:'+w.id)))rows.push({kind:'layer',key:'W:'+w.id,label:w.name||w.layers||'Camada WMS',groupKey:null});});
   return rows.map(r=>({...r,on:legendVisibilityOn(r.key,state)}));
 }
 /* Monta a lista hierárquica de itens da legenda (grupo → camada → classes visíveis) */
@@ -649,6 +679,9 @@ function legendItems(catalog=layoutLegendCatalog(),model=window.GeoMineLayoutLiv
     const n=it.n,o=n.o;
     if(!legendNodeIncluded(n,legendState,catalog,model)) return;
     const ind=it.depth;
+    if(it.kind==='wms'){
+      items.push({label:o.name||o.layers||'Camada WMS',kind:'wms',indent:ind,provider:o.provider||o.attribution||'WMS'});return;
+    }
     if(it.kind==='raster'){
       const rc=o.style&&o.style.classes;
       if(rc&&rc.length&&(o.style.mode==='c'||o.style.mode==='cn'||o.style.mode==='slopeclass'||o.style.mode==='classes')){
@@ -730,13 +763,6 @@ function legendItems(catalog=layoutLegendCatalog(),model=window.GeoMineLayoutLiv
         kind, hatch:sy.hatch, hatchScale:sy.hatchScale??1, hatchWeight:sy.hatchWeight??1, hatchAngle:sy.hatchAngle??0, fill:sy.fill, dash:sy.dash, indent:ind,
         shape:(pcfg&&pcfg.shape), symbolParams:(pcfg&&pcfg.symbolParams)||null, weight:layerStrokeWeight(L),arrowEnd:sy.arrowEnd,arrowSize:sy.arrowSize,...samples?.get(null)});
     }
-  });
-  /* WMS não faz parte da pilha vetorial/raster local, mas é uma camada
-     cartográfica real e precisa constar na legenda da prancha. */
-  (model?.wms||S.wms||[]).forEach(w=>{
-    if(!w || w.protocol==='WMTS' || w.visible===false || catalog&&!catalog.keys.has('W:'+w.id) || !legendVisibilityOn('W:'+w.id,legendState)) return;
-    items.push({label:w.name||w.layers||'Camada WMS',kind:'wms',indent:0,
-      provider:w.provider||w.attribution||'WMS'});
   });
   return items;
 }
@@ -921,6 +947,196 @@ function layoutSourceCurrent(){
     S._lastLayoutURL===(S.img&&S.img.url)&&
     S._lastLayoutSignature===JSON.stringify([!!S.orthoDispFull,S.workCRS,S._loRenderEpoch||0,layoutPresentationSignature()]);
 }
+// Um pixel do Layout representa uma posição no CRS da folha. A grade salva
+// com o projeto pode ser apenas uma prévia; nunca define a área de leitura.
+const layoutTerrainViews=new WeakMap();
+function layoutUsesTerrain(r){
+  return !!r?.d&&(topoMultirres(r)||topoEhElevacao(r))&&
+    ['hipso','hipso_hs','hs','gray','solida','classes'].includes(r.style?.mode||'hipso');
+}
+function layoutTerrainBounds(r){
+  const base=topoMultirres(r)&&S.rasters.find(q=>String(q.id)===String(r.src.baseRasterId));
+  const d=(base&&!topoMultirres(base)?base:r).d;
+  let b=rasterBounds(r,d);
+  const crs=d.crs||(base||r).crs||d.srcCRS||S.workCRS,im=d._img0;
+  if(im?.getBoundingBox){
+    try{
+      const native=Array.from(im.getBoundingBox());
+      if(native.length===4&&native.every(Number.isFinite)&&native[2]>native[0]&&native[3]>native[1]){
+        b=native;
+        if(Number(im.getGeoKeys?.()?.GTRasterTypeGeoKey)===2){
+          const dx=(b[2]-b[0])/(2*im.getWidth()),dy=(b[3]-b[1])/(2*im.getHeight());
+          b=[b[0]-dx,b[1]+dy,b[2]-dx,b[3]+dy];
+        }
+      }
+    }catch(e){/* Um TIFF sem extensão própria conserva a georreferência da grade do projeto. */}
+  }
+  return crs===S.workCRS?b:topoProjBounds(b,p=>reproj(crs,S.workCRS,...p));
+}
+function layoutTerrainKey(r,view,win,density){
+  const key=[S.projectId,S.workCRS,S._loRenderEpoch||0,win.join(','),density,JSON.stringify(view.style),
+    S.hsAmbient,r.d._sourceStats?.mn,r.d._sourceStats?.mx];
+  function addSource(q){key.push(...topoIdentidadeParte(q),v3NativeSourceIdentity(q),q._rev,q._v3?.limId,q._tinAutoClip);}
+  addSource(r);
+  if(topoMultirres(r)){
+    const refs=[{rasterId:r.src.baseRasterId,mode:'base'},...(r.src.operations||[])];
+    for(const ref of refs){
+      key.push(ref.rasterId,ref.mode);
+      const src=S.rasters.find(q=>String(q.id)===String(ref.rasterId));if(src)addSource(src);
+    }
+  }
+  return key;
+}
+async function layoutTerrainSources(r,current,missing){
+  const parts=[];
+  try{
+    let items;
+    try{items=topoMultirres(r)?topoComponentes(r):[{r,mode:'base'}];}
+    catch(e){
+      if(!profGradeValida(r.d))throw e;
+      missing.add(e.message.replace(/[.]$/,''));
+      return [topoPrepararParte({r,mode:'base'},{grid:r.d},current,false)];
+    }
+    for(const item of items){
+      try{parts.push(await topoAbreParte(item,current));}
+      catch(e){
+        if(e.name==='AbortError')throw e;
+        topoCheck(current);
+        const src=item.r;
+        if(src.originalSource||src.projectNativeSource||src.projectFile){
+          const result=await window.GeoMineDriveOriginals?.restore({item:src,kind:'raster',automatic:true,interactive:false});
+          topoCheck(current);
+          if(result?.linked&&src.d?._img0){parts.push(await topoAbreParte(item,current));continue;}
+        }
+        if(!profGradeValida(src.d))throw e;
+        missing.add('Localize o original de “'+src.name+'”');
+        parts.push(topoPrepararParte(item,{grid:src.d},current,false));
+      }
+    }
+    return parts;
+  }catch(e){parts.forEach(p=>p.close?.());throw e;}
+}
+function layoutTerrainGrid(parts,win,density){
+  const base=parts[0],b=base.bounds;
+  let left=Math.max(b[0],win[0]),right=Math.min(b[2],win[2]),
+    bottom=Math.max(b[1],win[1]),top=Math.min(b[3],win[3]);
+  if(right<=left||top<=bottom)return null;
+  const present=parts.filter(p=>topoInterseca(p.bounds,[left,bottom,right,top]));
+  const cell=Math.min(...present.map(p=>p.resolution));
+  const spanX=right-left,spanY=top-bottom;
+  // Uma figura pequena pode conservar cada célula até no zoom inicial.
+  if(cell>0&&spanX*spanY/(cell*cell)<=1500000)density=Math.max(density,1/cell);
+  const g=base.g,cy=g.csy||g.cs;
+  if(parts.length===1&&!base.tin&&base.sameCRS){
+    const x0=Math.max(0,Math.floor((left-g.xll)/g.cs)),x1=Math.min(g.nc,Math.ceil((right-g.xll)/g.cs));
+    const y0=Math.max(0,Math.floor((bottom-g.yll)/cy)),y1=Math.min(g.nr,Math.ceil((top-g.yll)/cy));
+    left=g.xll+x0*g.cs;right=g.xll+x1*g.cs;bottom=g.yll+y0*cy;top=g.yll+y1*cy;
+    const w=Math.max(1,Math.min(x1-x0,Math.ceil((right-left)*density)));
+    const h=Math.max(1,Math.min(y1-y0,Math.ceil((top-bottom)*density)));
+    return {left,top,w,h,dx:(right-left)/w,dy:(top-bottom)/h};
+  }
+  if(cell>0)density=Math.min(density,(present.some(p=>p.tin)?2:1)/cell);
+  const w=Math.max(1,Math.ceil(spanX*density)),h=Math.max(1,Math.ceil(spanY*density));
+  return {left,top,w,h,dx:spanX/w,dy:spanY/h};
+}
+// A janela inclui um vizinho em cada lado para iluminar sem emendas. Uma
+// escala regional pode abranger muitas células mesmo em um ladrilho pequeno.
+async function layoutTerrainWindow(part,grid,x,y,w,h,values,stride,current){
+  const point=(i,j)=>[grid.left+(i+.5)*grid.dx,grid.top-(j+.5)*grid.dy];
+  const a=point(x,y+h-1),b=point(x+w-1,y);
+  const pb=part.bounds,box=[Math.max(a[0],pb[0]),Math.max(a[1],pb[1]),Math.min(b[0],pb[2]),Math.min(b[1],pb[3])];
+  if(box[0]>box[2]||box[1]>box[3])return;
+  let at=part.at;
+  if(!at&&!part.tin){
+    const px=topoProjBounds(box,part.pix);
+    if((Math.ceil(px[2])-Math.floor(px[0])+4)*(Math.ceil(px[3])-Math.floor(px[1])+4)>900000&&(w>1||h>1)){
+      const horizontal=w>=h&&w>1,half=Math.floor((horizontal?w:h)/2);
+      await layoutTerrainWindow(part,grid,x,y,horizontal?half:w,horizontal?h:half,values,stride,current);
+      await layoutTerrainWindow(part,grid,horizontal?x+half:x,horizontal?y:y+half,horizontal?w-half:w,horizontal?h:h-half,values,stride,current);
+      return;
+    }
+    at=await part.windowFor(box);
+  }
+  topoCheck(current);topoCheck(part.current);
+  for(let j=y;j<y+h;j++){
+    const north=grid.top-(j+.5)*grid.dy;
+    let k=(j-stride.y)*stride.w+x-stride.x;
+    for(let i=x;i<x+w;i++,k++){
+      const z=part.sample(grid.left+(i+.5)*grid.dx,north,at);
+      values[k]=part.mode==='base'?z:topoValor(values[k],z,part.mode);
+    }
+  }
+}
+async function layoutTerrainImage(r,view,win,density,key,current){
+  const old=layoutTerrainViews.get(r);
+  if(old&&old.key.length===key.length&&key.every((v,i)=>Object.is(old.key[i],v)))return old.data;
+  const missing=new Set(),parts=await layoutTerrainSources(r,current,missing);
+  try{
+    const grid=layoutTerrainGrid(parts,win,density),images=[],classes=new Set();
+    const warning=missing.size?'MDT em resolução de prévia. '+[...missing].join('. ')+'.':'';
+    if(!grid)return {images,warning};
+    const {left,top,dx,dy,w,h}=grid;
+    const stats=r.d._sourceStats?.exact?r.d._sourceStats:r._st||rasterStats(r.d),range=stats.mx-stats.mn||1;
+    const paint=rasterPainter(view,stats.mn,range),clip=rasterTileClipper(r);
+    const ranges=view.style?.mode==='classes'&&view.style.classes?.length?view.style.classes:null;
+    const exact=parts.length===1&&!ranges&&parts[0].tin,faceClip=parts[0].accept||clip;
+    // Para uma vista regional, a grade de trabalho já pode superar a
+    // densidade pedida no papel. Mantenha cada obra e seu recorte separados.
+    const readers=parts.map(p=>{
+      const d=p.r.d,cell=profResolucaoDaGrade(d,d.crs||p.r.crs||S.workCRS);
+      return !p.at&&!p.tin&&profGradeValida(d)&&cell*2<Math.min(dx,dy)
+        ?topoPrepararParte({r:p.r,mode:p.mode},{grid:d},current,false):p;
+    });
+    const split=w*h>3800000||Math.max(w,h)>4096;
+    const pieceW=split?1536:w,pieceH=split?1024:h;
+    const tile=document.createElement('canvas'),piece=document.createElement('canvas'),rgb=[0,0,0];
+    let lastYield=performance.now();
+    try{
+      for(let y=0;y<h;y+=pieceH)for(let x=0;x<w;x+=pieceW){
+        const width=piece.width=Math.min(pieceW,w-x),height=piece.height=Math.min(pieceH,h-y);
+        const ctx=piece.getContext('2d');let covered=false;
+        for(let row=0;row<height;row+=192)for(let col=0;col<width;col+=256){
+          topoCheck(current);
+          const u=x+col,v=y+row,tw=Math.min(256,width-col),th=Math.min(192,height-row);
+          if(exact){
+            tile.width=tw;tile.height=th;
+            const xy=(i,j,p)=>{p[0]=left+(u+i)*dx;p[1]=top-(v+j)*dy;};
+            if(rasterPintarFaces(tile.getContext('2d'),view,exact,stats.mn,range,xy,faceClip)){
+              ctx.drawImage(tile,col,row);covered=true;
+            }
+          }else{
+            const nc=tw+2,nr=th+2,z=new Float64Array(nc*nr).fill(NaN);
+            const stride={x:u-1,y:v-1,w:nc},g={nc,nr,cs:dx,csy:dy,z};
+            for(const p of readers)await layoutTerrainWindow(p,grid,u-1,v-1,nc,nr,z,stride,current);
+            const im=ctx.createImageData(tw,th);
+            for(let j=0;j<th;j++)for(let i=0;i<tw;i++){
+              const k=(j+1)*nc+i+1;
+              if(!Number.isFinite(z[k])||clip&&!clip(left+(u+i+.5)*dx,top-(v+j+.5)*dy)||!paint(g,k,z,rgb))continue;
+              if(ranges){
+                const hit=rasterClassRangeFind(ranges,z[k]);
+                if(hit?.item.vis===false)continue;
+                if(hit)classes.add(hit.index);
+              }
+              const off=4*(j*tw+i);im.data[off]=rgb[0];im.data[off+1]=rgb[1];im.data[off+2]=rgb[2];im.data[off+3]=255;
+              covered=true;
+            }
+            ctx.putImageData(im,col,row);
+          }
+          if(performance.now()-lastYield>28){await new Promise(ok=>setTimeout(ok,0));lastYield=performance.now();}
+        }
+        if(covered){
+          const url=piece.toDataURL('image/png');if(url==='data:,')throw Error('O navegador não conseguiu criar a imagem do MDT.');
+          images.push({url,bounds:[left+x*dx,top-(y+height)*dy,left+(x+width)*dx,top-y*dy]});
+        }
+      }
+    }finally{tile.width=tile.height=piece.width=piece.height=1;}
+    topoCheck(current);for(const p of parts)topoCheck(p.current);
+    const data={images,warning,classes:[...classes]};
+    if(!warning)layoutTerrainViews.set(r,{key,data});
+    return data;
+  }finally{parts.forEach(p=>p.close?.());}
+}
+
 async function buildLayout(options){
   options=options||{};
   const output=options.output;
@@ -973,6 +1189,7 @@ async function buildLayout(options){
   const legSc =clamp(gvn('loLegSc',0.7),0.5,3);   // tamanho GERAL da legenda
   const legFS =clamp(gvn('loLegFS',1),0.7,3)*legSc;   // fonte da legenda
   const symFS =clamp(gvn('loSym',1),0.7,4)*legSc;     // símbolos da legenda
+  const legRowSpacing=clamp(gvn('loLegRowSpacing',1),0.5,2.5);
   const legColGap=clamp(gvn('loLegColGap',4),0,20);   // vão entre colunas (mm)
   const mapSym=clamp(gvn('loMapSym',1),0.7,4);  // pontos e linhas no mapa
   /* A quadrícula tem tamanho próprio, independente da caixa/texto da legenda. */
@@ -991,7 +1208,20 @@ async function buildLayout(options){
   const coordLeft  =showCoords&&gcb('loCoordLeft',true);
   const coordRight =showCoords&&gcb('loCoordRight',true);
   const showCart  =(mode==='a4')?true:gcb('loCart',true);
-  const wantLeg   =gcb('loLegend',true);
+  const showMapElements=!symbols.hideLegendScaleNorth;
+  const wantLeg=showMapElements&&gcb('loLegend',true);
+  const north=showMapElements&&symbols.north!=='none'?layoutNorthDrawing(symbols.north,S.loIdioma==='en'):null;
+  const legendNorth=north?.compact||north;
+  const headerNorthScale=height=>legendNorth?Math.min(5.2,height-1.4)/legendNorth.h:0;
+  function compassSVG(drawing,x,y,k,anchor){
+    return `<g data-layout-role="compass" data-model="${symbols.north}" data-anchor="${anchor}" aria-label="Rosa dos ventos" transform="translate(${x.toFixed(3)} ${y.toFixed(3)}) scale(${k})" font-family="Signika, sans-serif" font-weight="700" font-size="3" fill="#111" stroke="#fff" stroke-width=".55" paint-order="stroke fill">${drawing.svg}</g>`;
+  }
+  function legendCompass(x,y,width,headerHeight){
+    if(!legendNorth)return '';
+    const k=headerNorthScale(headerHeight);
+    const left=x+width-2-legendNorth.w*k,top=y+Math.min(1.1,(headerHeight-legendNorth.h*k)/2);
+    return compassSVG(legendNorth,left,top,k,'legend');
+  }
   const legOut    =(mode!=='a4') && wantLeg && gcb('loLegOut',false);
   const legPosEl=document.getElementById('loLegPos'), legPosRaw=legPosEl?legPosEl.value:'auto';
   const legPos=['br','bl','tr','tl'].includes(legPosRaw)?legPosRaw:'br';
@@ -1021,7 +1251,7 @@ async function buildLayout(options){
   const meshExtent=typeof window!=='undefined'&&window.GeoMineGeology?.meshViews?.extent3D();
   if(meshExtent){grow(meshExtent.xmin,meshExtent.ymin);grow(meshExtent.xmax,meshExtent.ymax);}
   const rasVis=(model?.rasters||S.rasters||[]).filter(r=>r.visible!==false);
-  rasVis.forEach(r=>{ const b=rasterVisibleBounds(r); grow(b[0],b[1]); grow(b[2],b[3]); });
+  rasVis.forEach(r=>{ const b=layoutUsesTerrain(r)&&!rasterClipRings(r)?.length?layoutTerrainBounds(r):rasterVisibleBounds(r); grow(b[0],b[1]); grow(b[2],b[3]); });
   const plotImg=model?model.img:S.img;
   const imgVis=(plotImg&&plotImg.url&&plotImg.b&&plotImg.visible!==false);
   if(imgVis){ const b=layoutOrthoBoundsWork(plotImg,crs); grow(b[0],b[1]); grow(b[2],b[3]); }
@@ -1034,7 +1264,7 @@ async function buildLayout(options){
   let mmPerM=1000/scale;                    // mm de papel por metro de terreno
 
   // ---- legenda: itens e caixa (dimensionados ANTES do papel) ----
-  const legIt = wantLeg ? legendItems(null,model) : [];
+  const legIt = legOut ? legendItems(null,model) : [];
   const LG={
     pad:3.0*Math.max(1,legFS*0.85),
     row:Math.max(6.2*legFS, 4.0*symFS+2.0),
@@ -1086,7 +1316,9 @@ async function buildLayout(options){
     return linhas.length?linhas:[''];
   };
   const legTitle=loT('LEGENDA');
-  const legTitleW=()=>legTextW(legTitle,LG.fTit,700)+Math.max(0,legTitle.length-1)*0.3;
+  const legendHeaderHeight=LG.pad+LG.tit-1.4;
+  const northSpace=legendNorth?legendNorth.w*headerNorthScale(legendHeaderHeight)+1.5:0;
+  const legendHeaderWidth=legTextW(legTitle,LG.fTit,700)+Math.max(0,legTitle.length-1)*0.3+northSpace;
   const legItemW=it=>{
     const ind=(it.indent||0)*LG.ind;
     const fs=it.grp?LG.fGrp:(it.header?LG.fHdr:LG.fItm);
@@ -1095,10 +1327,25 @@ async function buildLayout(options){
     const simbolo=(it.grp||it.header)?0:(LG.sw+2.2);
     return ind+simbolo+texto;
   };
-  const legConteudo=Math.max(15,legTitleW(),...legIt.map(legItemW));
+  const legConteudo=legIt.reduce((w,it)=>Math.max(w,legItemW(it)),Math.max(15,legendHeaderWidth));
   LG.w=Math.max(24,LG.pad*2+legConteudo+0.8);
-  LG.h=LG.pad*2 + LG.tit + legIt.length*LG.row;
-  LG.k=1;   // fator de encolhimento aplicado adiante, se a caixa não couber no mapa
+  const lineHeight=fs=>fs*1.18;
+  function legendSampleHeight(it,swatch,point,stroke){
+    if(it.grp||it.header)return 0;
+    if(it.kind==='pt')return point;
+    if(it.kind==='line'&&(!it.arrowEnd||it.arrowEnd==='none'))return stroke;
+    return swatch+stroke;
+  }
+  function figureLegendRowHeight(it,fs,stroke,count=1){
+    const text=count*lineHeight(fs),sample=!it.grp&&!it.header;
+    const normal=Math.max(LG.row,sample?LG.sh+stroke+1:0,text+(it.grp?1.6:1));
+    const ink=legendSampleHeight(it,LG.sh,3.6*symFS,stroke);
+    return Math.max(normal*legRowSpacing,text+(it.grp?1.6:0.3),ink+0.3);
+  }
+  // A faixa lateral reserva a altura dos itens antes de calcular o papel automático.
+  const rowsHeight=legRowSpacing===1?legIt.length*LG.row:legIt.reduce((sum,it)=>
+    sum+figureLegendRowHeight(it,it.grp?LG.fGrp:it.header?LG.fHdr:LG.fItm,plotStrokeWidth(it.weight??1,symFS)),0);
+  LG.h=LG.pad*2+LG.tit+rowsHeight;
 
   // ---- margens (mm) ----
   // A4·selo: margens de impressão — direita 25 mm (encadernação), demais 7 mm
@@ -1125,8 +1372,8 @@ async function buildLayout(options){
     // A escala não muda o tamanho do papel: muda o ZOOM dentro dele — quanto
     // terreno cabe na mesma largura, ou seja, quanto detalhe aparece.
     const fitW=scaleAuto||gcb('loFitW',false);
-    const figW=clamp(gvn('loFigW',160),60,400);
-    const figH=clamp(gvn('loFigH',0),0,400);      // 0 = altura automática
+    const figW=clamp(gvn('loFigW',160),60,420);
+    const figH=clamp(gvn('loFigH',0),0,420);      // 0 = altura automática
     const usable=Math.max(30, figW-mL-mR-gapLeg-legCol);
     mapW=usable;                                   // largura do mapa: fixa
     if(fitW){
@@ -1184,7 +1431,9 @@ async function buildLayout(options){
   const x0=cE-spanE_max/2, x1=cE+spanE_max/2, y0=cN-spanN_max/2, y1=cN+spanN_max/2;
   const sx=e=>mL+(e-x0)*mmPerM, sy=n=>mT+(y1-n)*mmPerM; // y invertido
   if(!output)S._loT={x0,y1,mmPerM,mL,mT,mapW,mapH,PW,PH}; // p/ o modo 🎯 centro
-  const candidates=layoutPlotCandidates([x0,y0,x1,y1],model);
+  const mapBounds=[x0,y0,x1,y1],terrainDpi=layoutDpiTarget(exporting,options.dpi),terrainWarnings=new Set();
+  let terrainVisible=false;
+  const candidates=layoutPlotCandidates(mapBounds,model);
   let plotCatalog={keys:new Set(),classKeys:candidates.classKeys,featureStyles:candidates.featureStyles,bounds:candidates.bounds};
   const dimEl=document.getElementById('loDims');
   const paperLabel={a4p:'A4 retrato',a4l:'A4 paisagem',a3p:'A3 retrato',a3l:'A3 paisagem'}[paper]||paper.toUpperCase();
@@ -1282,15 +1531,14 @@ async function buildLayout(options){
     return id;
   }
 
-  // camadas WMS visíveis — sobre o fundo e sob os dados locais
-  (model?.wms||S.wms||[]).filter(w=>w&&w.protocol!=='WMTS'&&candidates.keys.has('W:'+w.id)).forEach(w=>{
+  function drawWms(w){
     try{
       const wu=layoutWmsUrl(w,x0,y0,x1,y1,crs,mapW*8,mapH*8);
       const clipId=layoutWmsClip(w);plotCatalog.keys.add('W:'+w.id);
       svg+=`<image href="${esc(wu)}" x="${mL}" y="${mT}" width="${mapW}" height="${mapH}" `+
         `${clipId?'clip-path="url(#'+clipId+')" ':''}opacity="${Math.max(0,Math.min(1,Number(w.opacity??0.85)))}" preserveAspectRatio="none"/>`;
     }catch(e){ console.warn('WMS no layout:',w.name||w.layers,e.message); }
-  });
+  }
 
   // defs de hachura para o layout (por cor sob demanda, escala mm)
   const hatchDefs={}; // key -> svg string
@@ -1410,8 +1658,8 @@ async function buildLayout(options){
         paths.forEach(group=>{
           const d=group.map(r=>r.map((c,i)=>(i?'L':'M')+sx(c[0]).toFixed(2)+' '+sy(c[1]).toFixed(2)).join(' ')+(L.gtype==='polygon'?' Z':'')).join(' ');
           let fill='none',fo=0;
-          if(L.gtype==='polygon'&&st.hatch!=='none'){const hid=layoutHatch(st.hatch,col,st.hatchScale,st.hatchWeight,st.hatchAngle);fill=hid?`url(#${hid})`:col;fo=hid?1:st.fill;}
-          s+=`<path d="${d}" fill="${fill}" fill-rule="evenodd" fill-opacity="${fo}" stroke="${w>0?scol:'none'}" stroke-width="${w}" ${w>0&&st.dash?`stroke-dasharray="${escalaDash(st.dash,w)}"`:''}/>`;
+          if(L.gtype==='polygon'&&st.hatch!=='none'){const hid=layoutHatch(st.hatch,col,st.hatchScale,st.hatchWeight,st.hatchAngle);fill=hid?`url(#${hid})`:col;fo=hid&&!st.absoluteFillOpacity?1:st.fill;}
+          s+=`<path d="${d}" fill="${fill}" fill-rule="evenodd" fill-opacity="${fo}" ${st.absoluteFillOpacity?'stroke-opacity="'+L.sym.opacity+'"':''} stroke="${w>0?scol:'none'}" stroke-width="${w}" ${w>0&&st.dash?`stroke-dasharray="${escalaDash(st.dash,w)}"`:''}/>`;
           const r=group[0];
           if(L.gtype==='line'&&window.GeoMineLineArrows){
             const t=GeoMineLineArrows.terminal(r);
@@ -1446,7 +1694,7 @@ async function buildLayout(options){
     const aoLongo = modoCurva||repeteLinha;
     const gira = String(c.rot??'1')!=='0';
     let out='';
-    const emite=(X,Y,txt,ang,anchorOverride,seguir=false)=>{
+    const emite=(X,Y,txt,ang,anchorOverride,seguir=false,centrado=false)=>{
       const tr = (ang!=null && (gira||seguir)) ? ` transform="rotate(${ang.toFixed(1)} ${X} ${Y})"` : '';
       const anchor=anchorOverride||(aoLongo?'middle':c.anchor);
       /* Rótulo de vários campos: uma <tspan> por linha, com o bloco CENTRADO
@@ -1457,7 +1705,7 @@ async function buildLayout(options){
       const corpo=linhas.map((ln,i)=>
         `<tspan x="${X}" y="${(y0+i*passo).toFixed(2)}">${esc(ln)}</tspan>`).join('');
       const base=`x="${X}" y="${Y}" text-anchor="${anchor}" font-family="${esc(c.font)}" `+
-                 `font-size="${fs.toFixed(2)}" font-style="${it}" font-weight="${bd}"${tr}`;
+                 `font-size="${fs.toFixed(2)}" font-style="${it}" font-weight="${bd}"${centrado?' dominant-baseline="central"':''}${tr}`;
       // halo primeiro (traço grosso por baixo), texto por cima
       if(hw>0) out+=`<text ${base} fill="none" stroke="${c.halo}" stroke-width="${(hw*0.25).toFixed(2)}" stroke-linejoin="round">${corpo}</text>`;
       out+=`<text ${base} fill="${c.color}">${corpo}</text>`;
@@ -1474,6 +1722,14 @@ async function buildLayout(options){
         emite(x+ddx-Math.sin(rad)*dy,y+ddy+Math.cos(rad)*dy,texto,ang,'middle',true);
       });
       if(labelUnicas&&!labelUnicas.has(f))return;
+      const cad=window.GeoMineDimensions,ref=cad?.labelPoint(L,f);
+      if(ref){
+        if(txt==null)return;
+        const project=pt=>{const p=reproj(L.crs,crs,...pt);return [+sx(p[0]),+sy(p[1])];};
+        const [x,y]=project(ref.pt),angle=cad.displayAngle(ref,project),pos=cad.textPlacement(c,angle,txt,fs,1);
+        emite(x+pos.dx,y+pos.dy,txt,pos.rotation,'middle',false,true);
+        return;
+      }
       if(aoLongo){
         if(txt==null)return;
         // mesma régua do mapa; acima/abaixo/deslocado preservam seu afastamento
@@ -1513,17 +1769,18 @@ async function buildLayout(options){
   /* Geometrias e rasters mantêm a ordem da árvore. Os rótulos são emitidos
      ao final, como no Mapa 2D, para que nenhum preenchimento cubra os nomes. */
   let svgRotulos='';
-  const stk=model?.nodes||stackSync();
+  const stk=model?.nodes||stackSync(false,true);
   for(let si=stk.length-1; si>=0; si--){
     const nd=stk[si], ob=nd.o;
     if(!candidates.keys.has(nodeKey(nd.t,nd.id)))continue;
+    if(nd.t==='W'){drawWms(ob);continue;}
 
     if(nd.t==='L'){
       const geometry=svgDaCamada(ob,ob.gtype==='point'),labels=svgRotulosDaCamada(ob);
       if(geometry||labels){
         const opacity=Number(ob.sym?.opacity??1);
         const withOpacity=fragment=>Number.isFinite(opacity)&&opacity<1?'<g opacity="'+Math.max(0,opacity)+'">'+fragment+'</g>':fragment;
-        if(geometry)svg+=withOpacity(geometry);
+        if(geometry)svg+=polygonOpacityInSymbol(ob)?geometry:withOpacity(geometry);
         if(labels)svgRotulos+=withOpacity(labels);
         plotCatalog.keys.add(nodeKey(nd.t,nd.id));
       }
@@ -1615,6 +1872,35 @@ async function buildLayout(options){
         bb=orthoWarp?orthoWarp.bounds:layoutOrthoBoundsWork(ob,crs);
       }
     }
+    else if(nd.t==='R'&&layoutUsesTerrain(ob)){
+      const r=S.rasters.find(q=>String(q.id)===String(nd.id))||ob;
+      const density=exporting?mmPerM*terrainDpi/25.4:
+        Math.min(mmPerM*terrainDpi/25.4,Math.sqrt(PLOT_MAX_CELLS/((x1-x0)*(y1-y0))));
+      const key=layoutTerrainKey(r,ob,mapBounds,density);
+      const read=()=>layoutTerrainImage(r,ob,mapBounds,density,key,current);
+      let data;
+      try{data=output?await output.asset('terrain:'+r.id,key,read):await read();}
+      catch(e){
+        if(!current())return false;
+        if(e.name==='AbortError'){if(output)throw e;return false;}
+        console.warn('MDT no Layout:',e.message);
+        const preview=profGradeValida(ob.d)&&await rasterURLPlot(ob,{preview:true,withBounds:true});
+        data={images:preview?.url?[preview]:[],warning:preview?.url?'MDT em resolução de prévia · '+r.name+'.':'MDT indisponível · '+r.name+'.'};
+      }
+      if(!current())return false;
+      if(data.warning)terrainWarnings.add(data.warning);
+      for(const i of data.classes||[])plotCatalog.classKeys.add(legendClassKey(nd,'class',ob.style.classes[i],i));
+      if(!data.images.length)continue;
+      terrainVisible=true;
+      plotCatalog.keys.add(nodeKey(nd.t,nd.id));
+      svg+='<g data-layout-role="terrain" data-raster-id="'+esc(r.id).replace(/"/g,'&quot;')+'" opacity="'+(ob.style?.opacity??.8)+'">';
+      for(const img of data.images){
+        const [west,south,east,north]=img.bounds;
+        svg+='<image href="'+img.url+'" x="'+sx(west).toFixed(6)+'" y="'+sy(north).toFixed(6)+
+          '" width="'+((east-west)*mmPerM).toFixed(6)+'" height="'+((north-south)*mmPerM).toFixed(6)+'" preserveAspectRatio="none"/>';
+      }
+      svg+='</g>';continue;
+    }
     else if(nd.t==='R'){
       try{
         const read=()=>rasterURLPlot(ob,{preview:!exporting,withBounds:true});
@@ -1664,6 +1950,7 @@ async function buildLayout(options){
   svg+=`<rect x="${mL}" y="${mT}" width="${mapW}" height="${mapH}" fill="none" stroke="#111" stroke-width="0.4"/>`;
 
   const symbolFrame={x:mL,y:mT,w:mapW,h:mapH},occupiedSymbols=[];
+  let legendBox=null;
 
   // ---- barra de escala gráfica (caixa branca, 4 segmentos, valor "bonito") ----
   // O usuário controla o comprimento pretendido. O valor padrão (0,7×)
@@ -1734,14 +2021,10 @@ async function buildLayout(options){
   barSVG+=`<text x="${(bx+barMM+4.0*barFS).toFixed(2)}" y="${(by+BH+4.7*barFS).toFixed(2)}" font-size="${(3.25*barFS).toFixed(2)}" font-weight="700">${unit}</text>`;
   barSVG+=`<text x="${bx.toFixed(2)}" y="${(by-1.35).toFixed(2)}" font-size="${(3.15*barFS).toFixed(2)}" font-weight="700">${scaleLabel}</text>`;
 
-  // A caixa final recebe apenas camadas/classes que chegaram ao desenho.
-  legIt.splice(0,legIt.length,...(wantLeg?legendItems(plotCatalog,model):[]));
-  LG.w=Math.max(24,LG.pad*2+Math.max(15,legTitleW(),...legIt.map(legItemW))+0.8);
-  LG.h=LG.pad*2+LG.tit+legIt.length*LG.row;
-  // legenda das camadas visíveis (dentro do mapa, ou em faixa lateral fora dele)
   let bandItems=null; // legenda da faixa do selo (modo A4)
   if(wantLeg){
-    const items=legIt;
+    // A legenda final usa exatamente as camadas e classes que chegaram ao desenho.
+    const items=legendItems(plotCatalog,model);
     /* PRANCHA (A4/A3): a folha tem um espaço próprio para a legenda, ao lado
        do selo. Ela nunca é desenhada em caixa flutuante sobre o mapa — a
        posição por cantos existe apenas no modo Figura, que não tem essa
@@ -1749,118 +2032,170 @@ async function buildLayout(options){
        cima do mapa e deixava o quadro destinado a ela vazio. */
     if(mode==='a4'){ bandItems=items; }
     else if(items.length){
-      // Espaço disponível para a caixa. Se os itens não couberem, a legenda ENCOLHE
-      // (até 55%) em vez de cortar itens — antes ela truncava com "… +N itens".
-      const avail = legOut? mapH : (mapH-6);
-      let k = (LG.h>avail && avail>0) ? Math.max(0.55, avail/LG.h) : 1;
-      LG.k = k;
-      const pad=LG.pad*k, indMM=LG.ind*k, sw=LG.sw*k, sh=LG.sh*k;
-      const tit=LG.tit*k, fTit=LG.fTit*k, fGrp=LG.fGrp*k, fHdr=LG.fHdr*k, fItm=LG.fItm*k;
-      const lgWMax=legOut? legCol : Math.min(0.72*mapW, LG.w);
-      /* Primeira passagem: quebra pelo limite disponível. A segunda passagem,
-         abaixo, mede somente as linhas que realmente serão desenhadas e fecha
-         o retângulo exatamente em torno delas. */
-      const wrapLegend=(it,fs)=>{
-        const ind=(it.indent||0)*indMM;
-        const symbolW=(it.grp||it.header)?0:(sw+2);
-        const maxW=Math.max(10,lgWMax-pad*2-ind-symbolW);
-        const peso=it.grp?700:(it.header?600:400);
-        return legWrap(it.label,maxW,fs,peso);
-      };
-      const wrapped=items.map(it=>wrapLegend(it,it.grp?fGrp:(it.header?fHdr:fItm)));
-      const lineHeight=fs=>fs*1.18;
-      const rowHeights=wrapped.map((lines,i)=>{
-        const it=items[i], fs=it.grp?fGrp:(it.header?fHdr:fItm);
-        return Math.max(LG.row*k,lines.length*lineHeight(fs)+1.0*k);
-      });
-      const boxH=pad*2 + tit + rowHeights.reduce((a,b)=>a+b,0);
-      const lgH=Math.min(boxH, avail);
-      // + 1e-6: sem isso, (n*row)/row dava 3,9999… e o último item sumia
-      let maxRows=items.length;
-      if(boxH>avail+1e-6){
-        const budget=Math.max(0,lgH-pad*2-tit); let used=0; maxRows=0;
-        while(maxRows<rowHeights.length && used+rowHeights[maxRows]<=budget+1e-6){
-          used+=rowHeights[maxRows++];
+      const maxWidth=Math.max(1,legOut?legCol:Math.min(mapW-6,mapW*0.72));
+      const maxHeight=Math.max(1,legOut?mapH:mapH-8);
+      const {pad,sw,sh,tit,fTit}=LG;
+
+      // Mantenha cada título com a primeira entrada que ele apresenta.
+      const blocks=[];
+      for(const item of items){
+        const previous=blocks.at(-1)?.at(-1)?.item;
+        if(!previous||!(previous.grp||previous.header)||(item.indent||0)<=(previous.indent||0)){
+          blocks.push([]);
         }
-        maxRows=Math.max(1,maxRows);
+        const fs=item.grp?LG.fGrp:item.header?LG.fHdr:LG.fItm;
+        const weight=item.grp?700:item.header?600:400;
+        const hasSymbol=!item.grp&&!item.header;
+        const stroke=hasSymbol?plotStrokeWidth(item.weight??1,symFS):0;
+        const indent=(item.indent||0)*LG.ind+stroke/2;
+        const textX=indent+(hasSymbol?sw+stroke/2+2:0);
+        blocks.at(-1).push({item,fs,weight,indent,textX,stroke,natural:legTextW(item.label,fs,weight)});
       }
-      const itemLineW=(it,linhas,fs)=>{
-        const peso=it.grp?700:(it.header?600:400);
-        const ind=(it.indent||0)*indMM;
-        const simbolo=(it.grp||it.header)?0:(sw+2);
-        return ind+simbolo+Math.max(0,...linhas.map(ln=>legTextW(ln,fs,peso)));
-      };
-      const titleW=legTextW(legTitle,fTit,700)+Math.max(0,legTitle.length-1)*0.3*k;
-      const visibleWidths=items.slice(0,maxRows).map((it,i)=>
-        itemLineW(it,wrapped[i]||[''],it.grp?fGrp:(it.header?fHdr:fItm)));
-      if(maxRows<items.length)
-        visibleWidths.push(legTextW(`… +${items.length-maxRows} itens`,fItm*0.85,400));
-      const usedW=Math.max(titleW,15*k,...visibleWidths);
-      const lgW=Math.min(lgWMax,Math.max(18*k,pad*2+usedW+0.8*k));
-      const atLeft=legPos.endsWith('l'), atTop=legPos.startsWith('t');
-      const lx=legOut? (mL+mapW+gapLeg) : (atLeft?mL+3:mL+mapW-lgW-3);
-      const ly=legOut? mT               : (atTop?mT+4:mT+mapH-lgH-4);
-      if(!legOut)occupiedSymbols.push({x:lx,y:ly,w:lgW,h:lgH});
-      svg+=`<g font-family="Signika, sans-serif">`;
-      svg+=`<rect x="${lx.toFixed(2)}" y="${ly.toFixed(2)}" width="${lgW.toFixed(2)}" height="${lgH.toFixed(2)}" fill="#ffffff" fill-opacity="${legOut?1:0.93}" stroke="#111" stroke-width="0.25" rx="0.8"/>`;
-      svg+=`<text x="${(lx+pad).toFixed(2)}" y="${(ly+pad+fTit*0.9).toFixed(2)}" font-size="${fTit.toFixed(2)}" font-weight="700" fill="#111" letter-spacing="0.3">${legTitle}</text>`;
-      svg+=`<line x1="${(lx+pad).toFixed(2)}" y1="${(ly+pad+tit-1.4).toFixed(2)}" x2="${(lx+lgW-pad).toFixed(2)}" y2="${(ly+pad+tit-1.4).toFixed(2)}" stroke="#111" stroke-width="0.25"/>`;
-      const legendText=(x,cy,fs,weight,fill,lines)=>{
-        const lh=lineHeight(fs), y0=cy-(lines.length-1)*lh/2+fs*0.36;
-        return lines.map((ln,j)=>`<text x="${x.toFixed(2)}" y="${(y0+j*lh).toFixed(2)}" font-size="${fs.toFixed(2)}" font-weight="${weight}" fill="${fill}">${esc(ln)}</text>`).join('');
-      };
-      let yy=ly+pad+tit, n=0;    // yy = topo da linha corrente
-      for(const it of items){
-        if(n>=maxRows){
-          svg+=`<text x="${(lx+pad).toFixed(2)}" y="${(yy+fItm*0.8).toFixed(2)}" font-size="${(fItm*0.85).toFixed(2)}" fill="#888">… +${items.length-n} itens</text>`;
-          break;
-        }
-        const ix=lx+pad+(it.indent||0)*indMM;
-        const rowH=rowHeights[n]||LG.row*k;
-        const cy=yy+rowH/2;                       // centro vertical da linha
-        const lines=wrapped[n]||[String(it.label||'')];
-        if(it.grp){
-          svg+=legendText(ix,cy,fGrp,700,'#111',lines);
-          svg+=`<line x1="${ix.toFixed(2)}" y1="${(cy+rowH/2-0.6).toFixed(2)}" x2="${(lx+lgW-pad).toFixed(2)}" y2="${(cy+rowH/2-0.6).toFixed(2)}" stroke="#999" stroke-width="0.15"/>`;
-        } else if(it.header){
-          svg+=legendText(ix,cy,fHdr,600,'#333',lines);
-        } else {
-          if(it.kind==='ras' || it.kind==='img'){
-            const gid2 = it.ramp ? loRampaId(it.ramp) : ('lg_'+it.kind);
-            if(it.ramp){ if(!hatchDefs[gid2]) hatchDefs[gid2]=loRampaDef(gid2,it.ramp); }
-            else if(!hatchDefs[gid2]) hatchDefs[gid2]= it.kind==='ras'
-              ? `<linearGradient id="${gid2}"><stop offset="0" stop-color="#1a6b3c"/><stop offset="0.5" stop-color="#e8e07a"/><stop offset="1" stop-color="#8d6e63"/></linearGradient>`
-              : `<linearGradient id="${gid2}"><stop offset="0" stop-color="#4c7a34"/><stop offset="0.6" stop-color="#9ab87a"/><stop offset="1" stop-color="#cfcfc4"/></linearGradient>`;
-            svg+=`<rect x="${ix.toFixed(2)}" y="${(cy-sh/2).toFixed(2)}" width="${sw.toFixed(2)}" height="${sh.toFixed(2)}" fill="url(#${gid2})" stroke="#111" stroke-width="${(0.25*symFS).toFixed(2)}"/>`;
-          } else if(it.kind==='poly'){
-            svg+=legendPolygonSample(it,ix,cy-sh/2,sw,sh,0.35*symFS);
-          } else if(it.kind==='line'){
-            svg+=legendLineSample(it,ix,cy,sw,3);
-          } else {
-            const shp=it.shape&&PT_SYMS[it.shape]? it.shape:'circle';
-            if(shp==='circle')
-              svg+=`<circle cx="${(ix+sw/2).toFixed(2)}" cy="${cy.toFixed(2)}" r="${(1.3*symFS).toFixed(2)}" fill="${it.color}" stroke="${it.stroke||it.color}" stroke-width="0.25"/>`;
-            else
-              svg+=ptPlotSVG({shape:shp,def:PT_SYMS[shp],rot:0,dip:null,params:it.symbolParams||null}, it.color, it.stroke||it.color, it.weight||1.5, ix+sw/2, cy, 3.6*symFS);
+      function measureColumns(count,widthBudget){
+        const colBudget=(widthBudget-2*pad-(count-1)*legColGap)/count;
+        const groups=blocks.map(block=>{
+          let height=0,width=0;
+          const rows=block.map(row=>{
+            const {item,fs,weight,textX,natural}=row;
+            const slack=0.8+fs*0.08;
+            const textBudget=Math.max(fs*2,colBudget-textX-slack);
+            const single=natural<=textBudget;
+            const lines=single?[String(item.label??'')]:legWrap(item.label,textBudget,fs,weight);
+            const textWidth=single?natural:lines.reduce((w,line)=>Math.max(w,legTextW(line,fs,weight)),0);
+            const rowH=figureLegendRowHeight(item,fs,row.stroke,lines.length);
+            height+=rowH;
+            width=Math.max(width,textX+textWidth+slack);
+            return {...row,lines,rowH};
+          });
+          return {rows,width,height};
+        });
+        const total=groups.reduce((h,g)=>h+g.height,0);
+        let limit=total;
+        if(count>1){
+          // Menor altura que permite distribuir blocos contíguos entre as colunas.
+          let low=groups.reduce((h,g)=>Math.max(h,g.height),total/count);
+          while(limit-low>0.02){
+            const mid=(limit+low)/2;
+            let used=1,height=0;
+            for(const group of groups){
+              if(height+group.height>mid){used++;height=0;}
+              height+=group.height;
+            }
+            if(used<=count)limit=mid;else low=mid;
           }
-          svg+=legendText(ix+sw+2,cy,fItm,400,'#111',lines);
         }
-        yy+=rowH; n++;
+        const columns=[];
+        let col;
+        for(const [i,group] of groups.entries()){
+          const split=col&&columns.length<count&&(col.height+group.height>limit||
+            groups.length-i===count-columns.length);
+          if(!col||split){col={groups:[],height:0,width:0};columns.push(col);}
+          col.groups.push(group);
+          col.height+=group.height;
+          col.width=Math.max(col.width,group.width);
+        }
+        const contentW=columns.reduce((w,c)=>w+c.width,0)+(columns.length-1)*legColGap;
+        const width=2*pad+Math.max(15,legendHeaderWidth+0.8,contentW);
+        const height=2*pad+tit+columns.reduce((h,c)=>Math.max(h,c.height),0);
+        return {columns,width,height,scale:Math.min(1,maxWidth/width,maxHeight/height)};
       }
-      svg+=`</g>`;
+      // Tente o tamanho de texto escolhido em uma, duas e três colunas.
+      // Para quadros ainda menores, use a composição inteira que admite a maior escala.
+      const maxColumns=Math.min(legOut?1:3,blocks.length);
+      let plan;
+      const candidates=[];
+      for(let count=1;count<=maxColumns;count++){
+        const candidate=measureColumns(count,maxWidth);
+        candidates.push(candidate);
+        if(!plan||candidate.scale>plan.scale)plan=candidate;
+        if(candidate.scale===1)break;
+      }
+      if(plan.scale<1){
+        for(const candidate of candidates){
+          // Ao reduzir, cabe mais texto por linha. Refaça as quebras na largura
+          // correspondente a cada escala antes de decidir o tamanho final.
+          let low=plan.scale,high=1;
+          while(high-low>0.005){
+            const target=(low+high)/2;
+            const fit=measureColumns(candidate.columns.length,maxWidth/target);
+            if(fit.scale>plan.scale)plan=fit;
+            if(fit.scale<target)high=target;
+            low=Math.max(low,plan.scale);
+          }
+        }
+      }
+      const {columns,width,height}=plan;
+      const atLeft=legPos.endsWith('l'),atTop=legPos.startsWith('t');
+      function legendAt(scale){
+        const w=width*scale,h=height*scale;
+        const x=legOut?mL+mapW+gapLeg:atLeft?mL+3:mL+mapW-w-3;
+        const y=legOut?mT:atTop?mT+4:mT+mapH-h-4;
+        return {x,y,w,h};
+      }
+      let k=plan.scale;
+      legendBox=legendAt(k);
+      if(!legOut&&symbols.bar!=='none'){
+        const trial=layoutPlaceMapSymbol(symbolFrame,barGeo.boxW,barGeo.boxH,symbols.barPos,
+          [legendBox]);
+        if(trial.overlap>1e-6){
+          // Em quadros estreitos, conserve a medida da régua. Use o maior espaço
+          // disponível junto a ela, na horizontal ou na vertical, para a legenda.
+          const clearance=LAYOUT_SYMBOL_MARGIN+LAYOUT_SYMBOL_GAP;
+          const beside=(mapW-3-clearance-barGeo.boxW)/width;
+          const stacked=(mapH-4-clearance-barGeo.boxH)/height;
+          const fit=Math.max(beside,stacked);
+          if(fit>0&&fit<k){k=fit;legendBox=legendAt(k);}
+        }
+      }
+      const {x:lx,y:ly}=legendBox;
+      if(!legOut)occupiedSymbols.push(legendBox);
+      svg+=`<g data-layout-role="legend" font-family="Signika, sans-serif" transform="translate(${lx} ${ly}) scale(${k})">`;
+      svg+=`<rect width="${width}" height="${height}" fill="#fff" fill-opacity="${legOut?1:0.93}" stroke="#111" stroke-width="0.25" rx="0.8"/>`;
+      svg+=`<text x="${pad}" y="${pad+fTit*0.9}" font-size="${fTit}" font-weight="700" fill="#111" letter-spacing="0.3">${legTitle}</text>`;
+      svg+=legendCompass(0,0,width,legendHeaderHeight);
+      svg+=`<line x1="${pad}" y1="${legendHeaderHeight}" x2="${width-pad}" y2="${legendHeaderHeight}" stroke="#111" stroke-width="0.25"/>`;
+      let left=pad;
+      for(const [i,column] of columns.entries()){
+        svg+=`<g data-legend-column="${i+1}" transform="translate(${left} 0)">`;
+        let top=pad+tit;
+        for(const group of column.groups)for(const row of group.rows){
+          const {item:it,indent:ix,textX,fs,weight,lines,rowH}=row;
+          const cy=top+rowH/2;
+          svg+='<g class="legend-entry">';
+          if(it.grp){
+            const y=top+rowH-0.6;
+            svg+=`<line x1="${ix}" y1="${y}" x2="${column.width}" y2="${y}" stroke="#999" stroke-width="0.15"/>`;
+          }else if(!it.header){
+            if(it.kind==='ras'||it.kind==='img'){
+              const gid2=it.ramp?loRampaId(it.ramp):'lg_'+it.kind;
+              if(!hatchDefs[gid2])hatchDefs[gid2]=it.ramp?loRampaDef(gid2,it.ramp):it.kind==='ras'
+                ? `<linearGradient id="${gid2}"><stop offset="0" stop-color="#1a6b3c"/><stop offset="0.5" stop-color="#e8e07a"/><stop offset="1" stop-color="#8d6e63"/></linearGradient>`
+                : `<linearGradient id="${gid2}"><stop offset="0" stop-color="#4c7a34"/><stop offset="0.6" stop-color="#9ab87a"/><stop offset="1" stop-color="#cfcfc4"/></linearGradient>`;
+              svg+=`<rect x="${ix}" y="${cy-sh/2}" width="${sw}" height="${sh}" fill="url(#${gid2})" stroke="#111" stroke-width="${0.25*symFS}"/>`;
+            }else if(it.kind==='poly'){
+              svg+=legendPolygonSample(it,ix,cy-sh/2,sw,sh,0.35*symFS);
+            }else if(it.kind==='line'){
+              svg+=legendLineSample(it,ix,cy,sw,3);
+            }else{
+              const shape=it.shape&&PT_SYMS[it.shape]?it.shape:'circle';
+              if(shape==='circle')svg+=`<circle cx="${ix+sw/2}" cy="${cy}" r="${1.3*symFS}" fill="${it.color}" stroke="${it.stroke||it.color}" stroke-width="0.25"/>`;
+              else svg+=ptPlotSVG({shape,def:PT_SYMS[shape],rot:0,dip:null,params:it.symbolParams||null},it.color,it.stroke||it.color,it.weight||1.5,ix+sw/2,cy,3.6*symFS);
+            }
+          }
+          const lh=lineHeight(fs),baseline=cy-(lines.length-1)*lh/2+fs*0.36;
+          for(const [j,line] of lines.entries()){
+            svg+=`<text x="${textX}" y="${baseline+j*lh}" font-size="${fs}" font-weight="${weight}" fill="${it.header?'#333':'#111'}">${esc(line)}</text>`;
+          }
+          svg+='</g>';
+          top+=rowH;
+        }
+        svg+='</g>';
+        left+=column.width+legColGap;
+      }
+      svg+='</g>';
     }
   }
 
-  if(symbols.bar!=='none'){
-    const bar=layoutPlaceMapSymbol(symbolFrame,barGeo.boxW,barGeo.boxH,symbols.barPos,occupiedSymbols);
-    svg+=`<g data-layout-role="scale-bar" data-model="${symbols.bar}" aria-label="Escala gráfica" transform="translate(${bar.x.toFixed(3)} ${bar.y.toFixed(3)})" font-family="Signika, sans-serif" fill="#111">${barSVG}</g>`;
-  }
-  if(symbols.north!=='none'){
-    const north=layoutNorthDrawing(symbols.north,S.loIdioma==='en');
-    const k=Math.max(0,Math.min(1,(mapW-6)/north.w,(mapH-6)/north.h));
-    const pos=layoutPlaceMapSymbol(symbolFrame,k*north.w,k*north.h,symbols.northPos,occupiedSymbols);
-    svg+=`<g data-layout-role="compass" data-model="${symbols.north}" aria-label="Rosa dos ventos" transform="translate(${pos.x.toFixed(3)} ${pos.y.toFixed(3)}) scale(${k})" font-family="Signika, sans-serif" font-weight="700" font-size="3" fill="#111" stroke="#fff" stroke-width=".55" paint-order="stroke fill">${north.svg}</g>`;
-  }
   // cartela de título (rodapé)
   const CY=mT+mapH+(coordBottom?lblY:0); // coordenadas inferiores ficam entre mapa e cartela/selo
   const CW=mapW+gapLeg+legCol;      // cartela cobre mapa + faixa de legenda (se houver)
@@ -1884,7 +2219,7 @@ async function buildLayout(options){
     const V={proj:title, area:gv('loArea')||'—', cli:gv('loCli')||'—', end:gv('loLoc')||'—',
       prjt:gv('loRT')||'—', des:gv('loDes')||'—', exec:gv('loExec')||'—',
       num:gv('loNum')||'—', cont1:(gv('loCont')||sub||'—'), cont2:(CRS_LABELS[crs]||crs),
-      esc:'1:'+scale, folha:gv('loFolha'), revN:gv('loRevN')||'—',
+      esc:'1:'+scale, folha:layoutSymbolsPlate()?.f?.loFolha||'', revN:gv('loRevN')||'—',
       data:new Date().toLocaleDateString('pt-BR')};
     const titleblock=window.GeoMineTitleblockLogo.geometry(paper);
     const SW=titleblock.width, SH=seloH;
@@ -1949,7 +2284,7 @@ async function buildLayout(options){
     svg+=LB(X(fCol),Y(fR4),loT('ESCALAS'))+valueText(fCol,1,Y(fR5)-0.9,V.esc,2.1,3);
     svg+=LB(X(0),Y(fR5),loT('REVISÃO'))+valueText(0,fRev,Y(1)-1.0,V.data,2.0,3);
     svg+=LB(X(fRev),Y(fR5),loT('REVISOR'))+valueText(fRev,fNum,Y(1)-1.0,V.revN,2.0,3);
-    svg+=LB(X(fCol),Y(fR5),loT('FOLHA'))+valueText(fCol,1,Y(1)-1.3,V.folha,3.0,6);
+    svg+=LB(X(fCol),Y(fR5),loT('FOLHA'))+'<g data-layout-role="sheet-number" data-sheet-id="'+encodeURIComponent(S.plateId)+'">'+valueText(fCol,1,Y(1)-1.3,V.folha,3.0,6)+'</g>';
     svg+=`<rect x="${X(fCol).toFixed(2)}" y="${Y(fR5).toFixed(2)}" width="${((1-fCol)*SW).toFixed(2)}" height="${((1-fR5)*SH).toFixed(2)}" fill="none" stroke="#111" stroke-width="0.3"/>`;
     svg+=`</g>`;
 
@@ -1970,105 +2305,125 @@ async function buildLayout(options){
     }
     if(notaW>0) LW=LW-notaW;
     svg+=`<g font-family="Signika, sans-serif">`;
-    svg+=`<rect x="${LX}" y="${LY}" width="${LW.toFixed(2)}" height="${LH.toFixed(2)}" fill="#fff" stroke="#111" stroke-width="0.45"/>`;
-    svg+=`<text x="${LX+2}" y="${(LY+3.6).toFixed(2)}" font-size="2.6" font-weight="700" letter-spacing="0.5" fill="#111">${loT('LEGENDA')}</text>`;
-    svg+=`<line x1="${LX}" y1="${(LY+5).toFixed(2)}" x2="${(LX+LW).toFixed(2)}" y2="${(LY+5).toFixed(2)}" stroke="#111" stroke-width="0.25"/>`;
-    if(bandItems && bandItems.length){
-      // Legenda maior que o selo => DIVIDE EM COLUNAS (até 4); só depois de
-      // esgotar as colunas é que encolhe, e cortar itens é o último recurso.
-      const n0=bandItems.length;
-      const rowH0=Math.max(3.8*legFS, 2.4*symFS+1.4);
-      const rowsFit1=Math.max(1, Math.floor((LH-8)/rowH0 + 1e-6));
-      const minColW=Math.max(19, 10*legFS);            // largura mínima legível (mm)
-      /* O vão é descontado da largura útil; assim aumentar o espaçamento não
-         empurra a última coluna para dentro do selo. */
-      const maxCols=Math.max(1, Math.min(4,
-        Math.floor((LW+legColGap)/(minColW+legColGap))));
-      let ncols=Math.min(maxCols, Math.ceil(n0/rowsFit1));
-      let rowsPer=Math.ceil(n0/ncols);
-      // encolhe ITERANDO (a altura de linha tem parcela fixa de 1,4 mm que
-      // não escala com ks — a fórmula fechada subestimava o encolhimento)
-      let ks=1, rowH=rowH0, rowsFit=rowsFit1;
-      for(let t=0;t<8 && rowsFit<rowsPer && ks>0.55;t++){
-        ks=Math.max(0.55, ks*0.9);
-        rowH=Math.max(3.8*legFS*ks, 2.4*symFS*ks+1.4);
-        rowsFit=Math.max(1, Math.floor((LH-8)/rowH + 1e-6));
-      }
-      const sw2=5*symFS*ks, sh2=2.4*symFS*ks;
-      const indMM=3*legFS*ks;
-      rowsPer=Math.min(rowsPer, rowsFit);
-      const maxRows=rowsPer*ncols;                     // capacidade total das colunas
-      const f1=2.2*legFS*ks, f2=2.0*legFS*ks;
-      /* COLUNAS JUSTAS: cada coluna recebe apenas a largura que o seu maior
-         rótulo pede e encosta na seguinte pelo vão escolhido. Distribuir a
-         largura da faixa igualmente entre as colunas (comportamento antigo)
-         afastava os itens uns dos outros e deixava um vazio enorme entre a
-         legenda e o selo. Se o empacotamento natural não couber na faixa,
-         volta-se à divisão igual, que nunca ultrapassa o espaço útil. */
-      const larguraItem=it=>{
-        const fs=it.grp?f1:f2,
-          txt=legTextW(it.label,fs,it.grp?700:(it.header?600:400)),
-          sym=(it.grp||it.header)?0:(sw2+1.3);
-        return (it.indent||0)*indMM+sym+txt;
-      };
-      const dispon=LW-4;
-      let colW=(dispon-(ncols-1)*legColGap)/ncols, colNat=null;
-      {
-        const nat=[];
-        for(let c=0;c<ncols;c++){
-          let w=0;
-          for(let r=0;r<rowsPer;r++){const it=bandItems[c*rowsPer+r];if(it)w=Math.max(w,larguraItem(it));}
-          nat.push(w+1.5);
+    if(showMapElements){
+      if(wantLeg)legendBox={x:LX,y:LY,w:LW,h:LH};
+      svg+='<g data-layout-role="legend">';
+      svg+=`<rect x="${LX}" y="${LY}" width="${LW.toFixed(2)}" height="${LH.toFixed(2)}" fill="#fff" stroke="#111" stroke-width="0.45"/>`;
+      svg+=`<text x="${LX+2}" y="${(LY+3.6).toFixed(2)}" font-size="2.6" font-weight="700" letter-spacing="0.5" fill="#111">${loT('LEGENDA')}</text>`;
+      if(wantLeg)svg+=legendCompass(LX,LY,LW,5);
+      svg+=`<line x1="${LX}" y1="${(LY+5).toFixed(2)}" x2="${(LX+LW).toFixed(2)}" y2="${(LY+5).toFixed(2)}" stroke="#111" stroke-width="0.25"/>`;
+      if(bandItems && bandItems.length){
+        // Legenda maior que o selo => DIVIDE EM COLUNAS (até 4); só depois de
+        // esgotar as colunas é que encolhe, e cortar itens é o último recurso.
+        const n0=bandItems.length;
+        function bandInkHeight(k){
+          return bandItems.reduce((height,it)=>Math.max(height,
+            legendSampleHeight(it,2.4*symFS*k,3*symFS,plotStrokeWidth(it.weight??1,symFS))+0.3),2.7*legFS*k);
         }
-        const total=nat.reduce((a,b)=>a+b,0)+(ncols-1)*legColGap;
-        if(total<=dispon)colNat=nat;
-      }
-      const colX=c=>{
-        if(!colNat)return LX+2+c*(colW+legColGap);
-        let x=LX+2;
-        for(let k=0;k<c;k++)x+=colNat[k]+legColGap;
-        return x;
-      };
-      // divisórias sutis entre colunas
-      for(let c=1;c<ncols;c++){
-        const dx=colX(c)-legColGap/2;
-        svg+=`<line x1="${dx.toFixed(2)}" y1="${(LY+6).toFixed(2)}" x2="${dx.toFixed(2)}" y2="${(LY+LH-2).toFixed(2)}" stroke="#ddd" stroke-width="0.2"/>`;
-      }
-      let count=0;
-      for(const it of bandItems){
-        if(count>=maxRows){ svg+=`<text x="${colX(ncols-1).toFixed(2)}" y="${(LY+8.2+(rowsPer-1)*rowH).toFixed(2)}" font-size="${(1.9*legFS*ks).toFixed(2)}" fill="#888">… +${bandItems.length-count+1} itens</text>`; break; }
-        const col=Math.floor(count/rowsPer), row=count%rowsPer;
-        const yy=LY+8.2+row*rowH;
-        const ix=colX(col)+(it.indent||0)*indMM;
-        if(it.grp){ svg+=`<text x="${ix.toFixed(2)}" y="${yy.toFixed(2)}" font-size="${f1.toFixed(2)}" font-weight="700" fill="#111">${esc(it.label)}</text>`; }
-        else if(it.header){ svg+=`<text x="${ix.toFixed(2)}" y="${yy.toFixed(2)}" font-size="${f2.toFixed(2)}" font-weight="600" fill="#333">${esc(it.label)}</text>`; }
-        else{
-          if(it.kind==='ras'||it.kind==='img'||it.kind==='wms'){
-            const gid2 = it.ramp ? loRampaId(it.ramp) : ('lg_'+it.kind);
-            if(it.ramp){ if(!hatchDefs[gid2]) hatchDefs[gid2]=loRampaDef(gid2,it.ramp); }
-            else if(!hatchDefs[gid2]) hatchDefs[gid2]= it.kind==='ras'
-              ? `<linearGradient id="${gid2}"><stop offset="0" stop-color="#1a6b3c"/><stop offset="0.5" stop-color="#e8e07a"/><stop offset="1" stop-color="#8d6e63"/></linearGradient>`
-              : it.kind==='wms'
-              ? `<linearGradient id="${gid2}"><stop offset="0" stop-color="#d9f0ff"/><stop offset="0.48" stop-color="#4699cf"/><stop offset="1" stop-color="#174f78"/></linearGradient>`
-              : `<linearGradient id="${gid2}"><stop offset="0" stop-color="#4c7a34"/><stop offset="0.6" stop-color="#9ab87a"/><stop offset="1" stop-color="#cfcfc4"/></linearGradient>`;
-            svg+=`<rect x="${ix.toFixed(2)}" y="${(yy-sh2*0.82).toFixed(2)}" width="${sw2.toFixed(2)}" height="${sh2.toFixed(2)}" fill="url(#${gid2})" stroke="#111" stroke-width="0.25"/>`;
-          } else if(it.kind==='poly'){
-            svg+=legendPolygonSample(it,ix,yy-sh2*0.82,sw2,sh2,0.3*symFS);
-          } else if(it.kind==='line'){
-            svg+=legendLineSample(it,ix,yy-.8,sw2,2.2);
-          } else {
-            const shp=it.shape&&PT_SYMS[it.shape]? it.shape:'circle';
-            if(shp==='circle')
-              svg+=`<circle cx="${(ix+sw2/2).toFixed(2)}" cy="${(yy-0.8).toFixed(2)}" r="${(0.9*symFS).toFixed(2)}" fill="${it.color}" stroke="${it.stroke||it.color}" stroke-width="0.25"/>`;
-            else
-              svg+=ptPlotSVG({shape:shp,def:PT_SYMS[shp],rot:0,dip:null,params:it.symbolParams||null}, it.color, it.stroke||it.color, it.weight||1.5, ix+sw2/2, yy-0.8, 3*symFS);
+        function bandRowHeight(k){
+          const normal=Math.max(3.8*legFS*k,2.4*symFS*k+1.4);
+          if(legRowSpacing>=1)return normal*legRowSpacing;
+          return Math.max(normal*legRowSpacing,Math.min(normal,bandInkHeight(k)));
+        }
+        const rowH0=bandRowHeight(1);
+        const rowsFit1=Math.max(1, Math.floor((LH-8)/rowH0 + 1e-6));
+        const minColW=Math.max(19, 10*legFS);            // largura mínima legível (mm)
+        /* O vão é descontado da largura útil; assim aumentar o espaçamento não
+           empurra a última coluna para dentro do selo. */
+        const maxCols=Math.max(1, Math.min(4,
+          Math.floor((LW+legColGap)/(minColW+legColGap))));
+        let ncols=Math.min(maxCols, Math.ceil(n0/rowsFit1));
+        let rowsPer=Math.ceil(n0/ncols);
+        // encolhe ITERANDO (a altura de linha tem parcela fixa de 1,4 mm que
+        // não escala com ks — a fórmula fechada subestimava o encolhimento)
+        let ks=1, rowH=rowH0, rowsFit=rowsFit1;
+        for(let t=0;t<8 && rowsFit<rowsPer && ks>0.55;t++){
+          ks=Math.max(0.55, ks*0.9);
+          rowH=bandRowHeight(ks);
+          rowsFit=Math.max(1, Math.floor((LH-8)/rowH + 1e-6));
+        }
+        if(legRowSpacing>1&&rowsFit<rowsPer){
+          // Use a folga que cabe na faixa antes de omitir entradas por falta de altura.
+          rowH=Math.min(rowH,Math.max(bandInkHeight(ks),(LH-8)/rowsPer));
+          rowsFit=Math.max(1,Math.floor((LH-8)/rowH+1e-6));
+        }
+        const sw2=5*symFS*ks, sh2=2.4*symFS*ks;
+        const indMM=3*legFS*ks;
+        rowsPer=Math.min(rowsPer, rowsFit);
+        const maxRows=rowsPer*ncols;                     // capacidade total das colunas
+        const f1=2.2*legFS*ks, f2=2.0*legFS*ks;
+        /* COLUNAS JUSTAS: cada coluna recebe apenas a largura que o seu maior
+           rótulo pede e encosta na seguinte pelo vão escolhido. Distribuir a
+           largura da faixa igualmente entre as colunas (comportamento antigo)
+           afastava os itens uns dos outros e deixava um vazio enorme entre a
+           legenda e o selo. Se o empacotamento natural não couber na faixa,
+           volta-se à divisão igual, que nunca ultrapassa o espaço útil. */
+        const larguraItem=it=>{
+          const fs=it.grp?f1:f2,
+            txt=legTextW(it.label,fs,it.grp?700:(it.header?600:400)),
+            sym=(it.grp||it.header)?0:(sw2+1.3);
+          return (it.indent||0)*indMM+sym+txt;
+        };
+        const dispon=LW-4;
+        let colW=(dispon-(ncols-1)*legColGap)/ncols, colNat=null;
+        {
+          const nat=[];
+          for(let c=0;c<ncols;c++){
+            let w=0;
+            for(let r=0;r<rowsPer;r++){const it=bandItems[c*rowsPer+r];if(it)w=Math.max(w,larguraItem(it));}
+            nat.push(w+1.5);
           }
-          svg+=`<text x="${(ix+sw2+1.3).toFixed(2)}" y="${yy.toFixed(2)}" font-size="${f2.toFixed(2)}" fill="#111">${esc(it.label)}</text>`;
+          const total=nat.reduce((a,b)=>a+b,0)+(ncols-1)*legColGap;
+          if(total<=dispon)colNat=nat;
         }
-        count++;
+        const colX=c=>{
+          if(!colNat)return LX+2+c*(colW+legColGap);
+          let x=LX+2;
+          for(let k=0;k<c;k++)x+=colNat[k]+legColGap;
+          return x;
+        };
+        // divisórias sutis entre colunas
+        for(let c=1;c<ncols;c++){
+          const dx=colX(c)-legColGap/2;
+          svg+=`<line x1="${dx.toFixed(2)}" y1="${(LY+6).toFixed(2)}" x2="${dx.toFixed(2)}" y2="${(LY+LH-2).toFixed(2)}" stroke="#ddd" stroke-width="0.2"/>`;
+        }
+        let count=0;
+        for(const it of bandItems){
+          if(count===maxRows-1&&bandItems.length>maxRows){ svg+=`<text x="${colX(ncols-1).toFixed(2)}" y="${(LY+8.2+(rowsPer-1)*rowH).toFixed(2)}" font-size="${(1.9*legFS*ks).toFixed(2)}" fill="#888">… +${bandItems.length-count} itens</text>`; break; }
+          const col=Math.floor(count/rowsPer), row=count%rowsPer;
+          const yy=LY+8.2+row*rowH;
+          const ix=colX(col)+(it.indent||0)*indMM;
+          if(it.grp){ svg+=`<text x="${ix.toFixed(2)}" y="${yy.toFixed(2)}" font-size="${f1.toFixed(2)}" font-weight="700" fill="#111">${esc(it.label)}</text>`; }
+          else if(it.header){ svg+=`<text x="${ix.toFixed(2)}" y="${yy.toFixed(2)}" font-size="${f2.toFixed(2)}" font-weight="600" fill="#333">${esc(it.label)}</text>`; }
+          else{
+            if(it.kind==='ras'||it.kind==='img'||it.kind==='wms'){
+              const gid2 = it.ramp ? loRampaId(it.ramp) : ('lg_'+it.kind);
+              if(it.ramp){ if(!hatchDefs[gid2]) hatchDefs[gid2]=loRampaDef(gid2,it.ramp); }
+              else if(!hatchDefs[gid2]) hatchDefs[gid2]= it.kind==='ras'
+                ? `<linearGradient id="${gid2}"><stop offset="0" stop-color="#1a6b3c"/><stop offset="0.5" stop-color="#e8e07a"/><stop offset="1" stop-color="#8d6e63"/></linearGradient>`
+                : it.kind==='wms'
+                ? `<linearGradient id="${gid2}"><stop offset="0" stop-color="#d9f0ff"/><stop offset="0.48" stop-color="#4699cf"/><stop offset="1" stop-color="#174f78"/></linearGradient>`
+                : `<linearGradient id="${gid2}"><stop offset="0" stop-color="#4c7a34"/><stop offset="0.6" stop-color="#9ab87a"/><stop offset="1" stop-color="#cfcfc4"/></linearGradient>`;
+              svg+=`<rect x="${ix.toFixed(2)}" y="${(yy-sh2*0.82).toFixed(2)}" width="${sw2.toFixed(2)}" height="${sh2.toFixed(2)}" fill="url(#${gid2})" stroke="#111" stroke-width="0.25"/>`;
+            } else if(it.kind==='poly'){
+              svg+=legendPolygonSample(it,ix,yy-sh2*0.82,sw2,sh2,0.3*symFS);
+            } else if(it.kind==='line'){
+              svg+=legendLineSample(it,ix,yy-.8,sw2,2.2);
+            } else {
+              const shp=it.shape&&PT_SYMS[it.shape]? it.shape:'circle';
+              if(shp==='circle')
+                svg+=`<circle cx="${(ix+sw2/2).toFixed(2)}" cy="${(yy-0.8).toFixed(2)}" r="${(0.9*symFS).toFixed(2)}" fill="${it.color}" stroke="${it.stroke||it.color}" stroke-width="0.25"/>`;
+              else
+                svg+=ptPlotSVG({shape:shp,def:PT_SYMS[shp],rot:0,dip:null,params:it.symbolParams||null}, it.color, it.stroke||it.color, it.weight||1.5, ix+sw2/2, yy-0.8, 3*symFS);
+            }
+            svg+=`<text x="${(ix+sw2+1.3).toFixed(2)}" y="${yy.toFixed(2)}" font-size="${f2.toFixed(2)}" fill="#111">${esc(it.label)}</text>`;
+          }
+          count++;
+        }
+      } else {
+        svg+=`<text x="${LX+2}" y="${(LY+9).toFixed(2)}" font-size="1.9" fill="#999">(sem itens — ligue camadas ou a opção Legenda)</text>`;
       }
-    } else {
-      svg+=`<text x="${LX+2}" y="${(LY+9).toFixed(2)}" font-size="1.9" fill="#999">(sem itens — ligue camadas ou a opção Legenda)</text>`;
+      svg+='</g>';
     }
     // ---- CAIXA DE TEXTO ao lado da legenda (A3) ----
     if(notaW>0){
@@ -2115,6 +2470,16 @@ async function buildLayout(options){
     svg+=`</g>`;
   }
 
+  if(showMapElements&&symbols.bar!=='none'){
+    const bar=layoutPlaceMapSymbol(symbolFrame,barGeo.boxW,barGeo.boxH,symbols.barPos,occupiedSymbols);
+    svg+=`<g data-layout-role="scale-bar" data-model="${symbols.bar}" aria-label="Escala gráfica" transform="translate(${bar.x.toFixed(3)} ${bar.y.toFixed(3)})" font-family="Signika, sans-serif" fill="#111">${barSVG}</g>`;
+  }
+  if(north&&!legendBox){
+    const k=Math.max(0,Math.min(.7,(mapW-6)/north.w,(mapH-8)/north.h));
+    const pos=layoutPlaceMapSymbol(symbolFrame,north.w*k,north.h*k,symbols.northPos,occupiedSymbols);
+    svg+=compassSVG(north,pos.x,pos.y,k,'map');
+  }
+
   svg+=`<defs>${Object.values(hatchDefs).join('')}</defs>`;
   svg+='</svg>';
   if(!current())return false;
@@ -2122,15 +2487,20 @@ async function buildLayout(options){
     // Os recursos demorados já estão na memória do pedido. Se a folha foi editada
     // durante a leitura, a composição seguinte usa as propriedades atuais.
     if((S._loRenderId||0)!==renderId||(S._loRenderEpoch||0)!==epoch||
-       presentation!==layoutPresentationSignature()||inputs!==layoutGridInputsSignature())return false;
-    return {svg,paper:sheetPaper,cacheKey:loBlobKey(),pdfKey:loPDFKey(),
-      plateName:mode==='a4'?S.plates?.find(p=>p.id===S.plateId)?.name:null,orthoPreview:imgVis&&!orthoNative,
+       crs!==S.workCRS||presentation!==layoutPresentationSignature()||inputs!==layoutGridInputsSignature())return false;
+    const geo={crs,rect:[mL,mT,mapW,mapH],bounds:[x0,y0,x1,y1]};
+    return {svg,paper:sheetPaper,geo,cacheKey:loBlobKey(),pdfKey:loPDFKey(),
+      plateName:mode==='a4'?S.plates?.find(p=>p.id===S.plateId)?.name:null,figureName:mode==='fig' && figureCurrent()?figureName(figureCurrent()):null,orthoPreview:imgVis&&!orthoNative,
+      terrainWarning:[...terrainWarnings].join(' '),
       basemapWarning:baseCapture?.avisoSaida||(baseCapture?.aviso?'Saída com o fundo incompleto — '+baseCapture.aviso:'')};
   }
+  S._lastTerrainDpi=terrainVisible?terrainDpi:0;
+  if(dimEl&&terrainWarnings.size)dimEl.textContent=dim+' · '+[...terrainWarnings].join(' ');
   const Z=S.loZoom||1;
   wrap.innerHTML=`<div class="sheet" style="width:${(PW*3*Z).toFixed(1)}px;height:${(PH*3*Z).toFixed(1)}px">${svg}</div>`;
   const s=wrap.querySelector('svg'); s.setAttribute('width','100%'); s.setAttribute('height','100%');
   S._lastSVG=svg;
+  for(const controls of document.querySelectorAll('.lo-symbol-controls'))controls.syncMapSymbols?.();
   S._loGridGeometry=gridGeometry;S._loGridInputs=layoutGridInputsSignature();
   S._lastOrthoDpi=orthoDpi;S._lastOrthoRequestDpi=orthoRequestDpi;S._lastLayoutNative=orthoNative;S._orthoPx=orthoPx;
   S._lastLayoutSource=source;S._lastLayoutSourceImage=sourceImage;
@@ -2186,9 +2556,7 @@ function syncZoomUI(){
   const b=document.getElementById('btnZoomFit');
   if(b) b.textContent=Math.round((S.loZoom||1)*100)+'%';
 }
-/* Re-render automático da ORTOFOTO quando o zoom da folha assenta: o MDT já
-   sai da grade nativa (nítido em qualquer zoom), mas a ortofoto é lida no dpi
-   do build — sem isto, aproximar a folha exigia clicar Renderizar de novo.  */
+/* Ajusta a leitura das fontes à densidade de pixels após o zoom da folha. */
 function loZoomAutoOrtho(){
   /* COLISÃO DE NOMES: este temporizador usava S._loT, o MESMO campo em que
      buildLayout guarda a transformação da moldura (x0/y1/mmPerM/mL/mT/...).
@@ -2198,9 +2566,9 @@ function loZoomAutoOrtho(){
   clearTimeout(S._loOrthoTimer);
   S._loOrthoTimer=setTimeout(()=>{
     if(document.getElementById('layout').style.display==='none') return;
-    if(!(S.img && S.img._img0 && S.img.visible!==false)) return;
-    const alvo=layoutDpiTarget();
-    if(layoutSourceCurrent()&&S._lastLayoutNative&&alvo<=(S._lastOrthoRequestDpi||0)*1.15)return;
+    const alvo=layoutDpiTarget(),ortho=S.img&&S.img._img0&&S.img.visible!==false;
+    const terrain=S._lastTerrainDpi>0&&alvo>S._lastTerrainDpi*1.15;
+    if(!terrain&&(!ortho||layoutSourceCurrent()&&S._lastLayoutNative&&alvo<=(S._lastOrthoRequestDpi||0)*1.15))return;
     buildLayout();                                             // preserva S.loZoom
   }, 450);
 }
@@ -2296,10 +2664,10 @@ function esc(s){return String(s).replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&'
 function layoutExportOrigin(){
   const session=()=>window.GeoMineSessionAutosave?.state;
   const project=S.projectId,generation=session()?.generation,owner=session()?.ownerUid;
-  const mode=S.loMode||'fig',plate=S.plateId,format=S.loPranchaFormato;
+  const mode=S.loMode||'fig',plate=S.plateId,figure=S.figureId,format=S.loPranchaFormato;
   const sameProject=()=>S.projectId===project&&session()?.generation===generation&&session()?.ownerUid===owner;
   const active=()=>sameProject()&&(S.loMode||'fig')===mode&&
-    (mode!=='a4'||(S.plateId===plate&&S.loPranchaFormato===format));
+    (mode!=='fig'||S.figureId===figure)&&(mode!=='a4'||(S.plateId===plate&&S.loPranchaFormato===format));
   const check=()=>{
     if(!active())throw new DOMException('A saída foi cancelada ao trocar de projeto ou de prancha.','AbortError');
   };
@@ -2331,7 +2699,7 @@ async function layoutExportFrame(dpi=300,origin=layoutExportOrigin()){
         origin.check();
         if(frame===false)continue;
         if(!frame?.svg)throw new Error('A prancha está vazia.');
-        if(frame.basemapWarning)toast(frame.basemapWarning);
+        const warning=[frame.basemapWarning,frame.terrainWarning].filter(Boolean).join(' ');if(warning)toast(warning);
         return {...frame,origin};
       }
     })();
@@ -2351,13 +2719,15 @@ async function ensureLayoutForExport(dpi=300){
 async function layoutExportDriveReady(){
   try{await window.GeoMineDriveSave?.prepareExport?.(S.projectId||null);}catch(_){}
 }
+function figureFileName(frame,fallback){
+  return frame.figureName?.replace(/[\\/:*?"<>|\u0000-\u001F]+/g,'_').trim() || fallback;
+}
 async function exportLayoutSVG(){
   const origin=layoutExportOrigin();
-  await layoutExportDriveReady();
   try{
     const frame=await layoutExportFrame(300,origin);
     origin.check();
-    return await download(new Blob([frame.svg],{type:'image/svg+xml'}),'layout.svg');
+    return await download(new Blob([frame.svg],{type:'image/svg+xml'}),figureFileName(frame,'layout')+'.svg');
   }
   catch(e){toast('Falha ao exportar: '+(e.message||e));return false;}
 }
@@ -2370,7 +2740,7 @@ async function rasterizeLayout(dpi=300,frame){ // Promise<canvas>
   return new Promise((res,rej)=>{
     const scaleFactor=dpi/25.4;  // px por mm
     const width=Math.round(P.PW*scaleFactor),height=Math.round(P.PH*scaleFactor);
-    const rasterSVG=svg.replace(/<svg\b[^>]*>/,tag=>tag.replace(/\bwidth="[^"]*"/,'width="'+width+'"').replace(/\bheight="[^"]*"/,'height="'+height+'"'));
+    const rasterSVG=svg.replace(/<svg\b[^>]*>/,tag=>tag.replace('<svg ','<svg preserveAspectRatio="none" ').replace(/\bwidth="[^"]*"/,'width="'+width+'"').replace(/\bheight="[^"]*"/,'height="'+height+'"'));
     const img=new Image(); const svgBlob=new Blob([rasterSVG],{type:'image/svg+xml;charset=utf-8'});
     const url=URL.createObjectURL(svgBlob);
     img.onload=()=>{
@@ -2398,28 +2768,99 @@ function b64ToBytes(b64){
   for(let i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i);
   return u;
 }
-/* PDF multipágina — uma página por prancha. pages=[{jpeg,PW,PH,pxW,pxH}] */
+/* A moldura usa as unidades da composição, com origem no alto à esquerda.
+   Os limites do mapa pertencem ao CRS que desenhou aquela imagem. */
+function pdfPlaceMap(map, x, y, scaleX, scaleY){
+  const [left,top,width,height]=map.rect;
+  return {...map,rect:[x+left*scaleX,y+top*scaleY,width*scaleX,height*scaleY]};
+}
+
+function pdfFigureInBox(capture, x, y, width, height){
+  if(!capture)throw new Error('Para georreferenciar o mapa desta proposta, use “Inserir mapa do modo Figura” e exporte novamente.');
+  const {map,PW,PH}=capture;
+  const scale=Math.min(width/PW,height/PH);
+  // A imagem SVG da proposta usa preserveAspectRatio="xMidYMid meet".
+  return pdfPlaceMap(map,x+(width-PW*scale)/2,y+(height-PH*scale)/2,scale,scale);
+}
+
+/* ISO 32000. LPTS e Bounds são relativos à moldura do mapa. GPTS contém
+   latitude, longitude no datum geográfico do GCS, inclusive quando o papel
+   foi desenhado em coordenadas projetadas (por exemplo SIRGAS ou SAD69). */
+function pdfMapDictionaries(map, paperWidth, paperHeight, widthPt, heightPt, first){
+  const {rect,bounds}=map, crs=String(map.crs||'').trim().toUpperCase();
+  let [left,top,width,height]=rect, [west,south,east,north]=bounds;
+  if(![...rect,...bounds,paperWidth,paperHeight].every(Number.isFinite)||
+     !(width>0&&height>0&&east>west&&north>south&&paperWidth>0&&paperHeight>0)||
+     left<-.000001||top<-.000001||left+width>paperWidth+.000001||top+height>paperHeight+.000001)
+    throw new Error('A moldura do mapa não tem uma extensão válida para o PDF.');
+
+  const wkt=window.GeoMineBatchExport.prjText(crs);
+  const projected=wkt.startsWith('PROJCS[');
+  if(!projected&&(west < -180||east > 180||south < -90||north > 90)){
+    // Uma folha em graus pode enquadrar também espaço em branco além dos polos.
+    // A parte terrestre conserva exatamente a transformação da imagem.
+    const w=Math.max(-180,west),e=Math.min(180,east),s=Math.max(-90,south),n=Math.min(90,north);
+    if(e<=w||n<=s)throw new Error('A moldura está fora da extensão geográfica do projeto. Confira o enquadramento.');
+    const dx=width/(east-west),dy=height/(north-south);
+    left+=(w-west)*dx;top+=(north-n)*dy;width=(e-w)*dx;height=(n-s)*dy;
+    west=w;east=e;south=s;north=n;
+  }
+  const geog=projected?wkt.slice(wkt.indexOf('GEOGCS['),wkt.indexOf(',PROJECTION[')):wkt;
+  const nativeToDegrees=proj4(crs,geog);
+  const ground=[];
+  for(const xy of [[west,north],[west,south],[east,south],[east,north]]){
+    const [lon,lat]=nativeToDegrees.forward(xy);
+    if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180.00000001)
+      throw new Error('A moldura está fora do domínio de '+crs+'. Confira o enquadramento e o sistema de coordenadas.');
+    ground.push(lat,lon);
+  }
+  const pts=[left/paperWidth*widthPt,(1-(top+height)/paperHeight)*heightPt,
+    (left+width)/paperWidth*widthPt,(1-top/paperHeight)*heightPt];
+  const numbers=values=>values.map(n=>n.toFixed(12)).join(' ');
+  const local='0 1 0 0 1 0 1 1';
+  const code=Number(String(crs).split(':')[1]);
+  // Estes três identificadores históricos do GeoMine não existem no EPSG.
+  // A definição WKT completa preserva a projeção e o datum também nesse caso.
+  const authority=code>=22518&&code<=22520?'':' /EPSG '+code;
+  const literal=wkt.replace(/([()\\])/g,'\\$1');
+  return [
+    `<< /Type /Viewport /Name (Mapa) /BBox [${numbers(pts)}] /Measure ${first+1} 0 R >>`,
+    `<< /Type /Measure /Subtype /GEO /Bounds [${local}] /LPTS [${local}] /GPTS [${numbers(ground)}] /GCS ${first+2} 0 R >>`,
+    `<< /Type /${projected?'PROJCS':'GEOGCS'}${authority} /WKT (${literal}) >>`
+  ];
+}
+
+/* PDF multipágina. Cada página cartográfica traz sua própria moldura geo. */
 function buildPDFmulti(pages){
   const MM2PT=72/25.4, enc=t=>new TextEncoder().encode(t);
   const n=pages.length;
   // objetos: 1=Catalog, 2=Pages, depois por página: Page, Contents, Image
   const kids=[]; for(let i=0;i<n;i++) kids.push(`${3+i*3} 0 R`);
   const objs=[];
-  objs[1]={b:enc(`<< /Type /Catalog /Pages 2 0 R >>`)};
+  const spatial=pages.some(pg=>pg.geo);
+  const extensions=spatial?' /Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 3 >> >>':'';
+  objs[1]={b:enc(`<< /Type /Catalog /Pages 2 0 R${extensions} >>`)};
+  let nextGeo=3+n*3;
   objs[2]={b:enc(`<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${n} >>`)};
   pages.forEach((pg,i)=>{
     const o=3+i*3, W=pg.PW*MM2PT, H=pg.PH*MM2PT;
+    let viewport='';
+    if(pg.geo){
+      const objects=pdfMapDictionaries(pg.geo,pg.PW,pg.PH,+W.toFixed(2),+H.toFixed(2),nextGeo);
+      viewport=`/VP [${nextGeo} 0 R] `;
+      for(const object of objects)objs[nextGeo++]={b:enc(object)};
+    }
     objs[o]={b:enc(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W.toFixed(2)} ${H.toFixed(2)}] `+
-      `/Resources << /XObject << /Im0 ${o+2} 0 R >> >> /Contents ${o+1} 0 R >>`)};
+      `${viewport}/Resources << /XObject << /Im0 ${o+2} 0 R >> >> /Contents ${o+1} 0 R >>`)};
     const c=`q ${W.toFixed(2)} 0 0 ${H.toFixed(2)} 0 0 cm /Im0 Do Q`;
     objs[o+1]={b:enc(`<< /Length ${c.length} >>\nstream\n${c}\nendstream`)};
     objs[o+2]={img:pg.jpeg, hdr:enc(`<< /Type /XObject /Subtype /Image /Width ${pg.pxW} /Height ${pg.pxH} `+
       `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${pg.jpeg.length} >>\nstream\n`)};
   });
-  const total=2+n*3;
+  const total=nextGeo-1;
   const parts=[]; let off=0; const xref=[];
   const push=u=>{parts.push(u); off+=u.length;};
-  push(enc('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n'));
+  push(enc((spatial?'%PDF-1.7':'%PDF-1.4')+'\n%\xE2\xE3\xCF\xD3\n'));
   for(let i=1;i<=total;i++){
     xref[i]=off;
     push(enc(`${i} 0 obj\n`));
@@ -2445,22 +2886,28 @@ async function exportAllPlatesPDF(){
   platesInit(); plateCapture();
   const volta=S.plateId;
   let pageOrigin=origin;
+  const sheets=S.plates.slice(),numbers=sheets.map(pl=>pl.f.loFolha);
+  const checkOrder=()=>{
+    if(sheets.length!==S.plates.length||sheets.some((pl,i)=>S.plates[i]!==pl||pl.f.loFolha!==numbers[i]))
+      throw new Error('A sequência de folhas mudou. Gere o PDF novamente.');
+  };
   const pages=[];
   try{
-    for(const pl of S.plates){
+    for(const pl of sheets){
+      checkOrder();
       showLoad(`Gerando “${pl.name}” (${pages.length+1}/${S.plates.length})…`);
       S.plateId=pl.id; plateApply(pl);
       pageOrigin=layoutExportOrigin();
       const frame=await layoutExportFrame(300,pageOrigin);
       const P=frame.paper,cv=await rasterizeLayout(300,frame);
-      frame.origin.check();
+      frame.origin.check();checkOrder();
       pages.push({jpeg:b64ToBytes(cv.toDataURL('image/jpeg',0.92).split(',')[1]),
-                  PW:P.PW, PH:P.PH, pxW:cv.width, pxH:cv.height});
+                  PW:P.PW, PH:P.PH, pxW:cv.width, pxH:cv.height, geo:frame.geo});
     }
     const blob=buildPDFmulti(pages);
     hideLoad();
     download(blob,'pranchas.pdf');
-    toast(`PDF com ${pages.length} prancha(s) · 300 dpi`);
+    toast(`PDF georreferenciado com ${pages.length} prancha(s) · 300 dpi`);
   }catch(e){ hideLoad(); toast('Falha ao gerar o PDF: '+e.message); }
   finally{
     const pl=pageOrigin.active()&&S.plates.find(p=>p.id===volta);
@@ -2468,51 +2915,23 @@ async function exportAllPlatesPDF(){
   }
 }
 
-function buildPDF(jpegBytes, PWmm, PHmm, pxW, pxH){
-  const MM2PT=72/25.4;
-  const W=(PWmm*MM2PT), H=(PHmm*MM2PT);
-  const enc=s=>new TextEncoder().encode(s);
-  const objs=[];
-  objs[1]=enc('<< /Type /Catalog /Pages 2 0 R >>');
-  objs[2]=enc('<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
-  objs[3]=enc(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W.toFixed(2)} ${H.toFixed(2)}] `+
-              `/Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>`);
-  const content=`q ${W.toFixed(2)} 0 0 ${H.toFixed(2)} 0 0 cm /Im0 Do Q`;
-  objs[4]=enc(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
-  const imgHdr=enc(`<< /Type /XObject /Subtype /Image /Width ${pxW} /Height ${pxH} `+
-                   `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode `+
-                   `/Length ${jpegBytes.length} >>\nstream\n`);
-  const imgTail=enc('\nendstream');
-  const parts=[]; let off=0; const xref=[];
-  const push=u=>{parts.push(u); off+=u.length;};
-  push(enc('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n'));
-  for(let i=1;i<=5;i++){
-    xref[i]=off;
-    push(enc(`${i} 0 obj\n`));
-    if(i===5){ push(imgHdr); push(jpegBytes); push(imgTail); }
-    else push(objs[i]);
-    push(enc('\nendobj\n'));
-  }
-  const xrefPos=off;
-  let x='xref\n0 6\n0000000000 65535 f \n';
-  for(let i=1;i<=5;i++) x+=String(xref[i]).padStart(10,'0')+' 00000 n \n';
-  x+=`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
-  push(enc(x));
-  return new Blob(parts,{type:'application/pdf'});
+function buildPDF(jpegBytes,PW,PH,pxW,pxH,geo){
+  return buildPDFmulti([{jpeg:jpegBytes,PW,PH,pxW,pxH,geo}]);
 }
 /* Gera o PDF da prancha aberta (300 dpi). Usado por Exportar → PDF e por
    Compartilhar; o arquivo pronto fica guardado para o Compartilhar (ver
    shareLayoutPDF) enquanto a prancha não mudar. */
 async function layoutPDFFile(origin=layoutExportOrigin()){
+  if(S.loMode==='prop')return propPDFFile(origin);
   const frame=await layoutExportFrame(300,origin);
   const P=frame.paper,cv=await rasterizeLayout(300,frame);
   origin.check();
   const jpeg=b64ToBytes(cv.toDataURL('image/jpeg',0.92).split(',')[1]);
-  const blob=buildPDF(jpeg,P.PW,P.PH,cv.width,cv.height);
+  const blob=buildPDF(jpeg,P.PW,P.PH,cv.width,cv.height,frame.geo);
   const fmt=P.format||'auto';
-  const nome=(P.mode==='a4' && frame.plateName)? frame.plateName.replace(/[^\w\-]+/g,'_')+'_'+fmt.toUpperCase() : (P.mode==='a4'?'prancha_'+fmt.toUpperCase():'figura');
+  const nome=(P.mode==='a4' && frame.plateName)? frame.plateName.replace(/[^\w\-]+/g,'_')+'_'+fmt.toUpperCase() : (P.mode==='a4'?'prancha_'+fmt.toUpperCase():figureFileName(frame,'figura'));
   const rot=P.format==='a3l'?'A3 paisagem':P.format==='a4p'?'A4 retrato':'Figura';
-  const pronto={blob,nome:nome+'.pdf',descricao:`PDF ${rot} · ${P.PW}×${P.PH} mm · 300 dpi`+(P.mode==='a4'?' · margens 7/7/7/25 mm':'')};
+  const pronto={blob,nome:nome+'.pdf',descricao:`PDF${frame.geo?' georreferenciado':''} ${rot} · ${P.PW}×${P.PH} mm · 300 dpi`+(P.mode==='a4'?' · margens 7/7/7/25 mm':'')};
   if(frame.pdfKey===loPDFKey())_loPDF={key:frame.pdfKey,...pronto};
   return pronto;
 }
@@ -2546,7 +2965,7 @@ function layoutShareSupported(){
 }
 function loPDFKey(){
   const P=S._loPaper||{};
-  return ['pdf-300dpi',loBlobKey(),S.plateId||'',P.format||'',P.mode||''].join('|');
+  return ['geopdf-300dpi',loBlobKey(),S.workCRS,S.loCenter?.join(','),S.plateId||'',P.format||'',P.mode||''].join('|');
 }
 function layoutShareAsk(file){
   return new Promise(resolve=>{
@@ -2583,7 +3002,7 @@ async function layoutShareOpen(file){
 }
 async function shareLayoutPDF(){
   if(!layoutShareSupported()){toast('Este navegador não compartilha arquivos. Use Exportar.');return false;}
-  let pronto=_loPDF&&_loPDF.key===loPDFKey()&&layoutSourceCurrent()?_loPDF:null;
+  let pronto=S.loMode!=='prop'&&_loPDF&&_loPDF.key===loPDFKey()&&layoutSourceCurrent()?_loPDF:null;
   if(!pronto){
     try{showLoad('Preparando a prancha para compartilhar…');pronto=await layoutPDFFile();}
     catch(e){hideLoad();toast('Falha ao gerar PDF: '+(e&&e.message||e));return false;}
@@ -2617,12 +3036,11 @@ async function layoutPNG300(cv){
 }
 async function exportLayoutPNG(){
   const origin=layoutExportOrigin();
-  await layoutExportDriveReady();
   try{
     const frame=await layoutExportFrame(300,origin);
     const blob=await layoutPNG300(await rasterizeLayout(300,frame));
     origin.check();
-    await download(blob,'layout.png');
+    await download(blob,figureFileName(frame,'layout')+'.png');
   }
   catch(e){ toast(e.message+' — use SVG'); }
 }
@@ -2652,8 +3070,7 @@ async function entregarImagem(blob, nome){
     }catch(e2){
       if(e2 && e2.name==='AbortError') return;     // usuário fechou a folha: silêncio
       // 3) baixar
-      download(blob, nome+'.png');
-      toast('Este navegador não copia/compartilha imagem — PNG baixado em Downloads');
+      await download(blob,nome+'.png');
     }
   }
 }
@@ -3223,10 +3640,12 @@ document.getElementById('btnPlaceImg').onclick=()=>{
   const sw=toWGS(S.workCRS,W,Sv), ne=toWGS(S.workCRS,E,N);
   if(!wgsBoundsOK(sw,ne)){ toast('⚠ Cantos incompatíveis com o CRS de trabalho — confira fuso e valores'); return; }
   const bounds=[[sw[1],sw[0]],[ne[1],ne[0]]];
+  const treeDestination=destinoNaArvore(),previousGroup=S.img?.groupId??null;
   if(S.img)registraOrtoParaDrape(S.img);
   if(S.img&&S.img.overlay) map.removeLayer(S.img.overlay);
   const ov=L2.imageOverlay(S.imgPending,bounds,{pane:panelDaCamada('ortofoto'),opacity:orthoOpacidade()}).addTo(map);
-  S.img={url:S.imgPending, overlay:ov, b:[W,Sv,E,N], name:(S.imgName||'imagem de fundo'), visible:true};
+  S.img={url:S.imgPending, overlay:ov, b:[W,Sv,E,N], name:(S.imgName||'imagem de fundo'), visible:true,groupId:previousGroup};
+  placeNewTreeProduct(S.img,null,treeDestination);
   refreshUI();
   safeFit(bounds); toast('Imagem posicionada');
 };
@@ -3661,7 +4080,7 @@ if(_qgisInEl) _qgisInEl.addEventListener('cancel',()=>hideLoad());
 const GT_LABEL={point:'ponto',line:'linha',poly:'polígono'};
 const GT_OF_TOOL={point:'point',line:'line',poly:'polygon'};
 function askDrawDest(tool, then){
-  const need=GT_OF_TOOL[tool];
+  const need=GT_OF_TOOL[tool],destinoInicial=destinoNaArvore();
   const A=activeLayer();
   const compat=A && A.gtype===need;
   const bg=document.getElementById('drawDest');
@@ -3673,8 +4092,7 @@ function askDrawDest(tool, then){
     !compat?`(é de ${A.gtype==='point'?'pontos':A.gtype==='line'?'linhas':'polígonos'} — incompatível com ${GT_LABEL[tool]})`:
     '(a nova feição usará os campos e atributos desta camada)';
   rA.disabled=!compat;
-  const usarAtiva=compat&&!S.groups.includes(S._grupoDeDestino);
-  rA.checked=!!usarAtiva;rN.checked=!usarAtiva;
+  rA.checked=false;rN.checked=true;
   const box=document.getElementById('ddNovaBox');
   box.style.display=rN.checked?'block':'none';
   document.getElementById('ddNome').value='';
@@ -3689,12 +4107,12 @@ function askDrawDest(tool, then){
     if(rN.checked){
       const nome=(document.getElementById('ddNome').value||'').trim()||('desenho_'+GT_LABEL[tool]);
       const gv=gs.value,grupo=S.groups.find(g=>String(g.id)===gv);
-      const destino=gv==='root'?{groupId:null}:grupo?{treeDestination:'G:'+grupo.id}:{};
+      const destino=gv==='root'?{groupId:null,treeDestination:null}:{treeDestination:grupo?'G:'+grupo.id:destinoInicial};
       addLayer({...destino,name:nome, gtype:need, crs:S.workCRS, features:[],
         fields:[{name:'FID',type:'N',length:9,decimal:0},{name:'NOME',type:'C',length:60,decimal:0},
                 {name:'OBS',type:'C',length:120,decimal:0}]});
 
-    } else if(A){ S.activeId=A.id; }
+    } else if(A){ S.activeId=A.id;S._grupoDeDestino=null;S._camadaDeDestino=A; }
     bg.classList.remove('on');
     then();
   };
@@ -3707,6 +4125,10 @@ function askDrawDest(tool, then){
 function ferramentaEncerraComando(destino){
   const pop=document.getElementById('ribbonPop');
   if(pop && pop.classList.contains('on')){ try{ ribbonClose(); }catch(e){} }
+  encerrarEdicaoPendente();
+  try{ baciaDesarmaEstado(destino); }catch(e){}
+}
+function encerrarEdicaoPendente(){
   /* Troca explícita pela faixa/barra/busca: Quebrar, Estender etc. não podem
      continuar capturando cliques depois de escolher Selecionar. Mantém a
      feição selecionada e finaliza um eventual arraste antes de limpar estado. */
@@ -3717,7 +4139,6 @@ function ferramentaEncerraComando(destino){
     window.GeoMineOrtho?.clearPreview();
     if(typeof edPainelSync==='function') edPainelSync();
   }
-  try{ baciaDesarmaEstado(destino); }catch(e){}
 }
 /* Estado do projeto de caixa que sobrevivia à troca de comando: com fase e
    parâmetros antigos em pé, voltar à ferramenta 'bacia' confirmava a caixa no
@@ -3766,8 +4187,7 @@ map_dblclick_hook();
 function map_dblclick_hook(){ setTimeout(()=>{ if(map) map.on('dblclick',e=>{
   if(S.tool==='contBusca'){L2.DomEvent.stop(e);tinContBuscaFinaliza();return;}
   if(['line','poly'].includes(S.tool)){L2.DomEvent.stop(e);finishDraw();}
-  if(S.tool==='measure'){ L2.DomEvent.stop(e);      // encerra a medição, mantém o traçado
-    setTool('pan'); const mb=document.getElementById('measBox'); if(mb) mb.classList.add('on'); }
+  if(S.tool==='measure'){L2.DomEvent.stop(e);concluirMedicaoNoMapa();}
 }); },300); }
 
 /* ---- régua: botões da caixa, seleção de superfície e Esc ---- */
@@ -4064,6 +4484,7 @@ function switchView(v){
   document.querySelector('.readout').style.display=showRO?'flex':'none';
   document.getElementById('layout').style.display=v==='layout'?'flex':'none';
   document.getElementById('v3d').style.display=(v==='v3d'||v==='mina'||v==='cub')?'block':'none';
+  window.GeoMineHydraulicStairs?.mostrarVistaPerfil(v==='escada');
   const licenses=document.getElementById('gmLicensesWorkspace');
   document.body.classList.toggle('gm-licenses-view',v==='licenses');
   if(licenses){licenses.hidden=v!=='licenses';licenses.style.display=v==='licenses'?'flex':'none';}
@@ -4164,7 +4585,7 @@ document.querySelectorAll('#tabBar .tbtn').forEach(b=>{
          bidimensional, mas é aberto pela faixa Mineração e usa as mesmas
          camadas globais; clicar em 2D sempre volta ao conjunto completo. */
       const grupo3=(v==='v3d'||v==='mina'||v==='cub')?'v3d':
-        (v==='layout'?'layout':(v==='cava2'?'cava2':(v==='licenses'?'licenses':(v==='geomec'?'geomec':'map'))));
+        (v==='layout'?'layout':(v==='cava2'?'cava2':(v==='licenses'?'licenses':(v==='geomec'||v==='escada'?v:'map'))));
       a3.querySelectorAll('[data-view]').forEach(b=>{
         const ativa=b.dataset.view===grupo3;b.classList.toggle('on',ativa);
         if(ativa)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
@@ -4174,7 +4595,7 @@ document.querySelectorAll('#tabBar .tbtn').forEach(b=>{
     if(vs){
       // No Layout, a barra própria já ocupa o topo. Ocultar este seletor evita
       // que 2D / 3D / Layout fique por cima dos comandos da prancha.
-      vs.style.display = (v==='layout'||v==='cava2'||v==='licenses'||v==='geomec') ? 'none' : 'flex';
+      vs.style.display = (v==='layout'||v==='cava2'||v==='licenses'||v==='geomec'||v==='escada') ? 'none' : 'flex';
       // 2D reúne todas as vistas que mostram o mapa; 3D cobre v3d e cubagem
       const grupo = (v==='v3d'||v==='mina'||v==='cub') ? 'v3d' : (v==='layout' ? 'layout' : 'map');
       vs.querySelectorAll('button').forEach(b=>b.classList.toggle('on', b.dataset.vw===grupo));
@@ -4285,15 +4706,7 @@ document.querySelectorAll('#tabBar .tbtn').forEach(b=>{
     if(x.run){
       closeSearch();q.value='';x.run();return;
     }
-    clearTimeout(RIB_COMMAND_CAT_TIMER);RIB_COMMAND_CAT=null;
-    RIB_CAT_ATUAL=x.cat.id;
-    if(x.cat.view) switchView(x.cat.view); else ribbonBuild();
-    closeSearch();q.value='';
-    requestAnimationFrame(()=>{
-      const bs=[...document.querySelectorAll('#ribbon .rbtn')];
-      const b=bs.find(e=>x.cmd.commandId?e.dataset.commandId===x.cmd.commandId:e.getAttribute('aria-label')===x.cmd.nome);
-      if(b)b.click();
-    });
+    closeSearch();q.value='';ribExecutarDoCatalogo(x.cat,x.cmd);
   }
   if(q){
     q.addEventListener('input',renderSearch);
@@ -4334,7 +4747,7 @@ document.querySelectorAll('#tabBar .tbtn').forEach(b=>{
   if(user) user.onclick=()=>{RIB_CAT_ATUAL='janela';switchView('map')};
   requestAnimationFrame(()=>{
     // A primeira pintura pode chegar depois que o usuário abriu uma ferramenta.
-    if(RIB.sec)return;
+    if(RIB.sec||(S._view&&S._view!=='map'))return;
     try{ribbonBuild();switchView('map');}catch(e){console.warn('CCMGIS 3.0',e);}
   });
 })();
@@ -4513,7 +4926,7 @@ document.getElementById('btnLoCenterReset2').onclick=()=>{
 document.getElementById('btnFigTxt').onclick=()=>{
   const sv=(id,v)=>{const e=document.getElementById(id); if(e) e.value=v;};
   const sc=(id,v)=>{const e=document.getElementById(id); if(e) e.checked=v;};
-  S.loMode='fig'; syncLoBtns();
+  figureEnter();
   sv('loPaper','auto'); sv('loMar',0); sv('loPad',4);
   sc('loFitW',true); sc('loScaleAuto',true); sv('loFigW',160); sv('loFigWr',160); sv('loFigH',0); sv('loFigHr',0);
   sc('loCoords',true); sc('loCoordTop',true); sc('loCoordBottom',false);
@@ -4563,6 +4976,7 @@ document.getElementById('btnFigTxt').onclick=()=>{
   bindSlider('loBarFS','loBarFSv');
   bindSlider('loBarSc','loBarScv');
   bindSlider('loSym','loSymv');
+  bindSlider('loLegRowSpacing','loLegRowSpacingv');
   /* valor físico em milímetros, sem o sufixo de multiplicador */
   {
     const el=document.getElementById('loLegColGap'),out=document.getElementById('loLegColGapv');

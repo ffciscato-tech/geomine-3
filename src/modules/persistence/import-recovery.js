@@ -2,7 +2,7 @@
    overwrites the .ccmgis file or starts a continuous autosave. */
 (function(root){
 'use strict';if(root.GeoMineImportRecovery)return;
-const nav=root.navigator||{},mobile=/Android|iPad|iPhone|iPod/i.test(nav.userAgent||'')||/Mac/i.test(nav.platform||'')&&nav.maxTouchPoints>1;
+const mobile=geoMineTabletBrowser();
 const POINTER='geomine.tiff.recovery.v1',PREFIX='tiffImportRecovery:v1:',CHUNK=256*1024,MAX=200*1024*1024,MAX_CHUNKS=2000,AGE=8*3600000;
 let busy=null,restoring=false,lastVersion=null;
 const session=()=>root.GeoMineSessionAutosave?.state,

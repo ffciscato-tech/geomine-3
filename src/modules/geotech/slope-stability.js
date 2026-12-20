@@ -709,10 +709,11 @@
         total++;
         const s=0.04+0.46*(k+0.5)/nrad, S=arcoES(M,xe,xs,s);
         if(!S) continue;
-        const F=fs(M,comTrinca(M,S),triagem,24,true,true);
+        const efetiva=comTrinca(M,S), F=fs(M,efetiva,triagem,24,true,true);
         if(!(F>0)) continue;
         validas++;
         const t={xe, xs, s, xc:S.xc, zc:S.zc, r:S.r, F, h};
+        if(M.trinca) t.inicioEfetivo=efetiva.xa;
         tent.push(t);
         if(!melhor||F<melhor.F) melhor=t;
       }
@@ -799,7 +800,8 @@
     /* tentativas em coordenadas da seção */
     const T=new Float32Array(tent.length*7);
     tent.forEach((t,i)=>{ T[7*i]=sx*t.xe; T[7*i+1]=sx*t.xs; T[7*i+2]=sx*t.xc; T[7*i+3]=t.zc; T[7*i+4]=t.r; T[7*i+5]=t.F; T[7*i+6]=t.h; });
-    return {ok:res.ok, critica:res, tentativas:T, total, validas, avaliacoes:aval, ms:Date.now()-t0, triagem, porte, relevo:Hr,
+    const entradasEfetivas=M.trinca?Float64Array.from(tent,t=>sx*t.inicioEfetivo):null;
+    return {ok:res.ok, critica:res, tentativas:T, entradasEfetivas, total, validas, avaliacoes:aval, ms:Date.now()-t0, triagem, porte, relevo:Hr,
       FSmin:res.ok?res.FS:melhor.F, faixas:{entrada:[sx*E[0],sx*E[1]].sort((a,b)=>a-b), saida:[sx*X[0],sx*X[1]].sort((a,b)=>a-b)}};
   }
 

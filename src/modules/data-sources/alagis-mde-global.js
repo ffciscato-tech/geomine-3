@@ -162,6 +162,7 @@
   }
 
   async function baixar(){
+    const treeDestination=destinoNaArvore();
     const c=caixa(); if(!c){ toast('Área inválida'); return; }
     const res=Math.max(5,+($('mdeRes')||{}).value||30);
     const fonte=($('mdeFonte')||{}).value||'aws';
@@ -254,7 +255,7 @@
     const R={id:rid++, name:nome, visible:true, overlay:null, srcCRS:S.workCRS,
       style:{mode:'elev', opacity:0.85},
       d:{nc:g.nc, nr:g.nr, cs:g.cs, csy:(g.y1-g.y0)/g.nr, xll:g.x0, yll:g.y0, z}};
-    S.rasters.push(R);
+    addProjectRaster(R,null,treeDestination);
     try{ renderRaster(R); }catch(e){ console.warn('render do MDE',e); }
     try{ refreshUI(); }catch(e){}
     /* Grava o raster na pasta do projeto, como fazem todos os outros comandos

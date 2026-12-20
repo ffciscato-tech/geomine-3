@@ -152,8 +152,9 @@ console.info('[128] Identificar: entre camadas vence a feição mais específica
 if(typeof window.infoClick!=='function') return;
 const escH=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
-function tabelaDe(c){
+function tabelaDe(c,latlng){
   const L=c.L, f=c.f, lin=[];
+  if(L.gtype==='line')lin.push(infoCotaDaLinha(L,f,latlng));
   (L.fields||[]).forEach(fd=>{
     const v=f.props? f.props[fd.name] : null;
     if(v===null||v===undefined||v==='') return;
@@ -198,7 +199,7 @@ function acrescenta(){
     const extra='<div id="infoOutrosAcertos" style="border-top:1px solid #ddd;'+
       'margin-top:6px;padding-top:5px;font:12px Signika,sans-serif">'+
       '<div style="color:#888;margin-bottom:2px">também sob o ponto ('+(cands.length-1)+')</div>'+
-      cands.slice(1).map(tabelaDe).join('')+'</div>';
+      cands.slice(1).map(c=>tabelaDe(c,pop.getLatLng())).join('')+'</div>';
     pop.setContent(atual+extra);
   }catch(e){ console.warn('[128] acertos extras', e); }
 }

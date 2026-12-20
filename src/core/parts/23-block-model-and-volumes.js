@@ -1583,7 +1583,7 @@ function cubToIso(){
   const r={id:rid++, name:`Espessura do modelo (${cs.toFixed(1)} m)`,
     d:{nc:nx,nr:ny,cs,xll:C.dom.x0,yll:C.dom.y0,z},
     style:{mode:'hipso',opacity:0.85}, visible:true, overlay:null, groupId:null};
-  S.rasters.push(r);placeProductAbove(r,cubProductSource(C)); renderRaster(r); refreshUI();
+  addProjectRaster(r,cubProductSource(C)); renderRaster(r); refreshUI();
   projectAutoSaveRaster(r);
   try{ if(r.overlay&&r.overlay.getBounds) safeFit(r.overlay.getBounds()); }catch(e){}
   toast('✅ Raster de espessura gerado');

@@ -64,6 +64,48 @@ function lembraLocal(h){
   S._lastSaved=h; S._lastDir=h;
   try{ rememberLastDir(h); }catch(_){}
 }
+const formatosImagemGeoMine={
+  png:'image/png',svg:'image/svg+xml',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',
+  tif:'image/tiff',tiff:'image/tiff',gif:'image/gif',bmp:'image/bmp',avif:'image/avif'
+};
+function tipoImagemExportada(blob,nome){
+  const tipo=(blob?.type||'').split(';')[0].toLowerCase();
+  if(tipo.startsWith('image/'))return tipo;
+  const ext=String(nome).toLowerCase().split('.').pop();
+  return Object.hasOwn(formatosImagemGeoMine,ext)?formatosImagemGeoMine[ext]:'';
+}
+
+let filaDestinoImagem=Promise.resolve();
+function escolherDestinoImagem(nome,baixar,salvar,cancelar=()=>false){
+  async function escolher(){
+    if(!window.GeoMineProjectOpenSource&&document.readyState==='loading')
+      await new Promise(pronto=>document.addEventListener('DOMContentLoaded',pronto,{once:true}));
+    const seletor=window.GeoMineProjectOpenSource;
+    if(!seletor)throw Error('O seletor de arquivos do GeoMine está indisponível.');
+    let erro='';
+    for(;;){
+      try{
+        return await seletor.open({imagem:{nome,erro,device:baixar,drive:salvar,cancelar}});
+      }catch(e){
+        erro=e?.name==='AbortError'?'':(e?.message||'Não foi possível salvar a imagem. Escolha um destino para tentar novamente.');
+      }
+    }
+  }
+  const proxima=filaDestinoImagem.then(escolher,escolher);
+  filaDestinoImagem=proxima.catch(()=>{});
+  return proxima;
+}
+async function destinoDriveImagem(projeto,nome){
+  const drive=window.GeoMineDriveSave;
+  if(!drive?.available())throw Error('Entre no GeoMine com sua conta do Google para salvar no Drive.');
+  return drive.imageDestination(projeto,nome);
+}
+async function gravarImagemDrive(blob,nome,destino,signal,onProgress){
+  const salvo=await window.GeoMineDriveSave.saveExport(blob,nome,{projectId:destino.projectId,destinoImagem:destino,signal,onProgress});
+  toast((salvo.replaced?'Atualizado no Google Drive: ':'Salvo no Google Drive: ')+salvo.name+(salvo.folder.name?' · '+salvo.folder.name:''));
+  return salvo;
+}
+
 async function download(blob,name,options){
   options=options||{};
   /* Exportadores antigos continuam recebendo boolean. O salvamento de
@@ -71,8 +113,20 @@ async function download(blob,name,options){
      o navegador não informa se o usuário realmente conservou esse arquivo. */
   const report=!!options.reportResult;
   const result=(status,extra={})=>report?{status,name,...extra}:status!=='canceled';
+  const tipo=tipoImagemExportada(blob,name);
+  if(tipo&&!options.imagemLocal){
+    const projeto=S.projectId||null;
+    const arquivo=blob instanceof Blob&&blob.type===tipo?blob:new Blob([blob],{type:tipo});
+    return escolherDestinoImagem(name,
+      ()=>download(arquivo,name,{...options,imagemLocal:true}),
+      async()=>{
+        const destino=await destinoDriveImagem(projeto,name);
+        const salvo=await gravarImagemDrive(arquivo,destino.name,destino,options.signal);
+        return result('drive',{name:salvo.name,handle:null,verified:true});
+      },()=>result('canceled'));
+  }
   const ext=(name.split('.').pop()||'').toLowerCase();
-  const mime={json:'application/json',geojson:'application/geo+json',csv:'text/csv',
+  const mime=tipo||{json:'application/json',geojson:'application/geo+json',csv:'text/csv',
     png:'image/png',svg:'image/svg+xml',zip:'application/zip',html:'text/html',
     ccmgis:'application/x-ccmgis'}[ext]||'application/octet-stream';
   const DESC={ccmgis:'Projeto CCMGIS', dxf:'AutoCAD DXF', geojson:'GeoJSON',
@@ -99,7 +153,7 @@ async function download(blob,name,options){
      por "Baixar cópia do projeto" (skipPicker/reportResult), que é download
      de propósito. Se o Drive falhar, avisa o motivo e segue pelo navegador,
      para a exportação não se perder. */
-  if(!options.skipPicker&&!report&&ext!=='ccmgis'&&window.GeoMineDriveSave?.exportAvailable?.()){
+  if(!options.imagemLocal&&!options.skipPicker&&!report&&ext!=='ccmgis'&&window.GeoMineDriveSave?.exportAvailable?.()){
     let enviando=false;
     try{
       const feito=await GeoMineDriveSave.saveExport(blob,name,{projectId:S.projectId||null,
@@ -126,7 +180,7 @@ async function download(blob,name,options){
   // (.bin) quando o MIME é desconhecido. Projeto vai por download direto,
   // que preserva o nome em Downloads.
   try{
-    if(ext!=='ccmgis' && navigator.canShare){
+    if(!options.imagemLocal && ext!=='ccmgis' && navigator.canShare){
       const file=new File([blob],name,{type:mime});
       if(navigator.canShare({files:[file]})){
         await navigator.share({files:[file],title:name});

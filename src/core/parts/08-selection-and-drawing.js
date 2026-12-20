@@ -424,6 +424,9 @@ document.addEventListener('keydown',e=>{
 })();
 
 function onMapClick(e){
+  if(S.tool==='diqueProjeto'){window.GeoMinePainelDique?.ponto(e);return;}
+  if(S.tool==='barragemProjeto'){window.GeoMinePainelBarragem?.ponto(e);return;}
+  if(window.GeoMineBoxSelection?.guiaNoMapa(e.latlng,e.originalEvent))return;
   // Filled vector paths forward their stopped click here instead of firing
   // the map listener. Hatch picking must receive that same real click.
   if(S.tool==='cad-hatch'&&S._cadHatchMapHandler){S._cadHatchMapHandler(e);return;}
@@ -473,7 +476,7 @@ function onMapClick(e){
     else window.GeoMineRasterPieces?.avisoPerto(e,perto.L&&perto.L.name);
     return;
   }
-  if(S.tool==='select'){
+  if(S.tool==='select'||S.tool==='vertex'){
     /* Cliques no fundo e nos paths usam a mesma prioridade da árvore. */
     /* Tolerância de seleção não depende mais do ímã: com o snap desligado o
        clique tinha de acertar o traço no pixel, e linha fina ficava quase
@@ -596,10 +599,13 @@ function selectFinishedDrawing(L,f){
 }
 function prepareDrawingCommand(){return completeDrawing({quick:true});}
 function completeDrawing(options={}){
-  if(!['line','poly'].includes(S.tool)||!S.drawBuf.length)return true;
+  if(!['line','poly'].includes(S.tool)||!S.drawBuf.length&&!options.endIncomplete)return true;
   const minimum=S.tool==='poly'?3:2;
   const points=S.drawBuf.filter((p,i,a)=>!i||Math.abs(p[0]-a[i-1][0])>1e-9||Math.abs(p[1]-a[i-1][1])>1e-9);
-  if(points.length<minimum){toast('Marque ao menos '+minimum+' vértices para concluir o desenho.');return false;}
+  if(points.length<minimum){
+    if(options.endIncomplete){setTool('select');return true;}
+    toast('Marque ao menos '+minimum+' vértices para concluir o desenho.');return false;
+  }
   if(!finishDraw(options))return false;
   setTool('select');
   return true;

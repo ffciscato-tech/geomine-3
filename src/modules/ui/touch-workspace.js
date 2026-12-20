@@ -152,7 +152,7 @@ function install(doc){
   contacts.add(e.pointerId);cancelHold();
   const t=e.target,container=doc===document?mapElement():t.closest?.('canvas')||doc.body;
   const row=t.closest?.('.layer,.clsrow,.ghead,.grp'),inMap=container?.contains(t);
-  tap=contacts.size===1&&e.pointerType==='touch'&&doc===document&&inMap&&!input(t)&&!vertex(t)&&['point','line','poly'].includes(S.tool)?
+  tap=contacts.size===1&&e.pointerType==='touch'&&doc===document&&inMap&&!input(t)&&!vertex(t)&&['point','line','poly','barragemProjeto','diqueProjeto'].includes(S.tool)?
     {id:e.pointerId,x:e.clientX,y:e.clientY,at:Date.now(),project:S.projectId,tool:S.tool}:null;
   if(inMap){lastSurface=container;
    if(doc===document){const r=container.getBoundingClientRect();lastPoint={project:S.projectId,ll:map.containerPointToLatLng([e.clientX-r.left,e.clientY-r.top])};}}
@@ -163,8 +163,7 @@ function install(doc){
   const q=hold={id:e.pointerId,x:e.clientX,y:e.clientY,target:actionTarget,project:S.projectId,timer:0,pen:e.pointerType==='pen',distance:row?TREE_DRAG_DISTANCE:10};
   q.timer=setTimeout(()=>{
    if(hold!==q||contacts.size!==1||S.projectId!==q.project||!q.target.isConnected)return;
-   hold=null;consumed={x:q.x,y:q.y,until:Date.now()+900};
-   if(inMap&&doc===document&&!['select','pan'].includes(S.tool)){tap=null;key('Enter');return;}
+   hold=null;tap=null;consumed={x:q.x,y:q.y,until:Date.now()+900,secondary:true,id:q.id};
    q.target.dispatchEvent(Object.assign(new MouseEvent('contextmenu',{clientX:q.x,clientY:q.y,button:2,buttons:0,bubbles:true,cancelable:true,view:doc.defaultView}),{gmLongPress:true}));
   },550);
  },{capture:true,passive:true});
@@ -177,10 +176,18 @@ function install(doc){
  doc.addEventListener('pointerup',e=>{
   const q=sec;if(!q||q.id!==e.pointerId)return;sec=null;
   if(!secondary||S.projectId!==q.project||!q.target.isConnected||Math.hypot(e.clientX-q.x,e.clientY-q.y)>12)return;
-  secondary=false;consumed={x:q.x,y:q.y,until:Date.now()+900};sync();
-  q.target.dispatchEvent(new MouseEvent('contextmenu',{clientX:q.x,clientY:q.y,button:2,buttons:0,bubbles:true,cancelable:true,view:doc.defaultView}));
+  secondary=false;consumed={x:q.x,y:q.y,until:Date.now()+900,secondary:true,id:q.id};sync();
+  q.target.dispatchEvent(Object.assign(new MouseEvent('contextmenu',{clientX:q.x,clientY:q.y,button:2,buttons:0,bubbles:true,cancelable:true,view:doc.defaultView}),{gmLongPress:true}));
  },{capture:true,passive:true});
- const finish=e=>{contacts.delete(e.pointerId);if(hold?.id===e.pointerId)cancelHold();if(pen===e.pointerId)pen=null;if(e.type==='pointercancel'&&sec?.id===e.pointerId)sec=null;};
+ doc.addEventListener('contextmenu',e=>{
+  if(e.gmLongPress||doc!==document||!mapElement()?.contains(e.target)||input(e.target))return;
+  if(consumed?.secondary&&(suppressTap(e)||contacts.has(consumed.id)&&Math.hypot(e.clientX-consumed.x,e.clientY-consumed.y)<28)){e.preventDefault();e.stopImmediatePropagation();return;}
+  const q=hold||sec;
+  if(!q||!contacts.has(q.id))return;
+  cancelHold();if(sec){sec=null;secondary=false;sync();}tap=null;
+  consumed={x:e.clientX,y:e.clientY,until:Date.now()+900,secondary:true,id:q.id};
+ },true);
+ const finish=e=>{if(consumed?.secondary&&consumed.id===e.pointerId)consumed.until=Date.now()+900;contacts.delete(e.pointerId);if(hold?.id===e.pointerId)cancelHold();if(pen===e.pointerId)pen=null;if(e.type==='pointercancel'&&sec?.id===e.pointerId)sec=null;};
  doc.addEventListener('pointerup',finish,{capture:true,passive:true});doc.addEventListener('pointercancel',finish,{capture:true,passive:true});
  doc.addEventListener('pointercancel',()=>{tap=null;},{capture:true,passive:true});
  // Leaflet may discard the first compatibility click after a touch box/pan.
@@ -191,7 +198,9 @@ function install(doc){
   if(e.cancelable)e.preventDefault();consumed={x:q.x,y:q.y,until:Date.now()+900};
   const container=mapElement(),r=container?.getBoundingClientRect();if(!r)return;
   const ll=map.containerPointToLatLng([q.x-r.left,q.y-r.top]);
-  setTimeout(()=>{if(S.projectId===q.project&&S.tool===q.tool)onMapClick({latlng:ll,originalEvent:e});},0);
+  const entregar=()=>{if(S.projectId===q.project&&S.tool===q.tool)onMapClick({latlng:ll,originalEvent:e});};
+  if(q.tool==='diqueProjeto')root.GeoMinePainelDique.adiarToque(entregar);
+  else setTimeout(entregar,0);
  },{capture:true,passive:false});
  // Allow pointerup/touchend cleanup to reach the editor. Only the subsequent
  // compatibility click is consumed; swallowing release events strands drags.
@@ -236,7 +245,7 @@ function mount(){
     baixo, junto do snap, e liga/desliga os dois botões que ficam sobre o mapa. A escolha fica
     guardada no aparelho; o padrão continua ligado. */
  const BOX_ICON='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m7.500 12.500 2.500 2.500 5-6"/></svg>';
- const defs=[['overlay',BOX_ICON,'Mostrar ou ocultar os botões ✓ e mão livre sobre o mapa'],['secondary',SECONDARY_ICON,'Botão direito: o próximo toque (dedo ou caneta) abre o menu ou as propriedades'],['more','•••','Comandos por toque']];
+ const defs=[['overlay',BOX_ICON,'Mostrar ou ocultar os botões ✓ e mão livre sobre o mapa'],['secondary',SECONDARY_ICON,'Botão direito: o próximo toque encerra o comando ativo ou abre as propriedades da feição'],['more','•••','Comandos por toque']];
  bar.innerHTML=defs.map(([id,icon,title])=>'<button type="button" data-touch-action="'+id+'" title="'+title+'" aria-label="'+title+'"'+(['add','box','secondary','overlay'].includes(id)?' aria-pressed="false"':'')+'>'+icon+'</button>').join('');
  ($('mapTools')||$('main'))?.append(bar);
  bar.addEventListener('click',e=>{

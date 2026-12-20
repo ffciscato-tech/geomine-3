@@ -30,7 +30,7 @@ const KEY='geomine.canetaMouse.v1',TIP_KEY='geomine.canetaMouse.aviso.v1',TAP_PX
 /* Ferramentas em que um clique marca um ponto: nelas, levantar a caneta depois
    de arrastar vale como o clique do mouse naquele lugar. */
 const AIM=['point','line','poly','dren','measure','profile','geoSection','info','basin','barr','inund','lamina','cotado','estpick',
-  'riverChannelAxis','thalwegRegion','forma','bacia','baciaRampa','baciaExt','contBusca','selpoly',
+  'barragemProjeto','diqueProjeto','riverChannelAxis','thalwegRegion','forma','bacia','baciaRampa','baciaExt','contBusca','selpoly',
   'blastingBoundary','blastingDirection','cad-hatch','feature-style-brush'];
 const pointCommand=()=>AIM.includes(S.tool)||typeof S._pickPonto==='function'||typeof S._pickLimite==='function'||
   typeof ED!=='undefined'&&!!ED.pend;

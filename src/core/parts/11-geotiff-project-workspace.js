@@ -103,14 +103,12 @@ function resumoProjetoMcp(){
       grupos:caminhos.get(String(o.groupId))||[],visivel:treeNodeShown(n),crs:crs||null};
     if(n.t==='L'){c.geometria=o.gtype||null;c.feicoes=o.features?.length??null;}
     if(n.t==='R'&&d){
-      c.gradeProjeto=grade(d,crs);
-      const fonte=rasterGradeDaFonte(d);
+      const fonte=topoMultirres(o)?null:rasterGradeOriginalInformada(o);
       if(fonte){
-        c.gradeOriginal=grade(fonte,fonte.crs);
-        c.origemDaGrade={tiff:'GeoTIFF vinculado',memoria:'Grade integral em memória',registro:'Dimensões registradas no projeto'}[fonte.origem];
-      }else if(d.native===true&&!d.resampled){
-        c.gradeOriginal=c.gradeProjeto;c.origemDaGrade='Grade nativa salva no projeto';
+        c.gradeOriginal=grade(fonte,fonte.crs||crs);
+        c.origemDaGrade={tiff:'GeoTIFF vinculado',memoria:'Grade integral em memória',registro:'Dimensões registradas no projeto'}[fonte.origem]||'Grade nativa da superfície';
       }
+      c.gradeProjeto=grade(d,crs);
       if(window.GeoMineCZonal?.isC(o))c.coeficiente=GeoMineCZonal.dadosDoCoeficiente(o);
     }
     return c;
@@ -588,6 +586,7 @@ function projectNativeRestoreNotice(item,kind){
 }
 async function projectAutoSaveRaster(r,askPermission,queued=false){
   if(!r||!r.d)return false;
+  if(topoMultirres(r))return true;
   if(!queued&&window.GeoMineNativeReuse)return GeoMineNativeReuse.serialize(r,()=>projectAutoSaveRaster(r,askPermission,true));
   /* Superfície TIN é malha vetorial: vive no .ccmgis como vértices e
      triângulos — jamais é gravada como raster (ASC/TIFF) na pasta */
@@ -630,7 +629,7 @@ async function projectAutoSaveRaster(r,askPermission,queued=false){
       grade=projectNativeRasterLargestCurrentGrid(r);
       try{ if(fonteConfirmada&&precisaFonte(r.d)) grade=await demFull(r.d); }catch(e){ grade=projectNativeRasterLargestCurrentGrid(r); }
       const recorteC=window.GeoMineCZonal?.isC(r)&&r.runoffMeta?.meanScope==='clipped-valid-area';
-      const bytes=recorteC?GeoMineCZonal.tiffFile(r,grade).buffer:gridParaGeoTIFF(grade,grade.crs||S.workCRS,-9999);
+      const bytes=recorteC?GeoMineCZonal.tiffFile(r,grade).buffer:gridParaGeoTIFF(grade,grade.crs||S.workCRS,-9999,rasterMetadadosDasFaces(r,grade,grade.crs||S.workCRS));
       arquivoNativo=new Blob([bytes],{type:'image/tiff'});
     }
     if(!current())return false;
@@ -752,6 +751,10 @@ async function projectAttachNativeRaster(r,file,options={}){
     const wasDem=S.hidro&&S.hidro.dem===previous;
     // A prévia e seus valores não mudaram. Preservar também as estatísticas
     // evita varrer novamente a grade inteira na primeira janela de tiles.
+    const faces=rasterMalhaSalvaDaCaixa(r);
+    if(faces)malhaRasterDaCaixa.set(g,faces);
+    const triOriginal=Object.getOwnPropertyDescriptor(previous,'tin');
+    if(triOriginal)Object.defineProperty(g,'tin',triOriginal);
     r.d=g;r.srcName=file.name||r.srcName;
     r._projectSourceRaw=staged._projectSourceRaw;r._projectNativeBinding=staged._projectNativeBinding;
     r._projectGrid=grid;r.demHD=true;r.dispFull=true;delete r._demHDLegacy;
@@ -775,7 +778,7 @@ async function projectAttachNativeRaster(r,file,options={}){
   }finally{if(!committed)await projectCloseNativeRasterSource(tiff);}
 }
 async function projectRestoreNativeRaster(r,background=false){
-  if(!r||!r.d||r.tinPuro)return false;
+  if(!r||!r.d||r.tinPuro||topoMultirres(r))return false;
   if(projectRasterReady(r))return true;
   const pending=projectRasterRestores.get(r);
   if(pending&&pending.current())return pending.promise;
@@ -979,7 +982,7 @@ async function exportaMDT(r){
   const fmt=((document.getElementById('rasExpFmt')||{}).value)||'tif';
   const res=((document.getElementById('rasExpRes')||{}).value)||'nativa';
   let g=r.d;
-  if(res==='nativa'){
+  if(res==='nativa'||topoMultirres(r)){
     const q=await gridBruto(r,'exportar o MDT');
     if(!q){ toast('Exportação cancelada — sem a grade bruta'); return; }
     g=q;
@@ -992,7 +995,7 @@ async function exportaMDT(r){
   try{
     const base=(r.name||'MDT').replace(/[^\w.-]+/g,'_');
     if(fmt==='tif'){
-      const buf=r.runoffMeta?.meanScope==='clipped-valid-area'?GeoMineCZonal.tiffFile(r,g).buffer:gridParaGeoTIFF(g,g.crs||S.workCRS,-9999);
+      const buf=r.runoffMeta?.meanScope==='clipped-valid-area'?GeoMineCZonal.tiffFile(r,g).buffer:gridParaGeoTIFF(g,g.crs||S.workCRS,-9999,rasterMetadadosDasFaces(r,g,g.crs||S.workCRS));
       await download(new Blob([buf],{type:'application/octet-stream'}), base+'.tif');
     } else if(fmt==='asc'){
       await download(new Blob([gridParaASC(g,-9999)],{type:'application/octet-stream'}), base+'.asc');

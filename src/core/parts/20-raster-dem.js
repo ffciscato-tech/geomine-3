@@ -14,6 +14,251 @@ function hipsoColor(t){
     return lerpHex(c0,c1,(t-t0)/(t1-t0||1)); } }
   return HIPSO[HIPSO.length-1][1];
 }
+const malhaRasterDaCaixa=new WeakMap();
+function rasterComponentesMalha(mesh){
+    const xs=[],ys=[],zs=[],pos=mesh.positions;
+    for(let k=0;k<pos.length;k+=3){xs.push(pos[k]);ys.push(pos[k+1]);zs.push(pos[k+2]);}
+    return {xs,ys,zs,tri:mesh.indices};
+}
+// As amostras de elevação continuam em uma única banda Float32 padrão. As
+// faces opcionais permitem redesenhar as quebras e o recorte ao reabrir o TIFF.
+function rasterCodificaFaces(t,x0,y0,tri){
+  const n=t.xs.length,x=new Float32Array(n),y=new Float32Array(n),z=new Float32Array(n);
+  for(let i=0;i<n;i++){x[i]=t.xs[i]-x0;y[i]=t.ys[i]-y0;z[i]=t.zs[i];}
+  return {n,x:f32ToB64(x),y:f32ToB64(y),z:f32ToB64(z),tri:f32ToB64(tri)};
+}
+
+function rasterAssinaturaDasCotas(g){
+  const z=g.z,tmp=new Float32Array(1),bits=new Uint32Array(tmp.buffer);
+  let h=2166136261;
+  for(let i=0;i<z.length;i++){
+    tmp[0]=Number.isFinite(z[i])?z[i]:-9999;
+    h=Math.imul(h^bits[0],16777619);
+  }
+  return (h>>>0).toString(16);
+}
+
+function rasterMetadadosDasFaces(r,g,crs){
+  const t=rasterMalhaSalvaDaCaixa(r);
+  if(!t||!t.tri.length||!g.z||g.nc!==r.d.nc||g.nr!==r.d.nr||
+     g.xll!==r.d.xll||g.yll!==r.d.yll||g.cs!==r.d.cs||(g.csy||g.cs)!==(r.d.csy||r.d.cs)||
+     crs!==S.workCRS)return;
+  const rings=rasterClipRings(r)||[];
+  // O diretório TIFF é lido por inteiro por leitores móveis, inclusive ao
+  // abrir uma janela pequena de um arquivo grande. Limitar seu custo em RAM.
+  if(16*t.xs.length+6*t.tri.length+50*rings.reduce((n,a)=>n+a.length,0)>8*1024*1024)return;
+  const faces=rasterCodificaFaces(t,g.xll,g.yll,Uint32Array.from(t.tri));
+  const dados={v:1,crs,grade:[g.nc,g.nr,g.xll,g.yll,g.cs,g.csy||g.cs],assinatura:rasterAssinaturaDasCotas(g),faces,rings};
+  return {metadata:{GEOMINE_SUPERFICIE:JSON.stringify(dados)}};
+}
+
+function rasterRestaurarFacesDoTIFF(r){
+  const d=r.d;
+  let txt;
+  try{txt=d._img0?.getGDALMetadata?.()?.GEOMINE_SUPERFICIE;}catch{return;}
+  if(typeof txt!=='string'||txt.length>8*1024*1024)return;
+  try{
+    // geotiff.js pode entregar as aspas do Item GDAL ainda escapadas em XML.
+    const v=JSON.parse(txt.replace(/&quot;/g,'"')),t=v.faces,n=t?.n;
+    const grade=[d.nc,d.nr,d.xll,d.yll,d.cs,d.csy||d.cs];
+    if(v.v!==1||v.crs!==S.workCRS||v.crs!==(d.srcCRS||d.crs||S.workCRS)||
+       !Array.isArray(v.grade)||v.grade.length!==6||!v.grade.every((q,i)=>Number.isFinite(q)&&Math.abs(q-grade[i])<1e-7)||
+       !Number.isSafeInteger(n)||n<3||!['x','y','z'].every(k=>typeof t[k]==='string'&&t[k].length===4*Math.ceil(n*4/3))||
+       typeof t.tri!=='string'||!Array.isArray(v.rings)||!v.rings.every(a=>Array.isArray(a)&&a.length>=3&&a.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))))return;
+    if(v.assinatura!==rasterAssinaturaDasCotas(d))return;
+    const rx=b64ToF32(t.x),ry=b64ToF32(t.y),rz=b64ToF32(t.z),idx=b64ToU32(t.tri);
+    if(rx.length!==n||ry.length!==n||rz.length!==n||!idx.length||idx.length%3||idx.some(i=>i>=n))return;
+    const pos=new Float64Array(3*n);
+    for(let i=0;i<n;i++){
+      if(!Number.isFinite(rx[i])||!Number.isFinite(ry[i])||!Number.isFinite(rz[i]))return;
+      pos[3*i]=d.xll+rx[i];pos[3*i+1]=d.yll+ry[i];pos[3*i+2]=rz[i];
+    }
+    rasterGuardaFacesDoRecorte(r,{positions:pos,indices:idx});
+    r._tinAutoClip=false;r._exactClipRings=v.rings;
+  }catch{return;} // Um leitor externo pode ter reescrito os metadados opcionais.
+}
+
+function rasterMalhaSalvaDaCaixa(r){
+  const tin=malhaRasterDaCaixa.get(r.d);
+  return tin&&tin.mesh===r._tinMesh?tin:null;
+}
+function rasterGuardaFacesDoRecorte(r,mesh){
+  r._tinMesh=mesh;
+  malhaRasterDaCaixa.set(r.d,{...rasterComponentesMalha(mesh),mesh,recorte:true});
+}
+
+// Desenho contínuo dos produtos que conservaram a superfície de projeto.
+// O primeiro passe usa o centro de cada pixel. Só nas bordas, nos furos e
+// nas mudanças de face se compõem as cores e a cobertura de subpixels.
+function rasterPintarFaces(ctx,r,tin,mn,rng,xy,aceita){
+  const w=ctx.canvas.width,h=ctx.canvas.height,img=ctx.createImageData(w,h),rgba=img.data;
+  const faces=new Int32Array(w*h),p=[0,0],amostra={z:new Float64Array(1)},cor=[0,0,0],plano={};
+  const pintar=rasterPainter(r,mn,rng),sombra=['hs','hipso_hs'].includes(r.style?.mode);
+  let ultima=-1,luz;
+  function ler(x,y){
+    xy(x,y,p);
+    if(aceita&&!aceita(p[0],p[1]))return 0;
+    const z=tinSampleZ(tin,p[0],p[1],plano);
+    if(!Number.isFinite(z))return 0;
+    amostra.z[0]=z;
+    if(sombra&&ultima!==plano.face){ultima=plano.face;luz=hillValGradiente(plano.dx,plano.dy);}
+    pintar(amostra,0,amostra.z,cor,luz);
+    return plano.face+1;
+  }
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=y*w+x,k=i*4;
+    faces[i]=ler(x+.5,y+.5);
+    if(!faces[i])continue;
+    rgba[k]=cor[0];rgba[k+1]=cor[1];rgba[k+2]=cor[2];rgba[k+3]=255;
+  }
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=y*w+x,f=faces[i];
+    if(x>0&&y>0&&x+1<w&&y+1<h&&
+       faces[i-1]===f&&faces[i+1]===f&&faces[i-w]===f&&faces[i+w]===f&&
+       faces[i-w-1]===f&&faces[i-w+1]===f&&faces[i+w-1]===f&&faces[i+w+1]===f)continue;
+    let red=0,green=0,blue=0,n=0;
+    for(let sy=0;sy<4;sy++)for(let sx=0;sx<4;sx++){
+      if(!ler(x+(sx+.5)/4,y+(sy+.5)/4))continue;
+      red+=cor[0];green+=cor[1];blue+=cor[2];n++;
+    }
+    const k=i*4;
+    if(n){rgba[k]=red/n;rgba[k+1]=green/n;rgba[k+2]=blue/n;}
+    rgba[k+3]=255*n/16;
+  }
+  ctx.putImageData(img,0,0);
+  for(let i=3;i<rgba.length;i+=4)if(rgba[i])return true;
+  return false;
+}
+
+// Converte a malha regular de âncoras da projeção em coordenadas da obra.
+// As posições são bordas de pixel, tanto na folha quanto em tiles adjacentes.
+function rasterXYDasAncoras(sx,sy,n,passoX,passoY){
+  return (x,y,p)=>{
+    const col=Math.min(n-2,Math.floor(x/passoX)),lin=Math.min(n-2,Math.floor(y/passoY));
+    const k=lin*n+col,fx=x/passoX-col,fy=y/passoY-lin;
+    const a=(1-fx)*(1-fy),b=fx*(1-fy),c=(1-fx)*fy,d=fx*fy;
+    p[0]=a*sx[k]+b*sx[k+1]+c*sx[k+n]+d*sx[k+n+1];
+    p[1]=a*sy[k]+b*sy[k+1]+c*sy[k+n]+d*sy[k+n+1];
+  };
+}
+
+// Para a imagem inteira, varrer apenas o intervalo coberto em cada linha de
+// cada triângulo evita procurar a face em milhões de posições na mesma rampa.
+function rasterCanvasDaMalha(r,d,crs,tin,mn,rng){
+  const cv=document.createElement('canvas'),am=document.createElement('canvas');
+  const fator=Math.max(1,Math.min(3,1024/Math.max(d.nc,d.nr)));
+  cv.width=Math.round(d.nc*fator);cv.height=Math.round(d.nr*fator);
+  const ss=cv.width*cv.height<=800000?2:1;
+  const w=am.width=cv.width*ss,h=am.height=cv.height*ss,ctx=am.getContext('2d');
+  const a=ctx.createImageData(w,h),rgba=a.data,{xs,ys,zs,tri}=tin;
+  const leste=d.nc*d.cs,norte=d.nr*(d.csy||d.cs),topo=d.yll+norte;
+  const conv=crs===S.workCRS?null:proj4(S.workCRS,crs);
+  const sx=x=>(x-d.xll)*w/leste,sy=y=>(topo-y)*h/norte;
+  const xx=new Float64Array(xs.length),yy=new Float64Array(ys.length);
+  for(let i=0;i<xs.length;i++){
+    if(conv){const p=conv.forward([xs[i],ys[i]]);xx[i]=sx(p[0]);yy[i]=sy(p[1]);}
+    else{xx[i]=sx(xs[i]);yy[i]=sy(ys[i]);}
+  }
+  const pintar=rasterPainter(r,mn,rng),sombra=['hs','hipso_hs'].includes(r.style?.mode);
+  const v={z:new Float64Array(1)},cor=[0,0,0];
+  for(let i=tri.length-3;i>=0;i-=3){
+    let u=tri[i],b=tri[i+1],c=tri[i+2];
+    if(yy[u]>yy[b])[u,b]=[b,u];
+    if(yy[b]>yy[c])[b,c]=[c,b];
+    if(yy[u]>yy[b])[u,b]=[b,u];
+    const x0=xx[u],y0=yy[u],x1=xx[b],y1=yy[b],x2=xx[c],y2=yy[c];
+    const dx1=x1-x0,dx2=x2-x0,dy1=y1-y0,dy2=y2-y0,den=dx1*dy2-dx2*dy1;
+    if(Math.abs(den)<1e-12||dy2<=0)continue;
+    const z0=zs[u],dz1=zs[b]-z0,dz2=zs[c]-z0;
+    const zx=(dz1*dy2-dz2*dy1)/den,zy=(dx1*dz2-dx2*dz1)/den;
+    let luz;
+    if(sombra){
+      const ux=xs[b]-xs[u],uy=ys[b]-ys[u],vx=xs[c]-xs[u],vy=ys[c]-ys[u],det=ux*vy-vx*uy;
+      if(det===0)continue;
+      luz=hillValGradiente((dz1*vy-dz2*uy)/det,(ux*dz2-vx*dz1)/det);
+    }
+    const j0=Math.max(0,Math.ceil(y0-.5)),j1=Math.min(h,Math.ceil(y2-.5));
+    for(let j=j0;j<j1;j++){
+      const y=j+.5,left=x0+(y-y0)*dx2/dy2;
+      const right=y<y1?x0+(y-y0)*dx1/dy1:x1+(y-y1)*(x2-x1)/(y2-y1);
+      const col=Math.max(0,Math.ceil(Math.min(left,right)-.5)),end=Math.min(w,Math.ceil(Math.max(left,right)-.5));
+      let z=z0+(col+.5-x0)*zx+(y-y0)*zy;
+      for(let x=col,k=(j*w+col)*4;x<end;x++,k+=4,z+=zx){
+        v.z[0]=z;pintar(v,0,v.z,cor,luz);
+        rgba[k]=cor[0];rgba[k+1]=cor[1];rgba[k+2]=cor[2];rgba[k+3]=255;
+      }
+    }
+  }
+  ctx.putImageData(a,0,0);
+  const rings=rasterClipRings(r);
+  if(rings?.length){
+    ctx.save();ctx.globalCompositeOperation='destination-in';ctx.beginPath();
+    for(const ring of rings){
+      for(let i=0;i<ring.length;i++){const p=conv?conv.forward(ring[i]):ring[i];
+        if(i===0)ctx.moveTo(sx(p[0]),sy(p[1]));else ctx.lineTo(sx(p[0]),sy(p[1]));}
+      ctx.closePath();
+    }
+    ctx.fill('evenodd');ctx.restore();
+  }
+  if(ss===1)return am;
+  cv.getContext('2d').drawImage(am,0,0,cv.width,cv.height);am.width=am.height=1;return cv;
+}
+
+function rasterMalhaParaPintura(r){
+  return ['hs','hipso','hipso_hs','gray','solida'].includes(r.style?.mode||'hipso')
+    ?rasterMalhaSalvaDaCaixa(r):null;
+}
+
+/* Colore a fração coberta de cada pixel atravessado pelo perímetro. A máscara
+   vetorial aplicada pelo canvas fornece sua opacidade. A cota vem da face que
+   realmente toca o pixel, inclusive nas reentrâncias e nos anéis de furos. */
+function rasterPintaBorda(r,d,crs,rings,tin,px,pinta){
+  const csY=d.csy||d.cs,amostra={z:new Float64Array(1)},cor=[0,0,0];
+  const grad=['hs','hipso_hs'].includes(r.style.mode)?{}:null;
+  function pixel(p){
+    const q=crs===S.workCRS?p:reproj(S.workCRS,crs,...p);
+    return [(q[0]-d.xll)/d.cs,d.nr-(q[1]-d.yll)/csY];
+  }
+  function cruzamentos(a,b,limite,ts){
+    if(a===b)return;
+    const fim=Math.min(limite,Math.ceil(Math.max(a,b))-1);
+    for(let k=Math.max(0,Math.floor(Math.min(a,b))+1);k<=fim;k++)ts.push((k-a)/(b-a));
+  }
+  for(const ring of rings){
+    if(ring.length<3)continue;
+    let a=ring.at(-1),p=pixel(a);
+    for(const b of ring){
+      const q=pixel(b),ts=[0,1],dx=b[0]-a[0],dy=b[1]-a[1];
+      cruzamentos(p[0],q[0],d.nc,ts);
+      cruzamentos(p[1],q[1],d.nr,ts);
+      ts.sort((x,y)=>x-y);
+      for(let i=1;i<ts.length;i++){
+        if(ts[i]<=ts[i-1])continue;
+        const t=(ts[i]+ts[i-1])/2,col=Math.floor(p[0]+t*(q[0]-p[0])),row=Math.floor(p[1]+t*(q[1]-p[1]));
+        if(col<0||col>=d.nc||row<0||row>=d.nr)continue;
+        const offset=4*(row*d.nc+col);
+        if(px[offset+3])continue;
+        const x=a[0]+t*dx,y=a[1]+t*dy;
+        amostra.z[0]=tinSampleZ(tin,x,y,grad);
+        if(!Number.isFinite(amostra.z[0])){
+          // Um nó salvo em precisão relativa pode cair no outro lado da aresta
+          // por micrômetros. Procura a face em ambos os lados, a 1/1000 de pixel.
+          const comprimento=Math.hypot(q[0]-p[0],q[1]-p[1]);
+          if(!comprimento)continue;
+          const delta=.001/comprimento;
+          amostra.z[0]=tinSampleZ(tin,x-dy*delta,y+dx*delta,grad);
+          if(!Number.isFinite(amostra.z[0]))amostra.z[0]=tinSampleZ(tin,x+dy*delta,y-dx*delta,grad);
+          if(!Number.isFinite(amostra.z[0]))continue;
+        }
+        if(pinta(amostra,0,amostra.z,cor,grad?hillValGradiente(grad.dx,grad.dy):undefined)){
+          px[offset]=cor[0];px[offset+1]=cor[1];px[offset+2]=cor[2];px[offset+3]=255;
+        }
+      }
+      a=b;p=q;
+    }
+  }
+}
+
 function hillVal(d,k,z){
   const r=(k/d.nc)|0,c=k%d.nc;
   if(r<1||c<1||r>=d.nr-1||c>=d.nc-1) return 200;
@@ -21,8 +266,10 @@ function hillVal(d,k,z){
   const zc=z[k];
   const zl=isNaN(z[k-1])?zc:z[k-1], zr=isNaN(z[k+1])?zc:z[k+1];
   const zu=isNaN(z[k-d.nc])?zc:z[k-d.nc], zd=isNaN(z[k+d.nc])?zc:z[k+d.nc];
+  return hillValGradiente((zr-zl)/(2*d.cs),(zu-zd)/(2*d.cs));
+}
+function hillValGradiente(dzdx,dzdy){
   const az=315*Math.PI/180, alt=45*Math.PI/180;
-  const dzdx=(zr-zl)/(2*d.cs), dzdy=(zu-zd)/(2*d.cs);
   const sl=Math.atan(Math.hypot(dzdx,dzdy)), asp=Math.atan2(dzdy,-dzdx);
   let hs=Math.cos(alt)*Math.cos(sl)+Math.sin(alt)*Math.sin(sl)*Math.cos(az-asp);
   // LUZ AMBIENTE: piso de iluminação p/ taludes íngremes não virarem preto.
@@ -35,7 +282,7 @@ function hillVal(d,k,z){
    transformacao (rapido: ~1k projecoes em vez de 1 por celula). O modo
    nearest e reservado para a visualizacao Original: evita inventar valores
    intermediarios e conserva a leitura pixel a pixel do GeoTIFF. */
-function warpRaster(d, fwd /*fn (x,y)->[X,Y] de src p/ dst*/, inv /*dst->src*/, resample){
+function warpRaster(d, fwd /*fn (x,y)->[X,Y] de src p/ dst*/, inv /*dst->src*/, resample, passoDestinoY){
   const {nc,nr,cs,xll,yll,z}=d;
   /* A grade de origem pode ter célula RETANGULAR — o download de MDE vinha
      produzindo 61,47 × 41,65 m. Ler só cs e usá-lo nos dois eixos esticava a
@@ -51,7 +298,8 @@ function warpRaster(d, fwd /*fn (x,y)->[X,Y] de src p/ dst*/, inv /*dst->src*/, 
     .forEach(([x,y])=>{const [X,Y]=fwd(x,y);
       if(X<mnX)mnX=X; if(X>mxX)mxX=X; if(Y<mnY)mnY=Y; if(Y>mxY)mxY=Y;});
   }
-  const nc2=Math.max(2,Math.ceil((mxX-mnX)/cs)), nr2=Math.max(2,Math.ceil((mxY-mnY)/cs));
+  const passoY=passoDestinoY??cs;
+  const nc2=Math.max(2,Math.ceil((mxX-mnX)/cs)), nr2=Math.max(2,Math.ceil((mxY-mnY)/passoY));
   // malha de âncoras da transformação INVERSA (dst -> src), 33x33
   const NA=32;
   const ax=new Float64Array((NA+1)*(NA+1)), ay=new Float64Array((NA+1)*(NA+1));
@@ -72,7 +320,7 @@ function warpRaster(d, fwd /*fn (x,y)->[X,Y] de src p/ dst*/, inv /*dst->src*/, 
   const Z=(rr,cc)=>{ if(rr<0||cc<0||rr>=nr||cc>=nc) return NaN; return z[rr*nc+cc]; };
   const zOut=new Float32Array(nc2*nr2),coverOut=d._coverDetail?new Uint8Array(nc2*nr2):null;
   for(let r=0;r<nr2;r++){
-    const Y=mnY+(nr2-1-r+0.5)*cs;                   // linha 0 = topo; célula EXATA = cs
+    const Y=mnY+(nr2-1-r+0.5)*passoY;                   // linha 0 = topo; célula EXATA = cs
     for(let c=0;c<nc2;c++){
       const X=mnX+(c+0.5)*cs;
       const [sx,sy]=srcOf(X,Y);
@@ -96,7 +344,7 @@ function warpRaster(d, fwd /*fn (x,y)->[X,Y] de src p/ dst*/, inv /*dst->src*/, 
       zOut[r*nc2+c]=sw>1e-12?sv/sw:NaN;
     }
   }
-  return {nc:nc2,nr:nr2,cs,xll:mnX,yll:mnY,z:zOut,...(coverOut?{_coverDetail:coverOut}:{})};
+  return {nc:nc2,nr:nr2,cs,...(passoDestinoY!=null?{csy:passoY}:{}),xll:mnX,yll:mnY,z:zOut,...(coverOut?{_coverDetail:coverOut}:{})};
 }
 
 /* Recupera o limite analítico da superfície, inclusive em projetos antigos
@@ -211,20 +459,20 @@ function rasterPainter(r,mn,rng){
     let g=40+190*(v-mn)/rng; if(g>255)g=255; if(g<0)g=0;
     out[0]=out[1]=out[2]=g; return true;
   };
-  if(modo==='hs') return (d,k,z,out)=>{
+  if(modo==='hs') return (d,k,z,out,luz)=>{
     if(isNaN(d.z[k]))return false;
-    const hv=hillVal(d,k,z); out[0]=out[1]=out[2]=hv>255?255:hv; return true;
+    const hv=luz??hillVal(d,k,z); out[0]=out[1]=out[2]=hv>255?255:hv; return true;
   };
   const NL=2048, lut=new Uint8Array(NL*3);
   for(let i=0;i<NL;i++){ const c=px(hipsoColor(i/(NL-1)));
     lut[i*3]=c[0]; lut[i*3+1]=c[1]; lut[i*3+2]=c[2]; }
   const sombra=(modo==='hipso_hs');
-  return (d,k,z,out)=>{
+  return (d,k,z,out,luz)=>{
     const v=d.z[k]; if(isNaN(v))return false;
     let t=(v-mn)/rng; t=t<0?0:(t>1?1:t);
     const o=((t*(NL-1)+0.5)|0)*3;   /* arredonda: metade do erro de quantização */
     let R=lut[o],G=lut[o+1],B=lut[o+2];
-    if(sombra){ const hv=hillVal(d,k,z)/255*1.25; R*=hv; G*=hv; B*=hv;
+    if(sombra){ const hv=(luz??hillVal(d,k,z))/255*1.25; R*=hv; G*=hv; B*=hv;
       if(R>255)R=255; if(G>255)G=255; if(B>255)B=255; }
     out[0]=R; out[1]=G; out[2]=B; return true;
   };
@@ -233,27 +481,30 @@ function rasterCanvas(r, gsrc, clipCRS){
   const d=gsrc||r.d;
   const cv=document.createElement('canvas'); if(!cv.getContext) return null;
   cv.width=d.nc; cv.height=d.nr;
-  const ctx=cv.getContext('2d'); const im=ctx.createImageData(d.nc,d.nr);
   const stNativo=r.dispFull&&r.d&&r.d._sourceStats&&
       (r.d._sourceStats.exact||d===r.d)?r.d._sourceStats:null,
     st=stNativo||(r.dispFull&&d!==r.d
       ?(r._stFull||(r._stFull=rasterStats(d)))
       :(r._st||(r._st=rasterStats(r.d)))),
     mn=st.mn,mx=st.mx,rng=(mx-mn)||1;
-  const z=d.zf||d.z;
+  const faces=rasterMalhaParaPintura(r);
+  // No mapa os tiles assumem a visualização detalhada das grades extensas.
+  if(faces&&d.nc*d.nr<=1500000)return rasterCanvasDaMalha(r,d,clipCRS||S.workCRS,faces,mn,rng);
+  const ctx=cv.getContext('2d'),im=ctx.createImageData(d.nc,d.nr),z=d.zf||d.z;
   const pinta=rasterPainter(r,mn,rng), cor=[0,0,0], px=im.data;
   for(let k=0;k<d.nc*d.nr;k++){
     const o=k*4;
     if(!pinta(d,k,z,cor)){ px[o+3]=0; continue; }
     px[o]=cor[0]; px[o+1]=cor[1]; px[o+2]=cor[2]; px[o+3]=255;
   }
+  const rings=rasterClipRings(r),tin=rings?.length&&faces;
+  if(tin)rasterPintaBorda(r,d,clipCRS||S.workCRS,rings,tin,px,pinta);
   ctx.putImageData(im,0,0);
   /* O NoData da grade sempre termina no centro/na borda de uma célula e,
      portanto, desenha a conhecida "escadinha". Para uma TIN recortada
      conservamos também o contorno analítico e aplicamos esse contorno como
      máscara vetorial antialias no canvas. Isto afeta somente a apresentação:
      as faces 3D continuam sendo os triângulos exatos de r._tinMesh. */
-  const rings=rasterClipRings(r);
   if(rings&&rings.length){
     const dstCRS=clipCRS||S.workCRS;
     ctx.save();
@@ -311,6 +562,11 @@ function reduceGrid(g, maxCells, maxSide){
 /* PLOTAGEM — imagem do raster no CRS de trabalho (a grade pode ser reduzida
    somente para caber no canvas). Cacheada por estilo, grade e revisão.       */
 async function rasterURLPlot(r,options={}){
+  if(r.style?.mode==='ortofoto'&&r.src?.ortofotoSuperficie){
+    const p=await tinOrtofoto.projetar(r.src.ortofotoSuperficie,S.workCRS);
+    r._urlPlotBounds=p.bounds;
+    return options.withBounds?p:p.url;
+  }
   // Ajustar a escala da prévia usa a grade já carregada. TIFF nativo só é
   // necessário na saída em alta resolução, não a cada movimento da barra.
   let g=rasGradeCobertura(r)||(options.preview&&r.d?.z?r.d:await gridProd(r,'plotar a superfície'));
@@ -373,12 +629,12 @@ function gradeParaTela(g, resample){
    Devolve {cv, b} com b já em Web Mercator, ou o original se não houver o que
    reprojetar.
    --------------------------------------------------------------------------- */
-function warpCanvasWM(cv, b, sourceCRS){
+function warpCanvasWM(cv, b, sourceCRS, targetCRS='EPSG:3857'){
   const workCRS=sourceCRS||S.workCRS;
-  if(!cv || workCRS==='EPSG:3857') return {cv, b, wm:false};
+  if(!cv || workCRS===targetCRS) return {cv, b, wm:false};
   try{
-    const fwd=(x,y)=>reproj(workCRS,'EPSG:3857',x,y);
-    const inv=(X,Y)=>reproj('EPSG:3857',workCRS,X,Y);
+    const fwd=(x,y)=>reproj(workCRS,targetCRS,x,y);
+    const inv=(X,Y)=>reproj(targetCRS,workCRS,X,Y);
     let mnX=Infinity,mnY=Infinity,mxX=-Infinity,mxY=-Infinity;
     const NB=32;
     for(let i=0;i<=NB;i++){ const t=i/NB;
@@ -628,7 +884,11 @@ function renderRaster(r,options={}){
   /* Uma superfície recalculada com as mesmas dimensões também precisa
      invalidar a malha 3D. */
   if(r){r._rev=(+r._rev||0)+1;
+    for(const q of S.rasters)if(topoMultirres(q)&&q.src.sources.some(f=>String(f.rasterId)===String(r.id)))demTilesRefresh(q);
     if(S._view==='v3d'&&typeof v3Auto==='function')setTimeout(()=>v3Auto(),0);}
+  if(r?.style?.mode==='ortofoto'&&r.src?.ortofotoSuperficie){
+    return tinOrtofoto.mapa(r,r.src.ortofotoSuperficie).catch(e=>toast('Falha ao exibir a ortofoto recortada. '+e.message));
+  }
   /* Superfície TIN nunca é desenhada como raster */
   if(r&&r.tinPuro&&r.d&&r.d.tin){ if(renderTinMalha2D(r))return; }
   /* Religar o original não muda nenhum pixel da prévia já exibida. Não
@@ -672,7 +932,7 @@ function renderRaster(r,options={}){
   r._url=cv.toDataURL('image/png');
   r.overlay=L2.imageOverlay(r._url,[[sw[1],sw[0]],[ne[1],ne[0]]],
     {opacity:r.style.opacity, pane:panelDaCamada('R'+r.id),
-     className:nativoNoOverlay?'geomine-raster-native-pixels':''});
+     className:nativoNoOverlay&&!rasterMalhaParaPintura(r)?'geomine-raster-native-pixels':''});
   if(r.visible) r.overlay.addTo(map);
   /* Com tiles ligados, o preview não pode voltar por cima: os tiles assumem e
      são redesenhados com o estilo novo. */
@@ -708,6 +968,7 @@ function orthoColorReader(image){
    automaticamente — sem digitar cantos. Suporta pirâmides (COG) e leitura
    por blocos, como o parseTIFF de banda única.                              */
 async function addRGBFromTIFF(f, fname, fsize,control){
+  const treeDestination=control&&Object.hasOwn(control,'treeDestination')?control.treeDestination:destinoNaArvore();
   await window.GeoMineImportRecovery?.before(control);
   const originalFile=f;if(!control?.tiff)f=await window.GeoMineOriginalSources?.stageFile?.(f,{...control,sourceKind:'ortho'})||f;
   await rasterImportWait(ensureGeoTIFF(),control);
@@ -720,7 +981,7 @@ async function addRGBFromTIFF(f, fname, fsize,control){
   // S.img._tiff e é relido em resolução plena na hora de plotar (ver orthoWindow).
   // Em aparelho móvel o teto de memória da aba é bem menor: preview menor evita
   // que o Chrome do Android mate a aba (sintoma: o app "recarrega sozinho").
-  const movel=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||/Mac/i.test(navigator.platform||'')&&navigator.maxTouchPoints>1;
+  const movel=geoMineTabletBrowser();
   const mem=navigator.deviceMemory||0;                 // GB (Chrome/Android informa)
   // A prévia serve para abrir o mapa; os tiles visíveis usam o TIFF original.
   const MAXPX = window.GeoMineOrthoFirstFrame?.previewLimit?.()||((!movel || mem>=6) ? 4096 : 2560);
@@ -822,7 +1083,7 @@ async function addRGBFromTIFF(f, fname, fsize,control){
   if(globalThis.GeoMineRasterImport)GeoMineRasterImport.release(tiff);
   if(S.img)registraOrtoParaDrape(S.img);
   if(S.img&&S.img.overlay) map.removeLayer(S.img.overlay);
-  S.img={url:null, overlay:null, b, name:fname.replace(/\.[^.]+$/,''), visible:true,
+  S.img={url:null, overlay:null, b,groupId:S.img?.groupId??null, name:fname.replace(/\.[^.]+$/,''), visible:true,
          src:{file:fname, size:fsize, at:new Date().toISOString()},
          _sourceCRS:S.workCRS,
          _id:id, _w:w, _h:h, _nd:(nd!=null),
@@ -840,6 +1101,7 @@ async function addRGBFromTIFF(f, fname, fsize,control){
   try{Object.defineProperty(S.img,'_sourceRaw',{value:f,writable:true,configurable:true});}catch(e){S.img._sourceRaw=f;}
   const cut=applyImgNoData();          // gera url (PNG c/ alfa), overlay e recorte do sem-dado
   S.img._ndPct=cut.pct;
+  placeNewTreeProduct(S.img,null,treeDestination);
   /* O arquivo original acabou de ser autorizado: a ortofoto já entra no modo
      tile, inclusive no tablet. Uma falha conserva a intenção nativa; a
      prévia fica apenas como apoio enquanto o original está indisponível. */
@@ -1252,7 +1514,7 @@ function clearDemTiles(){
     try{if(map&&map.hasLayer(gl))map.removeLayer(gl);}catch(e){}
   }
 }
-function demTilesAtivo(r){ return !!(r && !r._nativeCopyPending && !r._nativeSourceHolds?.size && r.demHD && r.d && (r.d._img0||r.d._full||!rasterPrecisaFonteTela(r.d)||r.style?.mode==='relevo_local') && r.visible!==false); }
+function demTilesAtivo(r){ return !!(r && !(r.style?.mode==='ortofoto'&&r.src?.ortofotoSuperficie) && !r._nativeCopyPending && !r._nativeSourceHolds?.size && r.demHD && r.d && (topoMultirres(r)||r.d._img0||r.d._full||rasterMalhaParaPintura(r)||!rasterPrecisaFonteTela(r.d)||r.style?.mode==='relevo_local') && r.visible!==false); }
 function demPreviewOpacity(r,tilesProntos){
   if(!r||!r.overlay||typeof r.overlay.setOpacity!=='function')return;
   if(r.visible===false||r.style?.mode==='relevo_local'){r.overlay.setOpacity(0);return;}
@@ -1301,7 +1563,7 @@ function syncDemTiles(r){
             dpr=R.dispFull?Math.min(2,Math.max(1,window.devicePixelRatio||1)):1,
             px=Math.round(256*dpr);
           cv.width=cv.height=px;cv.style.width=cv.style.height='256px';
-          if(R.dispFull){cv.classList.add('geomine-raster-native-pixels');cv.style.imageRendering='pixelated';}
+          if(R.dispFull&&!rasterMalhaParaPintura(R)){cv.classList.add('geomine-raster-native-pixels');cv.style.imageRendering='pixelated';}
           const gl=this,source=R.d;
           const vigente=()=>!gl._demRetired&&_demGrids.get(id)===gl&&R.d===source&&demTilesAtivo(R);
           const job=rasterTileJob(gl,cv,coords,vigente);
@@ -1378,6 +1640,7 @@ function demTilesRefresh(r){
   return true;
 }
 async function buildDemTile(cv,coords,r,forcaPrevia,job){
+  const pendente=rasterRecortesPendentes.get(r);if(pendente)await pendente;
   const tematica=rasGradeCobertura(r),d=tematica||((!r.d._img0&&r.d._full)?r.d._full:r.d);
   const W0=tematica?d.nc:d._W0||d.nc,H0=tematica?d.nr:d._H0||d.nr;
   const bb=(!tematica&&d._bb)||[d.xll,d.yll,d.xll+d.nc*d.cs,d.yll+d.nr*(d.csy||d.cs)];
@@ -1397,14 +1660,19 @@ async function buildDemTile(cv,coords,r,forcaPrevia,job){
   if(mxx<0||mxy<0||mnx>W0||mny>H0) return;                  // tile fora do raster
   const dpp=Math.max((mxx-mnx),(mxy-mny))/OUT,              // px nativos por px fisico do tile
     clipAceita=rasterTileClipper(r);
+  if(topoMultirres(r)&&!forcaPrevia&&dpp<1.5)
+    return topoTileNativo(cv,r,{SX,SY,N,st,Wb,Nb,gx,gy,clipAceita},job);
   if(r.style?.mode==='relevo_local'&&window.GeoMineLocalRelief)return GeoMineLocalRelief.paintTile(cv,r,{SX,SY,N,st,W0,H0,Wb,Nb,gx,gy,clipAceita},job);
   const fPrev=W0/d.nc;                                      // px nativos por px do preview
   const stats=(r.dispFull&&d._sourceStats)||(r._st||(r._st=rasterStats(r.d))),
     mn=stats.mn, rng=(stats.mx-stats.mn)||1;
   // --- zoom afastado: a grade de tela já basta (nada é lido do arquivo) ---
-  if(tematica||forcaPrevia||!d._img0||(!r.dispFull&&dpp>=fPrev*0.95)){
+  const tin=!tematica&&rasterMalhaParaPintura(r);
+  const usarMalha=!!tin;
+  if(usarMalha||tematica||forcaPrevia||!d._img0||(!r.dispFull&&dpp>=fPrev*0.95)){
     pintaTileDaGrade(cv,r,d,SX,SY,N,st,fPrev,mn,rng,W0,H0,
-      clipAceita,Wb,Nb,gx,gy);
+      clipAceita,Wb,Nb,gx,gy,usarMalha?tin:null);
+    if(usarMalha){cv._demReadMode='full';return 'native';}
     if(tematica){cv._demReadMode=dpp<=1?'full':'zoom';return 'native';}
     cv._demReadMode=d===r.d._full?(dpp<=1?'full':'zoom'):'preview';
     return 'preview';
@@ -1490,10 +1758,15 @@ function rasterTileClipper(r){
   r._tileClipCache={rings,rev,aceita};return aceita;
 }
 /* Pintura do tile a partir da grade que já está na memória. */
-function pintaTileDaGrade(cv,r,d,SX,SY,N,st,fPrev,mn,rng,W0,H0,clipAceita,Wb,Nb,gx,gy){
-  const OUT=cv.width||256,ctx=cv.getContext('2d'), id=ctx.createImageData(OUT,OUT), D=id.data;
-  const z=d.zf||d.z;
-  const pinta=rasterPainter(r,mn,rng), cor=[0,0,0];
+function pintaTileDaGrade(cv,r,d,SX,SY,N,st,fPrev,mn,rng,W0,H0,clipAceita,Wb,Nb,gx,gy,tin=null){
+  const OUT=cv.width||256,ctx=cv.getContext('2d');
+  if(tin){
+    const sx=SX.map(x=>Wb+x*gx),sy=SY.map(y=>Nb-y*gy);
+    rasterPintarFaces(ctx,r,tin,mn,rng,rasterXYDasAncoras(sx,sy,N,st,st),clipAceita);
+    return;
+  }
+  const id=ctx.createImageData(OUT,OUT),D=id.data,z=d.zf||d.z;
+  const pinta=rasterPainter(r,mn,rng),cor=[0,0,0];
   for(let v2=0;v2<OUT;v2++){
     const j=Math.min(N-2,Math.floor(v2/st)), fy=(v2-j*st)/st;
     for(let u=0;u<OUT;u++){
@@ -1503,9 +1776,8 @@ function pintaTileDaGrade(cv,r,d,SX,SY,N,st,fPrev,mn,rng,W0,H0,clipAceita,Wb,Nb,
       const Y=(SY[a]*(1-fx)+SY[a+1]*fx)*(1-fy)+(SY[a+N]*(1-fx)+SY[a+N+1]*fx)*fy;
       if(X<0||Y<0||X>=W0||Y>=H0) continue;
       if(clipAceita&&!clipAceita(Wb+X*gx,Nb-Y*gy))continue;
-      const cxi=Math.min(d.nc-1,Math.max(0,(X/fPrev)|0)),
-            cyi=Math.min(d.nr-1,Math.max(0,(Y/(H0/d.nr))|0));
-      if(!pinta(d,cyi*d.nc+cxi,z,cor)) continue;
+      const col=Math.min(d.nc-1,Math.floor(X/fPrev)),row=Math.min(d.nr-1,Math.floor(Y/(H0/d.nr)));
+      if(!pinta(d,row*d.nc+col,z,cor))continue;
       const o=(v2*OUT+u)*4;
       D[o]=cor[0];D[o+1]=cor[1];D[o+2]=cor[2];D[o+3]=255;
     }
@@ -2708,6 +2980,7 @@ function confereCRSraster(d, fname){
   return true;
 }
 async function addRasterFromTIFF(f, fname, fsize,control){
+  const treeDestination=control&&Object.hasOwn(control,'treeDestination')?control.treeDestination:destinoNaArvore();
   await window.GeoMineImportRecovery?.before(control);
   fname=fname||f.name||'raster'; fsize=fsize??(f.size||0);
   showLoad(`Abrindo ${fname} (${(fsize/1048576).toFixed(0)} MB)…`);
@@ -2723,6 +2996,7 @@ async function addRasterFromTIFF(f, fname, fsize,control){
     // The original always supplies native tiles. Import may hold that grid
     // until its durable source and workspace have been committed.
     demHD:true, dispFull:true};
+  rasterRestaurarFacesDoTIFF(r);
   GeoMineCZonal.restoreRunoffTiff(r);
   if(control?.deferNative)Object.defineProperty(r,'_nativeCopyPending',{value:true,writable:true,configurable:true});
   /* Mantém a fonte intacta nesta sessão. Com a pasta configurada, o
@@ -2731,7 +3005,7 @@ async function addRasterFromTIFF(f, fname, fsize,control){
     if(typeof projectNativeBindRasterSource==='function')projectNativeBindRasterSource(r,f);
     else r._projectSourceRaw=f;
   }
-  S.rasters.push(r); renderRaster(r); refreshUI();
+  addProjectRaster(r,S.rasters[0]||S.img,treeDestination); renderRaster(r); refreshUI();
   if(!control?.deferNative)projectAutoSaveRaster(r);
   const b=r.overlay&&r.overlay.getBounds?r.overlay.getBounds():null;
   if(b&&!control?.keepView)safeFit(b);
@@ -2743,11 +3017,11 @@ async function addRasterFromTIFF(f, fname, fsize,control){
 let rasCur=null,rasClassDraft=null,rasClassDraftOk=true;
 const RAS_CLASS_COL=['#313695','#4575b4','#74add1','#abd9e9','#e0f3f8','#ffffbf','#fee090','#fdae61','#f46d43','#d73027','#a50026'];
 function rasEhDeclividade(r){
-  return !!(r && (r.quantity==='slope' ||
+  return !!(r && !rasEhClasseDeclividade(r) && (r.quantity==='slope' ||
     /(^|[^\p{L}])declividade([^\p{L}]|$)/iu.test((r.name||'')+' '+((r.src&&r.src.file)||''))));
 }
 function rasUnidadeValor(r){
-  if(r&&r.quantity==='mcfIndex') return '';
+  if(r?.quantity==='mcfIndex'||rasEhClasseDeclividade(r)) return '';
   if(rasEhDeclividade(r)) return r.unit==='pct'?'%':'°';
   if(r&&r.quantity==='aspect') return '°';
   if(r&&(r._cnOrto||r._runoffOrto)) return '';
@@ -2946,6 +3220,7 @@ function rasGerarClasses(){
 }
 function openRasProps(r){
   rasCur=r;
+  GeoMineFichaBarragem.preencher(document.getElementById('rasFichaBarragem'),r);
   if(typeof gmpOpen==='function') gmpOpen('rasModal');
   /* Compatibilidade com declividades geradas por versões anteriores: o
      algoritmo antigo gravava graus, embora a janela exibisse “m”. */
@@ -2959,6 +3234,8 @@ function openRasProps(r){
   }
   const isRunoff=window.GeoMineCZonal?.isC(r),summary=document.getElementById('rasCMedia');
   const menuEstilo=document.getElementById('rasMode');
+  menuEstilo.querySelector('[value="ortofoto"]').hidden=!r.src?.ortofotoSuperficie;
+  menuEstilo.querySelector('[value="slopeclass"]').hidden=!rasEhClasseDeclividade(r);
   const temCoberturaC=!!isRunoff&&rasClassesCoberturaC(r).length>0;
   menuEstilo.querySelector('[value="c"]').disabled=!temCoberturaC;
   menuEstilo.querySelector('[value="cn"]').disabled=!!isRunoff;
@@ -3082,7 +3359,7 @@ function rasSecStatusSync(){
 }
 async function abreLocalFonteRaster(r){
   if(!r)return;
-  if(!window.showOpenFilePicker){
+  if(!fsApiOK()||!window.showOpenFilePicker||!fsHandlesOK()){
     toast('O navegador não permite mostrar a pasta. Use “Carregar grade nativa” para indicar novamente o arquivo.');return;
   }
   let h=null,start='documents';
@@ -3112,6 +3389,7 @@ function rasResInfo(){
   const d=r.d, el=document.getElementById('rasRes'); if(!el) return;
   const cel=(dd)=>(Number.isFinite(+dd?.cs)
     ?(+dd.cs).toLocaleString('pt-BR',{maximumFractionDigits:2}):'—')+' m/célula';
+  if(topoMultirres(r)){el.innerHTML=topoListaFontes(r);return;}
   if(r._nativeCopyPending){
     const p=window.GeoMineOriginalSources?.persistence?.(r,'raster'),
       percent=p?.total>0?Math.min(100,Math.floor(100*p.loaded/p.total)):0;
@@ -3618,22 +3896,6 @@ function bindRasModal(){
   }
   { const be=document.getElementById('btnRasExp');
     if(be) be.onclick=()=>exportaMDT(rasCur); }
-  const bCT=document.getElementById('rasContour');
-  if(bCT) bCT.onclick=async()=>{
-    const raster=rasCur;
-    if(!raster)return;
-    const iv=+document.getElementById('rasCInt').value;
-    if(!(iv>0) || !Number.isFinite(iv)){toast('Equidistância inválida');return;}
-    await generateRasterContours(raster,iv,null,(lines,g)=>{
-      if(!lines.length){toast('Nenhuma curva gerada — verifique o intervalo');return;}
-      addLayer({sourceLayer:raster,name:raster.name+' — curvas '+iv+' m',gtype:'line',crs:S.workCRS,
-        features:lines.map(ln=>({geom:ln.pts,multi:false,props:{COTA:contourElevation(ln.z,iv)}})),
-        fields:[{name:'COTA',type:'N',length:16,decimal:Math.max(2,contourPrecision(iv))}],
-        color:'#37c0aa',lbl:{place:'curva',rot:'1',lineOrientationSet:true}});
-      toast(lines.length+' polilinhas a cada '+iv+' m (grade '+(g.native?'nativa':'de tela')+' '+g.cs.toFixed(2)+' m)');
-      if(rasCur===raster)close();
-    });
-  };
   document.getElementById('rasRenameBtn').onclick=()=>{
     if(!rasCur) return;
     const n=document.getElementById('rasRename').value.trim();

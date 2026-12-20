@@ -591,7 +591,7 @@ const CATS=[
       {ic:'volume',nome:'Volume',act:()=>{RIB_CAT_ATUAL='mineracao';switchView('map')}},
     ]},
   ]};
-  const barragens={id:'barragens',nome:'BARRAGENS',view:'perfis',grupos:[
+  const barragens={id:'barragens',nome:'BARRAGENS',view:'map',grupos:[
     {label:'Implantação',it:[
       {ic:'barragem',nome:'Barragem',act:b=>ribMiniMenu(b,'Barragens e estruturas',[
         {nome:'Caixa de retenção / bacia',run:()=>actClick('btnBacia')},
@@ -967,7 +967,8 @@ const CATS=[
     }else{
       const src=n.o, cp=Object.assign({},src,{id:uid++,name:src.name+' — cópia',
         overlay:null,style:JSON.parse(JSON.stringify(src.style||{})),_geomInfo:src._geomInfo});
-      S.rasters.unshift(cp);placeProductAbove(cp,n.o); renderRaster(cp); S.selRaster=cp; refreshUI(); zApply();
+      if(src._v3)cp._v3=structuredClone(src._v3);
+      insertRasterInTree(cp,n.o); renderRaster(cp); S.selRaster=cp; refreshUI(); zApply();
     }
     toast('Camada duplicada');
   };
@@ -1024,8 +1025,13 @@ const CATS=[
   comando('inicio','abrir',()=>openProjectFile());
   comando('inicio','salvar',()=>saveProject(false));
   comando('inicio','salvar-como',()=>saveProject(true));
+  const grupoDrive=CATS.find(c=>c.id==='inicio')?.grupos.find(g=>g.it.some(c=>c.ic==='salvar-como'));
+  grupoDrive?.it.push({ic:'salvar',commandId:'salvar-projeto-drive',nome:'Salvar no Drive',act:()=>saveProject(false,{drive:true})});
   comando('inicio','exportar-mcp',exportarProjetoMcp);
-  comando('inicio','compartilhar-chatgpt',()=>window.GeoMineChatGPT.abrir());
+  comando('inicio','compartilhar-chatgpt',()=>{
+    if(window.GeoMineChatGPT)window.GeoMineChatGPT.abrir();
+    else toast('O compartilhamento está carregando. Toque novamente em instantes.');
+  });
   comando('inicio','compartilhar-claude',()=>window.GeoMineClaude.abrir());
   comando('inicio','fechar',()=>{
     if(!confirm('Fechar o projeto atual? Salve antes de continuar.')) return;
@@ -1271,6 +1277,8 @@ const CATS=[
     const cw=document.getElementById('tinCSwrap'),tt=document.getElementById('tinTitulo'),
       inf=document.getElementById('tinModoInfo'),bt=document.getElementById('btnTIN');
     if(cw)cw.style.display=m==='raster'?'':'none';
+    document.getElementById('tinOrtoOpcao').style.display=m==='raster'?'flex':'none';
+    document.getElementById('tinOrtoInfo').style.display=m==='raster'?'':'none';
     if(tt)tt.innerHTML=m==='raster'?'Gerar Superfície Raster <span class="tag">grade</span>':'Gerar Superfície TIN <span class="tag">Delaunay</span>';
     if(inf)inf.innerHTML=m==='raster'
       ?'Gera uma superfície <b>Raster</b> a partir da camada carregada. Informe a resolução da grade; cada célula recebe a cota interpolada da triangulação.'
@@ -1282,7 +1290,7 @@ const CATS=[
     RIB_CAT_ATUAL='gis';
     switchView('geo');
     setTimeout(()=>{
-      try{ refreshTinPanel(); refreshTinClip(); tinDefineModo(modo); }catch(e){}
+      try{ refreshTinPanel(); refreshTinClip(); tinDefineModo(modo); document.getElementById('tinSemRecorteOrto').checked=false; }catch(e){}
       const sec=document.getElementById('secTin')||
         ribFindSec(document.getElementById('sideGeo'),'superfície tin');
       if(sec&&btn) ribbonOpen(sec,btn,modo==='raster'?'Gerar Superfície Raster':'Gerar Superfície TIN');
@@ -1303,15 +1311,20 @@ const CATS=[
   };
   const topoRaster=()=>S.rasters.find(r=>String(r.id)===String(S.topoRasterId))
     ||(S.rasters||[]).find(r=>r===S.selRaster)||S.rasters[0]||null;
-  const topoAplicaRaster=r=>{
+  const topoAplicaRaster=(r,selecionar=false)=>{
     if(!r) return;
-    S.topoRasterId=r.id; S.selRaster=r; S.activeId=null;
+    S.topoRasterId=r.id;
+    if(selecionar){
+      S.selRaster=r;S.activeId=null;S.selFeat=null;S._grupoDeDestino=null;S._camadaDeDestino=r;
+    }
     try{ propRefresh(); }catch(e){}
     try{ refreshCtPanel(); }catch(e){}
     try{ refreshCotPanel(); }catch(e){}
     ['ctRaster','cotSurf','estSurf'].forEach(id=>{
       const s=document.getElementById(id);
-      if(s&&[...s.options].some(o=>String(o.value)===String(r.id))) s.value=String(r.id);
+      if(s&&[...s.options].some(o=>String(o.value)===String(r.id))){
+        s.value=String(r.id);if(id==='ctRaster')ctResInfo();
+      }
     });
     const perfil=document.getElementById('prRasterSel');
     if(perfil&&S.prof.rasterPick==null&&!(S.prof.sourceRasterIds||[]).length&&[...perfil.options].some(o=>String(o.value)===String(r.id)))perfil.value=String(r.id);
@@ -1325,8 +1338,8 @@ const CATS=[
     }
     ribMiniMenu(btn,'Escolher '+tipo,S.rasters.map(r=>({
       nome:(String(r.id)===String(S.topoRasterId)?'✓ ':'')+r.name,
-      desc:`${r.d.nc}×${r.d.nr} · resolução ${Number(r.d.cs||0).toFixed(2)} m`,
-      run:()=>topoAplicaRaster(r)
+      desc:topoMultirres(r)?'Composição com múltiplas resoluções':ctOriginalGridLabel(r),
+      run:()=>topoAplicaRaster(r,true)
     })));
   };
   const topoAbreSec=(btn,chave,titulo,refresh)=>{
@@ -1354,35 +1367,34 @@ const CATS=[
     setTool('line');
     toast('Quebra de linha 3D: desenhe sobre '+r.name+' e finalize com duplo clique');
   };
-  const topoAbreBacia=(btn,foco,categoria='topografia')=>{
+  const topoAbreBacia=(btn,foco,categoria='topografia',caixa=null)=>{
     RIB_CAT_ATUAL=categoria;
     const sec=document.getElementById('secBacia');
     if(!sec){ toast('Painel de projeto de taludes indisponível'); return; }
     const mode=categoria==='hidrologia'&&['caixa','rampa','extravasores'].includes(foco)?foco:'';
     if(RIB.sec===sec&&sec.dataset.workMode!==mode)ribbonClose();
     ribbonOpen(sec,btn,mode==='rampa'?'Rampa de limpeza':mode==='extravasores'?'Extravasores':foco==='rampa'?'Rampa de acesso':'Caixa de retenção');
-    if(mode)boxWorks.open(mode);
-    if(mode==='rampa'||mode==='extravasores'){document.getElementById('ribbonPop').scrollTop=0;return;}
+    if(mode)boxWorks.open(mode,caixa);
+    else baciaMostraAnguloDaRampa(foco==='rampa'?baciaCamadaSelecionada()?.tinSurface:null);
+    if(mode==='rampa'||mode==='extravasores'){document.querySelector('#ribbonPop > .gm-comando-rolavel')?.scrollTo(0,0);return;}
     sec.classList.remove('collapsed');
-    const r=topoRaster();
+    if(categoria==='topografia')topoAplicaRaster(topoRaster());
     window.GeoMineBoxSelection?.open();
-    try{ if(typeof refreshBaciaPanel==='function') refreshBaciaPanel(); }catch(e){}
-    if(r){
-      topoAplicaRaster(r);
-      const s=document.getElementById('bcMDT');
-      if(s&&[...s.options].some(o=>String(o.value)===String(r.id))) s.value=String(r.id);
-    }
     if(foco==='rampa'){
       const ck=document.getElementById('bcRampaOn'); if(ck) ck.checked=true;
       document.getElementById('bcCardRamp')?.scrollIntoView({block:'start'});
       toast('Rampa: informe largura e declividade; após gerar a caixa, indique no mapa onde ela chega ao fundo');
     }else{
-      document.getElementById('ribbonPop')?.scrollTo({top:0});
+      document.querySelector('#ribbonPop > .gm-comando-rolavel')?.scrollTo({top:0});
     }
   };
   const topoRampa=(btn)=>{
     if(typeof BACIA!=='undefined' && BACIA.ultima){
-      try{ baciaArmaRampaBotao(); return; }
+      try{
+        const L=baciaCamadaSelecionada()||BACIA.ultima.Lv;
+        baciaMostraAnguloDaRampa(L?.tinSurface);
+        baciaArmaRampaBotao();return;
+      }
       catch(e){ toast('Não foi possível iniciar a rampa: '+(e&&e.message||e)); }
     }
     topoAbreBacia(btn,'rampa');
@@ -1402,6 +1414,7 @@ const CATS=[
     ribbonOpen(sec,btn,titulo);
   };
   const topoDerivado=(tipo,unidade)=>{
+  const treeDestination=destinoNaArvore();
     const src=topoRaster();
     if(!src){ toast('Escolha primeiro o MDT/MDS de trabalho'); return; }
     const d=src.d, nc=d.nc, nr=d.nr, cs=+d.cs||1, csy=+(d.csy||d.cs)||cs;
@@ -1437,7 +1450,7 @@ const CATS=[
           quantity:ehDecl?'slope':(tipo==='Aspecto'?'aspect':null),
           unit:ehDecl?un:(tipo==='Aspecto'?'deg':null),
           visible:true,overlay:null,groupId:src.groupId??null};
-        S.rasters.push(out);placeProductAbove(out,src); S.selRaster=out; S.activeId=null;
+        addProjectRaster(out,src,treeDestination); S.selRaster=out; S.activeId=null;
         projectAutoSaveRaster(out);
         renderRaster(out); refreshUI(); zApply(); hideLoad();
         const b=out.overlay&&out.overlay.getBounds?out.overlay.getBounds():null; if(b) safeFit(b);
@@ -1612,6 +1625,8 @@ const CATS=[
   comando('geotecnia','nivel-agua',geomec('agua'));
   comando('geotecnia','analise-sismica',geomec('sismo'));
   comando('geotecnia','relatorio-geotecnico',geomec('relatorio'));
+  comando('barragens','barragem',btn=>window.GeoMinePainelBarragem.abrir(btn));
+  comando('barragens','dique-geotecnia',btn=>window.GeoMinePainelDique.abrir(btn));
   comando('barragens','talude-geotecnia',geomec('talude'));
   comando('barragens','secao-geotecnica',geomec('secao'));
   comando('barragens','estabilidade-fs',geomec('estabilidade'));
@@ -1744,6 +1759,14 @@ const CATS=[
      projeto da caixa de retenção, dentro de Hidrologia. */
   comando('hidrologia','caixa-retencao',btn=>topoAbreBacia(btn,'caixa','hidrologia'));
   comando('hidrologia','caixa-extravasores',btn=>topoAbreBacia(btn,'extravasores','hidrologia'));
+  document.getElementById('bcRampAbrirExtravasores').onclick=e=>{
+    const id=document.getElementById('bcWorkBox').value,caixa=S.layers.find(l=>String(l.id)===id);
+    if(!caixa||!rainOpenings(caixa.tinSurface).length)return;
+    const btn=document.querySelector('#ribbon [data-command-id="hidrologia:caixa-extravasores"]')||RIB.btn||e.currentTarget;
+    topoAbreBacia(btn,'extravasores','hidrologia',caixa);
+    const campo=document.getElementById('bcGeoAbrir');
+    campo.scrollIntoView({block:'nearest'});campo.focus({preventScroll:true});
+  };
   comando('hidrologia','caixa-rampa',btn=>topoAbreBacia(btn,'rampa','hidrologia'));
   comando('hidrologia','relatorio-geotecnico',btn=>baciaMemorialEscolher(btn));
   comando('hidrologia','chuva-critica-caixa',()=>window.GeoMineBoxRain.open());
@@ -1795,6 +1818,7 @@ const CATS=[
      não reutilizam a extração automática da rede D8. */
   const hidroDrenagem=(btn,tipo,titulo,armar)=>{
     if(!hidroAbreId(btn,'secDrenagem',titulo||'Drenagem e Dimensionamento'))return;
+    drenProjeto.atualizarMDTs();
     setTimeout(()=>{
       const sel=document.getElementById('drenTipo');
       if(tipo && sel && [...sel.options].some(o=>o.value===tipo)){
@@ -1914,7 +1938,6 @@ const CATS=[
       cv.toBlob(async blob=>{
         if(!blob){ toast('Não foi possível capturar a cena 3D'); return; }
         await download(blob,'ALAGIS_vista_3D_'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')+'.png');
-        toast('Vista 3D exportada em PNG');
       },'image/png');
     }catch(e){ toast('Falha na captura 3D: '+(e&&e.message||e)); }
   };
@@ -2780,11 +2803,11 @@ Object.assign(RIB_SVG,{
   'extrair-limite-gis':_alagisIcon('#EA580C','<path d="M5 7h22v18H5z" fill="@" opacity=".08" stroke-dasharray="2 2"/><path d="M8 20 11 9l6 3 5-4 3 12-5 5-8-2z" fill="@" opacity=".2"/><path d="M8 20 11 9l6 3 5-4 3 12-5 5-8-2z" stroke="@" stroke-width="2.2"/><path d="m4 27 4-4m0 0H4m4 0v4" stroke="@"/>')
 });
 /* ALAGIS_PNG_SPRITE_END */
-function ribIcon(cmd){
-  if(RIB_CAT_ATUAL==='hidrologia'&&RIB_HYDRO_SVG[cmd.ic])return '<span class="ric-lib">'+RIB_HYDRO_SVG[cmd.ic]+'</span>';
+function ribIcon(cmd,categoria=RIB_CAT_ATUAL){
+  if(categoria==='hidrologia'&&RIB_HYDRO_SVG[cmd.ic])return '<span class="ric-lib">'+RIB_HYDRO_SVG[cmd.ic]+'</span>';
   const cadIcon=window.GeoMineCADIcons?.icon(cmd.commandId);
   if(cadIcon)return '<span class="ric-lib">'+cadIcon+'</span>';
-  if(RIB_CAT_ATUAL==='inicio' && cmd.ic && typeof RIB_PROJECT_PNG!=='undefined' && RIB_PROJECT_PNG[cmd.ic]){
+  if(categoria==='inicio' && cmd.ic && typeof RIB_PROJECT_PNG!=='undefined' && RIB_PROJECT_PNG[cmd.ic]){
     const p=RIB_PROJECT_PNG[cmd.ic];
     if(!document.documentElement.style.getPropertyValue('--alagis-project-png-sprite'))
       document.documentElement.style.setProperty('--alagis-project-png-sprite',`url("${RIB_PROJECT_PNG_SPRITE}")`);
@@ -2832,6 +2855,18 @@ function ribCatOrderApply(){
 function ribCatOrderSave(){
   try{ localStorage.setItem(RIB_ORDER_KEY,JSON.stringify(CATS.map(c=>c.id))); }catch(e){}
 }
+function ribEstadoCompartilhamentoChatGPT(){
+  let resumo=document.getElementById('gmMcpEstadoIcone');
+  if(!resumo){
+    resumo=document.createElement('span');
+    resumo.id='gmMcpEstadoIcone';resumo.hidden=true;document.body.appendChild(resumo);
+  }
+  const classes=document.body.classList;
+  const texto=classes.contains('gm-mcp-operando')?'ChatGPT operando o GeoMine.':
+    classes.contains('gm-mcp-ativo')?'Compartilhamento ativo.':'Compartilhamento inativo.';
+  if(resumo.textContent!==texto)resumo.textContent=texto;
+  return resumo;
+}
 function ribTooltipBind(el,cmd,grupo,categoria){
   if(!el) return;
   el.removeAttribute('title');                 // evita a tooltip nativa duplicada
@@ -2839,7 +2874,8 @@ function ribTooltipBind(el,cmd,grupo,categoria){
     const t=document.getElementById('ribHoverTip');
     if(t) t.classList.remove('on');
   };
-  el.addEventListener('mouseenter',()=>{
+  el.addEventListener(el.id==='gmMcpComando'||el.dataset.commandId==='barragens:dique'?'pointerenter':'mouseenter',evento=>{
+    if(evento.pointerType==='touch')return;
     let t=document.getElementById('ribHoverTip');
     if(!t){ t=document.createElement('div'); t.id='ribHoverTip'; document.body.appendChild(t); }
     const indisponivel=!!(cmd.visual||cmd.soon||(!cmd.act&&!cmd.sec&&!cmd.secKey));
@@ -2849,7 +2885,7 @@ function ribTooltipBind(el,cmd,grupo,categoria){
       (indisponivel?'<small class="tip-soon">Em breve</small>':'<small style="margin-top:3px;color:#71c892">Comando disponível</small>');
     if(el.id==='gmMcpComando'){
       const dica=document.createElement('small');dica.className='gm-mcp-dica';
-      dica.textContent=document.getElementById('gmMcpEstadoIcone').textContent;
+      dica.textContent=ribEstadoCompartilhamentoChatGPT().textContent;
       t.appendChild(dica);
     }
     if(el.id==='gmClaudeComando'){
@@ -3007,6 +3043,44 @@ if(!window.__alagisRibbonFitResize){
     },80);
   },{passive:true});
 }
+/* A busca aciona o botão real da faixa. Isso preserva a escolha
+   da camada de destino, a conclusão do desenho e o painel de cada comando. */
+function ribExecutarDoCatalogo(cat,cmd){
+  clearTimeout(RIB_COMMAND_CAT_TIMER);RIB_COMMAND_CAT=null;
+  RIB_CAT_ATUAL=cat.id;
+  if(cat.view)switchView(cat.view);else ribbonBuild();
+  requestAnimationFrame(()=>{
+    const botao=[...document.querySelectorAll('#ribbon .rbtn')].find(b=>
+      cmd.commandId?b.dataset.commandId===cmd.commandId:b.getAttribute('aria-label')===cmd.nome);
+    if(botao)botao.click();
+  });
+}
+
+function ribSelecionarCategoria(c){
+  // sair de uma aba contextual do editor a descarta (ela é temporária)
+  if(ED && ED._ctx && c.id!=='ed_ctx'){ try{ edFechaCtx(); }catch(e){} }
+  clearTimeout(RIB_COMMAND_CAT_TIMER);RIB_COMMAND_CAT=null;
+  RIB_CAT_ATUAL=c.id;
+  S._origemFaixaMineracao=c.id==='mineracao' && S._view==='cava2'
+    ?{projeto:S.projectId,aba:solAbaCavaAtual(),camada:S.activeId,raster:S.selRaster?.id}:null;
+  if((S._view==='cava2' && (c.id==='editor'||c.id==='inicio'))||(S._view==='escada'&&c.id==='inicio')){ribbonBuild();return;}
+  /* Na aba GEOMEC, a faixa de Geotecnia (ou Barragens) fica sobre a própria seção. */
+  if(S._view==='geomec'&&(c.id==='geotecnia'||c.id==='barragens')){ribbonBuild();return;}
+  if(c.view) switchView(c.view); else ribbonBuild();
+}
+function ribSecaoDoComando(cat,cmd){
+  const cont=document.getElementById(RIB_SRC[cat.view]||'sideMain');
+  if(!cont||cmd.soon)return null;
+  return cmd.sec?(cont.querySelector(cmd.sec)||document.querySelector(cmd.sec)):cmd.secKey?ribFindSec(cont,cmd.secKey):null;
+}
+function ribAcaoDoComando(cat,cmd,ancora,sec){
+  if(cmd.visual||cmd.soon||!(sec||cmd.act))throw Error('Comando indisponível.');
+  if(!['inicio','projeto','arquivo','visualizacao','janela','config','ajuda'].includes(cat.id)&&!prepareDrawingCommand())return false;
+  const keepCat=RIB_CAT_ATUAL;
+  RIB_COMMAND_CAT=keepCat;clearTimeout(RIB_COMMAND_CAT_TIMER);
+  try{return sec?ribbonOpen(sec,ancora,cmd.nome):cmd.act(ancora);}
+  finally{RIB_CAT_ATUAL=keepCat;RIB_COMMAND_CAT_TIMER=setTimeout(()=>{RIB_COMMAND_CAT=null;},250);}
+}
 function ribbonBuild(){
   const cats=document.getElementById('ribCats');
   const bar=document.getElementById('ribbon');
@@ -3045,18 +3119,7 @@ function ribbonBuild(){
       ribbonBuild(); toast('Ordem das abas atualizada');
     });
     t.addEventListener('dragend',()=>{ RIB_DRAG_ID=null;RIB_DRAG_T=Date.now();t.classList.remove('dragging'); });
-    t.onclick=()=>{
-      if(RIB_DRAG_ID || Date.now()-RIB_DRAG_T<350) return;
-      // sair de uma aba contextual do editor a descarta (ela é temporária)
-      if(ED && ED._ctx && c.id!=='ed_ctx'){ try{ edFechaCtx(); }catch(e){} }
-      clearTimeout(RIB_COMMAND_CAT_TIMER);RIB_COMMAND_CAT=null;
-      RIB_CAT_ATUAL=c.id;
-      S._origemFaixaMineracao=c.id==='mineracao' && S._view==='cava2'
-        ?{projeto:S.projectId,aba:solAbaCavaAtual(),camada:S.activeId,raster:S.selRaster?.id}:null;
-      if(S._view==='cava2' && (c.id==='editor'||c.id==='inicio')){ribbonBuild();return;}
-      /* Na aba GEOMEC, a faixa de Geotecnia (ou Barragens) fica sobre a própria seção. */
-      if(S._view==='geomec'&&(c.id==='geotecnia'||c.id==='barragens')){ribbonBuild();return;}
-      if(c.view) switchView(c.view); else ribbonBuild(); };
+    t.onclick=()=>{if(!RIB_DRAG_ID&&Date.now()-RIB_DRAG_T>=350)ribSelecionarCategoria(c);};
     cats.appendChild(t);
   });
   /* Mantém a busca imediatamente depois de AJUDA, mesmo quando as abas forem
@@ -3073,44 +3136,32 @@ function ribbonBuild(){
     const items=document.createElement('div'); items.className='items';
     (grp.it||[]).forEach(cmd=>{
       const compartilhar=cmd.ic==='compartilhar-chatgpt',claude=cmd.ic==='compartilhar-claude';
-      const b=document.createElement(compartilhar||claude?'button':'div'); b.className='rbtn'; b.title=cmd.nome;
-      if(compartilhar){b.type='button';b.id='gmMcpComando';b.setAttribute('aria-describedby','gmMcpEstadoIcone');}
+      const dique=cat.id==='barragens'&&cmd.ic==='dique-geotecnia';
+      const b=document.createElement(compartilhar||claude||dique?'button':'div'); b.className='rbtn'; b.title=cmd.nome;
+      if(dique){
+        b.type='button';b.setAttribute('aria-haspopup','dialog');b.setAttribute('aria-controls','secDique');
+        b.setAttribute('data-comando-sem-fonte','');
+      }
+      if(compartilhar){b.type='button';b.id='gmMcpComando';b.setAttribute('aria-describedby',ribEstadoCompartilhamentoChatGPT().id);}
       if(claude){b.type='button';b.id='gmClaudeComando';b.setAttribute('aria-describedby','gmClaudeEstadoIcone');}
       b.dataset.commandId=cmd.commandId||'';
+      if(['novo-projeto','abrir','salvar','salvar-como','salvarcomo','recuperar','exportar-mcp','compartilhar-chatgpt','compartilhar-claude'].includes(cmd.ic))b.setAttribute('data-comando-sem-fonte','');
       b.setAttribute('aria-label',cmd.nome);
       b.innerHTML='<span class="ric">'+ribIcon(cmd)+'</span><span>'+esc(cmd.nome)+'</span>';
-      let sec=null;
-      if(cont && !cmd.soon){
-        if(cmd.sec) sec=cont.querySelector(cmd.sec) || document.querySelector(cmd.sec);
-        else if(cmd.secKey) sec=ribFindSec(cont, cmd.secKey);
-      }
+      const sec=ribSecaoDoComando(cat,cmd);
       if(cmd.visual){
         b.classList.add('visual-only','soon');
         b.title=cmd.nome+' (em breve)';
         b.onclick=()=>emBreve(cmd.nome);
       }
-      else if(sec){ b.onclick=()=>{
-        if(!['inicio','projeto','arquivo','visualizacao','janela','config','ajuda'].includes(cat.id)&&!prepareDrawingCommand())return;
-        const keepCat=RIB_CAT_ATUAL;
-        RIB_COMMAND_CAT=keepCat; clearTimeout(RIB_COMMAND_CAT_TIMER);
-        ribbonOpen(sec,b,cmd.nome);
-        RIB_CAT_ATUAL=keepCat;
-        RIB_COMMAND_CAT_TIMER=setTimeout(()=>{ RIB_COMMAND_CAT=null; },250);
-      }; }
-      else if(cmd.act && !cmd.soon){ b.onclick=()=>{
-        if(!['inicio','projeto','arquivo','visualizacao','janela','config','ajuda'].includes(cat.id)&&!prepareDrawingCommand())return;
-        const keepCat=RIB_CAT_ATUAL;
-        RIB_COMMAND_CAT=keepCat; clearTimeout(RIB_COMMAND_CAT_TIMER);
-        try{ cmd.act(b); }catch(e){
-          const msg='Falha em “'+cmd.nome+'”: '+((e&&e.message)||e);
-          try{cmdLog(msg,'erro');}catch(_){}
-          try{console.error(e);}catch(_){}
-          toast(msg);
-        } finally {
-          RIB_CAT_ATUAL=keepCat;
-          RIB_COMMAND_CAT_TIMER=setTimeout(()=>{ RIB_COMMAND_CAT=null; },250);
-        }
-      }; }
+      else if(sec||cmd.act&&!cmd.soon){
+        b.onclick=()=>{
+          try{ribAcaoDoComando(cat,cmd,b,sec);}catch(e){
+            const msg='Falha em “'+cmd.nome+'”: '+(e?.message||e);
+            try{cmdLog(msg,'erro');}catch{}console.error(e);toast(msg);
+          }
+        };
+      }
       else {
         b.classList.add('soon'); b.title=cmd.nome+' (em breve)';
         b.onclick=()=>emBreve(cmd.nome);
@@ -3182,7 +3233,8 @@ function commandUseActive(root){
 /* A sincronização ocorre antes do onclick do ícone. Assim também cobre
    comandos que abrem modal próprio e não passam por ribbonOpen(). */
 document.addEventListener('pointerdown',e=>{
-  if(e.target&&e.target.closest&&e.target.closest('#ribbon .rbtn'))commandUseActive(document);
+  const botao=e.target.closest?.('#ribbon .rbtn');
+  if(botao&&!botao.hasAttribute('data-comando-sem-fonte'))commandUseActive(document);
 },true);
 function ribbonOpen(sec,btn,tit,persistent=true){
   // o painel de layout agora vive fixo no dock — nunca vai para o popover
@@ -3206,6 +3258,7 @@ function ribbonOpen(sec,btn,tit,persistent=true){
     '<b style="font-size:12.5px;flex:1">'+esc(tit)+'</b>'+
     '<button type="button" class="gset" id="ribX" title="Fechar janela" aria-label="Fechar janela">✕</button></div>';
   pop.appendChild(sec);
+  paineisComando.abrir(pop,sec);
   if(sec.id==='secHidroSerie'&&!/evapora/i.test(tit))queueMicrotask(()=>window.GeoMineANAStation?.open());
   commandUseActive(sec);
   const r=btn.getBoundingClientRect();
@@ -3218,6 +3271,9 @@ function ribbonOpen(sec,btn,tit,persistent=true){
   const x=document.getElementById('ribX'); if(x) x.onclick=ribbonClose;
 }
 function ribbonClose(){
+  if(RIB.sec?.id==='secDique')window.GeoMinePainelDique?.fechar();
+  if(RIB.sec?.id==='secBarragem'){ultimaGradeCompostaBarragem=null;window.GeoMinePainelBarragem?.fechar();}
+  if(RIB.sec?.id==='secHydraulicStairs')queueMicrotask(()=>propRefresh());
   if(RIB.sec?.id==='secBacia'){
     if(S.tool==='bacia'&&BACIA.params?.comandosIndependentes)document.getElementById('bcExtCancelarPos')?.click();
     if(BACIA_EXT?.alignment&&S.tool==='baciaExt'){BACIA_EXT=null;setTool('select');}
@@ -3230,6 +3286,7 @@ function ribbonClose(){
   if(['sidePerfis','secPrLinha','secPrSuperficies','secPrResultado'].includes(RIB.sec?.id))profEncerraPrevia();
   const pop=document.getElementById('ribbonPop'); if(!pop) return;
   if(RIB.sec && RIB.ph && RIB.ph.parentNode){
+    RIB.sec.classList.remove('gm-comando-rolavel');
     RIB.ph.parentNode.insertBefore(RIB.sec, RIB.ph); RIB.ph.remove();
     if(Object.prototype.hasOwnProperty.call(RIB,'prevDisplay'))
       RIB.sec.style.display=RIB.prevDisplay;
@@ -3338,17 +3395,57 @@ function ppGeomHTML(L){
       '<div class="hint" style="margin-top:4px"><button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Geometria" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>Toque numa feição no mapa (◈) para ver a geometria dela.</span></button></div>':'')+
     '</div>';
 }
+function ppInclinacaoTotalHTML(L,f){
+  if(L.gtype!=='line'||!f.geom?.length)return '';
+  const partes=profPartesDoEixo(f),pontos=partes[0];
+  const perfil=profEixoSalvo(f)||!!f.profileChart||!!f.profileDecor;
+  if(!perfil&&!f.zg?.length&&!partes.some(p=>p.some(xy=>xy?.length>2)))return '';
+  if(partes.length!==1||!pontos||pontos.length<2){
+    return ppMetricLine('Inclinação total','É preciso um traçado contínuo com pelo menos dois vértices.');
+  }
+
+  const cfg=f.profileDecor||{},fonte=cfg.fonte||profFontePadrao(f);
+  const [inicio,fim]=profCotasDaDecoracao(L,f,cfg,partes,true);
+  const metros=profCoordenadasMetricas(L,partes)[0];
+  const comprimento=profDistVertices(metros).at(-1);
+  const casas=GeoMineNumberFormat.decimals(L);
+  const cota=z=>Number.isFinite(z)?GeoMineNumberFormat.format(z,casas)+' m':'—';
+  const nomes=perfil?profNomesDosVertices(f,pontos.length,cfg):[];
+  let valor;
+  if(!Number.isFinite(comprimento)||comprimento<=0)valor='Comprimento em planta indisponível';
+  else if(!Number.isFinite(inicio)||!Number.isFinite(fim)){
+    valor=Number.isFinite(inicio)?'Sem cota final':Number.isFinite(fim)?'Sem cota inicial':'Sem cotas nos extremos';
+  }else{
+    const razao=(fim-inicio)/comprimento;
+    const num=new Intl.NumberFormat('pt-BR',{minimumFractionDigits:casas,maximumFractionDigits:casas,signDisplay:'exceptZero'});
+    valor=num.format(100*razao)+' % ('+num.format(Math.atan(razao)*180/Math.PI)+'°)';
+  }
+  let html='<div data-prop-inclinacao-total>';
+  if((f.profileChart?.series?.length||0)>1||fonte.startsWith('raster:')||fonte!==profFontePadrao(f)){
+    const serie=profSerieDaFonte(f.profileChart,fonte);
+    const nome=fonte==='eixo'?'Z da geometria':fonte.startsWith('raster:')?
+      (S.rasters.find(r=>'raster:'+r.id===fonte)?.name||
+        (cfg.raster&&'raster:'+cfg.raster.id===fonte?cfg.raster.nome:null)||serie?.name):serie?.name;
+    html+=ppMetricLine('Fonte das cotas',esc(nome||'Fonte indisponível'));
+  }
+  html+=ppMetricLine('Cota inicial'+(nomes[0]?' ('+nomes[0]+')':''),cota(inicio));
+  html+=ppMetricLine('Cota final'+(nomes.at(-1)?' ('+nomes.at(-1)+')':''),cota(fim));
+  return html+ppMetricLine('Inclinação total',valor)+'</div>';
+}
+
 function ppAttrHTML(L){
   const selected=ppSelectedFeature(L);
   if(selected){
     const props=selected.f.props||{},names=[...new Set([...(L.fields||[]).map(f=>typeof f==='string'?f:f&&f.name),...Object.keys(props)].filter(Boolean))];
+    const inclinacao=ppInclinacaoTotalHTML(L,selected.f);
     return ppCardStart('Atributos da feição selecionada (#'+selected.idx+')','data-prop-selection="attributes"')+
       (names.length?names.map(n=>{
-        const v=props[n],text=v==null?'—':typeof v==='object'?JSON.stringify(v):GeoMineNumberFormat.field(L,n,v);
+        const v=featureDisplayValue(L,selected.f,n),text=v==null?'—':typeof v==='object'?JSON.stringify(v):GeoMineNumberFormat.field(L,n,v);
         return '<div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:8px;padding:3px 0">'+
           '<span style="color:var(--ink-dim);overflow-wrap:anywhere">'+esc(n)+'</span>'+
           '<b style="text-align:right;font-size:11px;overflow-wrap:anywhere">'+esc(text)+'</b></div>';
-      }).join(''):'<div class="hint">Feição sem atributos.</div>')+'</section>';
+      }).join(''):inclinacao?'':'<div class="hint">Feição sem atributos.</div>')+
+      inclinacao+'</section>';
   }
   // colunas da tabela de atributos: nomes + tipo inferido
   const campos=(L.fields||[]).map(f=>typeof f==='string'?{name:f}:f).filter(f=>f&&f.name);
@@ -3492,14 +3589,16 @@ function resolucaoMDTNoMapa(r){
   if(r.style?.mode==='relevo_local')return 'Relevo local';
   const d=r.d,grade=_demGrids.get(String(r.id));
   if(r._nativeCopyPending||r._nativeSourceHolds?.size)return 'Carregando o original…';
-  if(!d._img0&&!d._full)return 'Prévia do projeto';
+  const faces=rasterMalhaParaPintura(r);
+  if(!faces&&!d._img0&&!d._full)return 'Prévia do projeto';
   if(!grade)return r.overlay?.options.className==='geomine-raster-native-pixels'?'Grade integral em memória':'Prévia do projeto';
   const tiles=Object.values(grade._tiles||{}).filter(t=>t.current!==false && t.coords.z===grade._tileZoom && !t.el._tileCancelled);
   if(tiles.some(t=>t.el._demPreviewFallback))return 'Prévia temporária · falha na leitura';
-  if(grade.isLoading())return 'Carregando o original…';
+  if(grade.isLoading())return faces?'Carregando a malha da superfície…':'Carregando o original…';
   const modos=tiles.map(t=>t.el._demReadMode).filter(Boolean);
   if(!modos.length)return 'Fora da vista';
   if(modos.includes('preview'))return 'Prévia do projeto';
+  if(faces&&modos.includes('full'))return 'Malha de projeto';
   if(modos.includes('zoom'))return 'Original amostrado para o zoom';
   const fonte=rasterGradeDaFonte(d);
   return 'Original · '+rasterMedidaDaCelula(fonte.cs,fonte.csy,fonte.crs);
@@ -3546,6 +3645,7 @@ document.addEventListener('click',event=>{
 });
 
 function ppRasterHTML(r){
+  if(topoMultirres(r))return topoPropriedades(r);
   if(window.GeoMineCZonal?.isC(r))return GeoMineCZonal.rasterProperties(r);
   const g=rasterGeomInfo(r);
   const partes={grid:'',area:'',cotas:''};let parte='grid';
@@ -3592,7 +3692,9 @@ function ppRasterHTML(r){
   } else partes.grid='<div class="hint">Superfície sem células válidas.</div>';
   return '<label class="field">Propriedades — superfície (MDT)</label>'+
     ppCardHTML('Superfície',window.GeoMineRasterSourceUI?.nameHTML(r,'raster')||esc(r.name||'MDE'))+
-    ppCardHTML('Grade e resolução',partes.grid)+
+    (topoEhFinal(r)&&r.src?.operations?.length&&r.src.baseRasterId!=null?
+      ppCardHTML('Topografia final','<button class="tbtn" data-topo-rebuild="'+esc(String(r.id))+'">Regerar nas resoluções de origem</button>'):'')+
+    GeoMineFichaBarragem.html(r)+ppCardHTML('Grade e resolução',partes.grid)+
     (partes.area?ppCardHTML('Área da superfície',partes.area):'')+
     (partes.cotas?ppCardHTML('Cotas',partes.cotas):'');
 }
@@ -3639,6 +3741,7 @@ function ppImageHTML(I){
 function propRefresh(){
   const d=document.getElementById('propDockContent')||document.getElementById('propDock');if(!d||!acadOn())return;
   window.GeoMineBoxSelection?.sync();
+  if(S._view==='escada')window.GeoMineHydraulicStairs?.sincronizarPerfil(activeLayer());
   if(!S.activeId)window.GeoMineCZonal?.leavePolygon();
   if(S.selWms){
     if(S.activeId==null&&!S.selRaster&&S._solSel==null&&S.wms?.includes(S.selWms)){
@@ -3662,18 +3765,20 @@ function propRefresh(){
   const mesmoCartao=perfis.length&&ficha?.dataset.profFicha===String(L.id)&&
     !!ficha.querySelector('[data-prof-escolha]')===(perfis.length>1);
   const titulo=ppSelectedIndices(L).length?'Propriedades — seleção':'Propriedades — camada ativa';
-  const detalhes=
+  const detalhes=(window.GeoMineGeomec?.propertiesHTML(L)||'')+(window.GeoMineHydraulicStairs?.propertiesHTML(L)||'')+
     ppCardStart('Camada')+
     '<div style="margin:3px 0 8px;font-size:14px"><b>'+esc(L.name)+'</b></div>'+
     '<div style="font-size:11.5px;line-height:1.5">'+
       ppMetricLine('Tipo',esc(L.gtype))+
       ppMetricLine('Feições da camada',temFlt?nFlt.toLocaleString('pt-BR')+' visíveis de '+L.features.length.toLocaleString('pt-BR'):L.features.length.toLocaleString('pt-BR'))+
       ppMetricLine('CRS da camada',esc(String(L.crs)))+
+      (L.src?.kind==='rasterContours' && Number.isSafeInteger(L.src.grid?.nc) && Number.isSafeInteger(L.src.grid?.nr)
+        ? ppMetricLine(L.src.grid.origin==='uniform'?'Grade uniforme usada':'Grade nativa usada',esc(ctGridDescription(L.src.grid,L.crs))) : '')+
       ppMetricLine('Visibilidade',vis)+
       ppMetricLine('Bloqueio',L.locked?'bloqueada':'desbloqueada')+
-    '</div></section>'+(window.GeoMineCZonal?.polygonProperties(L)||'')+ppCardStart('Aparência e filtro')+
+    '</div></section>'+GeoMineFichaBarragem.html(L)+(window.GeoMineCZonal?.polygonProperties(L)||'')+ppCardStart('Aparência e filtro')+
     '<div style="font-size:11.5px;line-height:1.5">'+
-      ppMetricLine('Classificação',esc(cls))+
+      (window.GeoMineDimensions?.isLayer(L)?GeoMineDimensions.textProperties(L):ppMetricLine('Classificação',esc(cls)))+
       ppMetricLine('Cor principal','<span style="display:inline-block;width:10px;height:10px;border:1px solid #6f8190;background:'+esc(cor)+';vertical-align:-1px;margin-right:4px"></span>'+esc(cor))+
       ppMetricLine('Espessura',fmtNum(layerStrokeWeight(L),GeoMineNumberFormat.decimals(L))+' px')+
       (L.gtype==='polygon'?ppMetricLine('Preenchimento',fill+'%'):'')+

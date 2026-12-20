@@ -457,7 +457,7 @@ function v3AtributoZ(f){
   const ks=Object.keys(p);
   for(const alvo of prefer){
     const k=ks.find(x=>norm(x)===alvo);
-    if(k!=null){
+    if(k!=null&&p[k]!=null&&String(p[k]).trim()!==''){
       const v=Number(String(p[k]).replace(',','.'));
       if(isFinite(v))return v;
     }
@@ -512,7 +512,17 @@ function v3VectorExtent(){
       rings.forEach((ring,ri)=>{
         const zr=typeof resolveFeatureZRing==='function'?
           resolveFeatureZRing(f,ring,ri,nested,false):null;
-        scan(L,ring,zr||v3AtributoZ(f),window.GeoMineVectorDrape?.resolve(L,f)||null);
+        const drape=window.GeoMineVectorDrape?.resolve(L,f)||null;
+        scan(L,ring,zr||v3AtributoZ(f),drape);
+        if(L._hydraulicStairs&&v3BordaDeEscada(f)&&Number.isFinite(zr?.[0])&&featureVisible(L,f)){
+          const h=alturaParedeEscada(L._hydraulicStairs.result),p=ring[0];
+          const z=drape?GeoMineVectorDrape.sample(drape,...reproj(L.crs,S.workCRS,p[0],p[1])):zr[0];
+          if(h&&Number.isFinite(z)){
+            const primeiro=L._hydraulicStairs.result.steps?.[0];
+            const ajuste=L._hydraulicStairs.result.profileDesign?.wallShape==='stepped'&&primeiro?primeiro.floor-primeiro.top:0;
+            e.zmax=Math.max(e.zmax,z+h+ajuste);
+          }
+        }
       });
     });
   });
@@ -782,12 +792,17 @@ function v3InterpolaVazioLinear(d,rr,cc,maxGap=8){
 function v3HasExactTin(r){
   return !!(r&&r._tinMesh&&r._tinMesh.positions&&r._tinMesh.indices);
 }
-function v3NativeSourceIdentity(r){
-  const fn=v3NativeSourceIdentity;
+function v3IdentidadeObjeto(o){
+  if(!o||typeof o!=='object')return 0;
+  const fn=v3IdentidadeObjeto;
   if(!fn.ids){fn.ids=new WeakMap();fn.serial=0;}
+  if(!fn.ids.has(o))fn.ids.set(o,++fn.serial);
+  return fn.ids.get(o);
+}
+function v3NativeSourceIdentity(r){
   return [r.d,r.d&&r.d.z,r.d&&r.d._full,r.d&&r.d._img0,r._tinMesh,
     r._tinMesh&&r._tinMesh.positions,r._tinMesh&&r._tinMesh.indices,r._projectNativeBinding,r._projectSourceRaw]
-    .map(o=>{if(!o||typeof o!=='object')return 0;if(!fn.ids.has(o))fn.ids.set(o,++fn.serial);return fn.ids.get(o);}).join('.');
+    .map(v3IdentidadeObjeto).join('.');
 }
 function v3NativeMemoryBudget(){
   const gb=Number(window.navigator&&window.navigator.deviceMemory)||(alagisModoMobile()?2:8);
@@ -795,7 +810,7 @@ function v3NativeMemoryBudget(){
   return Math.max(128,Math.min(1024,gb*128))*1024*1024;
 }
 function v3SurfaceDataSignature(){
-  return v3SuperficiesAtivas().map(r=>[r.id,v3NativeSourceIdentity(r),r._rev,r.d?._rev].join(':')).join('|');
+  return v3SuperficiesAtivas().map(r=>[r.id,v3NativeSourceIdentity(r),r._rev,r.d?._rev,topoRevisoesVinculadas(r)].join(':')).join('|');
 }
 async function v3NativeSource(r,isCurrent,loadedGrid=null){
   const d=r.d,f=d&&d._full,dims=d&&(d.srcDims||[d._W0,d._H0]);
@@ -845,6 +860,7 @@ async function v3NativeSource(r,isCurrent,loadedGrid=null){
   }};
 }
 async function v3DisplaySource(r,isCurrent,budget){
+  if(topoMultirres(r))return topoFonte3D(r,isCurrent,budget);
   const d=r.d,dims=d.srcDims||[d._W0||d.nc,d._H0||d.nr],
     maxCells=Math.max(4,Math.floor(budget/112));
   let source;
@@ -890,32 +906,66 @@ async function v3DisplaySource(r,isCurrent,budget){
     }};
 }
 async function* v3NativeGridTiles(source,limRings,modoRec,check,onProgress){
+  if(source.parts){yield* topoBlocosNativos(source,limRings,modoRec,check,onProgress);return;}
   const d=source.grid,side=128,total=Math.ceil((d.nc-1)/side)*Math.ceil((d.nr-1)/side);
   let done=0;
   for(let row=0;row<d.nr-1;row+=side)for(let col=0;col<d.nc-1;col+=side){
     check();
-    const right=Math.min(d.nc,col+side+1),bottom=Math.min(d.nr,row+side+1),nx=right-col,ny=bottom-row,
-      z=await source.readWindow([col,row,right,bottom]);
-    check();if(!z||z.length!==nx*ny)throw new Error('Bloco nativo incompleto na superfície 3D.');
-    const positions=new Float64Array(nx*ny*3),indices=new Uint16Array((nx-1)*(ny-1)*6);
-    for(let y=0;y<ny;y++)for(let x=0;x<nx;x++){
-      const i=y*nx+x,p=source.toWork(source.cellPoint?source.cellPoint(col+x,row+y):[d.xll+(col+x+.5)*d.cs,v3RasterCellY(d,row+y)]);
-      positions[3*i]=p[0];positions[3*i+1]=p[1];positions[3*i+2]=Number.isFinite(z[i])?z[i]:0;
+    const right=Math.min(d.nc,col+side+1),bottom=Math.min(d.nr,row+side+1),nx=right-col,ny=bottom-row;
+    // One cell on both sides gives adjoining tiles the same normal at their seam.
+    const x0=Math.max(0,col-1),y0=Math.max(0,row-1),x1=Math.min(d.nc,right+1),y1=Math.min(d.nr,bottom+1);
+    const width=x1-x0,height=y1-y0,z=await source.readWindow([x0,y0,x1,y1]);
+    check();if(!z||z.length!==width*height)throw Error('Bloco nativo incompleto na superfície 3D.');
+    const east=new Float64Array(z.length),north=new Float64Array(z.length);
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+      const c=x0+x,r=y0+y,i=y*width+x;
+      const p=source.toWork(source.cellPoint?source.cellPoint(c,r):[d.xll+(c+.5)*d.cs,v3RasterCellY(d,r)]);
+      east[i]=p[0];north[i]=p[1];
     }
+    const positions=new Float64Array(nx*ny*3),normals=new Float32Array(nx*ny*3),sample=new Float64Array(nx*ny);
+    for(let y=0;y<ny;y++)for(let x=0;x<nx;x++){
+      const xx=x+col-x0,yy=y+row-y0,i=yy*width+xx,k=y*nx+x;
+      const left=xx>0?i-1:i,right=xx+1<width?i+1:i,top=yy>0?i-width:i,down=yy+1<height?i+width:i;
+      positions[3*k]=east[i];positions[3*k+1]=north[i];positions[3*k+2]=Number.isFinite(z[i])?z[i]:0;sample[k]=z[i];
+      const a=Number.isFinite(z[left])?left:i,b=Number.isFinite(z[right])?right:i;
+      const c=Number.isFinite(z[top])?top:i,e=Number.isFinite(z[down])?down:i;
+      const dx=east[b]-east[a],dy=north[b]-north[a],dz=z[b]-z[a];
+      const ex=east[e]-east[c],ey=north[e]-north[c],ez=z[e]-z[c];
+      const up=dx*ey-dy*ex,hx=dy*ez-dz*ey,hy=dz*ex-dx*ez,len=Math.hypot(up,hx,hy);
+      if(len>0&&Number.isFinite(len)&&up!==0){
+        const scale=Math.sign(up)/len;
+        normals[3*k]=hx*scale;normals[3*k+1]=up*scale;normals[3*k+2]=-hy*scale;
+      }else normals[3*k+1]=1;
+    }
+    const indices=new Uint16Array((nx-1)*(ny-1)*6);
     let count=0;
-    const put=(a,b,c)=>{if(Number.isFinite(z[a])&&Number.isFinite(z[b])&&Number.isFinite(z[c])){
+    const put=(a,b,c)=>{if(Number.isFinite(sample[a])&&Number.isFinite(sample[b])&&Number.isFinite(sample[c])){
       indices[count++]=a;indices[count++]=b;indices[count++]=c;
     }};
     for(let y=0;y<ny-1;y++)for(let x=0;x<nx-1;x++){
-      const a=y*nx+x,b=a+1,c=a+nx,e=c+1;put(a,c,b);put(b,c,e);
+      const a=y*nx+x,b=a+1,c=a+nx,e=c+1;
+      const first=Math.abs(sample[a]-sample[e]),second=Math.abs(sample[b]-sample[c]);
+      if(Number.isFinite(first)&&(!Number.isFinite(second)||first<second)){
+        put(a,c,e);put(a,e,b);
+      }else{put(a,c,b);put(b,c,e);}
     }
-    let mesh={positions,indices:indices.subarray(0,count)};
-    if(count&&limRings&&limRings.length){
-      if(typeof tinMalhaExata!=='function')throw new Error('Recorte exato da superfície indisponível.');
-      const xs=new Float64Array(nx*ny),ys=new Float64Array(nx*ny),zs=new Float64Array(nx*ny);
-      for(let i=0;i<xs.length;i++){xs[i]=positions[3*i];ys[i]=positions[3*i+1];zs[i]=positions[3*i+2];}
-      mesh=await tinMalhaExata(xs,ys,zs,mesh.indices,0,limRings,modoRec==='furar',true);
-      if(!mesh||!mesh.exactClip)throw new Error('Não foi possível recortar a superfície pelas faces originais.');
+    let mesh={positions,indices:indices.subarray(0,count),normals};
+    if(count&&limRings?.length){
+      const xs=new Float64Array(sample.length),ys=new Float64Array(sample.length);
+      for(let i=0;i<sample.length;i++){xs[i]=positions[3*i];ys[i]=positions[3*i+1];}
+      const tri=mesh.indices;
+      mesh=await tinMalhaExata(xs,ys,sample,tri,0,limRings,modoRec==='furar',true);
+      if(!mesh?.exactClip)throw Error('Não foi possível recortar a superfície pelas faces originais.');
+      // Clipping creates vertices on edges. Interpolate the normals on the
+      // same native triangles so polygon boundaries do not acquire facets.
+      const components=[0,1,2].map(axis=>({xs,ys,tri,zs:sample.map((_,i)=>normals[3*i+axis])}));
+      const idx=tinIndexBuild(components[0]);components.forEach(t=>t._idx=idx);
+      mesh.normals=new Float32Array(mesh.positions.length);
+      for(let i=0;i<mesh.positions.length;i+=3){
+        const p=components.map(t=>tinSampleZ(t,mesh.positions[i],mesh.positions[i+1])),len=Math.hypot(...p);
+        if(len>0)for(let j=0;j<3;j++)mesh.normals[i+j]=p[j]/len;
+        else mesh.normals[i+1]=1;
+      }
     }
     check();if(mesh.indices.length)yield mesh;
     onProgress(++done,total);
@@ -973,6 +1023,8 @@ async function build3D(){
   if(!window.THREE){ hideLoad(); diag('<b style="color:#e0a">Motor 3D ausente.</b>'); return; }
   const wrap=document.getElementById('v3dCanvasWrap');
   if(!wrap){ hideLoad(); toast('⚠ 3D: painel não encontrado'); return; }
+  const pendentes=v3SuperficiesAtivas().map(r=>rasterRecortesPendentes.get(r)).filter(Boolean);
+  if(pendentes.length)await Promise.all(pendentes);
   const rasters=v3SuperficiesAtivas();
   const vecExt=v3VectorExtent();
   /* sólidos visíveis também bastam para montar a cena (MDT desligado) */
@@ -1232,15 +1284,18 @@ async function build3D(){
       if(!m.indices||!m.indices.length)continue;
       const src=m.positions,idx=m.indices,
         modo3=(R.style&&R.style.mode)||'hipso_hs',
-        indexed3=!['classes','c','cn','slopeclass'].includes(modo3);
+        indexed3=!['classes','c','cn','slopeclass'].includes(modo3),
+        corPorCota=['hipso','hipso_hs'].includes(modo3)&&
+          !solid&&!corCobertura&&!(drapeTex&&!isCava&&usaOrto);
       if(src.length%3||idx.length%3)throw new Error('TIN com estrutura de faces inválida.');
       for(let i=0;i<src.length;i++)if(!Number.isFinite(src[i]))throw new Error('TIN com coordenada inválida.');
       for(let i=0;i<idx.length;i++)if(!Number.isInteger(idx[i])||idx[i]<0||idx[i]>=src.length/3)
         throw new Error('TIN com referência de vértice inválida.');
       const nT=(idx.length/3)|0,nv=indexed3?(src.length/3|0):nT*3;
-      reserveGeometry(nv*(36+(db?8:0))+(indexed3?idx.byteLength:0));
+      const indexBytes=idx instanceof Uint16Array?2:4;
+      reserveGeometry(nv*(36+(db||corPorCota?8:0))+(indexed3?idx.length*indexBytes:0));
       const pos=new Float32Array(nv*3),col=new Float32Array(nv*3),
-        uv=db?new Float32Array(nv*2):null;
+        uv=db||corPorCota?new Float32Array(nv*2):null;
       let zmn=Infinity,zmx=-Infinity;
       for(let i=0;i<src.length/3;i++){const z=src[3*i+2];if(z<zmn)zmn=z;if(z>zmx)zmx=z;}
       if(zmx>zmax)zmax=zmx;
@@ -1251,7 +1306,9 @@ async function build3D(){
             fc=corCobertura?.(X,Y)||v3RasterStyleColor(R,Z,zmn,zmx,solid);
           pos[q]=X-OX;pos[q+1]=Z-zmnG;pos[q+2]=-(Y-OY);
           col[q]=fc[0];col[q+1]=fc[1];col[q+2]=fc[2];
-          if(uv)drape.writeUV(X,Y,uv,2*vi);
+          if(corPorCota){
+            uv[2*vi]=(.5+100*(Z-zmn)/Math.max(1e-9,zmx-zmn))/101;uv[2*vi+1]=.5;
+          }else if(uv)drape.writeUV(X,Y,uv,2*vi);
           if(X<bboxMin[0])bboxMin[0]=X;if(Y<bboxMin[1])bboxMin[1]=Y;
           if(X>bboxMax[0])bboxMax[0]=X;if(Y>bboxMax[1])bboxMax[1]=Y;
         }
@@ -1275,13 +1332,18 @@ async function build3D(){
       geo.setAttribute('position',new THREE.BufferAttribute(posGeo,3));
       geo.setAttribute('color',new THREE.BufferAttribute(colGeo,3));
       if(uvGeo)geo.setAttribute('uv',new THREE.BufferAttribute(uvGeo,2));
-      if(indexed3)geo.setIndex(new THREE.BufferAttribute(idxGeo,1));
+      if(indexed3){
+        const buffer=idxGeo instanceof Uint16Array||idxGeo instanceof Uint32Array?idxGeo:new Uint32Array(idxGeo);
+        geo.setIndex(new THREE.BufferAttribute(buffer,1));
+      }
       geo.computeVertexNormals();
+      const paleta=corPorCota?v3PaletaDeCotasDaCaixa():null;
       const mat=(drapeTex&&!isCava&&usaOrto)
         ?v3SurfaceMaterial(R,{map:drapeTex,side:THREE.DoubleSide,
           depthTest:true,depthWrite:true},true,'orto')
-        :v3SurfaceMaterial(R,{vertexColors:true,side:THREE.DoubleSide,
+        :v3SurfaceMaterial(R,{...(paleta?{map:paleta}:{vertexColors:true}),side:THREE.DoubleSide,
           depthTest:true,depthWrite:true},true,tex3d);
+      if(paleta)mat.addEventListener('dispose',()=>paleta.dispose());
       const mesh=new THREE.Mesh(geo,mat);
       mesh.userData={...(mesh.userData||{}),alagisSurface:true,rasterId:R.id};
       /* CAIXA DO MODELO (opcional, como no RightSlope3D): paredes da borda
@@ -1348,20 +1410,25 @@ async function build3D(){
     // Faixa de cor da camada permanece comum a todos os blocos.
     for(const z of d.z)if(Number.isFinite(z)){zmn=Math.min(zmn,z);zmx=Math.max(zmx,z);}
     if(!Number.isFinite(zmn)){zmn=0;zmx=1;}
-    const mat=(drapeTex&&!isCava&&usaOrto)
-      ?v3SurfaceMaterial(R,{map:drapeTex,side:THREE.DoubleSide,depthTest:true,depthWrite:true},true,'orto')
-      :v3SurfaceMaterial(R,{vertexColors:true,side:THREE.DoubleSide,depthTest:true,depthWrite:true},true,tex3d);
+    const usarOrto=!!(drapeTex&&!isCava&&usaOrto),flat=!!source.parts;
+    const corPorCota=!usarOrto&&!solid&&!corCobertura&&['hipso','hipso_hs'].includes(R.style?.mode||'hipso_hs');
+    const paleta=corPorCota?v3PaletaDeCotasDaCaixa():null;
+    const mat=usarOrto
+      ?v3SurfaceMaterial(R,{map:drapeTex,side:THREE.DoubleSide,depthTest:true,depthWrite:true},flat,'orto')
+      :v3SurfaceMaterial(R,{...(paleta?{map:paleta}:{vertexColors:true}),side:THREE.DoubleSide,depthTest:true,depthWrite:true},flat,tex3d);
+    if(paleta)mat.addEventListener('dispose',()=>paleta.dispose());
     try{
       for await(const tile of v3NativeGridTiles(source,limRings,modoRec,check,(n,total)=>
         showLoad('3D · '+(R.name||'MDT')+' · '+Math.round(100*n/total)+'%'))){
         const src=tile.positions,nv=src.length/3;
-        reserveGeometry(nv*(36+(db?8:0))+tile.indices.byteLength);
-        const pos=new Float32Array(src.length),col=new Float32Array(src.length),uv=db?new Float32Array(nv*2):null;
+        reserveGeometry(nv*(36+(db||paleta?8:0))+tile.indices.byteLength);
+        const pos=new Float32Array(src.length),col=new Float32Array(src.length),uv=db||paleta?new Float32Array(nv*2):null;
         for(let i=0;i<nv;i++){
           const X=src[3*i],Y=src[3*i+1],Z=src[3*i+2],fc=corCobertura?.(X,Y)||v3RasterStyleColor(R,Z,zmn,zmx,solid);
           pos[3*i]=X-OX;pos[3*i+1]=Z-zmnG;pos[3*i+2]=-(Y-OY);
           col[3*i]=fc[0];col[3*i+1]=fc[1];col[3*i+2]=fc[2];
-          if(uv)drape.writeUV(X,Y,uv,2*i);
+          if(paleta){uv[2*i]=(.5+100*(Z-zmn)/Math.max(1e-9,zmx-zmn))/101;uv[2*i+1]=.5;}
+          else if(uv)drape.writeUV(X,Y,uv,2*i);
         }
         // Somente vértices de faces válidas entram na extensão; NoData fica vazio.
         for(const i of tile.indices){
@@ -1374,7 +1441,7 @@ async function build3D(){
         geo.setAttribute('color',new THREE.BufferAttribute(col,3));
         if(uv)geo.setAttribute('uv',new THREE.BufferAttribute(uv,2));
         geo.setIndex(new THREE.BufferAttribute(tile.indices,1));
-        geo.computeVertexNormals();
+        if(tile.normals)geo.setAttribute('normal',new THREE.BufferAttribute(tile.normals,3));else geo.computeVertexNormals();
         const mesh=new THREE.Mesh(geo,mat);
         mesh.userData={alagisSurface:true,rasterId:R.id,nativeResolution:source.nativeResolution!==false};
         group.add(mesh);faceCount+=tile.indices.length/3;
@@ -1472,8 +1539,8 @@ async function build3D(){
   }
   info.push('modo '+(perf3.mobile?'Mobile':'PC'));
   if(rasters.length){
-    const previews=rasters.filter(r=>sources.get(r)?.nativeResolution===false);
-    info.push(previews.length?'prévia 3D · '+previews.map(r=>`${r.name}: ${sources.get(r).grid.cs.toLocaleString('pt-BR',{maximumFractionDigits:3})} m`).join(', '):'resolução original');
+    const previews=rasters.filter(r=>!topoMultirres(r)&&sources.get(r)?.nativeResolution===false);
+    info.push(previews.length?'prévia 3D · '+previews.map(r=>`${r.name}: ${sources.get(r).grid.cs.toLocaleString('pt-BR',{maximumFractionDigits:3})} m`).join(', '):rasters.some(topoMultirres)?'obras nas resoluções de origem · detalhe do entorno adaptado à cena':'resolução original');
     info.push(nativeFaces.toLocaleString('pt-BR')+' faces');
   }
   const nSol=(S.solidos||[]).filter(s=>s._grp&&s.visible!==false).length;
@@ -1606,6 +1673,128 @@ function v3AtualizaFitas(force=false){
 
 /* Monta (ou refaz) os vetores drapejados. Separado de build3D para que a altura
    sobre o terreno possa ser ajustada ao vivo, sem reconstruir o MDT inteiro. */
+/* A guia em planta pode começar antes da tomada ou continuar depois da saída.
+   O vínculo vale somente onde o traçado coincide com o eixo cotado da obra. */
+function v3GuiasDeExtravasor(){
+  const porAnel=new Map();
+  for(const caixa of S.layers){
+    const projeto=caixa.tinSurface;
+    if(!projeto||projeto.kind!=='bacia-rampa-v1')continue;
+    for(const e of rainOpenings(projeto)){
+      const key=e.alignment?.guide?.key;
+      if(!key)continue;
+      let ref;
+      try{ref=JSON.parse(key);}catch(_){continue;}
+      if(!Array.isArray(ref))continue;
+      const [id,i,j]=ref,guia=S.layers.find(l=>String(l.id)===String(id))?.features?.[i];
+      const anel=guia?.multi?guia.geom?.[j]:guia?.geom;
+      const eixo=caixa.features.find(f=>f.props?.ORIGEM==='Extravasor'&&
+        f.props.TIPO==='Eixo do extravasor'&&(f.props.EXT_ID||'E1')===e.id);
+      if(!anel||!eixo?.zg||eixo.geom.length!==eixo.zg.length)continue;
+      const perfil=eixo.geom.map((p,k)=>[...reproj(caixa.crs,S.workCRS,p[0],p[1]),eixo.zg[k]]);
+      if(!porAnel.has(anel))porAnel.set(anel,[]);
+      porAnel.get(anel).push(perfil);
+    }
+  }
+  return porAnel;
+}
+function v3TrechosDaGuia(pr,perfis){
+  const partes=[],tol=.0001;
+  function juntar(a,b,za,zb){
+    const exato=Number.isFinite(za),anterior=partes.at(-1);
+    if(anterior&&anterior.exato===exato&&Math.hypot(a[0]-anterior.pr.at(-1)[0],a[1]-anterior.pr.at(-1)[1])<=tol&&
+       (!exato||Math.abs(anterior.zr.at(-1)-za)<=tol)){
+      anterior.pr.push(b);if(exato)anterior.zr.push(zb);
+    }else partes.push({pr:[a,b],zr:exato?[za,zb]:null,exato});
+  }
+  for(let i=1;i<pr.length;i++){
+    const a=pr[i-1],b=pr[i],dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
+    if(!len)continue;
+    const ux=dx/len,uy=dy/len,intervalos=[];
+    const ponto=s=>[a[0]+s*ux,a[1]+s*uy];
+    for(const perfil of perfis)for(let k=1;k<perfil.length;k++){
+      const p=perfil[k-1],q=perfil[k];
+      if(!Number.isFinite(p[2])||!Number.isFinite(q[2]))continue;
+      if(Math.abs((p[0]-a[0])*uy-(p[1]-a[1])*ux)>tol||
+         Math.abs((q[0]-a[0])*uy-(q[1]-a[1])*ux)>tol)continue;
+      const s0=(p[0]-a[0])*ux+(p[1]-a[1])*uy,s1=(q[0]-a[0])*ux+(q[1]-a[1])*uy;
+      const ini=Math.max(0,Math.min(s0,s1)),fim=Math.min(len,Math.max(s0,s1));
+      if(fim-ini>1e-7)intervalos.push({ini,fim,z:s=>p[2]+(q[2]-p[2])*(s-s0)/(s1-s0)});
+    }
+    let s=0;
+    for(const t of intervalos.sort((u,v)=>u.ini-v.ini)){
+      if(t.fim<=s)continue;
+      const inicio=Math.max(s,t.ini);
+      if(inicio>s+1e-7)juntar(ponto(s),ponto(inicio));
+      juntar(ponto(inicio),ponto(t.fim),t.z(inicio),t.z(t.fim));s=t.fim;
+    }
+    if(len-s>1e-7)juntar(ponto(s),b);
+  }
+  return partes;
+}
+
+function alturaParedeEscada(resultado){
+  const h=resultado?.wallHeight??(resultado?.steps?.length?GeoMineHydraulicStairsEngine.niveisPerfil(resultado).altura:resultado?.height);
+  return Number.isFinite(h)&&h>0?h:0;
+}
+function cotaCoroamentoEscada(crista,pe,fracao,altura,forma){
+  return GeoMineHydraulicStairsEngine.cotaTopo(crista,pe,fracao,altura,forma);
+}
+function v3BordaDeEscada(f){
+  return f.props?.TIPO==='Borda esquerda'||f.props?.TIPO==='Borda direita';
+}
+function v3DesenharParedeEscada(L,f,pr,zr,altura,estilo,ponto){
+  if(!altura||!zr||zr.length!==pr.length||!zr.every(Number.isFinite)||!estilo.opacity)return;
+  const outra=L.features.find(g=>v3BordaDeEscada(g)&&g.props.TIPO!==f.props.TIPO);
+  // As bordas geradas têm as mesmas seções transversais. Medir pela sua
+  // linha média conserva a cota transversal do coroamento também nas curvas.
+  const par=outra&&!outra.multi&&outra.geom?.length===pr.length?outra.geom:null;
+  const estacas=[0],inicios=[];
+  let anterior;
+  for(let i=0;i<pr.length;i++){
+    const p=pr[i],oposta=par?reproj(L.crs,S.workCRS,par[i][0],par[i][1]):p;
+    const centro=[(p[0]+oposta[0])/2,(p[1]+oposta[1])/2];
+    if(i){
+      estacas.push(estacas[i-1]+Math.hypot(centro[0]-anterior[0],centro[1]-anterior[1]));
+      if(zr[i-1]>zr[i]&&Math.hypot(p[0]-pr[i-1][0],p[1]-pr[i-1][1])<1e-6)inicios.push(i);
+    }
+    anterior=centro;
+  }
+  const faces=[],contorno=[],r=L._hydraulicStairs.result,faixas=GeoMineHydraulicStairsEngine.faixasDoCoroamento(r);
+  let ultimo=null;
+  for(let d=0;d<inicios.length;d++){
+    const ini=inicios[d],fim=d+1<inicios.length?inicios[d+1]-1:pr.length-1,p=r.steps[d];
+    if(!p)continue;
+    const ext=estacas[fim]-estacas[ini];if(ext<1e-7)continue;
+    for(const f of faixas[d]){
+      let primeiro=true;
+      for(let i=ini;i<fim;i++){
+        const s0=p.start+p.tread*(estacas[i]-estacas[ini])/ext,s1=p.start+p.tread*(estacas[i+1]-estacas[ini])/ext;
+        const de=Math.max(s0,f.de),ate=Math.min(s1,f.ate);if(ate-de<1e-8)continue;
+        const amostrar=s=>{const t=(s-s0)/(s1-s0),xy=[pr[i][0]+t*(pr[i+1][0]-pr[i][0]),pr[i][1]+t*(pr[i+1][1]-pr[i][1])],z=zr[i]+t*(zr[i+1]-zr[i]);
+          const base=ponto(xy,z);if(!base)return null;const topo=base.clone(),dz=GeoMineHydraulicStairsEngine.baseNaFaixa(f,s)-p.floor+altura;
+          topo.y+=dz*V3.VE;topo._v3RealZ=base._v3RealZ+dz;return {base,topo};};
+        const a=amostrar(de),b=amostrar(ate);if(!a||!b){ultimo=null;continue;}
+        if(primeiro&&ultimo&&Math.abs(ultimo._v3RealZ-a.topo._v3RealZ)>1e-7)contorno.push(ultimo,a.topo);
+        if(!d&&primeiro)contorno.push(a.base,a.topo);primeiro=false;
+        faces.push(a.base,b.base,b.topo,a.base,b.topo,a.topo);contorno.push(a.topo,b.topo);ultimo=b.topo;
+        if(d===inicios.length-1&&Math.abs(ate-p.end)<1e-7)contorno.push(b.base,b.topo);
+      }
+    }
+  }
+  if(!faces.length)return;
+  const geometry=new THREE.BufferGeometry().setFromPoints(faces);
+  geometry.computeVertexNormals();
+  const opacity=estilo.opacity,cor=new THREE.Color(estilo.hex).lerp(new THREE.Color(0xffffff),.42);
+  const mesh=new THREE.Mesh(geometry,new THREE.MeshLambertMaterial({color:cor,side:THREE.DoubleSide,
+    opacity,transparent:opacity<1,depthWrite:opacity>=1,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1}));
+  const linha=new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(contorno),
+    new THREE.LineBasicMaterial({color:estilo.hex,opacity,transparent:opacity<1,depthWrite:opacity>=1}));
+  mesh.userData={layerId:L.id,paredeEscada:f.props.TIPO};
+  linha.userData={layerId:L.id,coroamentoEscada:f.props.TIPO,alagisVector:true,displayOffset:0,measurePoints:contorno};
+  V3.vecGroup.add(mesh,linha);
+}
+
 function v3BuildVectors(){
   if(!V3.scene || !V3.vecGroup || !V3._ctx) return;
   const {rasters, OX, OY, zmnG, VE, bg} = V3._ctx;
@@ -1705,7 +1894,7 @@ function v3BuildVectors(){
     }
   };
 
-  const corrigidasCamadas=new Set();
+  const corrigidasCamadas=new Set(),guias=v3GuiasDeExtravasor();
   escolhidas.forEach(L=>{
     drape=null;passo=passoBase;
     const sym=L.sym||{};
@@ -1786,7 +1975,7 @@ function v3BuildVectors(){
         const base=new THREE.Color(estiloDe(f).hex);
         const pr=f.props;
         const zAttr=v3AtributoZ(f);
-        const comCor=!!(pr&&pr.R!=null&&pr.G!=null&&pr.B!=null&&L._pintaRGB!==false);
+        const comCor=!!(pr&&pr.R!=null&&pr.G!=null&&pr.B!=null&&L._pintaRGB!==false&&!sym.rgbStyleKeys?.color&&f._featureStyle?.style?.color==null);
         f.geom.forEach((pt,pi)=>{ const c=reproj(L.crs,S.workCRS,pt[0],pt[1]);
           const zg=Array.isArray(f.zg)?f.zg[pi]:
             (pt.length>2&&isFinite(pt[2])?pt[2]:zAttr);
@@ -1821,7 +2010,8 @@ function v3BuildVectors(){
       const st3=estiloDe(f);if(st3.weight<=0)return;const mat=materialDe(f);
       const nested=(f.multi&&Array.isArray(f.geom[0][0]));
       const rings=nested?f.geom:[f.geom];
-      rings.forEach((ring,ri)=>{
+      const obra=f.drenObra&&!drape?drenProjeto.partes3D(L,f):null;
+      const partes=obra?.length?obra:rings.flatMap((ring,ri)=>{
         const pr=ring.map(pt=>reproj(L.crs,S.workCRS,pt[0],pt[1]));
         /* Clone: fechar um polígono para a cena não pode acrescentar Z ao
            dado da camada a cada nova renderização. O antigo push direto em
@@ -1835,13 +2025,31 @@ function v3BuildVectors(){
           const dx=pr[0][0]-pr.at(-1)[0],dy=pr[0][1]-pr.at(-1)[1];
           if(Math.hypot(dx,dy)>1e-8){pr.push(pr[0].slice());if(zr&&zr.length)zr.push(zr[0]);}
         }
+        const guia=guias.get(ring);
+        const temZ=zr?.some(v=>v!=null&&Number.isFinite(+v));
+        if(guia&&!temZ&&!drape){
+          const spans=v3TrechosDaGuia(pr,guia);
+          if(spans.length){
+            spans.at(-1).terminal=true;
+            return spans;
+          }
+        }
+        const exato=f.props?.ORIGEM==='Extravasor'&&f.props.TIPO==='Eixo do extravasor'&&temZ;
+        return [{pr,zr,exato,terminal:true}];
+      });
+      partes.forEach(({pr,zr,exato,terminal:usarTerminal})=>{
+        const semLift=exato||!!L._blasting||!!L._hydraulicStairs;
+        if(L._hydraulicStairs&&v3BordaDeEscada(f)){
+          v3DesenharParedeEscada(L,f,pr,zr,alturaParedeEscada(L._hydraulicStairs.result),st3,
+            (p,z)=>Vz(p[0],p[1],z,recortaNoMdt,true,false,true));
+        }
         let trecho=[];
         const fecha=()=>{ if(trecho.length>1){
             let obj=fitaDe(trecho,st3);
             if(!obj){obj=new THREE.Line(new THREE.BufferGeometry().setFromPoints(trecho),mat);
               if(mat._alagisDash)obj.computeLineDistances();}/* sem isto o tracejado sai contínuo */
             Object.assign(obj.userData||(obj.userData={}),
-              {alagisVector:true,displayOffset:drape?0:OFF,layerId:L.id,measurePoints:trecho.slice(),drapeRasterId:drape?.r?.id??null});
+              {alagisVector:true,displayOffset:drape||semLift||topologiaExata3D?0:OFF,layerId:L.id,measurePoints:trecho.slice(),drapeRasterId:drape?.r?.id??null});
             V3.vecGroup.add(obj); }
           trecho=[]; };
         for(let i=0;i<pr.length-1;i++){
@@ -1862,14 +2070,14 @@ function v3BuildVectors(){
                 zt=v3SampleZ(corteD,x,y),tol=Math.max(.05,(corteD.cs||1)*.35);
               if(Number.isFinite(zg)&&Number.isFinite(zt)&&
                  (corteUp?zg<zt-tol:zg>zt+tol)){push(null);continue;}
-              push(Vz(x,y,zg,recortaNoMdt,false,false,topologiaExata3D));
+              push(Vz(x,y,zg,recortaNoMdt,semLift,false,topologiaExata3D));
             }
-          }else amostraSeg(pr[i],pr[i+1],push,za,zb,recortaNoMdt,ocultaAcima,topologiaExata3D,!!L._blasting);
+          }else amostraSeg(pr[i],pr[i+1],push,za,zb,recortaNoMdt,ocultaAcima,topologiaExata3D,semLift);
         }
         fecha();
         /* Apenas o terminal geométrico original recebe ponta: um recorte no
            MDT nunca converte a interseção num novo final da linha. */
-        if(L.gtype==='line'&&window.GeoMineLineArrows){
+        if(usarTerminal&&L.gtype==='line'&&window.GeoMineLineArrows){
           const terminal=GeoMineLineArrows.terminal(pr);
           if(terminal){
             const vertex=(p,i)=>{
@@ -1878,7 +2086,7 @@ function v3BuildVectors(){
                 const zt=v3SampleZ(corteD,p[0],p[1]),tol=Math.max(.05,(corteD.cs||1)*.35);
                 if(Number.isFinite(z)&&Number.isFinite(zt)&&(corteUp?z<zt-tol:z>zt+tol))return null;
               }
-              return Vz(p[0],p[1],z,recortaNoMdt,!!L._blasting,ocultaAcima,topologiaExata3D);
+              return Vz(p[0],p[1],z,recortaNoMdt,semLift,ocultaAcima,topologiaExata3D);
             };
             const a=vertex(terminal.a,terminal.previous),b=vertex(terminal.b,terminal.end),
               arrow=GeoMineLineArrows.three(a,b,st3,st3.hex,st3.arrowWeight,THREE);
@@ -2390,13 +2598,13 @@ function mina3DAuto(force){
          remonta apenas V3.vecGroup, preservando terreno e câmera. */
       const vecSig=(S.layers||[]).map(L=>`${L.id}:${L.visible!==false?1:0}:`+
         `${(L.features||[]).length}:${L._rev||''}:`+
-        `${JSON.stringify(L.sym||{})}`).join('|');
+        `${JSON.stringify(L.sym||{})}`+(L._hydraulicStairs?':'+v3IdentidadeObjeto(L._hydraulicStairs)+':'+JSON.stringify(L.attrFilter||null):'')).join('|');
       const sig=surfSig+'#vec:'+vecSig;
       const vet3=v3VectorExtent();
       if(!ativas.length&&!vet3){
         // Remover o último papel de uma malha não pode deixar seu objeto
         // antigo na cena enquanto a árvore já está vazia.
-        if(V3.vecGroup?.children.some(o=>o.userData?.meshId))v3BuildVectors();
+        if(V3.vecGroup?.children.some(o=>o.userData?.meshId||o.userData?.paredeEscada))v3BuildVectors();
         const out=document.getElementById('v3dOut');
         if(out) out.textContent='A cena 3D é montada com as superfícies e camadas LIGADAS na árvore.';
         mina3DStatus('Ligue uma superfície ou uma camada na árvore para montar a cena.',true);

@@ -19,8 +19,12 @@ function effective(L,f,base){
 }
 function pointStyle(L,f){
  const p=has(L,f)&&L.gtype==='point'?f[KEY].point:null;
- if(!p||typeof p.shape!=='string'||!Number.isFinite(p.size))return null;
- return {shape:p.shape,size:ptSizePx(p.size,14),rot:p.rot,dip:p.dip,params:p.params||null};
+ if(!p)return null;
+ const out={};
+ if(typeof p.shape==='string')out.shape=p.shape;
+ if(Number.isFinite(p.size))out.size=ptSizePx(p.size,14);
+ for(const key of ['rot','dip','params'])if(own(p,key))out[key]=p[key];
+ return out;
 }
 function editable(L){return S.layers.includes(L)&&!L.locked&&(typeof canEditLayer!=='function'||canEditLayer(L,false));}
 function isActive(L,idx){
@@ -171,10 +175,7 @@ function snapshot(L,f){
  for(const key of keys)if(effectiveStyle[key]!==undefined)style[key]=clone(effectiveStyle[key]);
   const p=L.gtype==='point'?ptStyleOf(L,f,effectiveStyle):null;
  // Capture a cor efetivamente exibida quando o ponto usa os valores RGB importados.
- if(p&&(p.shape==='circle'||L.features.length>BIG_LAYER)&&!has(L,f)&&f.props?.R!=null&&f.props?.G!=null&&f.props?.B!=null&&L._pintaRGB!==false){
-  style.color=style.stroke=`rgb(${f.props.R|0},${f.props.G|0},${f.props.B|0})`;
-  style.weight=0.4;
- }
+ if(p&&(p.shape==='circle'||L.features.length>BIG_LAYER))Object.assign(style,rgbPointStyle(L,f,style));
  const out={version:1,gtype:L.gtype,style};
  if(L.gtype==='point'){
   out.point={shape:p.shape,size:p.size,rot:p.rot,dip:p.dip,params:clone(p.params)};
@@ -214,18 +215,21 @@ function refresh(L,attributes){
  try{layoutSeVisivel();}catch(_){}
  window.GeoMineSessionAutosave?.markDirty(attributes?'estilo e atributos da feição':'estilo da feição alterado');
 }
-function change(L,f,next,attributes){
+function change(L,f,next,attributes,geometry){
  const before={had:own(f,KEY),value:clone(f[KEY])};
+ if(geometry)before.geometry={geom:f.geom,props:f.props};
  try{
   if(next===undefined)delete f[KEY];else f[KEY]=clone(next);
+  if(geometry)Object.assign(f,geometry);
   if(attributes){
    if(attributes.added.length)L.fields=attributes.fieldsAfter;
    setAttributeValues(f,attributes,true);
   }
   refresh(L,attributes);
-  undoPush({t:'featurestylebrush',project:S.projectId,L,f,before,after:JSON.stringify(f[KEY]),attributes});
+  undoPush({t:'featurestylebrush',project:S.projectId,L,f,before,after:JSON.stringify(f[KEY]),attributes,geometry});
  }catch(e){
   if(before.had)f[KEY]=before.value;else delete f[KEY];
+  if(before.geometry)Object.assign(f,before.geometry);
   if(attributes?.added.length)L.fields=attributes.fieldsBefore;
   setAttributeValues(f,attributes,false);
   try{refresh(L,attributes);}catch(_){}throw e;
@@ -288,30 +292,56 @@ function getStyle(L,idx){
  if(!S.layers.includes(L)||!f)throw Error('A feição não está mais neste projeto.');
  return snapshot(L,f);
 }
-function edit(L,idx,next){
+function edit(L,idx,next,geometry=null){
  const f=L?.features?.[idx];
  if(!f||!editable(L))throw Error('A camada está congelada ou sem permissão de edição.');
  requireActive(L,idx);
  if(next?.version!==1||next.gtype!==L.gtype||!next.style)throw Error('Estilo incompatível com a feição.');
- if(JSON.stringify(f[KEY])===JSON.stringify(next))return false;
- change(L,f,next);return true;
+ const before=snapshot(L,f),local=has(L,f)?clone(f[KEY]):{version:1,gtype:L.gtype,style:{}};
+ let changed=false;
+ for(const part of ['style','point']){
+  if(!next[part])continue;
+  for(const key of changedStyleKeys(before[part]||{},next[part])){
+   (local[part]??={})[key]=clone(next[part][key]);changed=true;
+  }
+ }
+ if(changed||geometry)change(L,f,changed?local:f[KEY],null,geometry);
+ return changed||!!geometry;
 }
 /* Propriedades da camada: aplicar um estilo geral devolve as feições ao
    padrão. Não cria um undo só da limpeza: o estilo geral é aplicado junto
    pelo editor da camada, que já administra a transação de propriedades. */
-function resetLayer(L,{predicate}={}){
+function resetLayer(L,{predicate,keys}={}){
  if(!S.layers.includes(L)||(typeof canEditLayer==='function'&&!canEditLayer(L,false)))return 0;
+ const pointKeys={shape:['shape','params'],size:['size'],rot:['rot'],rotField:['rot'],dip:['dip'],dipField:['dip'],symbolParams:['params']};
+ function prune(f,fields){
+  if(!has(L,f))return false;
+  const stored=f[KEY];let removed=false;
+  for(const key of fields){
+   if(own(stored.style,key)){delete stored.style[key];removed=true;}
+   for(const pk of pointKeys[key]||[])if(own(stored.point,pk)){delete stored.point[pk];removed=true;}
+  }
+  if(!removed)return false;
+  if(stored.point&&!Object.keys(stored.point).length)delete stored.point;
+  if(!stored.point&&!Object.keys(stored.style).length)delete f[KEY];
+  return true;
+ }
  let n=0;
- for(const f of L.features||[])if(own(f,KEY)&&(!predicate||predicate(f))){delete f[KEY];n++;}
- if(n)window.GeoMineSessionAutosave?.markDirty('estilo da camada restaurado nas feições');
+ for(const f of L.features||[]){
+  if(!own(f,KEY)||(predicate&&!predicate(f)))continue;
+  if(keys==null){delete f[KEY];n++;}
+  else if(prune(f,typeof keys==='function'?keys(f):keys))n++;
+ }
+ if(n)window.GeoMineSessionAutosave?.markDirty('estilo da camada aplicado às feições');
  return n;
 }
 function undo(a){
  if(a.project!==S.projectId||!S.layers.includes(a.L)||!a.L.features.includes(a.f)||!editable(a.L)||JSON.stringify(a.f[KEY])!==a.after||
-    a.attributes?.changes.some(v=>!own(a.f.props,v.name)||!sameValue(a.f.props[v.name],v.after))){
+    (a.geometry&&a.f.geom!==a.geometry.geom)||a.attributes?.changes.some(v=>!own(a.f.props,v.name)||!sameValue(a.f.props[v.name],v.after))){
   toast('Não foi possível desfazer: a feição mudou ou a camada está bloqueada.');return false;
  }
  if(a.before.had)a.f[KEY]=clone(a.before.value);else delete a.f[KEY];
+ if(a.before.geometry)Object.assign(a.f,a.before.geometry);
  setAttributeValues(a.f,a.attributes,false);removeAddedFields(a.L,a.attributes);
  if(S.undo.at(-1)===a)S.undo.pop();refresh(a.L,a.attributes);
  if(a.attributes&&active()){current.count=Math.max(0,current.count-1);instruction();}

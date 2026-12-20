@@ -13,11 +13,55 @@
       lamina:'rgba(90,169,240,.40)', contorno:'rgba(235,242,250,.42)', entrada:'#4ade80', saida:'#fb923c', empuxo:'#c4b5fd', painel:'rgba(11,22,34,.90)', alfa:.80};
 
   /* Vista: x0 e z1 são o canto superior esquerdo em metros; esc = pixels por metro. */
+  // O arco nominal pode alcançar a base ou a rocha impenetrável. Nesses trechos
+  // a superfície efetiva acompanha o piso do modelo, como na montagem das fatias.
+  function tracadorDeArcos(sec,faixas,v){
+    const rocha=sec.camadas.findIndex(c=>sec.materiais[c.mat]?.modelo==='rocha');
+    const topo=rocha>0?faixas.X.map((x,i)=>[x,faixas.tops[rocha][i]]):null;
+    const base=faixas.base, piso=x=>topo?Math.max(base,lerp(topo,x)):base;
+    const X=x=>(x-v.x0)*v.esc, Y=z=>(v.z1-z)*v.esc;
+    let estacas=[];
+    if(topo){
+      const xs=new Set(faixas.X), ini=faixas.X[0], fim=faixas.X.at(-1);
+      const n=Math.max(1,Math.ceil((fim-ini)*v.esc/2));
+      for(let i=1;i<n;i++) xs.add(ini+(fim-ini)*i/n);
+      estacas=Array.from(xs).sort((a,b)=>a-b).map(x=>[x,piso(x)]);
+    }
+    function traca(ctx,xe,xs,xc,zc,r){
+      const a=Math.min(xe,xs), b=Math.max(xe,xs);
+      const ang=x=>Math.acos(Math.max(-1,Math.min(1,(x-xc)/r)));
+      const arco=(lo,hi)=>ctx.arc(X(xc),Y(zc),r*v.esc,ang(lo),ang(hi),true);
+      const z=x=>zc-Math.sqrt(Math.max(0,r*r-(x-xc)*(x-xc)));
+      if(!topo){
+        if(z(Math.max(a,Math.min(b,xc)))>=base){ arco(a,b); return; }
+        // Divisão exata nos encontros do círculo com o piso horizontal.
+        const dx=zc>base?Math.sqrt(Math.max(0,r*r-(zc-base)*(zc-base))):Infinity;
+        const ini=Math.max(a,xc-dx), fim=Math.min(b,xc+dx), y=Y(base);
+        if(a<ini) arco(a,ini); else ctx.moveTo(X(ini),y);
+        ctx.lineTo(X(fim),y);
+        if(fim<b) arco(fim,b);
+        return;
+      }
+      ctx.moveTo(X(a),Y(Math.max(piso(a),z(a))));
+      let lo=0,hi=estacas.length;
+      while(lo<hi){ const m=Math.floor((lo+hi)/2); if(estacas[m][0]<=a) lo=m+1; else hi=m; }
+      for(let i=lo;i<estacas.length&&estacas[i][0]<b;i++){
+        const [x,p]=estacas[i]; ctx.lineTo(X(x),Y(Math.max(p,z(x))));
+      }
+      ctx.lineTo(X(b),Y(Math.max(piso(b),z(b))));
+    }
+    return {traca,piso};
+  }
+
+  GM.corBuscaPerfil='#507385';
   GM.enquadra=(sec,w,h,res,margens)=>{
     const L=GM.limites(sec), m=Object.assign({e:54, d:18, c:26, b:34},margens||{});
     let z1=L.z1, x0=L.x0, x1=L.x1, z0=L.z0;
     const c=res&&res.critica;
-    if(c&&c.sup&&c.sup.tipo==='circulo'&&Number.isFinite(c.sup.zc)){
+    if(m.incluirCentro&&c?.sup?.tipo==='circulo'&&[c.sup.xc,c.sup.zc].every(Number.isFinite)){
+      x0=Math.min(x0,c.sup.xc); x1=Math.max(x1,c.sup.xc);
+      z0=Math.min(z0,c.sup.zc); z1=Math.max(z1,c.sup.zc);
+    }else if(c&&c.sup&&c.sup.tipo==='circulo'&&Number.isFinite(c.sup.zc)){
       /* o centro do círculo crítico entra no quadro quando não fica longe demais */
       const alt=L.z1-L.z0, extra=Math.min(c.sup.zc-L.z1,alt*0.9);
       if(extra>0) z1=L.z1+extra;
@@ -58,9 +102,9 @@
      legenda, titulo, limpo (exportação)} */
   GM.desenhaSecao=(ctx,w,h,sec,res,v,op)=>{
     op=op||{};
-    const T=GM.tema(!!op.claro), X=(x)=>(x-v.x0)*v.esc, Y=(z)=>(v.z1-z)*v.esc;
+    const T=GM.tema(op.limpo||!!op.claro), X=(x)=>(x-v.x0)*v.esc, Y=(z)=>(v.z1-z)*v.esc;
     ctx.save();
-    ctx.fillStyle=op.limpo?T.papel:T.fundo; ctx.fillRect(0,0,w,h);
+    ctx.fillStyle=op.limpo?'#ffffff':T.fundo; ctx.fillRect(0,0,w,h);
     ctx.lineJoin='round'; ctx.lineCap='round';
     const F=GM.faixas(sec), L=GM.limites(sec), adm=GM.admEfetivo?GM.admEfetivo(sec):GM.num(sec.fsAdm,1.5);
 
@@ -100,7 +144,7 @@
     /* água */
     /* a linha da condição em cálculo (NA desenhado, crítico, saturado…); editando, a desenhada */
     const desenhada=sec.agua&&sec.agua.modo==='linha'&&sec.agua.linha.length>1?sec.agua.linha.slice().sort((a,b)=>a[0]-b[0]):null;
-    const condW=GM.condicaoEfetiva?GM.condicaoEfetiva(sec):'desenhado', agua=op.editaNA||!GM.linhaCondicao?desenhada:GM.linhaCondicao(sec,condW);
+    const condW=op.condicao||(GM.condicaoEfetiva?GM.condicaoEfetiva(sec):'desenhado'), agua=op.editaNA||!GM.linhaCondicao?desenhada:GM.linhaCondicao(sec,condW);
     if(desenhada&&agua!==desenhada&&!op.editaNA){
       ctx.strokeStyle=T.agua; ctx.lineWidth=1.2; ctx.setLineDash([5,4]); ctx.globalAlpha=.75; ctx.beginPath();
       desenhada.forEach((p,i)=>{ if(i) ctx.lineTo(X(p[0]),Y(p[1])); else ctx.moveTo(X(p[0]),Y(p[1])); });
@@ -151,21 +195,42 @@
       }
     }
 
-    /* mapa de segurança: as superfícies tentadas, da menos para a mais crítica */
+    /* O desenho interativo prioriza as menores margens de segurança. A exportação
+       compõe todas as tentativas registradas em uma camada translúcida, sob a ruptura. */
     const b=res&&res.busca;
-    if(op.mapa&&b&&b.tentativas&&b.tentativas.length){
-      const Tt=b.tentativas, n=Tt.length/7, idx=new Array(n);
-      for(let i=0;i<n;i++) idx[i]=i;
-      idx.sort((p,q)=>Tt[7*p+5]-Tt[7*q+5]);
-      const mostra=idx.slice(0,Math.min(n,op.mapaMax||420)).reverse(), fmin=Tt[7*idx[0]+5];
-      ctx.lineWidth=1;
-      for(const i of mostra){
-        const xe=Tt[7*i], xs=Tt[7*i+1], xc=Tt[7*i+2], zc=Tt[7*i+3], r=Tt[7*i+4], f=Tt[7*i+5];
-        const pe=[X(xe),Y(lerp(sec.terreno,xe))], ps=[X(xs),Y(lerp(sec.terreno,xs))], c=[X(xc),Y(zc)];
-        let a1=Math.atan2(pe[1]-c[1],pe[0]-c[0]), a2=Math.atan2(ps[1]-c[1],ps[0]-c[0]);
-        if(a1>a2){ const t=a1; a1=a2; a2=t; }
-        ctx.strokeStyle=GM.corFS(f,adm); ctx.globalAlpha=Math.max(.10,.55-.45*Math.min(1,(f-fmin)/Math.max(.15,.5*fmin)));
-        ctx.beginPath(); ctx.arc(c[0],c[1],r*v.esc,a1,a2,false); ctx.stroke();
+    const arcoPerfil=op.compacto&&(b?.tentativas?.length||op.rupturaSalva)?tracadorDeArcos(sec,F,v):null;
+    if(op.mapa&&b?.tentativas?.length){
+      const Tt=b.tentativas, total=Math.floor(Tt.length/7);
+      let indices, fmin, pincel=ctx, camada;
+      if(op.compacto){
+        camada=document.createElement('canvas');
+        const escala=Math.hypot(ctx.getTransform().a,ctx.getTransform().b);
+        camada.width=Math.max(1,Math.ceil(w*escala)); camada.height=Math.max(1,Math.ceil(h*escala));
+        pincel=camada.getContext('2d'); pincel.scale(camada.width/w,camada.height/h);
+        pincel.strokeStyle=GM.corBuscaPerfil; pincel.lineWidth=.55; pincel.globalAlpha=.38;
+      }else{
+        indices=Array.from({length:total},(_,i)=>i).sort((p,q)=>Tt[7*p+5]-Tt[7*q+5]);
+        fmin=Tt[7*indices[0]+5];
+        indices=indices.slice(0,op.mapaMax||420).reverse();
+        pincel.lineWidth=1;
+      }
+      const n=indices?indices.length:total;
+      for(let j=0;j<n;j++){
+        const k=7*(indices?indices[j]:j), xe=Tt[k], xs=Tt[k+1], xc=Tt[k+2], zc=Tt[k+3], raio=Tt[k+4];
+        if(!(raio>0)) continue;
+        pincel.beginPath();
+        if(indices){
+          const a1=Math.atan2(zc-lerp(sec.terreno,xe),xe-xc), a2=Math.atan2(zc-lerp(sec.terreno,xs),xs-xc);
+          pincel.strokeStyle=GM.corFS(Tt[k+5],adm);
+          pincel.globalAlpha=Math.max(.10,.55-.45*Math.min(1,(Tt[k+5]-fmin)/Math.max(.15,.5*fmin)));
+          pincel.arc(X(xc),Y(zc),raio*v.esc,Math.min(a1,a2),Math.max(a1,a2));
+        }else{
+          arcoPerfil.traca(pincel,b.entradasEfetivas?.[j]??xe,xs,xc,zc,raio);
+        }
+        pincel.stroke();
+      }
+      if(camada){
+        ctx.globalAlpha=.42; ctx.drawImage(camada,0,0,w,h); camada.width=camada.height=1;
       }
       ctx.globalAlpha=1;
     }
@@ -198,10 +263,12 @@
       for(let i=fa.length-1;i>=0;i--){ ctx.lineTo(X(fa[i].xr),Y(fa[i].zbr)); ctx.lineTo(X(fa[i].xl),Y(fa[i].zbl)); }
       ctx.closePath(); ctx.fillStyle=cor; ctx.globalAlpha=destaque?.30:.16; ctx.fill(); ctx.globalAlpha=1;
       if(op.fatias!==false&&destaque){
-        ctx.strokeStyle=T.contorno; ctx.lineWidth=1; ctx.beginPath();
-        const salto=Math.max(1,Math.ceil(fa.length/Math.max(8,Math.abs(X(fa[fa.length-1].xr)-X(fa[0].xl))/5)));
+        const larguraMassa=Math.abs(X(fa[fa.length-1].xr)-X(fa[0].xl));
+        ctx.strokeStyle=T.contorno; ctx.lineWidth=op.compacto?.55:1; ctx.beginPath();
+        if(op.compacto) ctx.globalAlpha=Math.min(.8,Math.max(.15,larguraMassa/fa.length));
+        const salto=op.compacto?1:Math.max(1,Math.ceil(fa.length/Math.max(8,larguraMassa/5)));
         for(let i=0;i<fa.length;i+=salto){ ctx.moveTo(X(fa[i].xl),Y(fa[i].zgl)); ctx.lineTo(X(fa[i].xl),Y(fa[i].zbl)); }
-        ctx.stroke();
+        ctx.stroke(); ctx.globalAlpha=1;
       }
       ctx.strokeStyle=cor; ctx.lineWidth=destaque?3:2; ctx.beginPath(); ctx.moveTo(X(fa[0].xl),Y(fa[0].zbl));
       for(const f of fa) ctx.lineTo(X(f.xr),Y(f.zbr));
@@ -219,6 +286,7 @@
         for(const f of fa){ if(f.zEr==null||!Number.isFinite(f.zEr)) continue; const z=Math.max(f.zbr,Math.min(f.zgr,f.zEr)); if(ini){ ctx.moveTo(X(f.xr),Y(z)); ini=false; } else ctx.lineTo(X(f.xr),Y(z)); }
         ctx.stroke(); ctx.setLineDash([]);
       }
+      if(op.compacto) return;
       /* centro, raios e o FS */
       let rot=null;
       if(an.sup.tipo==='circulo'){
@@ -243,6 +311,74 @@
     };
     if(op.manual&&res&&res.critica) desenhaMassa(res.critica,false);
     desenhaMassa(an,true);
+    // O projeto guarda a geometria da ruptura também quando as fatias detalhadas não estão na memória.
+    if(op.rupturaSalva){
+      const salvo=op.rupturaSalva, su=salvo.sup;
+      ctx.save(); ctx.beginPath();
+      if(Number.isFinite(su.entrada)&&Number.isFinite(su.saida)){
+        const a=X(su.entrada), b=X(su.saida);
+        ctx.rect(Math.min(a,b)-1,0,Math.abs(a-b)+2,h); ctx.clip();
+      }
+      ctx.beginPath();
+      if(su.tipo==='circulo'&&su.r>0&&[su.xc,su.zc,su.entrada,su.saida].every(Number.isFinite)){
+        arcoPerfil.traca(ctx,su.entrada,su.saida,su.xc,su.zc,su.r);
+      }else if(Array.isArray(su.pts)){
+        const pts=su.pts.slice().sort((a,b)=>a[0]-b[0]);
+        if(pts.length){
+          const xs=[...new Set([...pts.map(p=>p[0]),...F.X.filter(x=>x>pts[0][0]&&x<pts.at(-1)[0])])].sort((a,b)=>a-b);
+          xs.forEach((x,i)=>{ const y=Y(Math.max(arcoPerfil.piso(x),lerp(pts,x))); if(i) ctx.lineTo(X(x),y); else ctx.moveTo(X(x),y); });
+        }
+      }
+      ctx.strokeStyle=GM.corFS(salvo.FS,adm); ctx.lineWidth=3; ctx.stroke(); ctx.restore();
+    }
+
+    if(op.compacto&&op.resultadoRotulo?.sup&&Number.isFinite(op.resultadoRotulo.FS)){
+      const resultado=op.resultadoRotulo, su=resultado.sup;
+      const circular=su.tipo==='circulo'&&[su.xc,su.zc,su.r].every(Number.isFinite)&&su.r>0;
+      let ponto;
+      ctx.save();
+      if(circular){
+        ponto=[X(su.xc),Y(su.zc)];
+        ctx.strokeStyle='#495e6c'; ctx.lineWidth=1; ctx.setLineDash([4,3]); ctx.beginPath();
+        const fa=an?.fatias, extremos=fa?.length?[[fa[0].xl,fa[0].zbl],[fa.at(-1).xr,fa.at(-1).zbr]]:
+          [[su.entrada??su.xa,null],[su.saida??su.xb,null]];
+        for(const [x,z] of extremos){
+          if(!Number.isFinite(x)) continue;
+          const dz=Math.sqrt(Math.max(0,su.r*su.r-(x-su.xc)*(x-su.xc)));
+          ctx.moveTo(...ponto); ctx.lineTo(X(x),Y(z??Math.max(arcoPerfil?.piso(x)??F.base,su.zc-dz)));
+        }
+        ctx.stroke(); ctx.setLineDash([]);
+      }else if(Array.isArray(su.pts)&&su.pts.length){
+        // A poligonal é identificada sobre a própria ruptura.
+        const fa=an?.fatias, candidatos=fa?.length?[[fa[0].xl,fa[0].zbl],...fa.map(f=>[f.xr,f.zbr])]:su.pts;
+        let maior=-Infinity;
+        for(const [x,z] of candidatos){
+          if(!Number.isFinite(x)||!Number.isFinite(z)) continue;
+          const efetiva=fa?.length?z:Math.max(arcoPerfil?.piso(x)??F.base,z);
+          const profundidade=lerp(sec.terreno,x)-efetiva;
+          if(profundidade>maior){ maior=profundidade; ponto=[X(x),Y(efetiva)]; }
+        }
+      }
+      if(ponto){
+        const [cx,cy]=ponto, txt='FS = '+fmt(resultado.FS,3), cor=GM.corFS(resultado.FS,adm);
+        ctx.font='700 13px system-ui, sans-serif'; ctx.textBaseline='middle';
+        const bw=Math.ceil(ctx.measureText(txt).width)+14, bh=22;
+        const bx=Math.max(49,Math.min(w-bw-4,cx+bw+14<=w?cx+11:cx-bw-11));
+        const by=Math.max(3,Math.min(h-21-bh,cy>bh+10?cy-bh-6:cy+7));
+        const bordaX=Math.abs(cx-bx)<Math.abs(cx-bx-bw)?bx:bx+bw;
+        ctx.strokeStyle='#405562'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(cx,cy); ctx.lineTo(bordaX,by+bh/2); ctx.stroke();
+        ctx.fillStyle='#fff'; ctx.strokeStyle=cor; ctx.lineWidth=1.4; ctx.beginPath();
+        if(ctx.roundRect) ctx.roundRect(bx,by,bw,bh,4); else ctx.rect(bx,by,bw,bh);
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle='#1b3241'; ctx.fillText(txt,bx+7,by+bh/2);
+        ctx.strokeStyle='#243e4f'; ctx.lineWidth=1.4; ctx.fillStyle='#fff';
+        ctx.beginPath(); ctx.arc(cx,cy,circular?3.3:2.7,0,2*Math.PI); ctx.fill(); ctx.stroke();
+        if(circular){
+          ctx.beginPath(); ctx.moveTo(cx-6,cy); ctx.lineTo(cx+6,cy); ctx.moveTo(cx,cy-6); ctx.lineTo(cx,cy+6); ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
 
     /* superfície manual: alças */
     if(op.manual&&op.manualCirc&&!op.limpo){
@@ -259,11 +395,20 @@
 
     /* rótulos dos eixos por cima de tudo */
     ctx.fillStyle=T.painel; ctx.fillRect(0,h-18,w,18); ctx.fillRect(0,0,46,h-18);
+    const rotuloEixo=(v,passo)=>{
+      if(!op.compacto) return fmt(v,passo<1?1:0);
+      const casas=Math.min(12,Math.max(0,-Math.floor(Math.log10(passo))));
+      return fmt(Math.abs(v)<passo*1e-9?0:v,casas);
+    };
+    if(op.compacto) ctx.font='13px system-ui, sans-serif';
     ctx.fillStyle=T.fraca; ctx.textBaseline='middle';
-    for(let x=Math.ceil(mx0/px)*px;x<=mx1;x+=px){ const t=fmt(x,px<1?1:0); ctx.fillText(t,X(x)-ctx.measureText(t).width/2,h-9); }
-    for(let z=Math.ceil(mz0/pz)*pz;z<=mz1;z+=pz){ if(Y(z)<h-22) ctx.fillText(fmt(z,pz<1?1:0),4,Y(z)); }
+    for(let x=Math.ceil(mx0/px)*px;x<=mx1;x+=px){
+      const t=rotuloEixo(x,px), larg=ctx.measureText(t).width, pos=X(x)-larg/2;
+      if(!op.compacto||(x>=L.x0-1e-8&&x<=L.x1+1e-8&&pos>=0&&pos+larg<=w)) ctx.fillText(t,pos,h-9);
+    }
+    for(let z=Math.ceil(mz0/pz)*pz;z<=mz1;z+=pz){ if(Y(z)<h-22&&(!op.compacto||Y(z)>=7)) ctx.fillText(rotuloEixo(z,pz),4,Y(z)); }
     ctx.textBaseline='alphabetic';
-    ctx.fillText('m',w-14,h-22);
+    if(!op.compacto) ctx.fillText('m',w-14,h-22);
 
     /* sismo */
     const kh=GM.num(sec.sismo&&sec.sismo.kh,0), kv=GM.num(sec.sismo&&sec.sismo.kv,0);

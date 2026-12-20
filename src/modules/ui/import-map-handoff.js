@@ -41,11 +41,9 @@ async function fromInput(input){
 }
 function presentRaster(item,type){
  if(!item)return;item.visible=true;
- const anchor=(S.rasters||[]).find(r=>r!==item)|| (S.img!==item?S.img:null);
- if(anchor&&typeof placeProductAbove==='function')placeProductAbove(item,anchor);
  for(const g of typeof groupPath==='function'?groupPath(item.groupId):[])g.collapsed=false;
  const search=document.getElementById('layerSearch');if(search)search.value='';
- S.selRaster=item;S.activeId=null;refreshUI();
+ S.selRaster=item;S.activeId=null;S._grupoDeDestino=null;S._camadaDeDestino=item;refreshUI();
  const key=nodeKey(type,type==='I'?0:item.id),row=[...document.querySelectorAll('#layerList .layer')].find(r=>r.dataset.treeKey===key);
  row?.scrollIntoView({block:'nearest',inline:'nearest'});
  if(item.overlay?.getBounds)safeFit(item.overlay.getBounds());

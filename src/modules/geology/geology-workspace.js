@@ -176,7 +176,7 @@ function applyPreset(layer,def,kind,options){
   /* Preserve proveniência e o mapa de campos quando uma camada importada
      opta por receber também a simbologia padrão. */
   layer._geology=Object.assign({},layer._geology||{}, {schemaVersion:layer._geology&&layer._geology.schemaVersion||SCHEMA_VERSION,kind,family:def.family||'geologia'});
-  if(options.moveToGroup!==false)layer.groupId=geologyGroup().id;
+  if(options.moveToGroup!==false&&!treePlacedAtSelection.has(layer))layer.groupId=geologyGroup().id;
   layer.color=def.color;layer.weight=def.weight||2;layer.fill=def.gtype==='polygon'?0.34:0;
   layer.sym=Object.assign(layer.sym||{}, {
     mode:'single',color:def.color,stroke:def.color,weight:def.weight||2,
@@ -200,7 +200,6 @@ function createOrActivate(kind){
     applyPreset(layer,def,kind);
   }else{
     layer._geology=Object.assign({schemaVersion:SCHEMA_VERSION,kind,family:def.family},layer._geology||{});
-    if(layer.groupId==null)layer.groupId=geologyGroup().id;
     prepareNewGeologyFeatures(layer,def);
   }
   activateLayer(layer);
@@ -472,7 +471,7 @@ function openStereonet(){
     ctx.beginPath();ctx.arc(x,y,row.plane?6:7,0,Math.PI*2);ctx.fillStyle=row.plane?'#f09a21':'#1687a7';ctx.fill();ctx.lineWidth=1.5;ctx.strokeStyle='#173b57';ctx.stroke();
   });
   const close=()=>root.remove();root.querySelector('[data-act="close"]').onclick=close;root.querySelector('[data-act="done"]').onclick=close;
-  root.querySelector('[data-act="png"]').onclick=()=>{const a=document.createElement('a');a.download='estereograma_geologia.png';a.href=canvas.toDataURL('image/png');a.click();};
+  root.querySelector('[data-act="png"]').onclick=()=>{canvas.toBlob(blob=>{if(blob)void download(blob,'estereograma_geologia.png',{skipPicker:true});},'image/png');};
 }
 
 function showStructuralMap(){

@@ -128,6 +128,7 @@ function desenhaVisRealCamada(L){
     }
     if(S.tool==='select'||S.tool==='pan'||S.tool==='del'||S.tool==='vertex'){
       const ll=(e.originalEvent&&map.mouseEventToLatLng)?map.mouseEventToLatLng(e.originalEvent):e.latlng;
+      if(window.GeoMineBoxSelection?.guiaNoMapa(ll,e.originalEvent)){L2.DomEvent.stop(e);return;}
       const hit=feicaoSobPonto(ll,S.touch?Math.round(SNAP_PX*1.6):SNAP_PX);
       if(hit)pickFeature(hit.L,hit.idx,ll,{partIdx:hit.ringIndex,originalEvent:e.originalEvent});
       L2.DomEvent.stop(e);

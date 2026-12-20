@@ -27,7 +27,12 @@ function pickFeature(L, idx, latlng, op){
     try{cb(latlng);}catch(e){console.warn('pickPonto',e);}
     return;
   }
-  if(S.tool==='vertex' && String(L.id)!==String(S.activeId))return;
+  if(S.tool==='vertex'){
+    const ativa=activeLayer();
+    if((ativa&&ativa!==L)||!treeFeatureShown(L,L.features[idx])||!canEditLayer(L,true))return;
+    S.selRaster=null;S.selWms=null;S._solSel=null;
+    profEscolhaDaCamada.delete(L);
+  }
   closeFeatMenu();
   const fSelecionada=L.features[idx];
   let partIdx=Number.isInteger(op.partIdx)?op.partIdx:featParteMaisProxima(L,fSelecionada,latlng);
@@ -37,7 +42,9 @@ function pickFeature(L, idx, latlng, op){
     if(S.msel&&S.msel.items&&S.msel.items.length>1&&S.msel.items.some(x=>x.layerId===L.id&&x.idx===idx)){mselDelete();return;}
     apagarSelecao({layer:L,layerId:L.id,idx,partIdx},true);return;
   }
-  const oe=op.originalEvent||{},aditivo=op.properties!==true&&!!(oe.ctrlKey||oe.metaKey||oe.shiftKey||window.GeoMineTouchWorkspace?.additive);
+  S._grupoDeDestino=null;
+  S._camadaDeDestino=L;
+  const oe=op.originalEvent||{},aditivo=!op.apenasUma&&S.tool!=='vertex'&&op.properties!==true&&!!(oe.ctrlKey||oe.metaKey||oe.shiftKey||window.GeoMineTouchWorkspace?.additive);
   if(aditivo){
     const itens=S.msel.items||[];
     if(S.selFeat){
@@ -54,7 +61,7 @@ function pickFeature(L, idx, latlng, op){
   }
   /* Selecionar não abre janelas. O botão direito consulta a feição e oferece
      as ações do conjunto quando ela já pertence à seleção múltipla. */
-  if(S.msel&&S.msel.items&&S.msel.items.length>1&&S.tool!=='vertex'&&latlng&&
+  if(!op.apenasUma&&S.msel&&S.msel.items&&S.msel.items.length>1&&S.tool!=='vertex'&&latlng&&
      S.msel.items.some(x=>x.layerId===L.id&&x.idx===idx)){
     S.activeId=L.id;refreshUI();
     if(op.properties===true){showFeatureProperties();openFeatMenu(L,idx,latlng);}return;
@@ -237,7 +244,7 @@ function openFeatMenu(L, idx, latlng){
   window.GeoMinePanelCards?.enhance(featMenuEl);
   featMenuColoca(featMenuEl,L,f,latlng,idx);
   const acao=(k,fn)=>{ const el=featMenuEl.querySelector(`.fm-it[data-act="${k}"]`); if(el) el.onclick=fn; };
-  acao('vertex',()=>{ closeFeatMenu(); setTool('vertex'); showVertices();
+  acao('vertex',()=>{ closeFeatMenu(); setTool('vertex'); if(S.tool!=='vertex')return; pickFeature(L,idx,latlng);
     toast('Edição de vértices — arraste, ○ do meio adiciona, 2 toques remove; Esc/pan encerra'); });
   acao('continue',()=>{closeFeatMenu();continuarDesenho({L,f,latlng});});
   acao('attr',()=>{
@@ -271,7 +278,7 @@ function openFeatMenu(L, idx, latlng){
       // a parte clicada vale depois de o editor refazer S.selFeat
       S.activeId=L.id; S.selFeat={layer:L,layerId:L.id,idx,partIdx:parteIdx};
     }
-    if(window.GeoMineDragMove.arm())toast('Mover: arraste até o destino, ou clique na base e no destino · Esc cancela'); });
+    if(window.GeoMineDragMove.arm())toast('Pegue pelo centro ou por um vértice e indique o destino.'); });
   /* Girar: mesma seleção do Mover (esta feição, esta parte ou a seleção que a contém) */
   acao('girar',()=>{ closeFeatMenu();
     if(!naSelecao){
@@ -478,6 +485,34 @@ function vertexIndicesInBounds(ctx,bounds){
   }
   return result;
 }
+function ativarVerticesDaCamada(L){
+  if(!L?.features?.length||L.visible===false||treeGroupHidden(L)||!canEditLayer(L,false))return;
+  const itens=S.msel?.items||[];
+  if(itens.length>1||(itens.length===1&&itens[0].layerId!==L.id))return;
+  const selecao=itens[0]||(S.selFeat?.layer===L?S.selFeat:null);
+  const selecionada=selecao?L.features[selecao.idx]:undefined;
+  const escolha=L.gtype==='line'?profEscolhaDaCamada.get(L):null;
+  let alvo=selecionada;
+  if(escolha&&escolha.selecionada===selecionada&&L.features.includes(escolha.atual)){
+    if(escolha.manual||(!selecionada&&featureVisible(L,escolha.atual)))alvo=escolha.atual;
+  }
+  if(!alvo){
+    for(const f of L.features){
+      if(!featureVisible(L,f))continue;
+      if(alvo)return; // Com várias feições, aguarda o toque no mapa.
+      alvo=f;
+    }
+  }
+  if(!alvo||!treeFeatureShown(L,alvo)){clearVertices();return;}
+  if(itens.length||!selecionada||alvo!==selecionada){
+    const idx=L.features.indexOf(alvo);
+    if(idx<0)return;
+    if(itens.length)mselClear(true);
+    S.selFeat={layer:L,layerId:L.id,idx,partIdx:alvo===selecionada?selecao?.partIdx:null};
+    propRefresh();
+  }
+  showVertices();
+}
 function showVertices(){
   clearVertices(); if(!S.selFeat){toast('Selecione uma feição (ferramenta ◈)');return;}
   const {layer:L,idx,partIdx}=S.selFeat; const f=L.features[idx]; if(!f) return;
@@ -575,7 +610,10 @@ function showVertices(){
   S._vtxSelPreserve=false;
   const sel=S._vtxSel,marks=[];
   const dragFrames=[];
-  S._vtxCtx={L,f,ring,fechado,marks,sincronizaFecho,dragFrames};
+  S._vtxCtx={L,f,ring,ringIdx,fechado,marks,sincronizaFecho,dragFrames,apagar(vi){
+    if(!removerVerticeDoAnel(L,f,ring,ringIdx,vi))return;
+    atualizaEdicao(true);refreshUI();toast('Vértice apagado');
+  }};
   // Long drainage features may span kilometres. DOM handles outside the
   // viewport cost layout/paint time without being usable; retain all source
   // vertices and rebuild just their visible handles after pan/zoom.
@@ -630,8 +668,9 @@ function showVertices(){
   ring.slice(0,nVertices()).forEach((pt,vi)=>{
     const p=position(vi);if(!p)return;
     const w=p.w;if(density&&!retained.has(vi)&&!density.take(p.px))return;
-    const mk=L2.marker([w[1],w[0]],{draggable:true,zIndexOffset:GeoMineVertexHandles.priority('vertex'),icon:GeoMineVertexHandles.icon('vertex',sel.has(vi))}).addTo(S.vtxLayer);
+    const mk=L2.marker([w[1],w[0]],{pane:'alagis_desenho',draggable:true,zIndexOffset:GeoMineVertexHandles.priority('vertex'),icon:GeoMineVertexHandles.icon('vertex',sel.has(vi))}).addTo(S.vtxLayer);
     marks.push({mk,vi});
+    mk.getElement().dataset.indiceVertice=String(vi);
     mk.on('click',ev=>{
       const oe=ev.originalEvent;
       if(oe&&(oe.ctrlKey||oe.metaKey)){ /* Ctrl+clique: entra/sai da seleção */
@@ -712,24 +751,6 @@ function showVertices(){
       if(typeof cavaLiveSync==='function')cavaLiveSync({sourceLayer:L,sourceFeature:f,immediate:true,force:true});
       if(typeof projecaoLiveSync==='function')projecaoLiveSync(true);
     });
-    mk.on('dblclick',()=>{
-      if(nVertices()<=3)return;
-      if(typeof undoPush==='function')undoPush({t:'geom',L,f,
-        geom:JSON.parse(JSON.stringify(f.geom)),multi:f.multi,
-        zg:Array.isArray(f.zg)?f.zg.slice():f.zg,msg:'remoção de vértice'});
-        if(typeof rb31EmpilhaEdicao==='function')rb31EmpilhaEdicao(L,f);
-      {
-        const zr=zgDo();
-        if(zr&&zr.length===ring.length)zr.splice(vi,1);
-      }
-      ring.splice(vi,1);
-      if(fechado){
-        if(vi===0)ring[ring.length-1]=ring[0].slice();
-        else ring[ring.length-1]=ring[0].slice();
-      }
-      if(typeof rb31PosEdicao==='function')rb31PosEdicao(L,f);
-      atualizaEdicao(true);refreshUI();
-    });
   });
   // Pontos médios: um toque ainda insere o vértice, mas agora também podem
   // ser arrastados. O vértice nasce no início do arraste e passa a acompanhar
@@ -745,7 +766,7 @@ function showVertices(){
       const w=toWGS(L.crs,mid[0],mid[1]);
       if(!Number.isFinite(w[0])||!Number.isFinite(w[1])||!handleVisible(w))continue;
       if(midDensity){const px=map.latLngToContainerPoint([w[1],w[0]]);if(density.near(px)||!midDensity.take(px))continue;}
-      const mk=L2.marker([w[1],w[0]],{draggable:true,zIndexOffset:GeoMineVertexHandles.priority('mid'),
+      const mk=L2.marker([w[1],w[0]],{pane:'alagis_desenho',draggable:true,zIndexOffset:GeoMineVertexHandles.priority('mid'),
         title:'Inserir vértice aqui (toque) · arraste para já posicionar',
         icon:GeoMineVertexHandles.icon('mid')}).addTo(S.vtxLayer);
       midMarks.push(mk);
@@ -819,7 +840,7 @@ function showVertices(){
     }
     if(!isFinite(cx)||!isFinite(cy)) return;
     const w0=toWGS(L.crs,cx,cy);
-    const mkM=L2.marker([w0[1],w0[0]],{draggable:true,zIndexOffset:GeoMineVertexHandles.priority('move'),
+    const mkM=L2.marker([w0[1],w0[0]],{pane:'alagis_desenho',draggable:true,zIndexOffset:GeoMineVertexHandles.priority('move'),
       title:'Arraste para mover a feição inteira',
       icon:GeoMineVertexHandles.icon('move')}).addTo(S.vtxLayer);
     let base=null;

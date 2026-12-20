@@ -273,8 +273,7 @@ function commit(job,destination='general'){
  if(!L){
   const name=defaultLayer?'Cílios de talude':String(destination?.newName||'Cílios de talude').trim();if(!name)throw Error('Informe o nome da nova camada.');
   L=addLayer({name,gtype:'line',crs:destCRS,features:[],fields,color:job.settings.color,src:{provider:'GeoMine',kind:'slope-hachures'}});created=L;
-  L.weight=job.settings.width;L.fill=0;L.sym={...L.sym,color:L.color,stroke:L.color,weight:L.weight,fill:0,dash:''};L.groupId=null;L.labelField='';L.labelFields=null;L.lbl={...defaultLabelCfg(),onMap:false};
-  S.stack=['L:'+L.id,...(S.stack||[]).filter(k=>k!=='L:'+L.id)];
+  L.weight=job.settings.width;L.fill=0;L.sym={...L.sym,color:L.color,stroke:L.color,weight:L.weight,fill:0,dash:''};L.labelField='';L.labelFields=null;L.lbl={...defaultLabelCfg(),onMap:false};
  }
  for(const X of owners)if(X!==L){
   X.features=X.features.filter(f=>!owned(X,f,key));const rest=entries(X).filter(e=>e.key!==key);

@@ -9,17 +9,19 @@
 /* Android tablets in Chrome's desktop mode identify themselves as Linux.
    Keep the tablet picker and bounded raster reads for their touch interface. */
 function geoMineTabletBrowser(){
-  const nav=typeof navigator==='object'?navigator:{},ua=nav.userAgent||'',platform=nav.platform||'',touch=Number(nav.maxTouchPoints)||0;
-  if(nav.userAgentData?.mobile===true||/Android|iPhone|iPad|iPod|Mobile/i.test(ua))return true;
-  if(/Macintosh|Mac/i.test(ua+' '+platform)&&touch>1)return true;
-  const linux=/Linux/i.test(ua+' '+platform)&&!/Windows|CrOS/i.test(ua);
-  const coarse=typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches;
-  return linux&&touch>1&&(coarse||typeof window.showOpenFilePicker!=='function');
+  const nav=typeof navigator==='object'?navigator:{},ua=nav.userAgent||'';
+  return geoMineAndroidRasterBrowser()||nav.userAgentData?.mobile===true||
+    /iPhone|iPad|iPod|Mobile/i.test(ua)||
+    (/Mac/i.test(ua+' '+(nav.platform||''))&&nav.maxTouchPoints>1);
 }
 function geoMineAndroidRasterBrowser(){
-  const nav=navigator,platform=nav.userAgentData?.platform||nav.platform||'';
-  return /Android/i.test(platform+' '+nav.userAgent)||
-    (/Linux/i.test(platform+' '+nav.userAgent)&&!/CrOS/i.test(nav.userAgent)&&geoMineTabletBrowser());
+  const nav=typeof navigator==='object'?navigator:{};
+  const platform=(nav.userAgentData?.platform||'')+' '+(nav.platform||'')+' '+(nav.userAgent||'');
+  if(/Android/i.test(platform))return true;
+  if(/iPad|iPhone|iPod|Macintosh|Mac OS|MacIntel|iOS|CrOS|Chrome OS|Windows|Win32|Win64/i.test(platform))return false;
+  // O DeX em modo computador pode informar Linux e um mouse como ponteiro
+  // principal. O multitoque continua disponível também nessa configuração.
+  return /Linux/i.test(platform)&&nav.maxTouchPoints>1;
 }
 function fsApiOK(){return !geoMineTabletBrowser();}
 // A dropped File is only a snapshot. Retain its exact filesystem capability
@@ -235,47 +237,108 @@ function abrirSeletorGeoTIFF(inp){
     alvos.forEach(x=>mo.observe(x,{attributes:true,attributeFilter:['style','class']}));
   });
 })();
-/* Controle explícito da largura dos painéis encaixados. A faixa fina na
-   borda direita é arrastável e a escolha vale para os próximos comandos. */
-(function(){
-  const CHAVE='alagis.commandPanelWidth';
-  function aplicarLarguraSalva(){
-    let w=0;try{w=+localStorage.getItem(CHAVE)||0}catch(e){}
-    if(w>=330)document.body.style.setProperty('--alagis-command-width',Math.min(w,innerWidth-20)+'px');
+/* O conteúdo da janela da ribbon é recriado a cada abertura. As alças
+   pertencem a essa abertura e o conteúdo do comando tem a própria rolagem. */
+const paineisComando = (() => {
+  const larguraSalva = 'alagis.commandPanelWidth';
+  const alturaSalva = 'alagis.commandPanelHeight';
+  function ler(chave) {
+    try { return Number(localStorage.getItem(chave)); } catch { return 0; }
   }
-  function preparar(el){
-    if(!el||el.dataset.resizeGrip==='1')return;
-    el.dataset.resizeGrip='1';
-    const g=document.createElement('span');g.className='command-resize-grip';
-    g.title='Arraste para aumentar ou diminuir a largura desta janela';
-    g.setAttribute('aria-label','Redimensionar largura do painel');
-    let ativo=false;
-    g.addEventListener('pointerdown',e=>{ativo=true;g.classList.add('dragging');g.setPointerCapture(e.pointerId);e.preventDefault();e.stopPropagation()});
-    g.addEventListener('pointermove',e=>{
-      if(!ativo)return;
-      const painelCamadas=document.getElementById('right'),rc=painelCamadas&&painelCamadas.getBoundingClientRect();
-      const inicio=rc&&rc.width?rc.right+6:parseFloat(getComputedStyle(document.body).getPropertyValue('--alagis-command-left'))||306;
-      const max=Math.max(330,innerWidth-inicio-8),w=Math.max(330,Math.min(max,e.clientX-inicio));
-      document.body.style.setProperty('--alagis-command-width',Math.round(w)+'px');
-      try{localStorage.setItem(CHAVE,String(Math.round(w)))}catch(err){}
-      e.preventDefault();e.stopPropagation();
+  function guardar(chave, valor) {
+    try { localStorage.setItem(chave, String(valor)); } catch {}
+  }
+  function alca(painel, eixo) {
+    const g = document.createElement('span');
+    const horizontal = eixo !== 'altura', vertical = eixo !== 'largura';
+    const janela = painel.id === 'ribbonPop';
+    g.className = 'command-resize-grip';
+    g.dataset.eixo = eixo;
+    g.title = eixo === 'ambos' ? 'Arraste para ajustar a largura e a altura' : 'Arraste para ajustar a ' + eixo;
+    g.setAttribute('aria-label', g.title);
+    g.tabIndex = 0;
+    if (eixo !== 'ambos') {
+      g.setAttribute('role', 'separator');
+      g.setAttribute('aria-orientation', horizontal ? 'vertical' : 'horizontal');
+    }
+    let gesto = null;
+    function ajustar(largura, altura) {
+      const r = painel.getBoundingClientRect();
+      const raiz = document.body.style;
+      if (horizontal) {
+        const max = Math.max(1, innerWidth - r.left - 6);
+        const w = Math.round(Math.min(max, Math.max(janela ? 250 : 330, largura)));
+        raiz.setProperty('--alagis-command-width', w + 'px');
+        g.setAttribute('aria-valuenow', w);
+      }
+      if (vertical) {
+        const max = parseFloat(getComputedStyle(document.body).getPropertyValue('--alagis-command-height')) || innerHeight - r.top;
+        const h = Math.round(Math.min(max, Math.max(120, altura)));
+        painel.style.setProperty('--gm-command-user-height', h + 'px');
+        if (!horizontal) g.setAttribute('aria-valuenow', h);
+      }
+    }
+    function salvar() {
+      if (horizontal) guardar(larguraSalva, parseFloat(document.body.style.getPropertyValue('--alagis-command-width')));
+      if (vertical) guardar(alturaSalva, parseFloat(painel.style.getPropertyValue('--gm-command-user-height')));
+    }
+    g.addEventListener('pointerdown', e => {
+      if (gesto || e.button !== 0 || !e.isPrimary) return;
+      const r = painel.getBoundingClientRect();
+      gesto = {id:e.pointerId, x:e.clientX, y:e.clientY, w:r.width, h:r.height};
+      g.setPointerCapture(e.pointerId);
+      g.classList.add('dragging');
+      e.preventDefault(); e.stopPropagation();
     });
-    const fim=e=>{if(!ativo)return;ativo=false;g.classList.remove('dragging');try{g.releasePointerCapture(e.pointerId)}catch(err){}};
-    g.addEventListener('pointerup',fim);g.addEventListener('pointercancel',fim);
-    el.appendChild(g);
+    g.addEventListener('pointermove', e => {
+      if (gesto?.id !== e.pointerId) return;
+      ajustar(gesto.w + e.clientX - gesto.x, gesto.h + e.clientY - gesto.y);
+      e.preventDefault(); e.stopPropagation();
+    });
+    function fim(e) {
+      if (gesto?.id !== e.pointerId) return;
+      if (e.type === 'pointerup') {
+        ajustar(gesto.w + e.clientX - gesto.x, gesto.h + e.clientY - gesto.y);
+        salvar();
+      }
+      gesto = null; g.classList.remove('dragging');
+      if (g.hasPointerCapture(e.pointerId)) g.releasePointerCapture(e.pointerId);
+    }
+    for (const t of ['pointerup','pointercancel','lostpointercapture']) g.addEventListener(t, fim);
+    g.addEventListener('keydown', e => {
+      const dx = ({ArrowLeft:-10,ArrowRight:10})[e.key] || 0;
+      const dy = ({ArrowUp:-10,ArrowDown:10})[e.key] || 0;
+      if (!(horizontal && dx || vertical && dy)) return;
+      e.preventDefault(); e.stopPropagation();
+      const r = painel.getBoundingClientRect();
+      ajustar(r.width + dx, r.height + dy); salvar();
+    });
+    painel.append(g);
   }
-  function prepararTodos(root=document){
-    preparar(document.getElementById('ribbonPop'));
-    root.querySelectorAll&&root.querySelectorAll('.modal,#selBox,#measBox,#edBox').forEach(preparar);
+  function abrir(painel, sec) {
+    sec.classList.add('gm-comando-rolavel');
+    sec.scrollTop = 0;
+    const altura = ler(alturaSalva);
+    if (altura >= 120) painel.style.setProperty('--gm-command-user-height', altura + 'px');
+    for (const eixo of ['largura','altura','ambos']) alca(painel, eixo);
   }
-  document.addEventListener('DOMContentLoaded',()=>{
-    aplicarLarguraSalva();prepararTodos();
-    new MutationObserver(ms=>ms.forEach(m=>m.addedNodes.forEach(n=>{
-      if(n.nodeType!==1)return;
-      if(n.matches&&n.matches('.modal,#selBox,#measBox,#edBox'))preparar(n);
-      prepararTodos(n);
-    }))).observe(document.body,{childList:true,subtree:true});
+  function preparar(painel) {
+    if (!painel.querySelector(':scope > .command-resize-grip')) alca(painel, 'largura');
+  }
+  const paineis = '.modal,#selBox,#measBox,#edBox';
+  document.addEventListener('DOMContentLoaded', () => {
+    const w = ler(larguraSalva);
+    if (Number.isFinite(w) && w >= 250) document.body.style.setProperty('--alagis-command-width', w + 'px');
+    document.querySelectorAll(paineis).forEach(preparar);
+    new MutationObserver(ms => {
+      for (const m of ms) for (const n of m.addedNodes) {
+        if (n.nodeType !== 1 || n.classList.contains('command-resize-grip')) continue;
+        if (n.matches(paineis)) preparar(n);
+        n.querySelectorAll(paineis).forEach(preparar);
+      }
+    }).observe(document.body, {childList:true, subtree:true});
   });
+  return {abrir};
 })();
 /* A árvore de camadas tem rolagem horizontal acessível nas duas extremidades.
    A barra superior é uma réplica leve e permanece sincronizada com a barra
@@ -402,7 +465,7 @@ function cancelLoad(){
   if(window.GeoMineProjectOpenProgress?.state?.().committed)return;
   if(!window.GeoMineProjectOpenProgress?.state?.().active&&window.GeoMineBufferTask?.cancel())return;
   if(!window.GeoMineProjectOpenProgress?.state?.().active && contourJob?.current()){
-    contourJob.cancelled=true;
+    contourJob.cancelled=true;contourJob.controller.abort();
     hideLoad('cancel');toast('Geração de curvas cancelada');return;
   }
   window.GeoMineProjectOpenProgress?.cancel('cancelamento manual');
@@ -611,6 +674,7 @@ function legacyOrthoPreviewForImport(previous,file,image,target){
   }catch(_){return null;}
 }
 async function handleFiles(fileList,options={}){
+  let treeDestination=destinoNaArvore();
   const files=[...fileList];
   if(!files.length){ toast('Nenhum arquivo selecionado'); return; }
   window.GeoMineProjectOpenProgress?.cancel('nova importação');
@@ -691,7 +755,7 @@ async function handleFiles(fileList,options={}){
           }else{
             const src=await bufferFonte(localSource,{...control,preferDirect:rgb&&f.size>=64*1024*1024});
             _t=src===localSource?header:await rasterImportOpen(src,control);
-            control.tiff=_t;
+            control.tiff=_t;control.treeDestination=treeDestination;
             const imported=rgb?await addRGBFromTIFF(src,f.name,f.size,control):await addRasterFromTIFF(src,f.name,f.size,{...control,deferNative:true,keepView:options.elevationOnly});
             target=rgb?(imported||S.img):imported;
           }
@@ -748,7 +812,7 @@ async function handleFiles(fileList,options={}){
             if(opening)await opening.commit(obj,()=>startAutosave(f.name,handle));
             else{loadProject(obj);startAutosave(f.name,handle);}
             if(!handle)window.GeoMineProjectFile?.sourceOpened(f.name);
-            projectLoaded=true;
+            projectLoaded=true;treeDestination=destinoNaArvore();
           }else{opening?.check();importGeoJSON(obj,base);}
           }finally{opening?.finish();}
         }
@@ -908,7 +972,7 @@ async function checaArquivoLegivel(f,control){
     throw rasterImportError(e);
   }
   // aviso de memória em aparelho móvel
-  const movel=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const movel=geoMineTabletBrowser();
   const dm=navigator.deviceMemory||0;                                // GB, quando exposto
   if(movel && f.size>250*MB)
     toast(`⚠ ${(f.size/MB).toFixed(0)} MB em aparelho móvel — se a aba recarregar sozinha, é falta de memória. `+

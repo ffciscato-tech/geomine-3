@@ -236,7 +236,7 @@ function helpCards(scope){
 function propertyCards(modal){
  for(const pane of modal.querySelectorAll('.lp-pane,.modal-b'))pane.classList.add('gm-card-stack');
  for(const card of modal.querySelectorAll('.gmp-sec,.lp-cls-ctrl'))decorate(card,card.querySelector(':scope>.gmp-c #lpOpacity')?'Aparência':null);
- const dim=modal.querySelector('#gmDimLayerStyle');if(dim)decorate(dim,'Estilo das cotas');
+ const dim=modal.querySelector('#gmDimLayerStyle');if(dim&&!dim.closest('#lpClassificationCard'))decorate(dim,'Estilo das cotas');
  // Gmp também é usado em ferramentas pequenas, sem seções de propriedades.
  const b=modal.querySelector('.modal-b');
  if(b&&!b.querySelector('.gm-work-card')){
@@ -247,14 +247,14 @@ function propertyCards(modal){
 function enhance(panel){
  if(!panel?.isConnected)return;
  // Painéis com cards escritos à mão no template: só a numeração é comum.
- if(panel.id==='featureStyleModal'||panel.id==='secBacia'||panel.id==='secHydraulicStairs'||panel.id==='secCivil')return;
+ if(panel.id==='featureStyleModal'||panel.id==='gmMissingOriginals'||panel.id==='secBacia'||panel.id==='secHydraulicStairs'||panel.id==='secCivil')return;
  if(panel.matches('.modal-bg')){
   if(panel.querySelector('.gmp')){propertyCards(panel);return;}
   const body=panel.querySelector('.modal-b')||panel.querySelector(':scope>.modal');
   if(body&&body.querySelector(fields)&&!body.querySelector('.sec,.hsec,.gm-work-card,.lp-pane'))split(body,schemas[panel.id]);
   return;
  }
- if(panel.id==='gmDimLayerStyle'){decorate(panel,'Estilo das cotas');return;}
+ if(panel.id==='gmDimLayerStyle'){if(!panel.closest('#lpClassificationCard'))decorate(panel,'Estilo das cotas');return;}
  const host=panel.querySelector(':scope>.body,:scope>.hbody')||panel;
  split(host,schemas[panel.id]);
 }

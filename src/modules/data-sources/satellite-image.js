@@ -294,7 +294,8 @@ function entrega(r,e){
     if(!map.getPane('alagis_ortofoto')){ const pn=map.createPane('alagis_ortofoto'); pn.style.zIndex=405; }
     I.overlay=L2.imageOverlay(I.url,ll,{opacity:typeof orthoOpacidade==='function'?orthoOpacidade():1,pane:'alagis_ortofoto'});
     I.overlay.addTo(map);
-    S.img=I;
+    const treeDestination=destinoNaArvore();I.groupId=S.img?.groupId??null;
+    S.img=I;placeNewTreeProduct(I,null,treeDestination);
     try{ if(typeof orthoHDReset==='function') orthoHDReset(); }catch(_){}
     refreshUI(); zApply();
   }

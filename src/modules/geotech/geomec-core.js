@@ -550,11 +550,11 @@
   GM.calcula=sec=>GM.agua(sec).condicao==='pior'?GM.calculaPior(sec):GM.calculaCond(sec,GM.agua(sec).condicao);
   /* Uma condição de água. No pior caso cada condição passa por aqui (na thread de cálculo,
      uma de cada vez, para a tela mostrar o andamento) e GM.combinaPior escolhe o menor FS. */
-  GM.calculaCond=(sec,cond)=>{
+  GM.resolveCondicao=(sec,cond)=>{
     cond=GM.CONDICOES[cond]?cond:'desenhado';
     const t0=Date.now(), def=GM.definicao(sec,cond);
     let M;
-    try{ M=SL().modelo(def); }catch(e){ const r={ok:false, motivo:e.message, condicao:cond}; resultados.set(sec.id,r); sec.resumo=null; return r; }
+    try{ M=SL().modelo(def); }catch(e){ return {ok:false, motivo:e.message, condicao:cond}; }
     const op=GM.opcoesBusca(sec), b=SL().busca(M,op);
     const r={ok:b.ok, motivo:b.motivo||(b.critica&&b.critica.motivo), def, sentido:M.sentido, busca:b, critica:b.ok?b.critica:null, circular:b.ok?b.critica:null, naoCircular:null, condicao:cond};
     if(b.ok&&sec.busca.naoCircular&&op.metodo!=='bishop'&&op.metodo!=='ordinario'){
@@ -562,10 +562,14 @@
       if(o.ok){ r.naoCircular=o; if(o.FS<b.critica.FS-1e-4) r.critica=o.critica; }
     }
     r.ms=Date.now()-t0;
+    return r;
+  };
+  GM.calculaCond=(sec,cond)=>{
+    const r=GM.resolveCondicao(sec,cond), b=r.busca;
     resultados.set(sec.id,r);
     sec.resumo=r.ok?{FS:r.critica.FS, metodo:r.critica.metodo, F:r.critica.F, lam:r.critica.lam, sup:r.critica.sup, tipo:r.critica.sup.tipo,
       FScircular:b.critica.FS, FSnaoCircular:r.naoCircular?r.naoCircular.FS:null, porte:b.porte.map(p=>({classe:p.classe, FS:p.FS, altura:p.altura})),
-      avisos:r.critica.avisos, tentativas:b.validas, em:new Date().toISOString(), sentido:M.sentido, condicao:cond}:null;
+      avisos:r.critica.avisos, tentativas:b.validas, em:new Date().toISOString(), sentido:r.sentido, condicao:r.condicao}:null;
     return r;
   };
   /* Junta as condições calculadas: fica o resultado de menor FS, com a tabela de todas. */
@@ -782,7 +786,7 @@
     throw e;
   });
   /* No pior caso as condições vão uma de cada vez; avanca(i, n, condição) mostra o andamento. */
-  GM.calculaAsync=async(sec,avanca)=>{
+  async function calculaCondicoes(sec,avanca){
     const a=GM.agua(sec);
     if(a.condicao!=='pior') return GM.aplica(sec,await pedeCond(sec,a.condicao));
     const conds=GM.condicoesPior(sec), lista=[];
@@ -791,6 +795,15 @@
       lista.push({cond:conds[i], pacote:await pedeCond(sec,conds[i])});
     }
     return GM.combinaPior(sec,lista).res;
+  }
+  const calculosEmCurso=new WeakMap();
+  GM.calculoEmCurso=sec=>calculosEmCurso.get(sec);
+  GM.calculaAsync=(sec,avanca)=>{
+    const pedido=calculaCondicoes(sec,avanca);
+    calculosEmCurso.set(sec,pedido);
+    const conclui=()=>{ if(calculosEmCurso.get(sec)===pedido) calculosEmCurso.delete(sec); };
+    pedido.then(conclui,conclui);
+    return pedido;
   };
   GM.fonte=()=>'('+fabrica.toString()+')(self);';
   }

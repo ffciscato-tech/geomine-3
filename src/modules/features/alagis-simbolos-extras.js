@@ -159,6 +159,20 @@ Object.assign(PT_SYMS,{
   seg_acesso_restrito:{lb:'Acesso restrito',g:'Placas CCM · Operação',d:()=>geominePlacaRaster('acesso_restrito')},
   seg_acesso_interrompido:{lb:'Acesso interrompido',g:'Placas CCM · Operação',d:()=>geominePlacaRaster('acesso_interrompido')},
   seg_pessoal_autorizado:{lb:'Somente pessoas autorizadas',g:'Placas CCM · Operação',d:()=>geominePlacaRaster('pessoal_autorizado')},
+  seg_perigo_afogamento:{
+    lb:'Perigo de afogamento',g:'Placas CCM · Operação',
+    d:()=>`<g transform="scale(.2)" font-family="Arial,Helvetica,sans-serif" font-weight="bold" text-anchor="middle">
+      <title>Perigo de afogamento</title>
+      <rect x="-49" y="-45" width="98" height="90" rx="4" fill="#fff" stroke="#192025" stroke-width="2.5"/>
+      <path d="M-45 -44H45Q48 -44 48 -41V-20H-48V-41Q-48 -44 -45 -44Z" fill="#bc2027"/>
+      <text y="-25.5" font-size="19.5" fill="#fff">PERIGO</text>
+      <circle cx="-2" cy="-6" r="6.3" fill="#192025"/>
+      <path d="M-20 -8L-15 0L-7 4Q-2 1 3 4L12 -2L16 -13" fill="none" stroke="#192025" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M-7 4Q-1 1 4 5L6 15H-9Z" fill="#192025"/>
+      <path d="M-36 13q6 5 12 0t12 0t12 0t12 0t12 0t12 0 M-36 21q6 5 12 0t12 0t12 0t12 0t12 0t12 0" fill="none" stroke="#075679" stroke-width="4" stroke-linecap="round"/>
+      <text y="38.5" font-size="9.6" fill="#192025">DE AFOGAMENTO</text>
+    </g>`
+  },
   seg_veiculos_pesados:{lb:'Veículos pesados',g:'Placas CCM · Operação',d:()=>geominePlacaRaster('veiculos_pesados')},
   seg_transito_pesados:{lb:'Trânsito de caminhões',g:'Placas CCM · Operação',d:()=>geominePlacaRaster('transito_veiculos_pesados')},
   seg_estacione_re:{lb:'Estacione de ré',g:'Placas CCM · Operação',d:()=>geominePlacaRaster('estacione_re')},
@@ -193,6 +207,7 @@ Object.assign(PT_SYMS,{
   function base(shape,size,extra){return Object.assign({shape,size:size||34,color:'#ffffff',stroke:'#111111',weight:1.5},extra||{});}
   function builtIn(value,n=norm(value)){
     if(!n||!/[A-Z]/.test(n))return null;
+    if(['AFOGAMENTO','PERIGO DE AFOGAMENTO','RISCO DE AFOGAMENTO'].includes(n))return base('seg_perigo_afogamento',58);
     if(n.includes('CAMINHO SEGURO'))return base('seg_caminho_seguro',48);
     if(n.includes('CELULAR')&&n.includes('PROIB'))return base('seg_sem_celular',58);
     if((n.includes('VELOCIDADE')||n.includes('LIMITE'))&&/\b\d{1,3}\b/.test(n)){
@@ -247,7 +262,7 @@ Object.assign(PT_SYMS,{
   function applyToLayer(L,opt){
     opt=opt||{};if(!L||L.gtype!=='point'||!L.sym)return 0;
     const migrate=(+L.sym.pointSymbolLibraryVersion||0)<VERSION;
-    const picked=opt.field?{field:opt.field,values:valuesFor(L,opt.field)}:((L.sym.mode==='cat'&&L.sym.field)?{field:L.sym.field,values:valuesFor(L,L.sym.field)}:chooseField(L));
+    const picked=opt.values?{field:L.sym.field,values:opt.values}:opt.field?{field:opt.field,values:valuesFor(L,opt.field)}:((L.sym.mode==='cat'&&L.sym.field)?{field:L.sym.field,values:valuesFor(L,L.sym.field)}:chooseField(L));
     if(!picked||!picked.field||!picked.values.size)return 0;
     if(L.sym.mode!=='cat'&&!opt.autoConvert&&!opt.force)return 0;
     const old=new Map((L.sym.cats||[]).map(c=>[String(c.value),c])), cols=rampColors(L.sym.ramp||'aleatorio',picked.values.size);
@@ -255,9 +270,11 @@ Object.assign(PT_SYMS,{
     const entries=read();let matched=0,i=0;
     const cats=[...picked.values.entries()].map(([value,count])=>{
       const prev=old.get(value), c=prev?Object.assign({},prev,{value,count}):{value,count,color:cols[i],stroke:'#111111',weight:1.5};i++;
+      if(opt.scope&&!opt.scope.has(value))return c;
       const st=resolve(value,entries);
       const hadOwnSize=!!(prev&&Object.prototype.hasOwnProperty.call(prev,'size')&&Number.isFinite(+prev.size));
       if(st&&(!prev||opt.force||migrate||!prev.shape)){Object.assign(c,clone(st));matched++;}
+      if(opt.values&&L.sym.ramp==='layer')c.color=L.sym.color;
       if(generalSize){if(hadOwnSize)c.size=prev.size;else delete c.size;}
       return c;
     });

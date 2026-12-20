@@ -116,12 +116,12 @@ function output(result,params,sourceInfo,samples){
  const cells=new Map(result.candidates.map((p,i)=>[GeoMineDrillingGeometry.pointKey(p[0],p[1]),samples.cells[i]]));
  const props=h=>{const cell=cells.get(GeoMineDrillingGeometry.pointKey(h.cx,h.cy));return {HOLE_ID:h.id,ROW:h.row+1,E_COL:h.cx,N_COL:h.cy,Z_COL:h.cz,E_TOE:h.tx,N_TOE:h.ty,Z_TOE:h.tz,MD_M:h.len,AZIMUTH:h.az,DIP_DEG:h.dip,INC_VERT:params.inclination,STATUS:'OK',PIX_COL:cell?.col,PIX_ROW:cell?.row};};
  function layer(role,name,gtype,features,color){if(!features.length)return;
-  const L=addLayer({name,gtype,features,fields:clone(fields),crs:S.workCRS,color,labelField:role==='collar'?'HOLE_ID':''});added.push(L);
+  const L=addLayer({treeDestination:'G:'+g.id,name,gtype,features,fields:clone(fields),crs:S.workCRS,color,labelField:role==='collar'?'HOLE_ID':''});added.push(L);
   L.groupId=g.id;L._blasting={...clone(metadata),role};L.sym.weight=role==='trace'?2:1.5;L.weight=L.sym.weight;
   if(gtype==='point'){L.sym.pointSize=role==='collar'?5:3;L.sym.size=L.sym.pointSize;}drawLayer(L);return L;
  }
  try{
-  S.groups.push(g);S.stack.unshift('G:'+g.id);
+  S.groups.push(g);placeNewTreeProduct(g);
   layer('trace','Trajetórias — '+label,'line',result.holes.map(h=>({geom:[[h.cx,h.cy,h.cz],[h.tx,h.ty,h.tz]],zg:[h.cz,h.tz],props:props(h)})),'#d2842a');
   layer('toe','Pés — '+label,'point',result.holes.map(h=>({geom:[[h.tx,h.ty,h.tz]],zg:[h.tz],props:props(h)})),'#c65353');
   const collar=layer('collar','Colares — '+label,'point',result.holes.map(h=>({geom:[[h.cx,h.cy,h.cz]],zg:[h.cz],props:props(h)})),'#257cb6');

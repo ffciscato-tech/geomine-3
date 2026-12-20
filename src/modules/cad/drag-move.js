@@ -158,6 +158,91 @@ function toqueNoConjunto(es,p,ll,tol){
   return dentro?'dentro':null;
 }
 
+/* As alças de Mover só existem enquanto se escolhe a base. A coordenada do
+   desenho acompanha a alça para o encaixe não depender do pixel tocado. */
+const ancorasMover=(()=>{
+  let canvas=null,frame=null,selecao=[],pontos=[];
+
+  function carregar(es){
+    pontos=[];
+    selecao=es.map(e=>({f:e.f,geom:e.f.geom,crs:e.L.crs,partes:e.partes}));
+    for(const {L,f,partes} of es){
+      const adicionar=(xy,kind)=>{
+        const w=snapWGSPoint(L,xy);
+        if(w)pontos.push({xy,crs:L.crs,latlng:L2.latLng(w[1],w[0]),kind});
+      };
+      const ponto=L.gtype==='point';
+      for(const {ring,sourceRingIndex} of snapRingPartsOf(L,f)){
+        if(!ponto&&partes&&!partes.has(sourceRingIndex))continue;
+        for(let i=0;i<ring.length;i++){
+          if(ponto&&partes&&!partes.has(i))continue;
+          const xy=ring[i];
+          if(i>0&&i===ring.length-1&&L.gtype==='polygon'&&xy?.[0]===ring[0]?.[0]&&xy?.[1]===ring[0]?.[1])continue;
+          adicionar(xy,'vértice');
+        }
+      }
+      if(ponto)continue;
+      const parte=partes?{multi:true,geom:f.geom.filter((_,i)=>partes.has(i))}:f;
+      for(const xy of snapCentroFeicao(L,parte))adicionar(xy,'centro');
+    }
+  }
+
+  function desenhar(){
+    frame=null;
+    if(!canvas||g)return;
+    const size=map.getSize(),ratio=Math.min(root.devicePixelRatio||1,2);
+    const w=Math.round(size.x*ratio),h=Math.round(size.y*ratio);
+    if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+    const ctx=canvas.getContext('2d');
+    ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,size.x,size.y);
+    const bounds=map.getBounds().pad(.05),ocupados=pontos.length>4000?new Set():null;
+    for(const a of pontos){
+      if(!bounds.contains(a.latlng))continue;
+      const {x,y}=map.latLngToContainerPoint(a.latlng);
+      const centro=a.kind==='centro';
+      if(ocupados&&!centro){
+        const cel=Math.floor(x/5)+','+Math.floor(y/5);
+        if(ocupados.has(cel))continue;
+        ocupados.add(cel);
+      }
+      ctx.beginPath();ctx.lineWidth=1.7;ctx.strokeStyle='#174f6f';
+      ctx.fillStyle=centro?'#ffbd52':'#fff';
+      if(centro)ctx.arc(x,y,6,0,2*Math.PI);else ctx.rect(x-3.5,y-3.5,7,7);
+      ctx.fill();ctx.stroke();
+      if(centro){ctx.beginPath();ctx.moveTo(x-3.5,y);ctx.lineTo(x+3.5,y);ctx.moveTo(x,y-3.5);ctx.lineTo(x,y+3.5);ctx.stroke();}
+    }
+  }
+  function agendar(){if(canvas&&frame===null)frame=requestAnimationFrame(desenhar);}
+  function limpar(){
+    if(frame!==null)cancelAnimationFrame(frame);
+    frame=null;canvas?.remove();canvas=null;selecao=[];pontos=[];
+  }
+  function mostrar(es){
+    limpar();carregar(es);
+    canvas=document.createElement('canvas');canvas.id='gmMoveAnchors';
+    canvas.setAttribute('aria-hidden','true');
+    canvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;z-index:694;pointer-events:none';
+    cont().appendChild(canvas);agendar();
+  }
+  function base(es,p,tol){
+    const igual=es.length===selecao.length&&es.every((e,i)=>{
+      const r=selecao[i];
+      return r.f===e.f&&r.geom===e.f.geom&&r.crs===e.L.crs&&
+        (r.partes===e.partes||r.partes&&e.partes&&r.partes.size===e.partes.size&&[...r.partes].every(j=>e.partes.has(j)));
+    });
+    if(!igual){carregar(es);agendar();}
+    const area=L2.latLngBounds(map.containerPointToLatLng([p[0]-tol-1,p[1]+tol+1]),map.containerPointToLatLng([p[0]+tol+1,p[1]-tol-1]));
+    let melhor=null,limite=tol*tol;
+    for(const a of pontos){
+      if(!area.contains(a.latlng))continue;
+      const q=map.latLngToContainerPoint(a.latlng),d=(q.x-p[0])**2+(q.y-p[1])**2;
+      if(d<limite){melhor=a;limite=d;}
+    }
+    return melhor;
+  }
+  return {mostrar,limpar,base,agendar};
+})();
+
 /* ---------- prévia (canvas privado) ---------- */
 function montaPrevia(d){
   let total=0;const pecas=[];
@@ -220,16 +305,22 @@ function dica(txt){
   if(el.textContent!==txt)el.textContent=txt;
 }
 function dicaArmado(n){
-  dica('Mover '+feicoes(n)+': arraste até o destino · ou clique no ponto base e depois no destino · Esc cancela');
+  dica('Mover '+feicoes(n)+' · Pegue pelo centro (+) ou por um vértice (□). Arraste ou toque na base e depois no destino.');
 }
-function uiArmado(on,n){
+function uiArmado(on,es){
   armadoUI=!!on;cont().classList.toggle('gm-move-armed',armadoUI);
   if(vigia){clearInterval(vigia);vigia=null;}
   if(armadoUI){
-    dicaArmado(n);
+    ancorasMover.mostrar(es);
+    ED.rend?._container?.classList.add('gm-move-editor');
+    dicaArmado(es.length);
     /* outro comando pode trocar ED.pend sem passar por aqui */
     vigia=setInterval(()=>{if(!meu()){cancelaGesto();uiArmado(false);}},400);
-  }else if(!g)dica(null);
+  }else{
+    ancorasMover.limpar();
+    ED.rend?._container?.classList.remove('gm-move-editor');
+    if(!g)dica(null);
+  }
 }
 function distancia(a,b){
   try{
@@ -262,7 +353,7 @@ function cancelaGesto(){
   root.GeoMineOrtho?.clearPreview();
   if(typeof limpaCursorSnap==='function')limpaCursorSnap();
   politicaPan();
-  if(armadoUI&&meu())dicaArmado(d.es.length);else dica(null);
+  if(armadoUI&&meu()){dicaArmado(d.es.length);ancorasMover.agendar();}else dica(null);
   return true;
 }
 /* cancela tudo: gesto e comando armado (troca de ferramenta, editor desligado) */
@@ -280,7 +371,7 @@ function arm(){
   const b=bloqueio(es);if(b!==null){if(b)toast(b);return false;}
   root.GeoMineMouseRotation?.cancel();root.GeoMinePolygonEdgeDrag?.clear();
   ED.drag=null;ED.pend={cmd:'mover',pts:[],drag:true};
-  uiArmado(true,es.length);
+  uiArmado(true,es);
   if(typeof edPainelSync==='function')try{edPainelSync();}catch(_){}
   return true;
 }
@@ -305,13 +396,14 @@ function comecaArrasto(d,capturar=true){
 }
 function novoGesto(ev,es,modo){
   const p=local(ev),ll=map.containerPointToLatLng(p);
-  /* ponto base com snap: inclusive o centro da própria feição, para mover de centro a centro */
-  let baseLL=ll,baseKind=null;
+  const tol=ev.pointerType==='touch'?23:SNAP_PX;
+  const baseRef=modo==='armado'?ancorasMover.base(es,p,tol):null;
+  let baseLL=baseRef?.latlng||ll,baseKind=baseRef?.kind||null;
   try{
-    if(S.snapOn&&typeof snapLatLng==='function'){const h=snapLatLng(ll,null,{flash:false});if(h?.snapped){baseLL=h.latlng;baseKind=h.kind;}}
+    if(!baseRef&&S.snapOn&&typeof snapLatLng==='function'){const h=snapLatLng(ll,null,{flash:false});if(h?.snapped){baseLL=h.latlng;baseKind=h.kind;}}
   }catch(_){}
   es.forEach(e=>{e.geomRef=e.f.geom;e.crs=e.L.crs;});
-  g={modo,fase:'aperto',es,ponteiro:ev.pointerId,p,baseLL,baseKind,destLL:null,capturado:false,
+  g={modo,fase:'aperto',es,ponteiro:ev.pointerId,p,baseLL,baseKind,baseRef,destLL:null,capturado:false,
     projeto:S.projectId,geracao:root.GeoMineSessionAutosave?.state?.generation,crsRef:es[0].L.crs,
     selFeat0:S.selFeat,activeId0:S.activeId,edSel0:typeof ED!=='undefined'?ED.sel:null,canvas:null};
   try{map.dragging.disable();}catch(_){}
@@ -325,9 +417,10 @@ function destino(d,ev){
   const livre={latlng:ll,snapped:false};
   if(!d.excluir)d.excluir=new Set(d.es.map(e=>e.f));
   let r=livre;
-  try{r=root.GeoMineOrtho?GeoMineOrtho.resolve(ll,{anchor:d.baseLL,crs:d.crsRef,flash:false,exclude:d.excluir}):livre;}
+  try{r=root.GeoMineOrtho?GeoMineOrtho.resolve(ll,{anchor:d.baseLL,crs:d.crsRef,flash:false,exclude:d.excluir,moveAnchor:!!d.baseRef,tolerance:d.baseRef&&ev.pointerType==='touch'?23:SNAP_PX}):livre;}
   catch(_){r=livre;}
   d.snapKind=r.snapped?r.kind:null;
+  d.destRef=r.orthogonal?null:r.native;
   try{if(typeof mostraCursorSnap==='function'){if(r.snapped)mostraCursorSnap(r);else limpaCursorSnap();}}catch(_){}
   return r.latlng;
 }
@@ -343,7 +436,8 @@ function aplica(d,destLL){
   if(!vigente(d))throw Error('A seleção ou o projeto mudou. O movimento foi cancelado.');
   const b=bloqueio(d.es);if(b!==null)throw Error(b||'A camada não pode ser editada agora.');
   const itens=d.es.map(e=>{
-    const a=fromWGS(e.L.crs,d.baseLL.lng,d.baseLL.lat),c=fromWGS(e.L.crs,destLL.lng,destLL.lat);
+    const a=d.baseRef?.crs===e.L.crs?d.baseRef.xy:fromWGS(e.L.crs,d.baseLL.lng,d.baseLL.lat);
+    const c=d.destRef?.crs===e.L.crs?d.destRef.xy:fromWGS(e.L.crs,destLL.lng,destLL.lat);
     if(![a[0],a[1],c[0],c[1]].every(Number.isFinite))throw Error('Não foi possível converter o deslocamento para o CRS da camada "'+e.L.name+'".');
     const dx=c[0]-a[0],dy=c[1]-a[1],novo=desloca(e.f.geom,dx,dy,e.partes);
     let ok=true;(function v(x){if(!Array.isArray(x))return;if(typeof x[0]==='number'){if(!Number.isFinite(x[0])||!Number.isFinite(x[1]))ok=false;return;}x.forEach(v);})(novo);
@@ -553,7 +647,7 @@ function onMove(ev){
 function marcaBase(d){
   d.fase='destino';d.destLL=d.baseLL;
   politicaPan();                                     // no toque, pan e pinça voltam para achar o destino
-  dica('Ponto base marcado · mova e clique no destino · Esc cancela');agenda();
+  dica((d.baseRef?'Base no '+d.baseKind:'Base marcada')+' · Toque no vértice de destino ou em um ponto livre · Esc cancela');agenda();
 }
 function onUp(ev){
   const d=g;
@@ -602,7 +696,7 @@ function onUp(ev){
   }
   stop(ev);suppress={time:Date.now(),x:ev.clientX,y:ev.clientY};
   if(!vigente(d)){cancelaGesto();engolir=null;toast('A seleção mudou. O movimento foi cancelado.');return;}
-  conclui(d.destLL||destino(d,ev));
+  conclui(destino(d,ev));
   engolir=null;
   /* a janela do click conta a partir do fim do commit (que pode ser pesado) */
   suppress={time:Date.now(),x:ev.clientX,y:ev.clientY};
@@ -639,7 +733,7 @@ function bind(){
   const style=document.createElement('style');
   style.textContent='#map.gm-move-armed,#map.gm-move-armed .leaflet-interactive,#map.gm-move-hover,#map.gm-move-hover .leaflet-interactive{cursor:move!important}'+
     '#map.gm-move-active,#map.gm-move-active .leaflet-interactive{cursor:grabbing!important}'+
-    '.gm-move-active .gm-vtx-hit{visibility:hidden!important}';
+    '.gm-move-active .gm-vtx-hit,.gm-move-armed .gm-vtx-hit,.gm-move-armed .gm-move-editor,.gm-move-active #gmMoveAnchors{visibility:hidden!important;pointer-events:none!important}';
   document.head.append(style);
   el.addEventListener('pointerdown',onDown,true);el.addEventListener('pointermove',onMove,true);el.addEventListener('pointerup',onUp,true);
   for(const type of ['pointercancel','lostpointercapture'])el.addEventListener(type,ev=>{
@@ -681,7 +775,7 @@ function bind(){
     if(g&&g.fase!=='aperto'&&(typeof gmUndoShortcut==='function'?gmUndoShortcut(ev):(ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='z'))stop(ev);
   },true);
   root.addEventListener('blur',()=>{if(g&&g.fase!=='destino')cancelaGesto();});
-  map.on('move zoomend resize',()=>{if(g&&g.canvas)agenda();});
+  map.on('move zoomend resize',()=>{if(g&&g.canvas)agenda();else if(armadoUI)ancorasMover.agendar();});
 }
 root.GeoMineDragMove={arm,cancel,conjunto,desloca,
   state:()=>({armado:meu(),fase:g?g.fase:null,modo:g?g.modo:null,itens:g?g.es.length:0})};

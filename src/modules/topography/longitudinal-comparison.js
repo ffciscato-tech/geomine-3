@@ -125,7 +125,7 @@
   }
   function sample(options={}){
     const points=Array.from(sequence(options.points)),met=metrics(points);if(!met)return null;
-    const vector=options.vectorProfile||{},native=Array.from(sequence(vector.dist)),sampling=stations(met,native,options.step,options.exactStep,options.maxStations),dist=sampling.dist,
+    const vector=options.vectorProfile||{},native=Array.from(sequence(vector.dist)),sampling=stations(met,native.concat(Array.from(sequence(options.extraStations))),options.step,options.exactStep,options.maxStations),dist=sampling.dist,
       pts=axisPoints(points,met,dist),method=options.method==='near'?'near':'bilinear',settings={...options,method},
       rasters=Array.from(sequence(options.rasters)).filter(Boolean),series=rasters.map((raster,index)=>{
         const read=rasterSampler(raster,settings),id=raster.id==null?String(index):String(raster.id);
@@ -139,5 +139,5 @@
     return {dist,total:met.total,pts,series,method,...(sampling.limited?{effectiveStep:sampling.effectiveStep}:{}),
       source:rasters.length?sequence(vector.series).length?'comparacao':'raster':'linhas'};
   }
-  root.GeoMineLongitudinalComparison=Object.freeze({sample,rasterSampler});
+  root.GeoMineLongitudinalComparison=Object.freeze({sample,rasterSampler,withinClip});
 })(typeof window!=='undefined'?window:globalThis);

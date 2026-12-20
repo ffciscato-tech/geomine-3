@@ -24,11 +24,33 @@ function hitZ(hit){
  if(t<=1e-8)return a;if(t>=1-1e-8)return b;
  return Number.isFinite(a)&&Number.isFinite(b)?a+(b-a)*t:NaN;
 }
+// Em traços coincidentes a régua usa uma cota do vetor quando disponível.
+// A tolerância abaixo absorve apenas arredondamento da projeção, em pixels.
+function prefereEncaixe(candidato,atual){
+ if(!atual)return true;
+ const delta=candidato.d-atual.d;
+ if(Math.abs(delta)>REGUA_EMPATE_PX)return delta<0;
+ const a=map.project(candidato.latlng),b=map.project(atual.latlng);
+ if(Math.hypot(a.x-b.x,a.y-b.y)>REGUA_EMPATE_PX)return delta<=0;
+ const temZ=Number.isFinite(hitZ(candidato)),tinhaZ=Number.isFinite(hitZ(atual));
+ if(temZ!==tinhaZ)return temZ;
+ const ativa=candidato.L.id===S.activeId,eraAtiva=atual.L.id===S.activeId;
+ return ativa!==eraAtiva?ativa:delta<=0;
+}
+function encaixeLinha(latlng,tol=S.touch?Math.round(SNAP_PX*1.7):Math.max(18,SNAP_PX)){
+ const best=feicaoMaisProximaPx(latlng,tol,true,undefined,true);
+ if(!best)return null;
+ const f=best.f,ring=best.sourceRing||snapRingsOf(best.L,f)[best.ringIndex||0];
+ const a=ring[best.segIndex],b=ring[(best.segIndex+1)%ring.length],p=fromWGS(best.L.crs,latlng.lng,latlng.lat);
+ const dx=b[0]-a[0],dy=b[1]-a[1],d=dx*dx+dy*dy,t=d?Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/d)):0;
+ const ll=toWGS(best.L.crs,a[0]+t*dx,a[1]+t*dy);best.latlng=L2.latLng(ll[1],ll[0]);best.t=t;
+ return best;
+}
 function snap(latlng){
  if(!document.getElementById('mbSnap')?.checked)return null;
- const tol=S.touch?SNAP_PX*1.7:SNAP_PX,p=map.latLngToContainerPoint(latlng);
- const edge=map.containerPointToLatLng([p.x+tol,p.y+tol]),dLat=Math.abs(edge.lat-latlng.lat)*1.7,dLng=Math.abs(edge.lng-latlng.lng)*1.7;
- let best=null,bd=tol*tol;
+ const tol=S.touch?SNAP_PX*1.7:SNAP_PX,centro=map.latLngToContainerPoint(latlng),p=map.project(latlng);
+ const edge=map.containerPointToLatLng([centro.x+tol,centro.y+tol]),dLat=Math.abs(edge.lat-latlng.lat)*1.7,dLng=Math.abs(edge.lng-latlng.lng)*1.7;
+ let best=null;
  // Vértices têm precedência; a referência acompanha a posição escolhida.
  for(const L of S.layers||[]){
   if(L.visible===false)continue;
@@ -37,20 +59,12 @@ function snap(latlng){
    if(typeof featureVisible==='function'&&!featureVisible(L,e.f))continue;
    for(let i=0;i<e.ll.length;i+=2){
     if(!Number.isFinite(e.ll[i])||!Number.isFinite(e.ll[i+1]))continue;
-    const ll=L2.latLng(e.ll[i],e.ll[i+1]),q=map.latLngToContainerPoint(ll),d=(q.x-p.x)**2+(q.y-p.y)**2;
-    if(d<=bd){bd=d;best={L,f:e.f,idx:e.idx,ringIndex:e.ringIndex,sourceRing:e.sourceRing,sourceRingIndex:e.sourceRingIndex,vertexIndex:i/2,latlng:ll,kind:'vértice',snapped:true};}
+    const ll=L2.latLng(e.ll[i],e.ll[i+1]),q=map.project(ll),d=(q.x-p.x)**2+(q.y-p.y)**2;
+    if(d<=tol*tol){const candidato={d:Math.sqrt(d),L,f:e.f,idx:e.idx,ringIndex:e.ringIndex,sourceRing:e.sourceRing,sourceRingIndex:e.sourceRingIndex,vertexIndex:i/2,latlng:ll,kind:'vértice',snapped:true};if(prefereEncaixe(candidato,best))best=candidato;}
    }
   }
  }
- if(!best){
-  best=feicaoMaisProximaPx(latlng,tol,true);
-  if(best){
-   const f=best.f,ring=best.sourceRing||snapRingsOf(best.L,f)[best.ringIndex||0];
-   const a=ring[best.segIndex],b=ring[(best.segIndex+1)%ring.length],p=fromWGS(best.L.crs,latlng.lng,latlng.lat);
-   const dx=b[0]-a[0],dy=b[1]-a[1],d=dx*dx+dy*dy,t=d?Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/d)):0;
-   const ll=toWGS(best.L.crs,a[0]+t*dx,a[1]+t*dy);best.latlng=L2.latLng(ll[1],ll[0]);best.t=t;
-  }
- }
+ if(!best)best=encaixeLinha(latlng,tol);
  if(best)best.z=hitZ(best);
  return best;
 }
@@ -115,5 +129,5 @@ async function update(){
  if(S.meas.totalLabel)S.measLayer.removeLayer(S.meas.totalLabel);
  S.meas.totalLabel=L2.marker(B.at(-1),{interactive:false,pane:'alagis_regua',icon:L2.divIcon({className:'',html:'<div class="meas-lbl">'+esc(fmtLen(full?total3:total))+(full?' (3D)':'')+'</div>',iconAnchor:[-8,8]})}).addTo(S.measLayer);
 }
-window.GeoMineRuler={hitZ,snap,click,clear,update,metrics};
+window.GeoMineRuler={hitZ,prefereEncaixe,encaixeLinha,snap,click,clear,update,metrics};
 })();

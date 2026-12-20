@@ -11,7 +11,7 @@ const VIEW='geomine.project.workspace.v1',STORAGE='geomine.project.tab.v1',PREFI
 const session=window.GeoMineSessionAutosave,baseStart=window.startAutosave,baseOpen=window.openProjectFile;
 let tabId=null,account=null,initialized=false,published=false,record=null,pending=false,busy=false,
   persistent=false,handlePersisted=false,operation=0,revision=0,releaseLock=null,writeQueue=Promise.resolve(),inputFile=null,lastError='',lastNotice='',needsPermission=false,recordGeneration=null;
-let resumeIssue=null;
+let resumeIssue=null,bindingChecked=false;
 let resolveReady;const ready=new Promise(resolve=>{resolveReady=resolve;});
 const uid=()=>window.GeoMineCloudProvider?.user?.uid||null;
 const newId=()=>crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'-'+Math.random().toString(36).slice(2);
@@ -20,6 +20,14 @@ const generation=()=>session?.state?.generation;
 const current=()=>initialized&&(!published||uid()===account);
 function notify(message){try{toast(message);}catch(_){}}
 function isHandle(h){return !!h&&typeof h.getFile==='function'&&(!h.kind||h.kind==='file');}
+function allowDriveRedirect(){
+  // O retorno do Google recarrega o documento e o salvamento da sessão é manual.
+  const edit=session?.state;
+  return !!(current()&&account&&bindingChecked&&!record&&!pending&&!busy&&!inputFile&&
+    edit?.booted&&edit.ownerUid===account&&!edit.dirty&&!edit.restoring&&!edit.reloading&&!edit.suspend&&!edit.writeActive&&
+    !S.auto?.dirty&&!S.auto?.busy&&!S.auto?.name&&!S.currentProjectName&&!hasContent()&&
+    !S.drawBuf?.length&&!S.figures?.length&&!_loadBase&&!window.GeoMineProjectOpenProgress?.state().active);
+}
 function brief(){return record?{name:record.name,projectId:record.projectId,source:record.source,hasHandle:isHandle(record.handle)}:null;}
 function state(){return {tabId,ownerUid:account,ready:initialized,record:brief(),pending,busy,persistent,handlePersisted,resumeSupported:!!navigator.locks?.request};}
 function hide(){document.getElementById('gmTabResume')?.remove();}
@@ -165,7 +173,7 @@ function updateSourceButton(){
 async function openDrive(bindCurrent=false){
   const token=++operation,owner=account,gen=generation(),version=session?.state?.version;
   try{
-    const source=await window.GeoMineDriveProject.pick();
+    const source=await window.GeoMineDriveProject.pick(bindCurrent?undefined:{openProject:true});
     if(token!==operation||owner!==account||!current()||gen!==generation()||version!==session?.state?.version)return false;
     return reopen({source,expectedProject:bindCurrent===true?S.projectId:null});
   }catch(error){if(error.name!=='AbortError')notify(error.message);return false;}
@@ -349,6 +357,7 @@ async function reopen(options){
 }
 async function initialize(owner){
   if(initialized&&owner===account)return;
+  bindingChecked=false;
   const token=++operation;releaseLock?.();releaseLock=null;initialized=false;account=owner;record=null;pending=false;needsPermission=false;lastError='';lastNotice='';persistent=false;handlePersisted=false;recordGeneration=null;hide();
   const nav=performance.getEntriesByType?.('navigation')?.[0]?.type;
   const reload=nav==='reload'||nav==='back_forward',coordinated=!!navigator.locks?.request;
@@ -363,6 +372,7 @@ async function initialize(owner){
   try{
     const saved=typeof idbGet==='function'?await idbGet(key(owner,tabId)):null;
     if(operation!==token||!current())return;
+    bindingChecked=true;
     if(saved?.version===VERSION&&saved.tabId===tabId&&saved.ownerUid===owner&&typeof saved.name==='string'&&saved.name&&
       !('txt' in saved)&&!('data' in saved)&&!('layers' in saved)){
       record={version:VERSION,tabId,ownerUid:owner,name:saved.name,projectId:saved.projectId||null,
@@ -388,7 +398,7 @@ document.addEventListener('change',event=>{if(event.target?.id==='projIn')inputF
 window.addEventListener('geomine:cloud-ready',event=>accountChanged(event.detail?.user?.uid||uid()));
 window.addEventListener('geomine:cloud-disconnected',()=>accountChanged(null));
 function boot(){published=('GeoMineCloudProvider' in window)||!!document.getElementById('gmPortao');if(!published||uid())void initialize(uid());}
-window.GeoMineProjectTabSession={ready,state,reopen,open,openDrive,forget,remember,bindingFor,updateSourceButton,showResumeIssue,startIn,pickerStartIn,captureWorkspace,rememberFolder};
+window.GeoMineProjectTabSession={ready,state,reopen,open,openDrive,allowDriveRedirect,androidDriveBrowser:geoMineAndroidRasterBrowser,forget,remember,bindingFor,updateSourceButton,showResumeIssue,startIn,pickerStartIn,captureWorkspace,rememberFolder};
 window.addEventListener('beforeunload',captureWorkspace);
 window.addEventListener('pagehide',captureWorkspace);
 if(typeof window.projectHandleStore==='function'){

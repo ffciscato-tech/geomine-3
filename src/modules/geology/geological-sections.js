@@ -1667,7 +1667,7 @@
       L=addLayer({name:'Seção geológica — '+q.name,gtype:'line',crs:S.workCRS,features:[feat],fields:sectionFields(),color:'#7c3aed'});
       if(L){L.weight=3;if(L.sym){L.sym.color='#7c3aed';L.sym.stroke='#7c3aed';L.sym.weight=3;L.sym.dash='8 5';}
         L._geoSection=true;L._geology={schemaVersion:1,kind:'geological-section',family:'modelo'};
-        try{if(typeof api.ensureGroup==='function'){const group=api.ensureGroup();L.groupId=group.id;group.collapsed=false;}}catch(e){}
+        try{if(!treePlacedAtSelection.has(L)&&typeof api.ensureGroup==='function'){const group=api.ensureGroup();L.groupId=group.id;group.collapsed=false;}}catch(e){}
         try{drawLayer(L);}catch(e){}}
     }
     if(!L)return null;

@@ -9255,6 +9255,9 @@ function exportaDXF(){
 }
 function exportaPNG(){
   cv.toBlob(blob=>{
+    if(parent!==window&&typeof parent.download==="function"){
+      if(blob)void parent.download(blob,"cava_pilha_"+versaoApp()+"_planta.png",{skipPicker:true});return;
+    }
     const a=document.createElement("a");
     a.href=URL.createObjectURL(blob); a.download="cava_pilha_"+versaoApp()+"_planta.png"; a.click();
     setTimeout(()=>URL.revokeObjectURL(a.href),3000);

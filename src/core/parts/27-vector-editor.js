@@ -158,9 +158,9 @@ function edSetRings(L,f,rings){
   else { f.geom=rings[0]; f.multi=false; }
 }
 function edFechado(L){ return L.gtype==='polygon'; }
-function edSnapshot(msg){
-  if(!ED.sel) return null;
-  const {L,f}=ED.sel;
+function edSnapshot(msg,alvo=ED.sel){
+  if(!alvo) return null;
+  const {L,f}=alvo;
   undoPush({t:'geom', L:L, f:f, geom:JSON.parse(JSON.stringify(f.geom)),
     zg:f.zg==null?f.zg:JSON.parse(JSON.stringify(f.zg)),
     multi:f.multi, msg:msg||'geometria'});
@@ -330,9 +330,111 @@ function edHit(p0, lista){
 }
 
 /* ---------- interação por ponteiro (mouse e toque iguais) ---------- */
+/* Both vertex editors keep the Z array aligned with the XY ring. A closed
+   line has the same minimum and duplicated endpoint rules as a polygon. */
+function removerVerticeDoAnel(L, f, ring, ri, indice) {
+  if (!canEditLayer(L, true) || !Array.isArray(ring) || !Number.isInteger(indice) || indice < 0 || indice >= ring.length) return false;
+  if (L.gtype === 'point') { toast('Para remover um ponto, use Apagar feição.'); return false; }
+  const fechado = edLinkedVertex(L, ring, 0) !== null;
+  const minimo = fechado || L.gtype === 'polygon' ? 3 : 2;
+  if (ring.length - Number(fechado) <= minimo) {
+    toast(minimo === 3 ? 'O contorno precisa de pelo menos três vértices.' : 'A linha precisa de pelo menos dois vértices.');
+    return false;
+  }
+  const i = fechado && indice === ring.length - 1 ? 0 : indice;
+  edSnapshot('remoção de vértice', {L, f});
+  if (typeof rb31EmpilhaEdicao === 'function') rb31EmpilhaEdicao(L, f);
+  const nested = Array.isArray(f.geom[0]?.[0]);
+  const zs = resolveFeatureZRing(f, ring, ri, nested, true);
+  if (zs) zs.splice(i, 1);
+  ring.splice(i, 1);
+  if (fechado && i === 0) {
+    ring[ring.length - 1] = ring[0].slice();
+    if (zs) zs[zs.length - 1] = zs[0];
+  }
+  if (typeof rb31PosEdicao === 'function') rb31PosEdicao(L, f);
+  return true;
+}
+
+/* A completed pair belongs to one feature, part and vertex, including when
+   Leaflet rebuilds its marker between taps. Keep normal drags with the editor. */
+function vincularDuploToqueVertice(cont) {
+  let inicio = null, anterior = null, parNativo, consumido = null;
+  function identificar(ev) {
+    if (!(ev.target instanceof Element) || !cont.contains(ev.target)) return null;
+    const ctx = S._vtxCtx;
+    if (ctx) {
+      const el = ev.target.closest?.('.gm-vtx-hit[data-indice-vertice]');
+      if (!el) return null;
+      const vi = Number(el.dataset.indiceVertice);
+      return {L:ctx.L, f:ctx.f, ri:ctx.ringIdx, vi, ponto:ctx.ring[vi], marcador:true};
+    }
+    if (!ED.on || !ED.sel || ED.pend || !['select','pan','vertex'].includes(S.tool)) return null;
+    if (ev.target.closest?.('.leaflet-control,button,input,.gm-vtx-hit')) return null;
+    const r = cont.getBoundingClientRect();
+    const v = edHit({x:ev.clientX-r.left,y:ev.clientY-r.top}, ED.pts);
+    if (!v) return null;
+    const {L,f} = ED.sel;
+    return {L, f, ri:v.ri, vi:v.vi, ponto:edRings(L,f)[v.ri]?.[v.vi], marcador:false};
+  }
+  const mesmo = (a,b) => a && b && a.f === b.f && a.L === b.L && a.ri === b.ri && a.vi === b.vi && a.ponto === b.ponto && a.marcador === b.marcador;
+  const simples = e => e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey;
+  function apagar(v) {
+    if (!S.layers.includes(v.L) || !v.L.features.includes(v.f) || !treeFeatureShown(v.L,v.f) || !canEditLayer(v.L,true)) return;
+    if (v.marcador) {
+      const ctx = S._vtxCtx;
+      if (ctx?.f === v.f && ctx.ringIdx === v.ri && ctx.ring[v.vi] === v.ponto) ctx.apagar(v.vi);
+    } else if (ED.on && ED.sel?.f === v.f && !ED.pend && edRings(v.L,v.f)[v.ri]?.[v.vi] === v.ponto) {
+      ED.ring = v.ri; ED.vi = v.vi; edApagarVertice();
+    }
+  }
+  const perto = (q,e) => Math.hypot(q.x-e.clientX,q.y-e.clientY) <= 12;
+  const limpar = () => { inicio = anterior = parNativo = consumido = null; };
+  window.addEventListener('pointerdown', e => {
+    parNativo = consumido = null;
+    const v = simples(e) && e.isPrimary && identificar(e);
+    if (!v || inicio) { limpar(); return; }
+    inicio = {v,id:e.pointerId,tipo:e.pointerType,x:e.clientX,y:e.clientY,t:performance.now()};
+  },true);
+  window.addEventListener('pointermove', e => {
+    if (inicio && inicio.id === e.pointerId && !perto(inicio,e)) limpar();
+  },true);
+  window.addEventListener('pointercancel',limpar,true);
+  window.addEventListener('blur',limpar);
+  window.addEventListener('pointerup', e => {
+    const q = inicio; inicio = null;
+    if (!q || q.id !== e.pointerId || !simples(e) || !perto(q,e) || performance.now()-q.t > 550 ||
+        ED.drag?.arrastou || ED.drag?.moveu || S._vtxDragging || !mesmo(q.v,identificar(e))) { anterior = null; return; }
+    const t = performance.now();
+    const par = mesmo(anterior?.v,q.v) && anterior.tipo === q.tipo && perto(anterior,e);
+    if (par && t-anterior.t <= 480) {
+      anterior = null; consumido = {x:e.clientX,y:e.clientY,t};
+      // Allow the normal Leaflet/canvas pointer release to finish first.
+      setTimeout(() => apagar(q.v), 0);
+    } else {
+      parNativo = par ? q.v : null;
+      anterior = {...q,t};
+    }
+  },true);
+  for (const tipo of ['click','dblclick']) cont.addEventListener(tipo, e => {
+    if (consumido && performance.now()-consumido.t < 700 && perto(consumido,e)) {
+      e.preventDefault(); e.stopImmediatePropagation();
+    } else if (tipo === 'dblclick' && simples(e)) {
+      const v = identificar(e);
+      if (!v) return;
+      // Honour the system's own interval and a native double click delivered
+      // without preceding pointer events (e.g. assistive input).
+      if (parNativo === undefined || mesmo(parNativo,v)) {
+        limpar(); apagar(v);
+      }
+      e.preventDefault(); e.stopImmediatePropagation();
+    }
+  },true);
+}
+
 function edBindPointer(){
   const cont=map.getContainer();
-  let tLast=0;
+  vincularDuploToqueVertice(cont);
   /* O navegador dispara "click" ao soltar mesmo depois de arrastar. Em camada
      desenhada em canvas esse clique chegava ao Leaflet como clique na feição:
      abria o menu flutuante (ou trocava a seleção) em cima dos vértices, e o
@@ -368,11 +470,8 @@ function edBindPointer(){
     }
     const v=edHit(p0, ED.pts);
     if(v){
-      const agora=Date.now();
-      if(agora-tLast<330 && ED.vi===v.vi && ED.ring===v.ri){ tLast=0; edApagarVertice(); return; }
-      tLast=agora;
       const ring=edRings(ED.sel.L,ED.sel.f)[v.ri];
-      ED.ring=v.ri; ED.vi=v.vi; ED.drag={ri:v.ri, vi:v.vi, moveu:false,linked:edLinkedVertex(ED.sel.L,ring,v.vi),origin:L2.latLng(v.lat,v.lng)};
+      ED.ring=v.ri; ED.vi=v.vi; ED.drag={ri:v.ri, vi:v.vi, moveu:false,inicioTela:{x:ev.clientX,y:ev.clientY},linked:edLinkedVertex(ED.sel.L,ring,v.vi),origin:L2.latLng(v.lat,v.lng)};
       // guias paralela/perpendicular a partir dos vizinhos do vértice
       try{ window.GeoMineVertexGuides?.begin(ED.sel.L, edRings(ED.sel.L,ED.sel.f)[v.ri], v.vi, edFechado(ED.sel.L)); }catch(e){}
       try{ map.dragging.disable(); }catch(e){}
@@ -432,6 +531,11 @@ function edBindPointer(){
     if(typeof canEditLayer==='function'&&!canEditLayer(ED.sel.L,false)){
       moveFrame?.cancel();ED.drag=null;mapaPanPadrao();canEditLayer(ED.sel.L,true);return;
     }
+    const inicioTela=ED.drag.inicioTela;
+    if(inicioTela&&!ED.drag.arrastou){
+      if(Math.hypot(ev.clientX-inicioTela.x,ev.clientY-inicioTela.y)<(ev.pointerType==='touch'?6:3))return;
+      ED.drag.arrastou=true;
+    }
     if(!moveFrame)moveFrame=GeoMineVertexHandles.dragFrame(applyDragPoint);
     moveFrame.push({clientX:ev.clientX,clientY:ev.clientY,drag:ED.drag,sel:ED.sel});
   });
@@ -442,7 +546,6 @@ function edBindPointer(){
     const moveu=ED.drag.moveu; ED.drag=null;
     if(ED.sel)finishVertexRender(ED.sel.L);
     window.GeoMineVertexGuides?.end();
-    if(moveu)tLast=0; // successive drags are not a double-click deletion
     mapaPanPadrao();
     if(moveu && ED.sel){
       const {L,f}=ED.sel;
@@ -549,10 +652,8 @@ function edApagarVertice(){
   const {L,f}=ED.sel; if(L.gtype==='point'){ toast('Ponto: use “apagar feição”'); return; }
   const rings=edRings(L,f); const r=rings[ED.ring];
   if(ED.vi<0){ toast('Marque um vértice'); return; }
-  const min=edFechado(L)?4:3;
-  if(r.length<min){ toast('Poucos vértices — apague a feição inteira'); return; }
-  edSnapshot('apagar vértice');
-  r.splice(ED.vi,1); ED.vi=Math.max(0,ED.vi-1);
+  if(!removerVerticeDoAnel(L,f,r,ED.ring,ED.vi))return;
+  ED.vi=Math.max(0,Math.min(r.length-1,ED.vi-1));
   edAplicar(rings,'Vértice apagado');
 }
 function edDeltaZ(inteira){
@@ -671,7 +772,7 @@ function edEhDrenagem(L){ return L && L.gtype==='line' && /^Drenagem — /.test(
    uma feição de drenagem após uma edição que muda a geometria (quebra/união). */
 function edRecalcGeom(L, f){
   if(edEhDrenagem(L) && typeof drenAplicaGeom==='function'){
-    try{ drenAplicaGeom(L, f); }catch(e){}
+    try{ drenAplicaGeom(L,f)?.catch?.(err=>cmdLog(err.message,'avisa')); }catch(e){}
   }
 }
 function edQuebrar(){
@@ -948,29 +1049,35 @@ function edAbreParalela(modoInicial){
   document.getElementById('edParLado').value=modoInicial==='offset2'?'ambos':'mapa';
   bg.classList.add('on');
 }
+function edCriaParalelas(lados,d,toque){
+  if(!edPrecisa())return false;
+  const {L,f}=ED.sel;
+  if(!L.features.includes(f)){toast('Selecione novamente a feição de origem.');return false;}
+  // Nas linhas abertas o editor usa a bissetriz com normal à direita.
+  const aberta=(pts,dist)=>edOffset(pts,-dist,false);
+  let novas;
+  try{
+    novas=lados.map(lado=>({...cadParalelaGeometria(L,f,d,lado,toque,aberta),props:{...f.props}}));
+  }catch(err){toast(err.message);return false;}
+  L.features.push(...novas);
+  if(novas.length===1)undoPush({t:'feat',L,feat:novas[0]});
+  else undoPush({t:'featadd',L,feats:novas});
+  drawLayer(L);refreshUI();
+  if(novas.length===1)edSelecionar({L,idx:L.features.length-1,f:novas[0]});
+  window.GeoMineSessionAutosave?.markDirty?.('Paralela / Offset');
+  return true;
+}
 function edFazParalela(lado){
-  if(!edPrecisa()) return;
-  const {L,f}=ED.sel; const rings=edRings(L,f); const d=edDist();
-  edSnapshot('paralela');
-  const novo=rings.map(r=>edOffset(r, lado*d, edFechado(L)));
-  const nf={geom:novo.length>1?novo:novo[0], multi:novo.length>1, props:Object.assign({},f.props||{})};
-  L.features.push(nf); undoPush({t:'feat', L:L, feat:nf});
-  drawLayer(L); refreshUI(); edSelecionar({L:L, idx:L.features.length-1, f:nf});
+  const d=edDist();
+  if(!edCriaParalelas([lado],d))return;
   toast('Paralela a '+d+' m ('+(lado>0?'esquerda':'direita')+') criada');
-  edFechaCtx(); ribbonBuild();
+  edFechaCtx();ribbonBuild();
 }
 function edFazOffset2(){
-  if(!edPrecisa()) return;
-  const {L,f}=ED.sel; const rings=edRings(L,f); const d=edDist();
-  edSnapshot('offset 2 lados');
-  [+1,-1].forEach(sinal=>{
-    const novo=rings.map(r=>edOffset(r, sinal*d, edFechado(L)));
-    const nf={geom:novo.length>1?novo:novo[0], multi:novo.length>1, props:Object.assign({},f.props||{})};
-    L.features.push(nf); undoPush({t:'feat', L:L, feat:nf});
-  });
-  drawLayer(L); refreshUI();
+  const d=edDist();
+  if(!edCriaParalelas([1,-1],d))return;
   toast('2 paralelas a '+d+' m (ambos os lados) criadas');
-  edFechaCtx(); ribbonBuild();
+  edFechaCtx();ribbonBuild();
 }
 function edArmaParalelaClique(){
   if(!edPrecisa()) return;
@@ -2116,30 +2223,8 @@ function edMapClick(latlng){
   if(P.drag) return true;                 // mover por arrasto: os pontos são do GeoMineDragMove
   const c = (L && L.crs)? fromWGS(L.crs, latlng.lng, latlng.lat) : [latlng.lng, latlng.lat];
   if(P.cmd==='paralela'){
-    const rings=edRings(L,f); const d=P.dist||5;
-    // descobre de que LADO o clique caiu, no anel mais próximo: sinal do produto
-    // vetorial (segmento → ponto). + = esquerda da direção do traçado.
-    const cl=[c[0],c[1]];
-    let melhorSeg=null, bd=Infinity, lado=+1;
-    rings.forEach(r=>{
-      for(let i=0;i<r.length-1;i++){
-        const a=r[i], b=r[i+1];
-        const s=edSegDist(cl,a,b);
-        if(s.d<bd){ bd=s.d;
-          const cross=(b[0]-a[0])*(cl[1]-a[1])-(b[1]-a[1])*(cl[0]-a[0]);
-          // edOffset usa normal (dy,-dx) = à DIREITA do traçado com +d; cross>0 = clique
-          // à esquerda → precisa -d. Por isso o sinal é invertido em relação ao cross.
-          lado = cross>=0? -1 : +1;
-        }
-      }
-    });
     ED.pend=null;
-    edSnapshot('paralela');
-    const novo=rings.map(r=>edOffset(r, lado*d, edFechado(L)));
-    const nf={geom:novo.length>1?novo:novo[0], multi:novo.length>1, props:Object.assign({},f.props||{})};
-    L.features.push(nf); undoPush({t:'feat', L:L, feat:nf});
-    drawLayer(L); refreshUI(); edSelecionar({L:L, idx:L.features.length-1, f:nf});
-    toast('Paralela a '+d+' m criada no lado do toque');
+    if(edCriaParalelas([1],P.dist||edDist(),c))toast('Paralela criada no lado do toque.');
     return true;
   }
   if(P.cmd==='girarLivre'){

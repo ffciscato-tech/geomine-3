@@ -47,7 +47,16 @@ function begin(options={}){
   if(window.GeoMineProjectReader)return wait(window.GeoMineProjectReader.read(file,{signal:controller.signal,onProgress}));
   throw Error('Leitor de projetos indisponível. Recarregue o aplicativo.');
  }
- async function parse(text){phase('Interpretando projeto…');await pause();check();return JSON.parse(text);}
+ async function parse(text){
+  phase('Interpretando projeto…');await pause();check();
+  const data=JSON.parse(text);
+  if(data?.geoMineDrive!==1)return data;
+  phase('Lendo a pasta de dados do projeto no Google Drive…');
+  const blob=await wait(window.GeoMineDriveParts.loadBlob(data,controller.signal));
+  const full=JSON.parse(await wait(blob.text()));check();
+  if((full.projectId??null)!==(data.projectId??null))throw Error('A pasta de dados pertence a outro projeto.');
+  return full;
+ }
  async function commit(data,after){
   const version=window.GeoMineSessionAutosave?.state?.version;
   phase('Montando mapa do projeto…');await pause();check();

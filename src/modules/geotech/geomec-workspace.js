@@ -8,7 +8,7 @@
   const claro=()=>document.body.classList.contains('light');
   const ver={mapa:true, fatias:true, empuxo:false, legenda:true};
   const abertos=new Set(), estudos=new Map();
-  let vista=null, vistaManual=false, aba='resumo', sel=null, modo='', manualRes=null, manualCirc=null, timer=0, fitFrame=0, rodada=0,
+  let vista=null, vistaManual=false, aba='resumo', sel=null, modo='', manualRes=null, manualCirc=null, timer=0, secaoAgendada=null, fitFrame=0, rodada=0,
     traco=null, pendente=null, montado=false, recolhido=false, envId='', emEstudo=false, litoAlvo='', litoBusca='';
   // A seção do mapa só participa da tela enquanto a sua linha realmente existe.
   // Os modelos guardados permanecem disponíveis para restaurar a feição com Desfazer.
@@ -47,7 +47,7 @@
       if(chave===listaRenderizada)return;
       const s=sec(),mudouAtiva=secaoRenderizada!==(s?.id||''),visivel=!$('gmGeomecWorkspace').hidden;
       if(mudouAtiva){
-        rodada++;GM.cancela();clearTimeout(timer);emEstudo=false;vista=null;vistaManual=false;sel=null;saiDoModo();estado('','');
+        rodada++;GM.cancela();cancelaCalculoAgendado();emEstudo=false;vista=null;vistaManual=false;sel=null;saiDoModo();estado('','');
         if(visivel)trocaSecao();else renderSeletor();
       }else{
         renderSeletor();if(visivel&&aba==='todas')pintaAba();
@@ -75,13 +75,16 @@
     w.innerHTML=`<header class="gmg-top">
         <button type="button" class="tbtn gmg-ic" data-a="painel" title="Mostrar ou recolher os cards" aria-label="Mostrar ou recolher os cards">☰</button>
         <strong>GEOMEC</strong>
-        <select id="gmgSecao" title="Seção em estudo" aria-label="Seção em estudo"></select>
-        <button type="button" class="tbtn" data-a="nova" title="Nova seção">＋ Seção</button>
+        <button type="button" class="tbtn" data-a="png" title="Baixar a seção e o resumo dos resultados em PNG" disabled>Baixar perfil (PNG)</button>
         <span class="gmg-fs" id="gmgFS" role="status" hidden></span>
         <span class="gmg-estado" id="gmgEstado" aria-live="polite"></span>
         <button type="button" class="tbtn gmg-calc" data-a="calcular" title="Procurar a superfície crítica">▶ Calcular</button>
       </header>
-      <div class="gmg-body">
+      <div class="gmg-secoes-bar">
+        <div id="gmgSecoes" role="tablist" aria-label="Seções geomecânicas"></div>
+        <button type="button" class="tbtn" data-a="nova" title="Nova seção">＋ Seção</button>
+      </div>
+      <div class="gmg-body" id="gmgSecaoConteudo" role="tabpanel">
         <aside class="gmg-side" id="gmgSide"></aside>
         <div class="gmg-main">
           <div class="gmg-wrap" id="gmgWrap">
@@ -108,8 +111,13 @@
     w.addEventListener('input',naEntrada);
     w.addEventListener('change',naMudanca);
     ligaCanvas($('gmgCanvas'));
-    $('gmgSecao').addEventListener('change',e=>{ GM.ativar(e.target.value); trocaSecao(); });
-    $('gmgSecao').addEventListener('focus',camadasMudaram);
+    $('gmgSecoes').addEventListener('keydown',teclaDasSecoes);
+    $('gmgSecoes').addEventListener('focusin',camadasMudaram);
+    $('propDock')?.addEventListener('click',e=>{
+      const b=e.target.closest('[data-gmg-png]');if(!b)return;
+      const s=secoesExistentes().find(q=>String(q.id)===b.dataset.gmgPng);
+      if(s)void exportaPNG(s);
+    });
     new MutationObserver(()=>{ if(!w.hidden){ desenha(); pintaAba(); } }).observe(document.body,{attributes:true,attributeFilter:['class']});
     document.addEventListener('keydown',e=>{
       if(e.key!=='Escape'||w.hidden||!modo) return;
@@ -188,24 +196,25 @@
     if(w){ if(tipo) w.dataset.estado=tipo; else delete w.dataset.estado; }
   }
   /* Algo mudou na seção: redesenha já e recalcula logo em seguida (ou espera o Calcular). */
+  function cancelaCalculoAgendado(){ clearTimeout(timer); secaoAgendada=null; }
   function mudou(estrutura){
     const s=sec(); if(!s) return;
     estudos.delete(s.id); sujoProjeto();
     if(estrutura) renderCards();
     if(modo==='manual') atualizaManual(false);
     desenha();
-    clearTimeout(timer);
+    cancelaCalculoAgendado();
     if(s.auto===false){
       rodada++; GM.cancela(); GM.esquece(s);
       estado('alterado — toque em Calcular','pend'); pintaTopo(); pintaAba();
       return;
     }
     estado('recalculando…','calc');
-    timer=setTimeout(calcula,350);
+    secaoAgendada=s; timer=setTimeout(calcula,350);
   }
   function calcula(){
     const s=sec(); if(!s) return;
-    clearTimeout(timer);
+    cancelaCalculoAgendado();
     GM.cancela();
     const minha=++rodada, tinha=!!res();
     estado('calculando…','calc');
@@ -225,7 +234,7 @@
   }
   async function calculaTodas(){
     const lista=secoesExistentes().slice(), atual=sec(); if(!lista.length) return;
-    clearTimeout(timer); GM.cancela();
+    cancelaCalculoAgendado(); GM.cancela();
     const minha=++rodada;
     try{
       for(let i=0;i<lista.length;i++){
@@ -243,10 +252,45 @@
 
   /* ------------------------------ topo ------------------------------ */
   function renderSeletor(){
-    const s=sec(), lista=secoesExistentes(), sl=$('gmgSecao'); if(!sl) return;
-    listaRenderizada=lista.map(s=>s.id).join('|');secaoRenderizada=s?.id||'';
-    sl.innerHTML=lista.map(x=>`<option value="${h(x.id)}"${x===s?' selected':''}>${h(x.nome)}${x.resumo?' · FS '+fmt(x.resumo.FS,2):''}</option>`).join('')||'<option value="">nenhuma seção</option>';
-    sl.disabled=!lista.length;
+    const lista=secoesExistentes(), s=sec(), strip=$('gmgSecoes'); if(!strip)return;
+    const selected=s?.id||'', reveal=selected!==secaoRenderizada;
+    listaRenderizada=lista.map(q=>q.id).join('|');secaoRenderizada=selected;
+    const old=new Map(Array.from(strip.children,b=>[b.dataset.id,b]));
+    let active=null;
+    for(const [i,q] of lista.entries()){
+      const id=String(q.id), on=q===s;
+      let b=old.get(id);old.delete(id);
+      if(!b){
+        b=document.createElement('button');b.type='button';b.className='gmg-secao-tab';
+        b.setAttribute('role','tab');b.setAttribute('aria-controls','gmgSecaoConteudo');
+        b.id='gmg-tab-'+encodeURIComponent(id);b.dataset.a='ativa';b.dataset.id=id;
+        const name=document.createElement('span'),fs=document.createElement('small');b.append(name,fs);
+      }
+      if(strip.children[i]!==b)strip.insertBefore(b,strip.children[i]||null);
+      const name=q.nome||'Seção', fs=Number.isFinite(q.resumo?.FS)?'FS '+fmt(q.resumo.FS,2):'';
+      if(b.firstChild.textContent!==name)b.firstChild.textContent=name;
+      if(b.lastChild.textContent!==fs)b.lastChild.textContent=fs;
+      b.lastChild.hidden=!fs;b.title=[name,fs].filter(Boolean).join(' · ');
+      b.setAttribute('aria-selected',String(on));b.tabIndex=on?0:-1;b.disabled=!!pendente;
+      if(on)active=b;
+    }
+    for(const b of old.values())b.remove();
+    const panel=$('gmgSecaoConteudo');
+    if(active)panel.setAttribute('aria-labelledby',active.id);else panel.removeAttribute('aria-labelledby');
+    if(active&&reveal)requestAnimationFrame(()=>{
+      if(!active.isConnected||active.getAttribute('aria-selected')!=='true')return;
+      const a=active.getBoundingClientRect(), b=strip.getBoundingClientRect();
+      if(a.left<b.left)strip.scrollLeft+=a.left-b.left;
+      else if(a.right>b.right)strip.scrollLeft+=a.right-b.right;
+    });
+  }
+  function teclaDasSecoes(e){
+    const strip=e.currentTarget, b=e.target.closest('[role="tab"]');
+    if(!b||b.disabled||e.altKey||e.metaKey||e.ctrlKey)return;
+    const tabs=Array.from(strip.children),i=tabs.indexOf(b);
+    const next={Home:0,End:tabs.length-1,ArrowLeft:(i+tabs.length-1)%tabs.length,ArrowRight:(i+1)%tabs.length}[e.key];
+    if(next==null)return;
+    e.preventDefault();e.stopPropagation();tabs[next].focus({preventScroll:true});tabs[next].click();
   }
   function pintaTopo(){
     renderSeletor();
@@ -412,6 +456,7 @@
       ${p.erroNA?`<p class="gmg-nota" role="alert">${h(p.erroNA)}</p>`:''}</section>`;
   }
   function escolheArquivoNA(){
+  const treeDestination=destinoNaArvore();
     const p=pendente,s=p?null:sec();if(!p&&!s)return;
     const atual=contextoNA(s,p),u=s?uiNA(s):null,input=document.createElement('input');input.type='file';input.hidden=true;input.id='gmgNAArquivo';
     document.body.append(input);
@@ -428,7 +473,7 @@
           src:{file:f.name,size:f.size,at:new Date().toISOString()},style:{mode:'hipso_hs',opacity:.8},visible:true,overlay:null,demHD:true,dispFull:true};
         if(!rasterNAValido(r,true))throw new Error('O NA deve ser um GeoTIFF de uma banda com cotas, não uma ortofoto RGB.');
         if(typeof projectNativeBindRasterSource==='function')projectNativeBindRasterSource(r,f);else r._projectSourceRaw=f;
-        S.rasters.push(r);renderRaster(r);refreshUI();projectAutoSaveRaster(r);sujoProjeto();
+        addProjectRaster(r,null,treeDestination);renderRaster(r);refreshUI();projectAutoSaveRaster(r);sujoProjeto();
         if(p){
           const F={id:'r:'+r.id,nome:r.name,tipo:'raster',r,agua:true},P=amostra(p.linha,[r],null,Math.max(.25,Math.hypot(p.linha[1][0]-p.linha[0][0],p.linha[1][1]-p.linha[0][1])/240));
           F.cobre=P.series[0].z.filter(Number.isFinite).length;p.fontes.push(F);p.na=F.id;
@@ -492,8 +537,8 @@
     </section>`;
   }
   function cardSaida(s){
-    return `<section class="gm-work-card" data-card="saida"><div class="gm-card-heading"><span class="gm-card-step">7</span><b>Saída</b>${info('Sobre a saída','A figura sai em PNG, em escala 1:1. O relatório é um PDF A4 com a seção, os fatores de segurança por método, os materiais, as condições, os gráficos e a tabela das fatias. A tabela também sai em CSV. No iPad os arquivos vão para a pasta do projeto no Drive.')}</div>
-      <div class="gmg-bts"><button type="button" class="mini" data-a="png">Figura (PNG)</button><button type="button" class="mini" data-a="relatorio">Relatório (PDF)</button><button type="button" class="mini" data-a="csv">Fatias (CSV)</button>${s.linha?`<button type="button" class="mini" data-a="no-mapa">Ver no mapa</button>`:''}<button type="button" class="mini" data-a="duplicar">Duplicar</button><button type="button" class="mini gmg-perigo" data-a="excluir">Excluir a seção</button></div>
+    return `<section class="gm-work-card" data-card="saida"><div class="gm-card-heading"><span class="gm-card-step">7</span><b>Saída</b>${info('Sobre a saída','O PNG para relatório traz a seção à esquerda e os resultados à direita, em fundo branco e com 3200 pixels de largura. Os eixos têm a mesma escala. O relatório é um PDF A4 com a seção, os fatores de segurança por método, os materiais, as condições, os gráficos e a tabela das fatias. A tabela também sai em CSV. Ao baixar a imagem, escolha o aparelho ou o Google Drive.')}</div>
+      <div class="gmg-bts"><button type="button" class="mini" data-a="png">Baixar perfil (PNG)</button><button type="button" class="mini" data-a="relatorio">Relatório (PDF)</button><button type="button" class="mini" data-a="csv">Fatias (CSV)</button>${s.linha?`<button type="button" class="mini" data-a="no-mapa">Ver no mapa</button>`:''}<button type="button" class="mini" data-a="duplicar">Duplicar</button><button type="button" class="mini gmg-perigo" data-a="excluir">Excluir a seção</button></div>
     </section>`;
   }
   const CHAVES=['c','m','k','q','p'];
@@ -514,7 +559,7 @@
         <div class="gmg-bts"><button type="button" class="tbtn gmg-calc" data-a="tracar">Traçar a seção no mapa</button><button type="button" class="tbtn" data-a="talude">Talude paramétrico</button><button type="button" class="tbtn" data-a="exemplo">Exemplo: pilha sobre camada fraca</button></div></div>`; }
     else { vz.hidden=true; vz.innerHTML=''; }
     $('gmgRes').hidden=!s||!!pendente;
-    w.querySelector('.gmg-top [data-a="calcular"]').disabled=!s||!!pendente;
+    for(const b of w.querySelectorAll('.gmg-top [data-a="calcular"],.gmg-top [data-a="png"]'))b.disabled=!s||!!pendente;
     desenha(); pintaAba();
   }
   function pintaChips(){
@@ -532,10 +577,11 @@
     const ctx=c.getContext('2d'); ctx.setTransform(d,0,0,d,0,0);
     return {ctx, w, h:hh};
   }
-  function opDesenho(){
-    const s=sec(), o={claro:claro(), mapa:ver.mapa&&modo!=='manual', fatias:ver.fatias, empuxo:ver.empuxo, legenda:ver.legenda, sel:aba==='fatia'?sel:null, editaNA:modo==='na', alcasCarga:true};
+  function opDesenho(s=sec()){
+    const active=s?.id===GM.estado().ativa&&!pendente, manual=active&&modo==='manual';
+    const o={claro:claro(), mapa:ver.mapa&&!manual, fatias:ver.fatias, empuxo:ver.empuxo, legenda:ver.legenda, sel:active&&aba==='fatia'?sel:null, editaNA:active&&modo==='na', alcasCarga:true};
     if(s&&s.busca.faixas==='manual'&&s.busca.entrada&&s.busca.saida) o.faixas={entrada:s.busca.entrada, saida:s.busca.saida};
-    if(modo==='manual'){ o.manual=true; o.manualRes=manualRes; o.manualCirc=manualCirc; }
+    if(manual){ o.manual=true; o.manualRes=manualRes; o.manualCirc=manualCirc; }
     const ch=$('gmgChips'), cv=$('gmgCanvas');
     if(ch&&cv&&ch.firstChild){ const a=ch.getBoundingClientRect(), b=cv.getBoundingClientRect(); o.legendaLivre=Math.round(a.left-b.left); o.legendaTopo=Math.round(a.bottom-b.top)+8; }
     return o;
@@ -990,7 +1036,11 @@
     if(a==='recolhe-res'){ recolheRes(!resRecolhido); return; }
     if(a==='aba'&&resRecolhido) recolheRes(false);       /* tocar numa aba abre o painel */
     if(a==='painel'){ recolhido=!recolhido; $('gmGeomecWorkspace').classList.toggle('sem-cards',recolhido||!s||!!pendente); return; }
-    if(a==='ativa'){ if(GM.ativar(b.dataset.id)!==s) trocaSecao(); return; }
+    if(a==='ativa'){
+      const target=secoesExistentes().find(q=>String(q.id)===b.dataset.id);
+      if(!pendente&&target&&target!==s){GM.ativar(target.id);trocaSecao();sujoProjeto();}
+      return;
+    }
     if(a==='calcular-todas'){ calculaTodas(); return; }
     if(!s||pendente) return;
     if(a==='calcular'){ calcula(); return; }
@@ -1362,7 +1412,7 @@
         const anterior=L||(migradas.has(s.id)?antiga:null);
         const porClasse=new Map((anterior?.sym?.cats||[]).map(c=>[c.value,c]));
         if(!L){
-          L=addLayer({name:nomeCamadaSecao(s), gtype:'line', crs:s.crs||S.workCRS, features:feats, fields:CAMPOS, color:'#7c3aed', labelField:'ROTULO', groupId:anterior?.groupId??grupoSecoes().id, visible:anterior?antigaLigada:true});
+          L=addLayer({name:nomeCamadaSecao(s), gtype:'line', crs:s.crs||S.workCRS, features:feats, fields:CAMPOS, color:'#7c3aed', labelField:'ROTULO', ...(anterior?{groupId:anterior.groupId??null,treeDestination:null}:destinoNaArvore()?{}:{groupId:grupoSecoes().id}), visible:anterior?antigaLigada:true});
           S.activeId=ativa;                               /* a camada de apoio não rouba a camada ativa do desenho */
         } else { L.features=feats; L.fields=CAMPOS; L.name=nomeCamadaSecao(s); }
         L._geomecSecao=s.id; s.camadaNoMapa=true; mexeu=true;
@@ -1382,16 +1432,236 @@
 
   /* ------------------------------ saída ------------------------------ */
   const nomeArq=s=>String(s.nome).normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^\w\-]+/g,'_').replace(/^_+|_+$/g,'')||'secao';
-  function figura(w,hh,escala){
-    const s=sec(), c=document.createElement('canvas'); c.width=Math.round(w*escala); c.height=Math.round(hh*escala);
-    const ctx=c.getContext('2d'); ctx.setTransform(escala,0,0,escala,0,0);
-    const r=res(), v=GM.enquadra(s,w,hh,r,{e:54,d:18,c:30,b:44});
-    GM.desenhaSecao(ctx,w,hh,s,r,v,Object.assign(opDesenho(),{claro:true, limpo:true, legenda:true, legendaLivre:null, legendaTopo:null, sel:null, editaNA:false, alcasCarga:false, titulo:s.nome+' — escala 1:1 (H = V)'}));
+  const LARGURA_PERFIL=960, FONTE_PERFIL='system-ui, sans-serif';
+  const COLUNA_PERFIL={x:634, fim:944}, GRAFICO_PERFIL={x:16, largura:590, altura:243};
+
+  function linhasDoPerfil(ctx,texto,largura){
+    const linhas=[];
+    let linha='';
+    for(const palavra of String(texto).trim().split(/\s+/u)){
+      const proxima=linha?linha+' '+palavra:palavra;
+      if(ctx.measureText(proxima).width<=largura){ linha=proxima; continue; }
+      if(linha) linhas.push(linha);
+      linha='';
+      for(const letra of palavra){
+        if(linha&&ctx.measureText(linha+letra).width>largura){ linhas.push(linha); linha=''; }
+        linha+=letra;
+      }
+    }
+    if(linha) linhas.push(linha);
+    return linhas;
+  }
+
+  const buscasSalvasDoPerfil=new WeakMap();
+
+  function mesmaRupturaSalva(salvo,r){
+    const an=r?.critica, a=salvo.sup, b=an?.sup;
+    const perto=(x,y)=>Number.isFinite(x)&&Number.isFinite(y)&&Math.abs(x-y)<=.0001;
+    if(!r?.ok||!a||!b||a.tipo!==b.tipo||salvo.metodo!==an.metodo||!perto(salvo.FS,an.FS)) return false;
+    if(salvo.condicao&&salvo.condicao!==r.condicao) return false;
+    if(Number.isFinite(salvo.tentativas)&&salvo.tentativas!==r.busca?.validas) return false;
+    if(!perto(a.entrada,b.entrada)||!perto(a.saida,b.saida)) return false;
+    if(a.tipo==='circulo') return perto(a.xc,b.xc)&&perto(a.zc,b.zc)&&perto(a.r,b.r);
+    return Array.isArray(a.pts)&&a.pts.length===b.pts?.length&&a.pts.every((p,i)=>perto(p[0],b.pts[i][0])&&perto(p[1],b.pts[i][1]));
+  }
+
+  async function recuperaBuscaDoPerfil(s){
+    const salvo=s.resumo;
+    if(GM.resultado(s)||!salvo?.sup||!Number.isFinite(salvo.FS)) return null;
+    if(s===GM.ativa()&&$('gmGeomecWorkspace')?.dataset.estado==='calc') return null;
+    let pedido=buscasSalvasDoPerfil.get(salvo);
+    if(!pedido){
+      const args=[salvo.condicao||GM.condicaoEfetiva(s)];
+      const calcula=()=>GM.pede('resolveCondicao',s,args);
+      pedido=calcula().catch(e=>{ if(e?.semOperario) return calcula(); throw e; }).then(r=>{
+        if(!mesmaRupturaSalva(salvo,r)) return null;
+        return {...r,pior:salvo.pior,condicoes:salvo.condicoes};
+      }).catch(e=>{ buscasSalvasDoPerfil.delete(salvo); if(e?.cancelado) throw e; return null; });
+      buscasSalvasDoPerfil.set(salvo,pedido);
+    }
+    return pedido;
+  }
+
+  async function aguardaCalculoDoPerfil(s){
+    if(s===sec()&&secaoAgendada===s&&$('gmGeomecWorkspace')?.dataset.estado==='calc') calcula();
+    const pedido=GM.calculoEmCurso(s);
+    if(pedido) try{ await pedido; }catch(e){ if(e?.cancelado) return false; }
+    return GM.secoes().includes(s);
+  }
+
+  function exportacaoVigente(s){
+    const projeto=S.projectId, geracao=window.GeoMineSessionAutosave?.state?.generation, salvo=s.resumo;
+    return ()=>S.projectId===projeto&&window.GeoMineSessionAutosave?.state?.generation===geracao&&s.resumo===salvo&&GM.secoes().includes(s);
+  }
+
+  function dadosDoPerfil(s,recuperado){
+    const r=GM.resultado(s), ativa=s===GM.ativa()&&!pendente, manual=ativa&&modo==='manual';
+    const calculando=ativa&&$('gmGeomecWorkspace')?.dataset.estado==='calc';
+    const resultado=manual?manualRes:r?.critica;
+    const salvo=!manual&&!r&&!calculando?s.resumo:null;
+    const an=calculando?null:resultado?.ok?resultado:salvo;
+    const fs=Number.isFinite(an?.FS)?an.FS:null;
+    const cond=(!manual&&(r?.condicao||salvo?.condicao))||GM.condicaoEfetiva(s);
+    const pior=!manual&&s.agua?.condicao==='pior';
+    const adm=!pior||fs!==null?GM.admCondicao(s,cond):null;
+    const sup=an?.sup, linhas=[];
+    if(Number.isFinite(adm)) linhas.push(['FS admissível',fmt(adm,2)]);
+    if(an?.metodo&&GM.METODOS[an.metodo]) linhas.push(['Método',GM.METODOS[an.metodo]]);
+    let agua=GM.CONDICOES[cond];
+    if(cond==='desenhado'&&!GM.temLinhaAgua(s)) agua=GM.temRu(s)?'ru dos materiais':'Sem linha freática';
+    if(pior&&fs===null) agua='Pior caso em avaliação';
+    linhas.push([pior&&fs!==null?'Água · pior caso':'Água',agua||'—']);
+    if(sup){
+      linhas.push(['Superfície',sup.tipo==='circulo'?'Circular':'Não circular']);
+      if(Number.isFinite(sup.entrada)&&Number.isFinite(sup.saida))
+        linhas.push(['Entrada → saída',fmt(sup.entrada,2)+' → '+fmt(sup.saida,2)+' m']);
+      if(Number.isFinite(an.profundidade)) linhas.push(['Prof. máxima',fmt(an.profundidade,2)+' m']);
+      else if(sup.tipo==='circulo'&&Number.isFinite(sup.r)) linhas.push(['Raio',fmt(sup.r,2)+' m']);
+    }else{
+      const limites=GM.limites(s);
+      linhas.push(['Extensão da seção',fmt(limites.x1-limites.x0,2)+' m']);
+    }
+    const falhou=manual?manualRes?.ok===false:r?.ok===false;
+    const situacao=calculando?'Calculando…':falhou?'Sem solução':'Aguardando cálculo';
+    const origem=fs===null?'':manual?'Superfície manual':salvo?'Último cálculo salvo':'Superfície crítica';
+    const detalhes=r||recuperado;
+    const massa=an?.ok?an:salvo&&an?recuperado?.critica:null;
+    const busca=calculando?null:detalhes?.busca;
+    if(salvo&&fs!==null&&!busca?.tentativas?.length) linhas.push(['Traçados da busca','Indisponíveis']);
+    return {r:detalhes,an,massa,busca,salvo,fs,adm,linhas,situacao,origem,cond};
+  }
+
+  function preparaPerfil(ctx,s,comTitulo,comMateriais,recuperado){
+    const dados=dadosDoPerfil(s,recuperado), g=GRAFICO_PERFIL, coluna=COLUNA_PERFIL;
+    ctx.font='650 23px '+FONTE_PERFIL;
+    const titulo=comTitulo?linhasDoPerfil(ctx,'Seção geotécnica · '+(s.nome||'Seção'),LARGURA_PERFIL-32):[];
+    const inicio=titulo.length?20+titulo.length*29:0, topo=inicio+28;
+    let y=inicio+95;
+    const campos=dados.linhas.map(([rotulo,valor])=>{
+      ctx.font='14px '+FONTE_PERFIL;
+      const espaco=coluna.fim-coluna.x-ctx.measureText(rotulo).width-18;
+      ctx.font='600 14px '+FONTE_PERFIL;
+      const linhas=linhasDoPerfil(ctx,valor,espaco);
+      const linha={rotulo,linhas,y};
+      y+=26+Math.max(0,linhas.length-1)*17;
+      return linha;
+    });
+    const fundo=Math.max(topo+g.altura+27,y-11);
+    const itens=[];
+    if(dados.fs!==null&&dados.an?.sup) itens.push({tipo:'linha',cor:GM.corFS(dados.fs,dados.adm),nome:dados.origem==='Superfície manual'?'Ruptura manual':'Superfície de ruptura'});
+    const tentativas=dados.busca?.tentativas?.length/7;
+    if(tentativas) itens.push({tipo:'linha',cor:GM.corBuscaPerfil,nome:'Superfícies pesquisadas ('+fmt(tentativas,0)+')'});
+    if(dados.fs!==null&&dados.an?.sup?.tipo==='circulo') itens.push({tipo:'centro',nome:'Centro de rotação'});
+    if(dados.massa?.fatias?.some(f=>Number.isFinite(f.zEr))) itens.push({tipo:'empuxo',cor:GM.tema(true).empuxo,nome:'Linha de empuxo'});
+    if(comMateriais){
+      const vistos=new Set();
+      s.camadas.forEach((c,i)=>{
+        const m=s.materiais[c.mat]||{}, cor=m.cor||GM.CORES[i%GM.CORES.length], nome=m.nome||c.mat;
+        const chave=nome+'\n'+cor;
+        if(!vistos.has(chave)){ vistos.add(chave); itens.push({tipo:'material',cor,nome}); }
+      });
+    }
+    ctx.font='13px '+FONTE_PERFIL;
+    const legenda=[];
+    let lx=16, ly=fundo+23;
+    for(const item of itens){
+      const linhas=linhasDoPerfil(ctx,item.nome,LARGURA_PERFIL-59);
+      const largura=Math.max(0,...linhas.map(t=>ctx.measureText(t).width))+29;
+      if(lx>16&&(linhas.length>1||lx+largura>LARGURA_PERFIL-16)){ lx=16; ly+=21; }
+      legenda.push({...item,linhas,x:lx,y:ly});
+      ly+=Math.max(0,linhas.length-1)*17;
+      lx+=largura+16;
+    }
+    return {dados,titulo,inicio,topo,campos,fundo,legenda,altura:legenda.length?ly+17:fundo+14};
+  }
+
+  function desenhaPerfilRelatorio(ctx,s,q){
+    const g=GRAFICO_PERFIL, coluna=COLUNA_PERFIL, d=q.dados;
+    const tinta='#1b3241', cinza='#445967', filete='#c6d1d6';
+    ctx.save();
+    ctx.fillStyle='#fff'; ctx.fillRect(0,0,LARGURA_PERFIL,q.altura);
+    ctx.textBaseline='alphabetic'; ctx.textAlign='left';
+    ctx.fillStyle=tinta; ctx.font='650 23px '+FONTE_PERFIL;
+    q.titulo.forEach((t,i)=>ctx.fillText(t,16,32+i*29));
+    ctx.fillStyle=cinza; ctx.font='14px '+FONTE_PERFIL;
+    ctx.fillText('Cota (m)',g.x,q.topo-8);
+    // A seção usa uma única escala para os dois eixos, inclusive no documento impresso.
+    const v=GM.enquadra(s,g.largura,g.altura,{critica:d.an},{e:55,d:16,c:24,b:28,incluirCentro:true});
+    ctx.save(); ctx.translate(g.x,q.topo);
+    ctx.beginPath(); ctx.rect(0,0,g.largura,g.altura); ctx.clip();
+    GM.desenhaSecao(ctx,g.largura,g.altura,s,{critica:d.massa,busca:d.busca,sentido:d.r?.sentido||d.salvo?.sentido},v,
+      {limpo:true,compacto:true,mapa:true,fatias:true,empuxo:true,condicao:d.cond,resultadoRotulo:d.an,
+        rupturaSalva:!d.massa&&d.fs!==null&&d.salvo?.sup?d.salvo:null});
+    ctx.restore();
+    ctx.strokeStyle=filete; ctx.lineWidth=1; ctx.strokeRect(g.x+.5,q.topo+.5,g.largura-1,g.altura-1);
+    ctx.fillStyle=cinza; ctx.textAlign='right'; ctx.font='14px '+FONTE_PERFIL;
+    ctx.fillText('Distância (m) · H = V',g.x+g.largura,q.topo+g.altura+20);
+    ctx.textAlign='left';
+    ctx.beginPath(); ctx.moveTo(coluna.x-15,q.inicio+8); ctx.lineTo(coluna.x-15,q.fundo); ctx.stroke();
+    ctx.fillStyle=tinta; ctx.font='600 16px '+FONTE_PERFIL;
+    ctx.fillText('Fator de segurança (FS)',coluna.x,q.inicio+20);
+    ctx.font=(d.fs===null?'600 21px ':'700 37px ')+FONTE_PERFIL; ctx.fillStyle=tinta;
+    ctx.fillText(d.fs===null?d.situacao:fmt(d.fs,3),coluna.x,q.inicio+61);
+    if(d.origem){
+      ctx.fillStyle=cinza; ctx.font='13px '+FONTE_PERFIL; ctx.textAlign='right';
+      ctx.fillText(d.origem,coluna.fim,q.inicio+59); ctx.textAlign='left';
+    }
+    for(const campo of q.campos){
+      ctx.fillStyle=filete; ctx.fillRect(coluna.x,campo.y-18,coluna.fim-coluna.x,1);
+      ctx.fillStyle=cinza; ctx.font='14px '+FONTE_PERFIL;
+      ctx.fillText(campo.rotulo,coluna.x,campo.y);
+      ctx.fillStyle=tinta; ctx.font='600 14px '+FONTE_PERFIL; ctx.textAlign='right';
+      campo.linhas.forEach((t,i)=>ctx.fillText(t,coluna.fim,campo.y+17*i)); ctx.textAlign='left';
+    }
+    ctx.font='13px '+FONTE_PERFIL;
+    for(const item of q.legenda){
+      if(item.tipo==='linha'){ ctx.fillStyle=item.cor; ctx.fillRect(item.x,item.y-6,18,3); }
+      else if(item.tipo==='centro'){
+        const x=item.x+8, y=item.y-5;
+        ctx.strokeStyle='#243e4f'; ctx.lineWidth=1.2; ctx.beginPath(); ctx.arc(x,y,3.3,0,2*Math.PI); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x-6,y); ctx.lineTo(x+6,y); ctx.moveTo(x,y-6); ctx.lineTo(x,y+6); ctx.stroke();
+      }else if(item.tipo==='empuxo'){
+        ctx.strokeStyle=item.cor; ctx.lineWidth=1.6; ctx.setLineDash([5,4]); ctx.beginPath(); ctx.moveTo(item.x,item.y-5);
+        ctx.lineTo(item.x+18,item.y-5); ctx.stroke(); ctx.setLineDash([]);
+      }else { ctx.fillStyle=item.cor; ctx.fillRect(item.x,item.y-10,15,10); ctx.strokeStyle='#586b75'; ctx.lineWidth=.7; ctx.strokeRect(item.x+.5,item.y-9.5,14,9); }
+      ctx.fillStyle=tinta; item.linhas.forEach((t,i)=>ctx.fillText(t,item.x+23,item.y+i*17));
+    }
+    ctx.restore();
+  }
+
+  function figura(w,hh,escala,s=sec(),recuperado=null){
+    const c=document.createElement('canvas'), ctx=c.getContext('2d');
+    const q=preparaPerfil(ctx,s,true,true,recuperado);
+    c.width=Math.round(w*escala);
+    const zoom=c.width/LARGURA_PERFIL;
+    c.height=Math.max(Math.round(hh*escala),Math.ceil(q.altura*zoom));
+    ctx.scale(zoom,zoom); ctx.fillStyle='#fff'; ctx.fillRect(0,0,LARGURA_PERFIL,c.height/zoom);
+    desenhaPerfilRelatorio(ctx,s,q);
     return c;
   }
-  function exportaPNG(){
-    const s=sec(); if(!s) return;
-    figura(1600,900,2).toBlob(b=>{ if(b) download(b,'GEOMEC_'+nomeArq(s)+'.png'); },'image/png');
+  async function exportaPNG(s=sec()){
+    if(!s)return false;
+    if(!await aguardaCalculoDoPerfil(s)) return false;
+    const vigente=exportacaoVigente(s);
+    const nome='GEOMEC_'+nomeArq(s)+'.png';
+    let canvas;
+    try{
+      const recuperado=await recuperaBuscaDoPerfil(s);
+      if(!vigente()) return false;
+      canvas=figura(LARGURA_PERFIL,0,3200/LARGURA_PERFIL,s,recuperado);
+      const blob=await new Promise((ok,no)=>canvas.toBlob(b=>b?ok(b):no(Error('O navegador não gerou a imagem.')),'image/png'));
+      if(!vigente())return false;
+      return await download(blob,nome);
+    }catch(e){if(vigente()) aviso(e.cancelado?'A busca foi interrompida. Exporte novamente a seção.':'Não foi possível exportar o perfil: '+(e.message||e));return false;}
+    finally{if(canvas)canvas.width=canvas.height=1;}
+  }
+  function propertiesHTML(L){
+    if(L.gtype!=='line'||!L._geomecSecao&&!temGEOMEC(L))return '';
+    const ids=new Set((L.features||[]).map(f=>String(f.props?.GEOMEC||L._geomecSecao||'')));
+    const list=secoesExistentes().filter(s=>ids.has(String(s.id)));
+    if(!list.length)return '';
+    return ppCardHTML('Perfil geotécnico',list.map(s=>'<div class="gmg-prop-perfil"><b>'+h(s.nome)+'</b>'+
+      '<button type="button" class="mini" data-gmg-png="'+h(s.id)+'">Baixar perfil (PNG)</button></div>').join(''));
   }
   const COLUNAS=[['nº',f=>f.i+1,0],['x (m)',f=>f.xm,2],['largura (m)',f=>f.b,2],['altura (m)',f=>(f.zgl+f.zgr-f.zbl-f.zbr)/2,2],['α (°)',f=>f.alfa,1],['W (kN/m)',f=>f.W,1],['u (kPa)',f=>f.u,1],
     ['N (kN/m)',f=>f.N,1],['S (kN/m)',f=>f.S,1],['σ′n (kPa)',f=>f.sn,1],['τ res. (kPa)',f=>f.tauR,1],['τ mob. (kPa)',f=>f.tauM,1],['c′ (kPa)',f=>f.c,1],['φ′ (°)',f=>f.phi,1],['E dir. (kN/m)',f=>f.Er,1],['X dir. (kN/m)',f=>f.Xr,1]];
@@ -1405,10 +1675,10 @@
   }
   /* Relatório A4: página 1 com a seção, os fatores de segurança, os materiais e as condições;
      página 2 com os gráficos; depois a tabela das fatias. Tudo desenhado a 300 dpi. */
-  function paginasRelatorio(){
-    const s=sec(), r=res(), an0=analiseAtual();
-    if(!s||!an0||!an0.ok) return null;
-    const an=comCurvas(s,an0)||an0, E=estudos.get(s.id)||{};
+  function paginasRelatorio(recuperado=null){
+    const s=sec(), r=res()||recuperado, an0=modo==='manual'?manualRes:r?.critica;
+    if(!s||!an0?.ok||$('gmGeomecWorkspace')?.dataset.estado==='calc') return null;
+    const an=an0, analiseComCurvas=an.curvas?an:comCurvas(s,an), E=estudos.get(s.id)||{};
     const W=1240, H=1754, K=2, F='Signika, system-ui, sans-serif', adm=GM.admEfetivo(s), cor=GM.corFS(an.FS,adm), paginas=[];
     let projeto=''; try{ projeto=typeof projectNameDisplay==='function'?projectNameDisplay(S.currentProjectName||''):String(S.currentProjectName||''); }catch(e){}
     const hoje=new Date().toLocaleDateString('pt-BR');
@@ -1416,8 +1686,9 @@
       const c=document.createElement('canvas'); c.width=W*K; c.height=H*K;
       const ctx=c.getContext('2d'); ctx.setTransform(K,0,0,K,0,0);
       ctx.fillStyle='#fff'; ctx.fillRect(0,0,W,H);
-      ctx.fillStyle='#10263a'; ctx.fillRect(0,0,W,84); ctx.fillStyle='#fff'; ctx.font='700 28px '+F; ctx.fillText(titulo,40,40);
-      ctx.font='15px '+F; ctx.fillText(['GeoMine · GEOMEC',projeto,hoje].filter(Boolean).join(' · '),40,66);
+      ctx.fillStyle='#10263a'; ctx.font='700 28px '+F; ctx.fillText(titulo,40,40,W-80);
+      ctx.fillStyle='#445967'; ctx.font='15px '+F; ctx.fillText(['GeoMine · GEOMEC',projeto,hoje].filter(Boolean).join(' · '),40,66,W-80);
+      ctx.fillStyle='#c6d1d6'; ctx.fillRect(40,82,W-80,1);
       paginas.push(c);
       ctx.fillStyle='#5d6f80'; ctx.font='12px '+F; ctx.fillText('Equilíbrio-limite pelo método das fatias, formulação geral (GLE). Parâmetros informados pelo usuário: conferir com ensaios e com o critério de projeto.',40,H-22);
       const pg='página '+paginas.length; ctx.fillText(pg,W-40-ctx.measureText(pg).width,H-22);
@@ -1436,15 +1707,44 @@
     const poeGrafico=(ctx,cfg,x,y,w,hh)=>{ const g=document.createElement('canvas'); g.width=w*K; g.height=hh*K; const gc=g.getContext('2d'); gc.setTransform(K,0,0,K,0,0); cfg.limpo=true; GM.grafico(gc,w,hh,cfg,true); ctx.drawImage(g,x,y,w,hh); ctx.strokeStyle='#c5d0da'; ctx.lineWidth=1; ctx.strokeRect(x+.5,y+.5,w,hh); };
     /* página 1 */
     let ctx=nova('Análise de estabilidade — '+s.nome);
-    ctx.drawImage(figura(1160,560,K),40,104,1160,560); ctx.strokeStyle='#c5d0da'; ctx.strokeRect(40.5,104.5,1160,560);
-    let y=696;
-    ctx.fillStyle=cor; ctx.fillRect(40,y,300,124); ctx.fillStyle='#fff'; ctx.font='700 58px '+F; ctx.fillText(fmt(an.FS,3),60,y+66);
-    ctx.font='16px '+F; ctx.fillText(GM.METODOS[an.metodo],60,y+92); ctx.fillText(an.FS>=adm?'atende ao admissível '+fmt(adm,2):'abaixo do admissível '+fmt(adm,2),60,y+113);
+    const quadro=preparaPerfil(ctx,s,false,false,recuperado), zoom=1160/LARGURA_PERFIL;
+    ctx.save(); ctx.translate(40,100); ctx.scale(zoom,zoom);
+    desenhaPerfilRelatorio(ctx,s,quadro); ctx.restore();
+    let y=100+Math.ceil(quadro.altura*zoom)+24;
     const ord=['mp','spencer','bishop','janbuC','janbu','ordinario'].filter(m=>an.F[m]>0), su=an.sup;
-    tabela(ctx,370,y+16,'Fator de segurança por método',ord.map(m=>[GM.METODOS[m]+(m==='mp'||m==='spencer'?'  (λ '+fmt(an.lam[m],3)+')':''),fmt(an.F[m],3),m===an.metodo?cor:null]),380);
-    tabela(ctx,790,y+16,'Superfície '+(modo==='manual'?'definida à mão':'crítica'),[['Tipo',su.tipo==='circulo'?'circular':'não circular'],...(su.tipo==='circulo'?[['Centro (x ; z)',fmt(su.xc,2)+' ; '+fmt(su.zc,2)],['Raio',fmt(su.r,2)+' m']]:[['Vértices',String(su.pts.length)]]),['Entrada → saída',fmt(su.entrada,1)+' → '+fmt(su.saida,1)+' m'],['Profundidade máxima',fmt(an.profundidade,2)+' m'],['Massa deslizante',fmt(an.area,1)+' m² · '+fmt(an.peso,0)+' kN/m']],410);
-    y=878;
-    y=tabela(ctx,40,y,'Materiais, de cima para baixo',s.camadas.map(cm=>{ const m=s.materiais[cm.mat]; return [m.nome+'  ['+GM.MODELOS[m.modelo||'mc']+']',GM.resumoMaterial(m)]; }),1160)+36;
+    const fimMetodos=tabela(ctx,40,y,'Fator de segurança por método',ord.map(m=>[GM.METODOS[m]+(m==='mp'||m==='spencer'?'  (λ '+fmt(an.lam[m],3)+')':''),fmt(an.F[m],3),m===an.metodo?cor:null]),540);
+    const geometria=su.tipo==='circulo'?[['Centro (x, z)',fmt(su.xc,2)+' m, '+fmt(su.zc,2)+' m'],['Raio',fmt(su.r,2)+' m']]:[['Vértices',String(su.pts.length)]];
+    geometria.push(['Área deslizante',fmt(an.area,1)+' m²'],['Peso por metro',fmt(an.peso,0)+' kN/m'],['Fatias',String(an.fatias.length)]);
+    const fimGeometria=tabela(ctx,630,y,'Geometria da ruptura',geometria,570);
+    y=Math.max(fimMetodos,fimGeometria)+36;
+    // As cores da tabela identificam as camadas do perfil. Textos extensos continuam na página seguinte.
+    function tabelaDoProjeto(titulo,linhas,largRotulo){
+      const paginaSeguinte=()=>{ ctx=nova('Análise de estabilidade — '+s.nome); y=112; };
+      const cabecalho=()=>{ ctx.fillStyle='#10263a'; ctx.font='700 16px '+F; ctx.fillText(titulo,40,y); y+=29; };
+      if(y>H-130) paginaSeguinte();
+      cabecalho();
+      for(const [rotulo,valor,corCamada] of linhas){
+        const x=corCamada?63:40;
+        ctx.font='14px '+F;
+        const nomes=linhasDoPerfil(ctx,rotulo,largRotulo-(x-40)), valores=linhasDoPerfil(ctx,valor,1140-largRotulo);
+        const n=Math.max(1,nomes.length,valores.length);
+        for(let i=0;i<n;i++){
+          if(y>H-66){ paginaSeguinte(); cabecalho(); }
+          ctx.font='14px '+F;
+          if(!i&&corCamada){ ctx.fillStyle=corCamada; ctx.fillRect(40,y-10,15,10); ctx.strokeStyle='#586b75'; ctx.lineWidth=.7; ctx.strokeRect(40.5,y-9.5,14,9); }
+          ctx.fillStyle='#1c2733';
+          if(nomes[i]) ctx.fillText(nomes[i],x,y);
+          if(valores[i]){ ctx.textAlign='right'; ctx.fillText(valores[i],W-40,y); ctx.textAlign='left'; }
+          y+=17;
+        }
+        ctx.fillStyle='#e1e8ee'; ctx.fillRect(40,y-11,1160,1); y+=5;
+      }
+      y+=16;
+    }
+    tabelaDoProjeto('Materiais, de cima para baixo',s.camadas.map((cm,i)=>{
+      const m=s.materiais[cm.mat];
+      return [m.nome+'  ['+GM.MODELOS[m.modelo||'mc']+']',GM.resumoMaterial(m),m.cor||GM.CORES[i%GM.CORES.length]];
+    }),538);
     const busca=modo!=='manual'&&r&&r.ok;
     const cond=[['Origem',s.origem==='mapa'?'cortada no mapa'+(s.passo?', passo de '+fmt(s.passo,2)+' m':'')+' — '+s.camadas.map(c=>c.fonte&&c.fonte.nome).filter(Boolean).join(' / '):s.parametros?'talude paramétrico':'definida na seção'],
       ['Água',descreveAgua(s,busca?r:null)],['Sismo pseudo-estático','kh '+fmt(num(s.sismo.kh,0),3)+' · kv '+fmt(num(s.sismo.kv,0),3)],
@@ -1454,9 +1754,9 @@
     if(busca&&r.busca.porte.length) cond.push(['FS por porte da ruptura',r.busca.porte.map(p=>({local:'local',intermediaria:'intermediária',global:'global'}[p.classe])+' '+fmt(p.FS,3)).join(' · ')]);
     if(an.residuo) cond.push(['Equilíbrio das fatias','resíduo máximo: vertical '+Number(an.residuo.v).toExponential(1)+' · horizontal '+Number(an.residuo.h).toExponential(1)+' kN/m']);
     if(an.avisos&&an.avisos.length) cond.push(['Avisos',an.avisos.join('; ')]);
-    y=tabela(ctx,40,y,'Condições da análise',cond,1160)+34;
+    tabelaDoProjeto('Condições da análise',cond,260);
     /* gráficos, dois por linha: os dois primeiros aproveitam o que sobrar da página 1 */
-    let G=[an.curvas?GM.grafGLE(an):null,GM.grafTensoes(an),an.metodo==='ordinario'?null:GM.grafForcas(an),busca?GM.grafPorte(r,adm):null,E.sens?GM.grafSensibilidade(E.sens,true):null,E.mc?GM.grafHistograma(E.mc,adm):null,E.sismo&&E.sismo.curva?GM.grafSismo(E.sismo):null,E.retro?GM.grafRetro(E.retro):null].filter(Boolean);
+    let G=[analiseComCurvas?.curvas?GM.grafGLE(analiseComCurvas):null,GM.grafTensoes(an),an.metodo==='ordinario'?null:GM.grafForcas(an),busca?GM.grafPorte(r,adm):null,E.sens?GM.grafSensibilidade(E.sens,true):null,E.mc?GM.grafHistograma(E.mc,adm):null,E.sismo&&E.sismo.curva?GM.grafSismo(E.sismo):null,E.retro?GM.grafRetro(E.retro):null].filter(Boolean);
     if(G.length&&H-60-y>=300){ const gh=Math.min(430,H-60-y); G.slice(0,2).forEach((cfg,i)=>poeGrafico(ctx,cfg,40+i*590,y,570,gh)); G=G.slice(2); }
     if(G.length){
       ctx=nova('Gráficos — '+s.nome);
@@ -1489,14 +1789,20 @@
     if(r&&r.condicoes) t+='. Pior caso entre: '+r.condicoes.map(x=>x.nome+' '+(x.ok?fmt(x.FS,3):'sem solução')+' (mín. '+fmt(x.adm,2)+')').join(' · ');
     return t;
   }
-  function exportaRelatorio(){
-    const s=sec(); if(!s) return Promise.resolve(false);
+  async function exportaRelatorio(){
+    const s=sec(); if(!s||!await aguardaCalculoDoPerfil(s)||sec()!==s) return false;
+    const vigente=exportacaoVigente(s);
     let R;
-    try{ R=paginasRelatorio(); }catch(e){ console.error('GEOMEC',e); aviso('Não foi possível montar o relatório: '+(e&&e.message||e)); return Promise.resolve(false); }
+    try{
+      const recuperado=await recuperaBuscaDoPerfil(s);
+      if(!vigente()||sec()!==s) return false;
+      R=paginasRelatorio(recuperado);
+    }catch(e){ console.error('GEOMEC',e); aviso('Não foi possível montar o relatório: '+(e&&e.message||e)); return Promise.resolve(false); }
     if(!R){ aviso('Calcule a seção antes de emitir o relatório.'); return Promise.resolve(false); }
     estado('montando o relatório…','calc');
     return Promise.all(R.paginas.map(c=>new Promise(ok=>c.toBlob(b=>{ if(!b){ ok(null); return; } b.arrayBuffer().then(a=>ok(new Uint8Array(a)),()=>ok(null)); },'image/jpeg',.9)))).then(jpgs=>{
-      estado('','');
+      if($('gmgEstado')?.textContent==='montando o relatório…') estado('','');
+      if(!vigente()||sec()!==s) return false;
       if(jpgs.some(j=>!j)) throw new Error('o navegador não gerou as páginas');
       return download(buildPDFmulti(jpgs.map(jpeg=>({PW:210, PH:297, jpeg, pxW:R.W, pxH:R.H}))),'Relatorio_GEOMEC_'+nomeArq(s)+'.pdf');
     }).catch(e=>{ estado('',''); console.error('GEOMEC',e); aviso('Não foi possível montar o relatório: '+(e&&e.message||e)); return false; });
@@ -1514,13 +1820,13 @@
       recolhido=false; $('gmGeomecWorkspace').classList.remove('sem-cards'); renderCards(); desenha();
       setTimeout(()=>{ try{ $('gmgSide').querySelector('[data-card="agua"]').scrollIntoView({block:'start', behavior:'smooth'}); }catch(e){} },60); }
     else if(k==='sismo'){ aba='sismo'; if(res()&&res().ok&&!GM.ocupado()) rodaEstudo('sismo'); else pintaAba(); }
-    else if(k==='relatorio'){ if(res()&&res().ok&&!GM.ocupado()) exportaRelatorio(); else aviso('Assim que o cálculo terminar, peça o relatório de novo.'); }
+    else if(k==='relatorio'){ if(res()?.ok||s.resumo?.sup||GM.calculoEmCurso(s)) exportaRelatorio(); else aviso('Assim que o cálculo terminar, peça o relatório de novo.'); }
   }
 
   /* ------------------------------ projeto ------------------------------ */
   function restore(d){
     naSessao++;naRasterUI.clear();
-    rodada++; GM.cancela(); clearTimeout(timer);
+    rodada++; GM.cancela(); cancelaCalculoAgendado();
     GM.restaura(d); estudos.clear(); abertos.clear(); vista=null; vistaManual=false; sel=null; pendente=null; emEstudo=false; saiDoModo(); fimDesenho();
     camadasMudaram();
     if(montado){ estado('',''); if(!$('gmGeomecWorkspace').hidden) mostrou(); }
@@ -1539,7 +1845,7 @@
     if(GM.ativa()!==s){ GM.ativar(s.id); if(naTela) trocaSecao(); sujoProjeto(); }
     return naTela;
   }
-  const api={open, mostrou, comando, abreDaCamada, mapClick, fimDesenho, snapshot:()=>GM.snapshot(), restore, reset:()=>restore(null), hasContent:()=>secoesExistentes().length>0, layersChanged:camadasMudaram,
+  const api={open, mostrou, comando, propertiesHTML, abreDaCamada, mapClick, fimDesenho, snapshot:()=>GM.snapshot(), restore, reset:()=>restore(null), hasContent:()=>secoesExistentes().length>0, layersChanged:camadasMudaram,
     visivel:()=>montado&&!$('gmGeomecWorkspace').hidden,
     __teste:{GM, sec, res, perfilRasterNA, rasterNAValido, calcula, exportaRelatorio, paginasRelatorio, exportaCSV, figura, sincronizaMapa, preparaNova, estudos,
       estado:()=>({aba, modo, sel, vista, vistaManual, pendente:pendente?{topo:pendente.topo, proj:pendente.proj, na:pendente.na, tipo:pendente.tipo, tipoTopo:pendente.tipoTopo, tipoProj:pendente.tipoProj, tipoCont:pendente.tipoCont, distContato:pendente.distContato||'', contatos:[...pendente.contatos], ocupado:pendente.ocupado, fontes:pendente.fontes.map(f=>({id:f.id, nome:f.nome, tipo:f.tipo, cruza:f.cruza, cobre:f.cobre, projeto:f.projeto}))}:null, ocupado:GM.ocupado(), emEstudo, rodada})}};

@@ -127,6 +127,7 @@ function linha(r){
     '</select></div>'+
     '<div><label class="field">Valor</label><input class="v" list="'+dlId+'" value="'+esc2(r.value??'')+'"'+
       (SEM_VALOR(r.op)?' disabled placeholder="não usa valor"':'')+'>'+
+      '<input class="v2" aria-label="Valor final" placeholder="valor final" value="'+esc2(r.value2??'')+'"'+(r.op==='between'?'':' hidden')+'>'+
       '<datalist id="'+dlId+'"></datalist></div>'+
     '<button type="button" class="rm" title="remover esta condição">×</button>';
   const campo=div.querySelector('.f'),dl=div.querySelector('datalist');
@@ -138,6 +139,7 @@ function linha(r){
   div.querySelector('.rm').addEventListener('click',()=>div.remove());
   div.querySelector('.o').addEventListener('change',e=>{
     const inp=div.querySelector('.v');
+    div.querySelector('.v2').hidden=e.target.value!=='between';
     inp.disabled=SEM_VALOR(e.target.value);
     inp.placeholder=inp.disabled?'não usa valor':'';
     if(inp.disabled) inp.value='';
@@ -154,7 +156,7 @@ function leExtras(){
   return [...cx.querySelectorAll('.fx')].map(d=>({
     field:d.querySelector('.f').value,
     op:d.querySelector('.o').value,
-    value:d.querySelector('.v').value,
+    value:d.querySelector('.v').value,value2:d.querySelector('.v2').value,
     caseSensitive:!!(document.getElementById('lpFltCase')||{}).checked
   })).filter(r=>r.field && (SEM_VALOR(r.op) || String(r.value).trim()!==''));
 }
@@ -170,8 +172,8 @@ if(typeof window.lpFillFilter==='function'){
       cx.innerHTML='';
       const q=(L&&L.attrFilter)||{};
       const j=document.getElementById('lpFltJoin');
-      if(j) j.value=String(q.join||'and').toLowerCase()==='or'?'or':'and';
-      (Array.isArray(q.rules)?q.rules:[]).forEach(r=>{ if(r&&r.field) linha(r); });
+      if(j) j.value=String(q.join||L.attrFilterLogic||'and').toLowerCase()==='or'?'or':'and';
+      (Array.isArray(q.rules)?q.rules:(L.attrFilterRules||[]).slice(1)).forEach(r=>{if(r&&r.field)linha(r);});
     }catch(e){ console.warn('[131] preencher extras',e); }
   };
 }
@@ -179,33 +181,7 @@ if(typeof window.lpFillFilter==='function'){
 if(typeof window.lpApplyFilter==='function'){
   window.lpApplyFilterOriginal=window.lpApplyFilter;
   window.lpApplyFilter=function(){
-    const L=camadaFiltro;
-    const extras=leExtras();
-    const join=(document.getElementById('lpFltJoin')||{}).value||'and';
-    const filtroAntes=L&&L.attrFilter;
-    window.lpApplyFilterOriginal();
-    if(L&&L.attrFilter&&L.attrFilter!==filtroAntes){
-      delete L.attrFilterRules;delete L.attrFilterLogic;
-    }
-    /* a original grava attrFilter do zero; as condições extras entram depois,
-       e o filtro é reaplicado com elas. */
-    if(L && L.attrFilter && extras.length){
-      L.attrFilter.rules=extras;
-      L.attrFilter.join=join;
-      try{ drawLayer(L); refreshUI(); if(typeof layoutSeVisivel==='function') layoutSeVisivel(); }catch(e){}
-      try{
-        const n=attrFilterCount(L);
-        const st=document.getElementById('lpFltStatus');
-        if(st) st.textContent=n.toLocaleString('pt-BR')+' de '+L.features.length.toLocaleString('pt-BR')+' visíveis';
-        const meta=document.getElementById('lpMeta');
-        if(meta) meta.textContent=L.gtype+' · '+n+' de '+L.features.length+' feições';
-        if(typeof lpInfoRender==='function') lpInfoRender(L);
-        toast('Filtro com '+(extras.length+1)+' condições ('+(join==='or'?'OU':'E')+'): '+
-              n.toLocaleString('pt-BR')+' de '+L.features.length.toLocaleString('pt-BR')+' feições');
-      }catch(e){}
-    } else if(L && L.attrFilter){
-      delete L.attrFilter.rules; delete L.attrFilter.join;
-    }
+    window.lpApplyFilterOriginal(leExtras(),document.getElementById('lpFltJoin')?.value||'and');
   };
   const bt=document.getElementById('lpFltApply');
   if(bt) bt.onclick=()=>window.lpApplyFilter();

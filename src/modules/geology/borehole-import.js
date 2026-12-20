@@ -65,7 +65,7 @@
     const before=new Set(S.layers),active=S.activeId,groupsBefore=S.groups.slice(),stackBefore=(S.stack||[]).slice();let layer;
     try{
       layer=addLayer({name:options.name?.trim()||'Sondagens importadas',gtype:'point',crs:options.crs,features,fields,color:'#478c77',labelField:'ID_FURO',lbl:{onMap:true,unique:false},src:{name:(options.files||[]).join(' + ')}});
-      api.applyPreset(layer,api.presets.sondagem,'sondagem');layer.fields=fields;layer.groupId=api.ensureGroup().id;
+      api.applyPreset(layer,api.presets.sondagem,'sondagem');layer.fields=fields;
       layer._geology.importedBoreholes=true;layer.locked=true;layer.labelField='ID_FURO';layer.lbl.onMap=true;
       drawLayer(layer);if(S.geology?.section)S.geology.section.result=null;
       refreshUI();api.refresh?.();return layer;

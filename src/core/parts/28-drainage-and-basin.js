@@ -172,6 +172,212 @@ var DREN_VADM = {
 };
 
 /* --- geometria da feição: cotas e declividade a partir do MDT ------------- */
+const drenProjeto=(()=>{
+  const el=id=>document.getElementById(id);
+  const rotulos={b:'Largura da base (m)',y:'Profundidade (m)',D:'Diâmetro interno (m)',rec:'Profundidade da geratriz superior interna (m)',h:'Altura (m)',z1:'Talude esquerdo (H:1V)',z2:'Talude direito (H:1V)'};
+  let projetoCamadas=null,tipoAtual=null;
+  const nomeId=id=>String(id??'');
+  function fontes(){
+    const rasters=(S.rasters||[]).filter(r=>r.d?.z&&topoEhElevacao(r)&&!r._runoffOrto&&
+      !/^(C\s*\((?:TxDOT|Racional|PMSJC)|CN\s*\()/i.test(r.name||''));
+    if(S.hidro?.dem?.z&&!(S.rasters||[]).some(r=>r.d===S.hidro.dem))
+      rasters.push({id:'hidro',name:S.hidro.demName||'MDT do Hidro',d:S.hidro.dem});
+    return rasters;
+  }
+  function padrao(tipo){
+    if(tipo==='meiofio')return {tipo:'guia',b:.15,h:.15};
+    const s={...DREN_SECAO_PAD[DREN_TIPOS[tipo].secao]};
+    if(s.tipo==='circ')s.rec=null;
+    if(s.tipo==='leira')s.b=Math.max(s.b,+(s.h*(s.z1+s.z2)).toFixed(6));
+    return s;
+  }
+  function atualizarMDTs(){
+    const select=el('drenMdtTrabalho');if(!select)return;
+    const mudou=projetoCamadas!==S.layers,antigo=mudou?'':select.value;
+    if(mudou){projetoCamadas=S.layers;tipoAtual=null;el('drenComprimento').value='';}
+    const rs=fontes(),key=JSON.stringify(rs.map(r=>[r.id,r.name,!!(r.d._img0||r.d._full),r.d.cs,r.d.resampled]));
+    if(!mudou&&select.dataset.fontes===key)return;
+    select.replaceChildren(new Option('Escolha o MDT de trabalho',''),...rs.map(r=>{
+      const previa=!r.d._img0&&!r.d._tiff&&!r.d._full&&!r.d.tin&&!profGradeIntegral(r,r.d);
+      return new Option((r.name||'MDT')+(previa?' · prévia do projeto':''),nomeId(r.id));
+    }));
+    select.value=rs.some(r=>nomeId(r.id)===antigo)?antigo:'';select.dataset.fontes=key;
+  }
+  function secaoUI(tipo,modelo){
+    atualizarMDTs();
+    if(tipoAtual===tipo&&!modelo)return;
+    const s=modelo||padrao(tipo),cont=el('drenDimensoes');
+    cont.replaceChildren();tipoAtual=tipo;
+    for(const [k,label] of Object.entries(rotulos)){
+      if(s[k]==null&&!(s.tipo==='circ'&&k==='rec'))continue;
+      const box=document.createElement('div'),l=document.createElement('label'),input=document.createElement('input');
+      l.className='field';l.htmlFor=input.id='drenDim_'+k;l.textContent=label;
+      input.type='text';input.inputMode='decimal';input.value=String(s[k]??'').replace('.',',');input.dataset.dim=k;
+      if(k==='rec')input.placeholder='Opcional';
+      box.append(l,input);cont.append(box);
+    }
+    const ref={trap:'A profundidade é medida abaixo do MDT no eixo.',tri:'A profundidade é medida abaixo do MDT no eixo.',
+      ret:'A profundidade é medida abaixo do MDT no eixo.',leira:'A altura é medida acima do MDT no eixo.',
+      guia:'A altura é medida acima do MDT no eixo.',circ:'Informe a profundidade até o topo interno para posicionar o tubo em 3D.'};
+    el('drenReferenciaZ').textContent=ref[s.tipo]||'';
+    const revest=el('drenRevest');if(DREN_TIPOS[tipo].rev&&revest.options.length)revest.value=DREN_TIPOS[tipo].rev;
+  }
+  function carregar(tipo,f){
+    secaoUI(tipo,f.drenObra?.secao||padrao(tipo));
+    el('drenTipo').value=tipo;window.drenTipoVisualUpdate?.();
+    el('drenMdtTrabalho').value=nomeId(f.drenObra?.mdt);
+    el('drenComprimento').value='';
+    if(f.props?.REVEST)el('drenRevest').value=f.props.REVEST;
+  }
+  function numero(input){
+    const t=input.value.trim();
+    return /^[+]?(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(t)?Number(t.replace(',','.')):NaN;
+  }
+  function formulario(tipo){
+    secaoUI(tipo);const mdt=el('drenMdtTrabalho').value,r=fontes().find(r=>nomeId(r.id)===mdt);
+    if(!r)throw Error('Escolha o MDT de trabalho antes de desenhar ou recalcular.');
+    const s=padrao(tipo);
+    for(const input of el('drenDimensoes').querySelectorAll('input')){
+      const k=input.dataset.dim,n=numero(input);
+      if(k==='rec'&&!input.value.trim())continue;
+      if(!Number.isFinite(n)||(['z1','z2','rec'].includes(k)?n<0:n<=0))throw Error('Confira a dimensão: '+rotulos[k]+'.');
+      s[k]=n;
+    }
+    if(s.tipo==='tri'&&s.z1+s.z2<=0)throw Error('A seção triangular precisa de uma abertura lateral.');
+    if(s.tipo==='leira'&&s.b+1e-9<s.h*(s.z1+s.z2))throw Error('A base da leira é estreita para a altura e os taludes informados.');
+    const comp=el('drenComprimento'),comprimento=comp.value.trim()?numero(comp):null;
+    if(comprimento!==null&&!(comprimento>0&&Number.isFinite(comprimento)))throw Error('Informe um comprimento em planta positivo.');
+    return {mdt,nome:r.name,secao:s,comprimento,revest:el('drenRevest').value};
+  }
+  function mensagem(e){
+    const t=e.message||String(e);el('drenAviso').textContent=t;toast(t);
+  }
+  function limparAviso(){el('drenAviso').textContent='';}
+  function crsMetrico(p){
+    const def=proj4.defs(S.workCRS);
+    if(def&&def.projName!=='longlat'&&(!def.units||['m','meter','metre','meters'].includes(def.units)))return S.workCRS;
+    const [lon,lat]=toWGS(S.workCRS,...p),zona=Math.max(1,Math.min(60,Math.floor((lon+180)/6)+1));
+    return '+proj=utm +zone='+zona+(lat<0?' +south':'')+' +datum=WGS84 +units=m +no_defs';
+  }
+  function converter(xy,de,para){return de===para?[xy[0],xy[1]]:proj4(de,para,[xy[0],xy[1]]);}
+  function fonte(cfg){
+    const r=fontes().find(r=>nomeId(r.id)===nomeId(cfg.mdt));
+    if(!r)throw Error('O MDT vinculado está indisponível. Escolha outro MDT de trabalho.');
+    return r;
+  }
+  const atual=r=>r.id==='hidro'?S.hidro?.dem===r.d:S.rasters.includes(r);
+  async function calcular(pts,cfg,vigente){
+    const r=fonte(cfg),crs=crsMetrico(pts[0]),pontos=pts.map(p=>converter(p,S.workCRS,crs)),work=S.workCRS,grade=r.d;
+    const current=()=>vigente()&&atual(r)&&r.d===grade&&S.workCRS===work;
+    let leitura;
+    try{
+      leitura=r.d._img0||r.d._tiff||r.d._full||r.d.tin?await profAbreNativa(r,{current}):
+        profFonteComGrade(r,r.d,profGradeIntegral(r,r.d)?'native':'preview');
+      if(!current())throw Error('O projeto ou o MDT mudou durante o cálculo.');
+      const caminho=boxAlignment.measured(pontos),fim=cfg.comprimento??caminho.len;
+      if(fim>caminho.len+.001)throw Error('O traçado mede '+caminho.len.toFixed(2)+' m. Prolongue o eixo até o comprimento informado.');
+      const limite=Math.min(fim,caminho.len);
+      const g=leitura.g,src=leitura.crs,orig=converter(pontos[0],crs,src);
+      const vx=converter([orig[0]+g.cs,orig[1]],src,crs),vy=converter([orig[0],orig[1]+(g.csy||g.cs)],src,crs);
+      const passo=Math.min(Math.hypot(vx[0]-pontos[0][0],vx[1]-pontos[0][1]),Math.hypot(vy[0]-pontos[0][0],vy[1]-pontos[0][1]));
+      if(!(passo>0&&Number.isFinite(passo)))throw Error('A resolução do MDT é inválida.');
+      if(!(limite>1e-7))throw Error('O traçado precisa ter comprimento positivo.');
+      const marcos=caminho.stations.filter(s=>s<limite-1e-7);marcos.push(limite);
+      const estacas=[0],indices=[0];
+      for(let j=1;j<marcos.length;j++){
+        const inicio=marcos[j-1],dist=marcos[j]-inicio,n=Math.ceil(dist/passo);
+        if(estacas.length+n>1000000)throw Error('O traçado excede um milhão de amostras na resolução do MDT. Divida-o em trechos.');
+        for(let k=1;k<=n;k++)estacas.push(inicio+dist*k/n);
+        indices.push(estacas.length-1);
+      }
+      const eixoDesenho=limite<caminho.len?boxAlignment.measured(marcos.map(s=>caminho.at(s).p)):caminho;
+      const perfil=[],bordas=[],larg=limites(cfg.secao);
+      for(let i=0;i<estacas.length;i+=512){
+        const rows=estacas.slice(i,i+512).map(eixoDesenho.at),coords=[];
+        for(const row of rows){
+          coords.push(row.p);
+          if(larg)coords.push(boxAlignment.off(row,larg[1]),boxAlignment.off(row,larg[0]));
+        }
+        const zs=await leitura.read(coords.map(p=>converter(p,crs,work)),'bilinear');
+        if(!current()||!leitura.current())throw Error('O projeto ou o MDT mudou durante o cálculo.');
+        for(let j=0;j<rows.length;j++){
+          const k=larg?j*3:j;
+          if(!Number.isFinite(zs[k])||larg&&(!Number.isFinite(zs[k+1])||!Number.isFinite(zs[k+2]))){
+            const parte=Number.isFinite(zs[k])?' na borda da seção':' no eixo';
+            throw Error('O MDT '+r.name+' está sem cota'+parte+' na estaca '+estacas[i+j].toFixed(2)+' m. Confira a cobertura ou ajuste o traçado.');
+          }
+          perfil.push([...rows[j].p,zs[k]]);
+          if(larg)bordas.push([zs[k+1],zs[k+2]]);
+        }
+      }
+      const controle=indices.map(i=>perfil[i].slice(0,2)),zg=indices.map(i=>perfil[i][2]);
+      const G=drenDadosGeom(perfil,null,perfil.map(p=>p[2]));
+      return {geom:controle.map(p=>converter(p,crs,work)),zg,G,obra:{mdt:cfg.mdt,nome:r.name,secao:cfg.secao,
+        crs,controle,perfil,bordas,resolucao:passo,grade:leitura.kind}};
+    }finally{leitura?.close?.();}
+  }
+  function limites(s){
+    if(s.tipo==='circ')return [-s.D/2,s.D/2];
+    if(s.tipo==='trap'||s.tipo==='tri')return [-(s.b||0)/2-s.y*s.z2,(s.b||0)/2+s.y*s.z1];
+    return s.b?[-s.b/2,s.b/2]:null;
+  }
+  function linhas(L,f,comSecao=false){
+    const o=f.drenObra;if(!o?.perfil?.length)return [];
+    const ring=f.multi&&Array.isArray(f.geom?.[0]?.[0])?f.geom[0]:f.geom;
+    if(ring?.length!==o.controle.length)return [];
+    for(let i=0;i<ring.length;i++){
+      const p=converter(ring[i],L.crs||S.workCRS,o.crs);
+      if(Math.hypot(p[0]-o.controle[i][0],p[1]-o.controle[i][1])>.0001)return [];
+    }
+    const centro=o.perfil,sec=o.secao,larg=limites(sec),partes=[centro];
+    if(larg){
+      const eixo=boxAlignment.measured(o.controle),l=[],r=[],leitoEsq=[],leitoDir=[],secoes=[];
+      const escavada=['trap','tri','ret'].includes(sec.tipo),elevada=sec.tipo==='leira'||sec.tipo==='guia',
+        tubo=sec.tipo==='circ'&&Number.isFinite(sec.rec);
+      let s=0;
+      for(let i=0;i<centro.length;i++){
+        if(i)s+=Math.hypot(centro[i][0]-centro[i-1][0],centro[i][1]-centro[i-1][1]);
+        const row=eixo.at(s),z=o.bordas?.[i],terreno=centro[i][2],
+          ponto=(offset,cota)=>[...boxAlignment.off(row,offset),cota];
+        const esq=ponto(larg[1],z?.[0]??terreno),dir=ponto(larg[0],z?.[1]??terreno);
+        l.push(esq);r.push(dir);
+        if(!comSecao)continue;
+        const extremo=i===0||i===centro.length-1;
+        if(escavada||elevada){
+          const alt=elevada?sec.h:-sec.y,meia=(sec.b||0)/2;
+          const a=ponto(meia-(elevada?(sec.z1||0)*alt:0),terreno+alt);
+          const b=ponto(-meia+(elevada?(sec.z2||0)*alt:0),terreno+alt);
+          leitoEsq.push(a);leitoDir.push(b);
+          if(extremo)secoes.push([esq,a,b,dir]);
+        }else if(tubo){
+          const raio=sec.D/2,zc=terreno-sec.rec-raio;
+          leitoEsq.push(ponto(0,zc+raio));leitoDir.push(ponto(0,zc-raio));
+          if(extremo)secoes.push(Array.from({length:25},(_,j)=>{
+            const ang=j*2*Math.PI/24;return ponto(raio*Math.cos(ang),zc+raio*Math.sin(ang));
+          }));
+        }
+      }
+      partes.push([...l,...r.reverse(),l[0]]);
+      if(leitoEsq.length){
+        partes.push(leitoEsq);
+        if(leitoEsq[0].some((v,i)=>Math.abs(v-leitoDir[0][i])>1e-7))partes.push(leitoDir);
+        partes.push(...secoes);
+      }
+    }
+    return partes;
+  }
+  function exibir2D(layer,f,estilo){
+    const borda=linhas(layer,f)[1];if(!borda)return [];
+    const ll=borda.map(p=>{const q=converter(p,f.drenObra.crs,'EPSG:4326');return [q[1],q[0]];});
+    return [L2.polyline(ll,{...estilo,interactive:false,smoothFactor:0,fill:false})];
+  }
+  function partes3D(layer,f){
+    return linhas(layer,f,true).map((ring,i)=>({pr:ring.map(p=>converter(p,f.drenObra.crs,S.workCRS)),
+      zr:ring.map(p=>p[2]),exato:true,terminal:i===0}));
+  }
+  return {fontes,atualizarMDTs,secaoUI,carregar,formulario,mensagem,limparAviso,calcular,converter,exibir2D,partes3D};
+})();
+
 function drenGrade(){
   // 1) MDT escolhido explicitamente pelo usuário (seletor da tabela / painel)
   if(S.drenMDT){
@@ -191,10 +397,10 @@ function drenMDTsDisponiveis(){
   (S.rasters||[]).forEach(r=>{ if(r.d && r.d.z) out.push({id:r.id, nome:r.name||('Raster '+r.id)}); });
   return out;
 }
-function drenDadosGeom(ptsCRS, d){
+function drenDadosGeom(ptsCRS, d, elevacoes){
   // amostra a cota do terreno em cada vértice e integra comprimento 2D/3D
   const n=ptsCRS.length;
-  const z=ptsCRS.map(p=>{ let v=null; try{ v=sampleZbil(d,p[0],p[1]); }catch(e){} return (v!=null&&isFinite(v))?v:null; });
+  const z=elevacoes||ptsCRS.map(p=>{ let v=null; try{ v=sampleZbil(d,p[0],p[1]); }catch(e){} return (v!=null&&isFinite(v))?v:null; });
   let L2=0, L3=0;
   for(let i=0;i<n-1;i++){
     const dx=ptsCRS[i+1][0]-ptsCRS[i][0], dy=ptsCRS[i+1][1]-ptsCRS[i][1];
@@ -239,18 +445,41 @@ function drenCampos(){
     {name:'V_MS',      type:'N', length:10, decimal:3},
   ];
 }
-/* camada de destino de um tipo (uma por tipo, reaproveitada) */
-function drenCamada(tipoKey){
-  const T=DREN_TIPOS[tipoKey]; const nome='Drenagem — '+T.nome;
-  let L=(S.layers||[]).find(x=>x.name===nome && x.gtype==='line');
-  if(!L){
-    L=addLayer({name:nome, gtype:'line', crs:S.workCRS, features:[], fields:drenCampos(), color:T.cor});
-    if(L){ L.sym=Object.assign(L.sym||{}, {color:T.cor, stroke:T.cor, weight:(T.w||0.6), dash:T.dash}); L.dash=T.dash; L.color=T.cor; L._dren=tipoKey; }
-  }
+function drenCamadasDoTipo(tipoKey){
+  const base='Drenagem — '+DREN_TIPOS[tipoKey].nome;
+  return S.layers.filter(l=>l.gtype==='line'&&(l._dren===tipoKey||l.src?.tipoDrenagem===tipoKey||l.name===base));
+}
+function drenCamada(tipoKey,destino,sequencia){
+  const T=DREN_TIPOS[tipoKey],base='Drenagem — '+T.nome;
+  const existentes=new Set(S.layers.map(l=>l.name));
+  let nome=base,n=sequencia;
+  while(existentes.has(nome))nome=base+' '+n++;
+  const L=addLayer({treeDestination:destino,name:nome,gtype:'line',crs:S.workCRS,features:[],fields:drenCampos(),
+    color:T.cor,src:{provider:'GeoMine',tipoDrenagem:tipoKey,nomeBase:base}});
+  L.sym={...L.sym,color:T.cor,stroke:T.cor,weight:T.w||0.6,dash:T.dash};
+  L.dash=T.dash;L.color=T.cor;L._dren=tipoKey;
   return L;
 }
 /* aplica cotas/declividade a uma feição já existente (recalcular) */
+const drenLeituras=new WeakMap();
+async function drenRecalcularProjeto(L,f,cfg){
+  const anterior=f.geom,assinatura=JSON.stringify(anterior),alvo={},projeto=S.layers;
+  drenLeituras.set(f,alvo);
+  const valido=()=>drenLeituras.get(f)===alvo&&S.layers===projeto&&projeto.includes(L)&&L.features.includes(f)&&f.geom===anterior;
+  const ring=f.multi&&Array.isArray(f.geom?.[0]?.[0])?f.geom[0]:f.geom;
+  if(ring!==f.geom&&f.geom.length>1)throw Error('Selecione uma feição de drenagem de um único trecho.');
+  const pts=ring.map(p=>drenProjeto.converter(p,L.crs||S.workCRS,S.workCRS));
+  const resultado=await drenProjeto.calcular(pts,cfg,valido);
+  if(!valido()||JSON.stringify(f.geom)!==assinatura)throw Error('O traçado mudou durante a leitura do MDT.');
+  const tipo=L._dren||Object.keys(DREN_TIPOS).find(k=>DREN_TIPOS[k].nome===f.props.TIPO);
+  if(!tipo)throw Error('Tipo de drenagem desconhecido.');
+  const novo=drenFeicaoCalculada(resultado,cfg,tipo,L.crs||S.workCRS,f.props.NOME,f);
+  if(!canEditLayer(L,true))return null;
+  Object.assign(f,novo);drenCamposMDT(L);drawLayer(L);
+  window.GeoMineSessionAutosave?.markDirty('Geometria da drenagem');return resultado.G;
+}
 function drenAplicaGeom(L, f){
+  if(f.drenObra)return drenRecalcularProjeto(L,f,{...f.drenObra,comprimento:null,revest:f.props.REVEST});
   const d=drenGrade(); if(!d) return null;
   const ring=(f.multi&&Array.isArray(f.geom[0][0]))?f.geom[0]:f.geom;
   const ptsCRS=ring.map(p=>{ if(L.crs===S.workCRS) return [p[0],p[1]];
@@ -317,19 +546,31 @@ function drenNomeUnicoBase(L, nomeDesejado, tipoNome, ignoraIdx){
 function drenNomeUnico(L, nomeDesejado, tipoNome){
   return drenNomeUnicoBase(L, nomeDesejado, tipoNome, -1);
 }
-function drenArma(tipoKey, modo, contIdx){
-  if(!drenGrade()){ toast('Carregue o MDT (MDE / fluxo) antes — a feição precisa das cotas'); return; }
+function drenArma(tipoKey, modo, contIdx, camadaEscolhida){
+  let config;
+  try{config=drenProjeto.formulario(tipoKey);drenProjeto.limparAviso();}
+  catch(err){
+    if(!document.getElementById('drenMdtTrabalho').getClientRects().length){
+      const sec=document.getElementById('secDrenagem');
+      ribbonOpen(sec,document.querySelector('#ribbon [aria-label="Drenagem"]')||document.getElementById('ribbon'),'Drenagem');
+    }
+    drenProjeto.mensagem(err);return;
+  }
   // limpa qualquer tooltip/mini-menu pendente para não ficar sobre o mapa
   const _tp=document.getElementById('ribTip'); if(_tp) _tp.style.display='none';
   document.querySelectorAll('.ribmini').forEach(m=>m.remove());
   const nome=DREN_TIPOS[tipoKey].nome;
   // já existe feição desse tipo? pergunta: dreno novo / novo trecho / continuação
-  const L=(S.layers||[]).find(x=>x.name==='Drenagem — '+nome && x.gtype==='line');
-  if(modo===undefined && L && L.features && L.features.length){
-    drenPerguntaContinuar(tipoKey, L);
+  const camadas=drenCamadasDoTipo(tipoKey);
+  const L=camadaEscolhida||camadas.find(l=>l===activeLayer())||camadas[0];
+  if(modo===undefined&&camadas.some(l=>l.features.length)){
+    drenPerguntaContinuar(tipoKey,camadas,L);
     return;
   }
-  S._drenTipo=tipoKey; S._drenBuf=[]; S._drenCont=null; S._drenNome=null;
+  const seq=camadas.reduce((n,l)=>Math.max(n,drenProxNumero(l,nome)),1);
+  config.destinoNaArvore=destinoNaArvore();config.sequencia=seq;
+  if(modo==='trecho'&&L)config.camadaDoTrecho=L.id;
+  S._drenConfig=config; S._drenProximaFerramenta=null; S._drenTipo=tipoKey; S._drenBuf=[]; S._drenCont=null; S._drenNome=null;
   // feição a continuar/derivar: a escolhida (contIdx) ou a última
   const idxAlvo = (contIdx!=null && L && L.features[contIdx]) ? contIdx
                  : (L && L.features.length ? L.features.length-1 : -1);
@@ -353,8 +594,7 @@ function drenArma(tipoKey, modo, contIdx){
     cmdLog('Novo trecho de '+esc(baseUlt)+' → '+esc(S._drenNome)+'; toque os vértices; Esc salva','info');
   } else {
     // DRENO NOVO (ou 1ª feição do tipo): novo nome-base
-    const n=drenProxNumero(L, nome);
-    S._drenNome=drenNomeUnico(L, nome+' '+n, nome);         // garante nome diferente
+    S._drenNome=nome+' '+seq;         // garante nome diferente
     cmdLog('Novo '+esc(nome)+' → '+esc(S._drenNome)+'; toque os vértices; Esc salva','info');
   }
 
@@ -378,14 +618,13 @@ function drenRedrawTmp(){
   S._drenTmp=g;
 }
 /* modal: dreno novo × novo trecho × continuação — com escolha de QUAL feição */
-function drenPerguntaContinuar(tipoKey, L){
-  const nome=DREN_TIPOS[tipoKey].nome;
-  // lista de feições existentes (nome + índice) para o usuário escolher qual continuar
-  const feics=L.features.map((f,i)=>({i, nm:(f.props&&f.props.NOME)||(nome+' '+(i+1))}));
-  const ultIdx=L.features.length-1;
-  const nomeUlt=feics[ultIdx]?feics[ultIdx].nm:(nome+' 1');
-  const bg=document.createElement('div'); bg.className='modal-bg on';
-  const opts=feics.map(o=>`<option value="${o.i}" ${o.i===ultIdx?'selected':''}>${esc(o.nm)}</option>`).join('');
+function drenPerguntaContinuar(tipoKey,camadas,ativa){
+  const nome=DREN_TIPOS[tipoKey].nome,projeto=S.layers;
+  const feics=camadas.flatMap(L=>L.features.map((f,i)=>({L,f,nm:f.props?.NOME||nome+' '+(i+1)})));
+  const atual=S.selFeat?.layer===ativa?ativa.features[S.selFeat.idx]:ativa?.features.at(-1);
+  const selecionado=Math.max(0,feics.findIndex(o=>o.f===atual));
+  const bg=document.createElement('div');bg.className='modal-bg on';
+  const opts=feics.map((o,i)=>`<option value="${i}" ${i===selecionado?'selected':''}>${esc(camadas.length>1?o.L.name+' · '+o.nm:o.nm)}</option>`).join('');
   bg.innerHTML=`<div class="modal" style="width:min(480px,94%)">
     <div class="modal-h"><b>${esc(nome)}</b></div>
     <div style="padding:14px 16px;font-size:13px;color:var(--ink)">
@@ -402,19 +641,22 @@ function drenPerguntaContinuar(tipoKey, L){
   document.body.appendChild(bg);
   const sel=bg.querySelector('#drenAlvo');
   const prev=bg.querySelector('#drenPrev');
+  const proximo=camadas.reduce((n,l)=>Math.max(n,drenProxNumero(l,nome)),1);
   const atualizaPrev=()=>{
-    const idx=+sel.value; const alvo=feics.find(o=>o.i===idx);
-    const base=(alvo?alvo.nm:nomeUlt).replace(/\s+·\s+T\d+$/,'');
-    const nmTrecho=drenNomeUnico(L, base+' · T'+drenProxTrecho(L, base), nome);
-    const nmNova=drenNomeUnico(L, nome+' '+drenProxNumero(L, nome), nome);
-    prev.innerHTML='Continuação mantém <b>'+esc(alvo?alvo.nm:'')+'</b> · '+
-      'novo trecho → <b>'+esc(nmTrecho)+'</b> · novo → <b>'+esc(nmNova)+'</b>. '+
-      'Tudo fica na camada "Drenagem — '+esc(nome)+'".';
+    const {L,nm}=feics[+sel.value],base=nm.replace(/\s+·\s+T\d+$/,'');
+    const trecho=drenNomeUnico(L,base+' · T'+drenProxTrecho(L,base),nome);
+    prev.textContent='Continuar ou acrescentar '+trecho+' em '+L.name+'. O novo dispositivo '+nome+' '+proximo+' terá sua própria camada.';
   };
-  sel.onchange=atualizaPrev; atualizaPrev();
-  bg.querySelector('#drenCont').onclick  =()=>{ const i=+sel.value; bg.remove(); drenArma(tipoKey, 'continua', i); };
-  bg.querySelector('#drenTrecho').onclick=()=>{ const i=+sel.value; bg.remove(); drenArma(tipoKey, 'trecho', i); };
-  bg.querySelector('#drenNova').onclick  =()=>{ bg.remove(); drenArma(tipoKey, 'nova'); };
+  const iniciar=modo=>{
+    const {L,f}=feics[+sel.value],idx=L.features.indexOf(f);bg.remove();
+    if(projeto!==S.layers)return;
+    if(modo!=='nova'&&(!S.layers.includes(L)||idx<0)){toast('Selecione novamente a feição de drenagem.');return;}
+    drenArma(tipoKey,modo,idx,L);
+  };
+  sel.onchange=atualizaPrev;atualizaPrev();
+  bg.querySelector('#drenCont').onclick=()=>iniciar('continua');
+  bg.querySelector('#drenTrecho').onclick=()=>iniciar('trecho');
+  bg.querySelector('#drenNova').onclick=()=>iniciar('nova');
   bg.addEventListener('click',e=>{ if(e.target===bg) bg.remove(); });
 }
 /* remove vértices redundantes de uma polilinha em coordenadas do CRS:
@@ -449,19 +691,23 @@ function drenLimpaVertices(pts, minD){
 /* limpa vértices redundantes de TODAS as feições das camadas de drenagem já
    existentes (corrige feições geradas antes do conserto do duplo-clique) e
    recalcula a geometria. Retorna quantos vértices foram removidos. */
-function drenLimpaCamadas(){
+async function drenLimpaCamadas(){
   let totRem=0, feicoes=0;
-  (S.layers||[]).forEach(L=>{
-    if(L.gtype!=='line' || !/^Drenagem — /.test(L.name||'')) return;
+  for(const L of S.layers||[]){
+    if(L.gtype!=='line' || !/^Drenagem — /.test(L.name||''))continue;
     const d=(typeof drenGrade==='function')?drenGrade():null;
-    L.features.forEach(f=>{
-      if(!f.geom) return;
+    for(const f of L.features){
+      if(!f.geom)continue;
       const r=(f.multi&&Array.isArray(f.geom[0][0]))?f.geom[0]:f.geom;
       const antes=r.length;
       const limpo=drenLimpaVertices(r);
       if(limpo.length<antes){
         totRem+=antes-limpo.length; feicoes++;
         if(f.multi&&Array.isArray(f.geom[0][0])) f.geom[0]=limpo; else f.geom=limpo;
+        if(f.drenObra){
+          try{await drenAplicaGeom(L,f);}catch(err){if(f.multi&&Array.isArray(f.geom[0][0]))f.geom[0]=r;else f.geom=r;cmdLog(err.message,'avisa');totRem-=antes-limpo.length;feicoes--;}
+          continue;
+        }
         // recalcula cotas/geometria se houver MDT
         if(d && typeof drenDadosGeom==='function'){
           try{ const G=drenDadosGeom(limpo, d);
@@ -471,9 +717,9 @@ function drenLimpaCamadas(){
           }catch(e){}
         }
       }
-    });
+    }
     try{ drawLayer(L); }catch(e){}
-  });
+  }
   refreshUI();
   if(totRem) toast(totRem+' vértice(s) redundante(s) removido(s) em '+feicoes+' feição(ões)');
   else toast('Nenhum vértice redundante encontrado');
@@ -840,18 +1086,26 @@ function formaBackstop(){
    o volume de corte.
    ========================================================================== */
 var BACIA = { armado:false, params:null, fase:null, ctr:null, ang:0, prev:null };
-function baciaMDTs(){ return (typeof drenMDTsDisponiveis==='function')? drenMDTsDisponiveis() : []; }
 function baciaPreencheMDT(){
-  const sel=document.getElementById('bcMDT'); if(!sel) return;
-  const mdts=baciaMDTs();
-  sel.innerHTML='<option value="">MDT: automático</option>'+
-    mdts.map(m=>'<option value="'+m.id+'">'+esc(m.nome)+'</option>').join('');
+  const sel=document.getElementById('bcMDT');
+  if(!sel)return;
+  const fontes=drenProjeto.fontes(),projeto=String(S.projectId??'');
+  const opcoes=fontes.map(r=>[String(r.id),r.name||('MDT '+r.id)]);
+  const assinatura=JSON.stringify(opcoes),mesmoProjeto=sel.dataset.mdtProjeto===projeto;
+  if(mesmoProjeto&&sel.dataset.mdtFontes===assinatura)return;
+  const anterior=mesmoProjeto?sel.value:'';
+  sel.replaceChildren(new Option('MDT: automático',''),...opcoes.map(([id,nome])=>new Option(nome,id)));
+  if(opcoes.some(([id])=>id===anterior))sel.value=anterior;
+  sel.dataset.mdtProjeto=projeto;
+  sel.dataset.mdtFontes=assinatura;
 }
 function baciaGrade(){
-  const sel=document.getElementById('bcMDT'); const v=sel?sel.value:'';
-  if(v==='hidro'){ if(S.hidro&&S.hidro.dem) return S.hidro.dem; }
-  else if(v){ const r=(S.rasters||[]).find(r=>String(r.id)===v && r.d && r.d.z); if(r) return r.d; }
-  return (typeof drenGrade==='function')? drenGrade() : null;
+  const fontes=drenProjeto.fontes(),sel=document.getElementById('bcMDT');
+  const porId=id=>fontes.find(r=>String(r.id)===String(id));
+  if(sel?.value&&sel.dataset.mdtProjeto===String(S.projectId??''))return porId(sel.value)?.d??null;
+  const automatica=porId(S.topoRasterId)||porId(S.selRaster?.id)||porId(S.drenMDT)||
+    fontes.find(r=>r.d===S.hidro?.dem)||fontes[0];
+  return automatica?.d??null;
 }
 /* Grade nula: amostra NaN em qualquer ponto. A rampa usa a grade só para
    limitar o talude ao terreno natural, e todo ponto de amostragem já tem
@@ -1103,6 +1357,102 @@ const boxAlignment=(()=>{
   const cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
   const delta=(a,b)=>[b[0]-a[0],b[1]-a[1]];
   const clean=points=>points.filter((q,i)=>!i||distance(q,points[i-1])>1e-7).map(q=>q.slice(0,2));
+  // Raio reto da crista para fora. A referência só fornece o rumo do trecho
+  // mais próximo da boca. Sua posição ajuda a escolher entre faces viáveis.
+  function orientarGuia(pontos,anel,largura,alcance,boca){
+    const guia=clean(pontos),ring=baciaFechaAnel(anel);
+    if(guia.length<2||guia.some(q=>!q.every(Number.isFinite)))throw Error('Escolha uma linha de orientação com dois vértices distintos.');
+    const dot=(a,b)=>a[0]*b[0]+a[1]*b[1];
+    const limitar=t=>Math.max(0,Math.min(1,t));
+    function projetar(q,a,b){
+      const v=delta(a,b);
+      return mix(a,b,limitar(dot(delta(a,q),v)/dot(v,v)));
+    }
+    const area=ring.slice(1).reduce((s,q,i)=>s+cross(delta(ring[0],ring[i]),delta(ring[0],q)),0);
+    if(Math.abs(area)<1e-8)throw Error('A caixa selecionada precisa ter uma crista fechada.');
+    const faces=[];
+    for(let i=1;i<ring.length;i++){
+      const a=ring[i-1],b=ring[i],v=delta(a,b),len=distance(a,b);if(len<1e-7)continue;
+      faces.push({a,b,v,len,normal:[Math.sign(area)*v[1]/len,-Math.sign(area)*v[0]/len]});
+    }
+    function comparar(a,b){
+      for(let i=0;i<a.length;i++){const d=a[i]-b[i];if(Math.abs(d)>1e-7)return d;}
+      return 0;
+    }
+    let ref,prioridade;
+    for(let i=1;i<guia.length;i++){
+      const p=guia[i-1],q=guia[i],len=distance(p,q),u=delta(p,q).map(v=>v/len);
+      const meio=mix(p,q,.5),interior=baciaDentro(...meio,ring)?1:0;
+      for(const f of faces){
+        const aq=projetar(f.a,p,q),bq=projetar(f.b,p,q);
+        const pares=[[p,projetar(p,f.a,f.b)],[q,projetar(q,f.a,f.b)],[aq,f.a],[bq,f.b]];
+        const den=cross(u,f.v);
+        if(Math.abs(den)>1e-10){
+          const rel=delta(p,f.a),s=cross(rel,f.v)/den,t=cross(rel,u)/den;
+          if(s>=-1e-7&&s<=len+1e-7&&t>=-1e-8&&t<=1+1e-8){
+            const hit=mix(f.a,f.b,limitar(t));pares.push([hit,hit]);
+          }
+        }
+        for(const [naLinha,naCrista] of pares){
+          const peso=[distance(naLinha,naCrista),interior,boca?distance(boca,naCrista):0,
+            Math.min(distance(naCrista,guia[0]),distance(naCrista,guia.at(-1))),-len];
+          if(!prioridade||comparar(peso,prioridade)<0){
+            ref={p,q,u,naCrista};prioridade=peso;
+          }
+        }
+      }
+    }
+    const locais=[],vistos=new Set(),perimetro=faces.reduce((s,f)=>s+f.len,0);
+    const espaco=Math.max(largura||0,perimetro/96);
+    for(const f of faces){
+      const produto=dot(ref.u,f.normal);
+      if(Math.abs(produto)<1e-7)continue; // Um eixo tangente à face não atravessa a boca.
+      const dir=ref.u.map(v=>Math.sign(produto)*v);
+      function incluir(t,preferida=false){
+        const pos=mix(f.a,f.b,limitar(t));
+        const fora=[pos[0]+.001*dir[0],pos[1]+.001*dir[1]];
+        if(baciaDentro(...fora,ring)&&baciaDistRing(...fora,ring)>1e-8)return;
+        const chave=[...pos,...dir].map(v=>v.toFixed(7)).join(',');
+        if(vistos.has(chave))return;
+        vistos.add(chave);
+        const deslocamento=Math.abs(cross(ref.u,delta(ref.p,pos)));
+        const proximidade=distance(pos,projetar(pos,ref.p,ref.q));
+        const peso=[preferida?0:1,deslocamento,proximidade,distance(pos,ref.naCrista),-Math.abs(produto)];
+        locais.push({points:[pos,[pos[0]+alcance*dir[0],pos[1]+alcance*dir[1]]],peso});
+      }
+      if(boca&&distance(boca,projetar(boca,f.a,f.b))<1e-5)
+        incluir(dot(delta(f.a,boca),f.v)/(f.len*f.len),true);
+      const t=limitar(cross(delta(ref.p,f.a),ref.u)/cross(ref.u,f.v));
+      incluir(t);
+      // Oferece posições com espaço para a largura da tomada, também em quinas.
+      const margem=Math.min(.5,largura/(2*Math.abs(produto)*f.len));
+      incluir(Math.max(margem,Math.min(1-margem,t)));
+      const n=Math.max(1,Math.ceil(f.len/espaco));
+      for(let i=0;i<n;i++)incluir((i+.5)/n);
+    }
+    return locais.sort((a,b)=>comparar(a.peso,b.peso));
+  }
+  // Uma crista côncava pode ser cruzada novamente entre amostras de elevação.
+  function eixoExterior(inicio,fim,anel){
+    const ring=baciaFechaAnel(anel),u=delta(inicio,fim),l2=u[0]*u[0]+u[1]*u[1],estacas=[0,1];
+    function incluir(t){if(t>0&&t<1)estacas.push(t);}
+    for(let i=1;i<ring.length;i++){
+      const a=delta(inicio,ring[i-1]),w=delta(ring[i-1],ring[i]),d=cross(u,w);
+      if(Math.abs(d)>1e-10){
+        const t=cross(a,u)/d;
+        if(t>=-1e-8&&t<=1+1e-8)incluir(cross(a,w)/d);
+      }else if(Math.abs(cross(a,u))<1e-8){
+        for(const q of [a,delta(inicio,ring[i])])incluir((q[0]*u[0]+q[1]*u[1])/l2);
+      }
+    }
+    estacas.sort((a,b)=>a-b);
+    for(let i=1;i<estacas.length;i++){
+      if(estacas[i]-estacas[i-1]<1e-9)continue;
+      const q=mix(inicio,fim,(estacas[i-1]+estacas[i])/2);
+      if(baciaDentro(...q,ring)||baciaDistRing(...q,ring)<1e-7)return false;
+    }
+    return true;
+  }
   function clipGuide(points,ring,tolerance,ligacao){
     let a=clean(points);
     if(a.length<2||a.some(q=>!q.every(Number.isFinite)))throw Error('A linha-guia precisa de pelo menos dois vértices válidos.');
@@ -1146,58 +1496,92 @@ const boxAlignment=(()=>{
     if(a.length<2||inside(mix(a[0],a[1],.01)))throw Error('A guia precisa sair da caixa e continuar pelo terreno.');
     return a;
   }
-  function measured(points){
+  const metres=v=>v.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  function routeError(code,message,position=null){
+    return Object.assign(new Error(message),{code,position});
+  }
+  function missingTerrain(r,part='no eixo',p=r.p){
+    return routeError('MISSING_MDT','Sem cota válida do MDT '+part+' na estaca '+metres(r.s)+' m (E '+metres(p[0])+' m, N '+metres(p[1])+' m). Confira a cobertura do MDT selecionado nesse ponto.',p);
+  }
+  function measured(points,withJoins=true){
     const a=clean(points),stations=[0],normals=[];
     if(a.length<2)throw Error('O traçado precisa ter comprimento positivo.');
     for(let i=1;i<a.length;i++){
       const v=delta(a[i-1],a[i]),l=distance(a[i-1],a[i]);
       normals.push([-v[1]/l,v[0]/l]);stations.push(stations[i-1]+l);
     }
-    const joins=a.map((q,i)=>{
+    const joins=withJoins?a.map((q,i)=>{
       if(i===0)return normals[0];if(i===a.length-1)return normals.at(-1);
       const u=normals[i-1],v=normals[i],k=1+u[0]*v[0]+u[1]*v[1];
-      if(k<.06)throw Error('Curva muito fechada na linha-guia. Ajuste o traçado junto ao vértice '+(i+1)+'.');
+      if(k<.06)throw routeError('GUIDE_BEND','A guia inverte o sentido junto ao vértice '+(i+1)+', na estaca '+metres(stations[i])+' m. Abra essa curva.',q);
       return [(u[0]+v[0])/k,(u[1]+v[1])/k];
-    });
+    }):null;
     function at(s){
       let lo=0,hi=a.length-1;
       while(hi-lo>1){const m=(lo+hi)>>1;if(stations[m]>s)hi=m;else lo=m;}
       const t=Math.max(0,Math.min(1,(s-stations[lo])/(stations[hi]-stations[lo])));
-      return {p:mix(a[lo],a[hi],t),n:mix(joins[lo],joins[hi],t),s};
+      return {p:mix(a[lo],a[hi],t),n:joins?mix(joins[lo],joins[hi],t):normals[lo],s};
     }
     return {at,stations,len:stations.at(-1)};
   }
+  // Bracket the first loss of coverage within the current sampling interval.
+  // A valid intersection can lie between the last full step and the raster edge.
+  function coverageEdge(valid,missing,valueAt){
+    for(let i=0;i<40&&missing-valid>1e-8;i++){
+      const mid=(valid+missing)/2;
+      if(Number.isFinite(valueAt(mid)))valid=mid;else missing=mid;
+    }
+    return {valid,missing};
+  }
   function axis(points,z0,grade,terrain,step,limit){
-    const path=measured(points),until=limit==null,length=until?path.len:limit;
+    const vertices=clean(points),path=measured(vertices,false),until=limit==null,length=until?path.len:limit;
     if(!Number.isFinite(length)||length<=0||length>path.len+1e-5)throw Error('A linha-guia é mais curta que o comprimento informado.');
     const rows=[];
     function row(s){const r=path.at(s);r.z=z0+s*grade;r.zt=terrain?terrain(...r.p):null;return r;}
+    // The final cross-section belongs to the excavated alignment. A bend beyond
+    // the terrain intersection must not rotate it or invalidate the ramp.
+    function finish(){
+      const end=rows.at(-1);
+      if(end.s<=1e-7)throw Error('O eixo já está à superfície na origem. Confira a cota inicial.');
+      const used=vertices.filter((p,i)=>path.stations[i]<end.s-1e-7);
+      const built=measured([...used,end.p]);
+      for(const r of rows)r.n=built.at(r.s).n;
+      return rows;
+    }
     const first=row(0);rows.push(first);
-    if(until&&!Number.isFinite(first.zt))throw Error('O MDT não tem cota válida na origem do eixo.');
+    if(until&&!Number.isFinite(first.zt))throw missingTerrain(first);
     if(until&&first.zt<z0-1e-6)throw Error('O eixo começa acima do MDT. Confira a cota inicial e a posição.');
     const ends=path.stations.slice(1).filter(s=>s<length-1e-6).concat(length);
     for(const end of ends){
       const start=rows.at(-1).s,n=Math.max(1,Math.ceil((end-start)/step));
       for(let j=1;j<=n;j++){
-        const r=row(start+(end-start)*j/n),prev=rows.at(-1);
-        if(until&&!Number.isFinite(r.zt))throw Error('O MDT termina ou tem uma lacuna antes do encontro. Confira a cobertura do terreno.');
+        const prev=rows.at(-1);
+        let r=row(start+(end-start)*j/n);
+        if(until&&!Number.isFinite(r.zt)){
+          const edge=coverageEdge(prev.s,r.s,s=>row(s).zt);
+          r=row(edge.valid);
+          if(r.zt-r.z>1e-8)throw missingTerrain(row(edge.missing));
+        }
         if(until&&r.zt-r.z<=1e-8){
           if(prev.s===0&&prev.zt-prev.z<=1e-8)throw Error('O eixo já está à superfície na origem. Confira a cota inicial.');
           let low=prev.s,high=r.s;
           for(let k=0;k<35&&high-low>1e-7;k++){const mid=row((low+high)/2);
-            if(!Number.isFinite(mid.zt))throw Error('Sem dados do MDT no encontro.');
+            if(!Number.isFinite(mid.zt))throw missingTerrain(mid);
             if(mid.zt>mid.z)low=mid.s;else high=mid.s;}
-          rows.push(row((low+high)/2));return rows;
+          rows.push(row((low+high)/2));return finish();
         }
         rows.push(r);
       }
     }
-    if(until)throw Error('O eixo terminou antes de encontrar o MDT. Prolongue a guia ou confira a declividade e a cobertura do terreno.');
-    return rows;
+    if(until){
+      const end=rows.at(-1),dz=end.zt-end.z;
+      throw routeError('GUIDE_END','A guia terminou na estaca '+metres(end.s)+' m. O eixo ainda está '+metres(dz)+' m abaixo do MDT (projeto '+metres(end.z)+' m, terreno '+metres(end.zt)+' m). Prolongue a guia até o encontro.',end.p);
+    }
+    return finish();
   }
   const off=(r,w)=>[r.p[0]+w*r.n[0],r.p[1]+w*r.n[1]];
   const area2=(a,b,c)=>cross(delta(a,b),delta(a,c));
-  function checkOutline(ring){
+  function checkOutline(ring,closed=true){
     const pts=clean(ring),last=pts.length-1,grid=new Map();
     let xmin=Infinity,ymin=Infinity,xmax=-Infinity,ymax=-Infinity;
     for(const [x,y] of pts){xmin=Math.min(x,xmin);xmax=Math.max(x,xmax);ymin=Math.min(y,ymin);ymax=Math.max(y,ymax);}
@@ -1208,11 +1592,21 @@ const boxAlignment=(()=>{
       for(let x=Math.floor(left/bin);x<=Math.floor(right/bin);x++)for(let y=Math.floor(bottom/bin);y<=Math.floor(top/bin);y++){
         const key=x+','+y;let items=grid.get(key);if(!items){items=[];grid.set(key,items);}
         for(const j of items){
-          if(j>=i-1||i===last-1&&j===0||checked.has(j))continue;checked.add(j);
+          if(j>=i-1||closed&&i===last-1&&j===0||checked.has(j))continue;checked.add(j);
           const c=pts[j],d=pts[j+1];
           if(Math.min(c[0],d[0])>right||Math.max(c[0],d[0])<left||Math.min(c[1],d[1])>top||Math.max(c[1],d[1])<bottom)continue;
           if(area2(a,b,c)*area2(a,b,d)<=0&&area2(c,d,a)*area2(c,d,b)<=0)
-            throw Error('A faixa de escavação cruza a si mesma. Afaste os trechos da linha-guia.');
+            {
+            const v=delta(a,b),w=delta(c,d),den=cross(v,w);
+            let t;
+            if(Math.abs(den)>1e-12)t=cross(delta(a,c),w)/den;
+            else{
+              const along=q=>((q[0]-a[0])*v[0]+(q[1]-a[1])*v[1])/(v[0]*v[0]+v[1]*v[1]);
+              t=Math.max(0,Math.min(along(c),along(d)));
+            }
+            const p=mix(a,b,t);
+            throw Object.assign(routeError('GUIDE_CROSS','A faixa de escavação cruza a si mesma.',p),{crossPoints:[a,c]});
+          }
         }
         items.push(i);
       }
@@ -1232,20 +1626,24 @@ const boxAlignment=(()=>{
     const natural=(x,y)=>terrain?terrain(x,y):null;
     function surface(r,w){
       const q=edge(r,w),zt=natural(...q);
-      if(!Number.isFinite(zt)){complete=false;return null;}
+      if(!Number.isFinite(zt))return null;
       return base?base(q,zt):zt;
     }
     function lateral(r,sign){
       if(side===0)return hw;
       const depth=w=>{const h=surface(r,sign*w);return h==null?null:h-r.z-(w-hw)/side;};
       let a=hw,fa=depth(a);
-      if(fa==null)throw Error('O MDT não cobre toda a seção de escavação.');
+      if(fa==null)throw missingTerrain(r,'na borda da pista',edge(r,sign*hw));
       if(fa<=1e-7)return hw;
       let b=a;
       for(let k=0;k<20000;k++){
-        b+=step;const f=depth(b);
-        if(f==null)throw Error('O MDT não cobre o encontro lateral do talude.');
-        if(f<=0){for(let j=0;j<24;j++){const m=(a+b)/2,fm=depth(m);if(fm==null)throw Error('Lacuna no MDT ao calcular o talude.');if(fm>0)a=m;else b=m;}return (a+b)/2;}
+        b+=step;let f=depth(b);
+        if(f==null){
+          const boundary=coverageEdge(a,b,depth);
+          b=boundary.valid;f=depth(b);
+          if(f>0)throw missingTerrain(r,'no talude lateral',edge(r,sign*boundary.missing));
+        }
+        if(f<=0){for(let j=0;j<24;j++){const m=(a+b)/2,fm=depth(m);if(fm==null)throw missingTerrain(r,'no talude lateral',edge(r,sign*m));if(fm>0)a=m;else b=m;}return (a+b)/2;}
         a=b;
       }
       throw Error('O talude lateral não encontrou o terreno. Confira a seção.');
@@ -1254,6 +1652,10 @@ const boxAlignment=(()=>{
     const collector=trace?boxJunction.collector(rows[0].p,(x,y,z)=>base([x,y],terrain(x,y))-z):null;
     function depthPoint(r,w){
       const xy=edge(r,w),z=surface(r,w),design=r.z+(side?Math.max(0,Math.abs(w)-hw)/side:0);
+      if(!Number.isFinite(z)){
+        complete=false;
+        if(trace)throw missingTerrain(r,'na faixa de escavação',xy);
+      }
       return [...xy,Number.isFinite(z)?z-design:0,design];
     }
     // Adjacent stations must share the same section vertices. Different
@@ -1269,7 +1671,11 @@ const boxAlignment=(()=>{
         let A=depthPoint(a,as[k]),B=depthPoint(b,bs[k]);
         for(let j=1;j<=n;j++){
           const C=depthPoint(a,as[k]+(as[k+1]-as[k])*j/n),D=depthPoint(b,bs[k]+(bs[k+1]-bs[k])*j/n);
-          if(area2(A,B,D)<-1e-7||area2(A,D,C)<-1e-7)throw Error('A largura da escavação se sobrepõe em uma curva. Abra a curva da guia.');
+          if(area2(A,B,D)<-1e-7||area2(A,D,C)<-1e-7){
+            const part=k===0?'O talude direito se sobrepõe':k===3?'O talude esquerdo se sobrepõe':'A pista se sobrepõe';
+            const span=Math.max(a.left+a.right,b.left+b.right);
+            throw routeError('GUIDE_BEND',part+' na curva entre as estacas '+metres(a.s)+' e '+metres(b.s)+' m. Largura da pista '+metres(width)+' m, faixa de escavação até '+metres(span)+' m. Abra a curva nesse trecho.',mix(a.p,b.p,.5));
+          }
           if(collector){collector.triangle(A,B,D);collector.triangle(A,D,C);}
           volume+=cutTriangle(A,B,D)+cutTriangle(A,D,C);A=C;B=D;
         }
@@ -1278,7 +1684,13 @@ const boxAlignment=(()=>{
     const ring=(a,b)=>[...a,...b.slice().reverse(),a[0].slice()];
     const left=rows.map(r=>edge(r,hw)),right=rows.map(r=>edge(r,-hw));
     const ltop=rows.map(r=>edge(r,r.left)),rtop=rows.map(r=>edge(r,-r.right));
-    const outline=ring(ltop,rtop);checkOutline(outline);
+    const outline=ring(ltop,rtop);
+    try{checkOutline(outline);}catch(err){
+      if(err.code!=='GUIDE_CROSS')throw err;
+      const stations=err.crossPoints.map(p=>rows[ltop.findIndex((q,i)=>distance(p,q)<1e-7||distance(p,rtop[i])<1e-7)]?.s);
+      if(stations.every(Number.isFinite))err.message+=' Confira as seções próximas às estacas '+stations.map(metres).join(' e ')+' m.';
+      throw err;
+    }
     return {left,right,ltop,rtop,foot:ring(left,right),outline,cutMask:collector?.finish(),volume:complete?volume:null};
   }
   /* Point lookup in the actual swept sections, including mitred bends. */
@@ -1314,7 +1726,54 @@ const boxAlignment=(()=>{
     });}
     return z;
   }
-  return {clipGuide,measured,axis,corridor,off,zAt,visitFacets,distance,checkOutline};
+  function smoothGuide(points,tolerance,round){
+    const a=clean(points),last=a.length-1;
+    if(last<2)return {points:a,deviation:0};
+    const budget=round?tolerance/2:tolerance;
+    // Keep the two end tangents. Accept a replacement chord only when the
+    // original chain stays within budget and travels forward on that chord.
+    const keep=new Set([0,1,last-1,last]),pending=last>3?[[1,last-1]]:[];
+    let chordError=0;
+    while(pending.length){
+      const [from,to]=pending.pop(),start=a[from],end=a[to],v=delta(start,end),len2=v[0]*v[0]+v[1]*v[1];
+      let previous=0,worst=0,split=from,reverse=-1;
+      for(let i=from+1;i<to;i++){
+        const rel=delta(start,a[i]),t=len2?(rel[0]*v[0]+rel[1]*v[1])/len2:0;
+        const d=distance(a[i],mix(start,end,Math.max(0,Math.min(1,t))));
+        if(d>worst){worst=d;split=i;}
+        if(reverse<0&&(t<previous-1e-9||t>1+1e-9||len2<1e-14))reverse=i;
+        previous=t;
+      }
+      if(worst<=budget&&reverse<0){chordError=Math.max(chordError,worst);continue;}
+      if(reverse>=0)split=reverse;
+      keep.add(split);
+      if(split>from+1)pending.push([from,split]);
+      if(to>split+1)pending.push([split,to]);
+    }
+    const line=a.filter((_,i)=>keep.has(i));
+    if(!round)return {points:line,deviation:chordError};
+    const result=[line[0]];
+    let cornerError=0;
+    for(let i=1;i<line.length-1;i++){
+      const p=line[i],before=line[i-1],after=line[i+1],lenIn=distance(before,p),lenOut=distance(p,after);
+      const u=delta(p,before).map(d=>d/lenIn),v=delta(p,after).map(d=>d/lenOut);
+      const sinHalf=Math.hypot(u[0]+v[0],u[1]+v[1])/2;
+      if(sinHalf<1e-5||sinHalf>.98){result.push(p);continue;}
+      // The midpoint of this symmetric quadratic is the closest point to
+      // the replaced vertex. Including it bounds the two-way deviation.
+      const trim=Math.min(.45*lenIn,.45*lenOut,2*budget/sinHalf);
+      const first=mix(p,before,trim/lenIn),end=mix(p,after,trim/lenOut);
+      for(let j=0;j<=8;j++){
+        const t=j/8;
+        result.push(mix(mix(first,p,t),mix(p,end,t),t));
+      }
+      cornerError=Math.max(cornerError,trim*sinHalf/2);
+    }
+    result.push(line.at(-1));
+    return {points:clean(result),deviation:chordError+cornerError};
+  }
+
+  return {clipGuide,orientarGuia,eixoExterior,measured,axis,corridor,off,zAt,visitFacets,distance,checkOutline,smoothGuide};
 })();
 
 /* Box faces meet on the bisectors of their shared vertices. All distances are in metres. */
@@ -1541,36 +2000,144 @@ const boxJunction=(()=>{
     }
     return out;
   }
-  function clippedMesh(base,R,limit,ground){
-    const mp=limit||R.cutMask,xyz=[],idx=[],snap=new Map();
+  function boundaryWithOriginalNodes(ring,original){
+    const out=[];
+    for(let i=1;i<ring.length;i++){
+      const a=ring[i-1],b=ring[i],dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
+      if(!len)continue;
+      const inner=[];
+      for(let k=0;k+1<original.length;k++){
+        const p=original[k],px=p[0]-a[0],py=p[1]-a[1],s=(px*dx+py*dy)/len;
+        if(s>1e-7&&s<len-1e-7&&Math.abs(px*dy-py*dx)<=1e-7*len)inner.push({s,p});
+      }
+      out.push(a);
+      for(const {p} of inner.sort((u,v)=>u.s-v.s))if(A.distance(p,out.at(-1))>1e-7)out.push(p);
+    }
+    out.push(ring.at(-1));return out;
+  }
+  function clippedMesh(base,R,limit,ground,perfil){
+    const mp=limit||R?.cutMask,xyz=[],idx=[],snap=new Map();
     function vertex(v){const k=v.map(n=>Math.round(n*1e5)).join('/');if(snap.has(k))return snap.get(k);
       const id=xyz.length/3;xyz.push(...v);snap.set(k,id);return id;}
     function face(a,b,c){if(Math.abs((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]))>1e-10)idx.push(vertex(a),vertex(b),vertex(c));}
+    // Retain the XYZ of the original base right up to the join. On the
+    // ramp side, split the contact line where it crosses each base facet.
+    const joinRamp=R&&!R.extravasor&&!limit,shared=perfil||[],tol=1e-7;
+    // The saved cut mask uses a 10-micrometre grid. Its boundary can lie
+    // a few micrometres beyond the original unrounded section vertices.
+    const match=2e-5,rim=joinRamp&&R.baseDaylight;
+    const rimIndex=rim?.length?gradeSegs(edges([[rim]])):null;
+    const maskIndex=joinRamp?gradeSegs(edges(mp)):null;
+    let seamIndex;
+    function nearby(grid,poly){
+      if(!grid)return [];
+      const xs=poly.map(p=>p[0]),ys=poly.map(p=>p[1]);
+      const left=Math.max(Math.min(...xs)-match,grid.mnX),right=Math.min(Math.max(...xs)+match,grid.mxX);
+      const bottom=Math.max(Math.min(...ys)-match,grid.mnY),top=Math.min(Math.max(...ys)+match,grid.mxY);
+      return left<=right&&bottom<=top?grid.caixa(left,bottom,right,top,new Set()):[];
+    }
+    function station(p,a,b){
+      const dx=b[0]-a[0],dy=b[1]-a[1],n=Math.hypot(dx,dy);
+      if(n<=tol||Math.abs((p[0]-a[0])*dy-(p[1]-a[1])*dx)>match*n)return NaN;
+      return ((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(n*n);
+    }
+    const at=(a,b,t)=>a.map((v,k)=>v+t*(b[k]-v));
+    function record(a,b){
+      for(const j of nearby(maskIndex,[a,b])){
+        const [u,v]=maskIndex.segs[j],s=station(u,a,b),t=station(v,a,b);
+        if(!Number.isFinite(s)||!Number.isFinite(t))continue;
+        const lo=Math.max(0,Math.min(s,t)),hi=Math.min(1,Math.max(s,t));
+        if((hi-lo)*A.distance(a,b)>tol)shared.push([at(a,b,lo),at(a,b,hi)]);
+      }
+    }
+    function joinFace(a,b,c){
+      const corners=[a,b,c],candidates=Array.from(nearby(seamIndex,corners),j=>shared[j]);
+      if(!candidates.length){face(a,b,c);return;}
+      // Only lateral faces can transition to a different level at the join.
+      // The road bed, including its end, retains its project elevation.
+      const fixed=p=>!perfil&&(rim&&baciaDistRing(p[0],p[1],rim)<match||
+        R?.pista&&(baciaDentro(p[0],p[1],R.pista)||baciaDistRing(p[0],p[1],R.pista)<match));
+      const ends=corners.map(p=>{
+        if(fixed(p))return p;
+        for(const [u,v] of candidates){
+          const t=station(p,u,v);
+          const dt=match/A.distance(u,v);
+          if(t>=-dt&&t<=1+dt)return at(u,v,Math.max(0,Math.min(1,t)));
+        }
+        return p;
+      });
+      const sides=corners.map((p,i)=>{
+        const q=corners[(i+1)%3],midpoints=[];
+        for(const [u,v] of candidates){
+          const s=station(u,p,q),t=station(v,p,q);
+          if(!Number.isFinite(s)||!Number.isFinite(t))continue;
+          for(const [f,node] of [[s,u],[t,v]])if(f>tol&&f<1-tol){
+            const xy=at(p,q,f);midpoints.push({f,p:fixed(xy)?xy:node});
+          }
+        }
+        midpoints.sort((u,v)=>u.f-v.f);
+        return [ends[i],...midpoints.filter((m,k,all)=>!k||m.f-all[k-1].f>tol).map(m=>m.p)];
+      });
+      const split=sides.map((v,i)=>v.length>1?i:-1).filter(i=>i!==-1);
+      if(!split.length){face(...ends);return;}
+      if(split.length===1){
+        const k=split[0],edge=sides[k].concat([ends[(k+1)%3]]),apex=ends[(k+2)%3];
+        for(let j=1;j<edge.length;j++)face(apex,edge[j-1],edge[j]);
+        return;
+      }
+      const ring=sides.flat(),mid=ends[0].map((v,k)=>(v+ends[1][k]+ends[2][k])/3);
+      for(let j=0;j<ring.length;j++)face(mid,ring[j],ring[(j+1)%ring.length]);
+    }
     function clip(a,b,c,inside){
       const tri=[a,b,c],den=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);if(Math.abs(den)<1e-10)return;
       if(!inBounds(tri,mp)){if(!inside)face(a,b,c);return;}
       const pg=[[tri.map(q=>q.slice(0,2)).concat([a.slice(0,2)])]],op=inside?'intersection':'difference';
       const cut=polygonClipping[op](pg,mp);
-      for(const poly of cut){
+      if(!cut.length)return;
+      // Split lateral facets crossing the original basin perimeter. The
+      // surveyed free edge outside the basin must retain the ramp planes.
+      let parts=[[cut,!!(joinRamp&&inside)]];
+      if(rimIndex&&inside){
+        if(Array.from(nearby(rimIndex,tri)).length){
+          parts=[[polygonClipping.intersection(cut,[[rim]]),true],
+            [polygonClipping.difference(cut,[[rim]]),false]];
+        }else parts[0][1]=baciaDentro(a[0],a[1],rim);
+      }
+      for(const [region,adjust] of parts)for(const poly of region){
         const rings=poly.map(r=>r.slice(0,-1)),flat=rings.flat();
         const tris=rings.length===1?baciaEarClip(rings[0]):THREE.ShapeUtils.triangulateShape(rings[0].map(p=>new THREE.Vector2(...p)),rings.slice(1).map(r=>r.map(p=>new THREE.Vector2(...p))));
         const vals=flat.map(([x,y])=>{
           const v=((x-a[0])*(c[1]-a[1])-(y-a[1])*(c[0]-a[0]))/den,w=((b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0]))/den;
           let z=a[2]+v*(b[2]-a[2])+w*(c[2]-a[2]);
-          if((limit||!inside&&!R?.extravasor)&&mp.some(poly=>poly.some(r=>baciaDistRing(x,y,r)<2e-5))){
-            const join=limit?ground(x,y):A.zAt(R,x,y);if(Number.isFinite(join))z=join;
+          if(limit&&mp.some(poly=>poly.some(r=>baciaDistRing(x,y,r)<2e-5))){
+            const join=ground(x,y);if(Number.isFinite(join))z=join;
           }
           return [x,y,z];
         });
-        for(const [u,v,w] of tris)face(vals[u],vals[v],vals[w]);
+        if(joinRamp&&!inside){
+          let offset=0;
+          for(const ring of rings){
+            for(let i=0;i<ring.length;i++)record(vals[offset+i],vals[offset+(i+1)%ring.length]);
+            offset+=ring.length;
+          }
+        }
+        const paint=adjust?joinFace:face;
+        for(const [u,v,w] of tris)paint(vals[u],vals[v],vals[w]);
       }
     }
     const p=k=>Array.from(base.positions.slice(3*k,3*k+3));
+    if(perfil){
+      seamIndex=gradeSegs(perfil);
+      for(let i=0;i<base.indices.length;i+=3)joinFace(p(base.indices[i]),p(base.indices[i+1]),p(base.indices[i+2]));
+      return {positions:new Float64Array(xyz),indices:new Uint32Array(idx)};
+    }
     for(let i=0;i<base.indices.length;i+=3)clip(p(base.indices[i]),p(base.indices[i+1]),p(base.indices[i+2]),!!limit);
+    if(shared.length)seamIndex=gradeSegs(shared);
     if(R)for(let i=1;i<R.sections.length;i++)A.visitFacets(R,i,(a,b,c)=>clip(a,b,c,true));
-    return {positions:new Float64Array(xyz),indices:idx};
+    return {positions:new Float64Array(xyz),indices:new Uint32Array(idx)};
   }
-  return {extension,collector,trim,clippedMesh};
+  function conformarLimite(mesh,perfil){return clippedMesh(mesh,null,null,null,perfil);}
+  return {extension,collector,trim,boundaryWithOriginalNodes,clippedMesh,conformarLimite};
 })();
 
 const boxWorks=(()=>{
@@ -1592,15 +2159,16 @@ const boxWorks=(()=>{
   function terrainRaster(r){
     return !!r?.d&&r._v3?.papel!=='projeto'&&(!window.GeoMineChannelDEM||window.GeoMineChannelDEM.isElevation(r));
   }
-  function ground(L,fallback,source){
+  function ground(L,fallback,source,usarOriginal=false){
     const d=L.tinSurface,rows=S.rasters||[],requested=source||'';
     const linked=requested||((d.rasterId!=null)?String(d.rasterId):'');
     const raster=linked?rows.find(r=>String(r.id)===linked):baciaMdtDaSuperficie(L);
     const candidate=raster||(!linked&&rows.find(r=>r.d===fallback));
     if(candidate&&!terrainRaster(candidate))throw Error('Escolha um MDT de terreno para a escavação.');
-    const g=linked==='hidro'?S.hidro?.dem:raster?.d||(!linked?fallback:null);
+    const grade=linked==='hidro'?S.hidro?.dem:raster?.d||(!linked?fallback:null);
+    const g=usarOriginal?encaixeExtravasor.gradeDaObra(grade):grade;
     if(!g||g.vazia||(!g.z&&!g.tin))return null;
-    const crs=L.crs||S.workCRS,src=g.crs||g.srcCRS||crs,unit=proj4.defs(crs);
+    const crs=L.crs||S.workCRS,src=g.crs||g.srcCRS||grade.crs||grade.srcCRS||crs,unit=proj4.defs(crs);
     if(unit?.projName==='longlat'||(unit?.units&&!['m','meter','metre','meters'].includes(unit.units)))throw Error('A caixa precisa estar em um CRS projetado em metros.');
     const ref=convert(d.ctr,crs,src),dx=g.cs,dy=g.csy||dx;
     const step=Math.min(A.distance(d.ctr,convert([ref[0]+dx,ref[1]],src,crs)),A.distance(d.ctr,convert([ref[0],ref[1]+dy],src,crs)));
@@ -1619,11 +2187,150 @@ const boxWorks=(()=>{
       }
       const z=sampleZbil(g,...q);return Number.isFinite(z)?z:NaN;
     }
-    return {sample,step,reach,id:candidate?.id??(g===S.hidro?.dem?'hidro':null),name:candidate?.name||(g===S.hidro?.dem?'MDT hidrológico':'MDT da caixa')};
+    return {sample,step,reach,grid:g,crs:src,id:candidate?.id??(g===S.hidro?.dem?'hidro':null),name:candidate?.name||(g===S.hidro?.dem?'MDT hidrológico':'MDT da caixa')};
   }
   const activeMode=()=>el('secBacia')?.dataset.workMode;
-  function guides(kind,L,destino){
-    const prefix=kind==='rampa'?'bcRamp':'bcOut',select=destino||el(prefix+'Guide'),prev=select.value,options=[];
+  // A orientação usa a mesma parte que o mapa desenha e seleciona, inclusive
+  // nas linhas antigas cujo aninhamento não corresponde ao indicador multi.
+  function erroLinhaEixo(ly,part){
+    if(!Array.isArray(part)||part.length<2||!part.every(p=>Array.isArray(p)&&Number.isFinite(p[0])&&Number.isFinite(p[1])))
+      return 'A linha de orientação precisa ter pelo menos dois vértices com coordenadas válidas.';
+    const a=part[0],tol=proj4.defs(ly.crs||S.workCRS)?.projName==='longlat'?1e-10:1e-7;
+    if(A.distance(a,part.at(-1))>tol)return '';
+    let b=a,dist=0;
+    for(const p of part){const d=A.distance(a,p);if(d>dist){dist=d;b=p;}}
+    if(dist<=tol)return 'Os vértices da linha selecionada coincidem. Escolha uma linha com comprimento.';
+    // Uma linha CAD que retorna pelo mesmo segmento ainda tem um único rumo.
+    const dx=b[0]-a[0],dy=b[1]-a[1];
+    const contorno=part.some(p=>Math.abs(dx*(p[1]-a[1])-dy*(p[0]-a[0]))/dist>tol);
+    return contorno?'A feição selecionada é um contorno fechado. Escolha uma linha aberta para orientar o traçado.':'';
+  }
+  function itemEixo(){
+    const itens=S.msel?.items||[];
+    return itens.length?(itens.length===1?itens[0]:null):S.selFeat;
+  }
+  function eixoDoMapa(item){
+    if(!item)return {erro:S.msel?.items?.length>1?'Há várias feições selecionadas. Escolha uma única linha ou uma parte na lista.':'Selecione uma linha no mapa ou na lista.'};
+    const ly=S.layers.find(l=>String(l.id)===String(item.layerId??item.layer?.id)),i=Number(item.idx),f=ly?.features?.[i];
+    if(ly?.gtype!=='line'||!f)return {erro:'A seleção atual precisa ser uma feição de linha. Escolha a linha no mapa ou na lista.'};
+    const partes=snapRingPartsOf(ly,f);
+    let alvo=partes.length===1?partes[0]:partes.find(p=>p.sourceRingIndex===item.partIdx);
+    if(!alvo){
+      const validas=partes.filter(p=>!erroLinhaEixo(ly,p.ring));
+      if(validas.length===1)alvo=validas[0];
+      else return {ly,f,erro:'Escolha a parte da linha que vai orientar o traçado, no mapa ou na lista.'};
+    }
+    const erro=erroLinhaEixo(ly,alvo.ring);
+    return {ly,f,part:alvo.ring,erro,key:JSON.stringify([String(ly.id),i,alvo.sourceRingIndex])};
+  }
+  function opcoesLinhaGuia(ly,f,i){
+    const opcoes=[];
+    const partes=snapRingPartsOf(ly,f);
+    for(const {ring:part,sourceRingIndex:j} of partes){
+      if(erroLinhaEixo(ly,part))continue;
+      const props=f.props||{},nome=props.NOME||props.NAME||props.PERFIL;
+      const rotulo=nome||(isBox(ly)&&props.TIPO?(props.EXT_ID?props.EXT_ID+' · ':'')+props.TIPO:'Feição '+(i+1));
+      const o=new Option(ly.name+' · '+rotulo+(partes.length>1?' · parte '+(j+1):''),JSON.stringify([String(ly.id),i,j]));
+      o.origemGuia={ly,f,part,unica:partes.length===1,nome:!!(nome||props.EXT_ID&&props.TIPO)};
+      opcoes.push(o);
+    }
+    return opcoes;
+  }
+  function listarEixos(select,preferida){
+    const anterior=select.selectedOptions[0],a=anterior?.origemGuia,opcoes=document.createDocumentFragment();
+    let mantida='';
+    for(const ly of S.layers){
+      if(ly.gtype!=='line')continue;
+      ly.features.forEach((f,i)=>{
+        for(const o of opcoesLinhaGuia(ly,f,i)){
+          if(a?.f===f&&a.part===o.origemGuia.part)mantida=o.value;
+          opcoes.append(o);
+        }
+      });
+    }
+    select.replaceChildren(new Option(opcoes.childElementCount?'Escolha uma linha do projeto':'Nenhuma linha disponível no projeto',''),opcoes);
+    if(anterior?.value==='salva'){select.add(anterior);select.value='salva';}
+    else select.value=mantida;
+    if(preferida&&!preferida.erro)select.value=preferida.key;
+  }
+  function lerEixo(select,L){
+    const opt=select.selectedOptions[0],ref=opt?.origemGuia;
+    if(!ref||!S.layers.includes(ref.ly))throw Error('A linha de orientação saiu do projeto. Escolha a linha novamente.');
+    const {ly,f}=ref,i=ly.features.indexOf(f),partes=i<0?[]:snapRingPartsOf(ly,f);
+    const alvo=partes.find(p=>p.ring===ref.part)||(ref.unica&&partes.length===1?partes[0]:null);
+    if(!alvo)throw Error('A feição ou a parte escolhida saiu do projeto. Escolha a linha de orientação novamente.');
+    const part=alvo.ring,erro=erroLinhaEixo(ly,part);
+    if(erro)throw Error(erro);
+    const geom=f.geom,crs=ly.crs,para=L.crs||S.workCRS,original=part.map(p=>convert(p,crs,para));
+    return {key:JSON.stringify([String(ly.id),i,alvo.sourceRingIndex]),name:opt.text,points:original,
+      vigente:(completa=false)=>S.layers.includes(ly)&&ly.features[i]===f&&ly.crs===crs&&f.geom===geom&&
+        (part===geom||geom[alvo.sourceRingIndex]===part)&&part.length===original.length&&
+        (!completa||part.every((q,k)=>A.distance(convert(q,crs,para),original[k])<1e-7))};
+  }
+
+  function observarMapa(){
+    const item=itemEixo(),ly=item&&S.layers.find(l=>String(l.id)===String(item.layerId??item.layer?.id));
+    const f=ly?.features?.[item?.idx];
+    return {item,idx:item?.idx,f,geom:f?.geom,parte:item?.partIdx,projeto:S.projectId};
+  }
+  let selecaoGuiaRampa=null;
+  function sincronizarGuiaRampa(forcar=false){
+    if(activeMode()!=='rampa'||el('bcRampMethod').value!=='guide')return false;
+    const s=el('bcRampGuide'),agora=observarMapa(),ant=selecaoGuiaRampa;
+    if(!forcar&&ant&&ant.projeto===agora.projeto&&ant.item===agora.item&&ant.idx===agora.idx&&ant.parte===agora.parte){
+      // Uma atualização do painel ou a renumeração de feições não é um novo clique no mapa.
+      if(ant.f!==agora.f||ant.geom===agora.geom||s.selectedOptions[0]?.origemGuia?.f!==agora.f)return false;
+    }
+    selecaoGuiaRampa=agora;
+    const q=eixoDoMapa(agora.item);
+    if(q.erro){
+      if(q.ly||forcar){
+        if(q.ly)s.value='';
+        s.dispatchEvent(new Event('change',{bubbles:true}));
+        resultPanel('rampa',q.erro);
+      }
+      return false;
+    }
+    s.value=q.key;
+    const ref=s.selectedOptions[0]?.origemGuia;
+    if(ref?.f!==q.f||ref.part!==q.part)listarEixos(s,q);
+    if(!s.value)return false;
+    s.dispatchEvent(new Event('change',{bubbles:true}));
+    resultPanel('rampa','Linha-guia · '+s.selectedOptions[0].text);
+    return true;
+  }
+  function prepararGuiaRampa(){
+    if(activeMode()!=='rampa'||el('bcRampMethod').value!=='guide')return;
+    if(!prepareDrawingCommand())return;
+    if(S.tool!=='select')setTool('select');
+    if(!el('bcRampGuide').value&&el('bcWorkBox').value)
+      resultPanel('rampa','Toque na linha-guia no mapa ou escolha a linha na lista.');
+  }
+  function guiaNoMapa(ll,evento){
+    if(S.tool!=='select'||!ll||evento?.button>0||activeMode()!=='rampa'||el('bcRampMethod').value!=='guide'||
+        !el('secBacia').closest('#ribbonPop.on')||S._pickPonto||S._pickLimite||S._pickCadHatch||S._pickCavaFreeze)return false;
+    // A menor distância decide entre partes abertas. Em um empate exato, prevalece a camada de cima.
+    const camadas=camadasNaOrdemDeSelecao().filter(l=>l.gtype==='line'&&l.visible!==false&&!treeGroupHidden(l)).reverse();
+    const toque=S.touch||evento?.pointerType==='touch';
+    const hit=feicaoMaisProximaPx(ll,toque?Math.round(SNAP_PX*1.6):SNAP_PX,true,camadas,false,
+      (l,parte)=>!erroLinhaEixo(l,parte));
+    if(hit){
+      pickFeature(hit.L,hit.idx,ll,{partIdx:hit.sourceRingIndex,apenasUma:true});
+    }else{
+      const msg='Toque sobre uma linha aberta e visível para escolher a guia da rampa.';
+      if(el('bcRampGuide').value)toast(msg);else resultPanel('rampa',msg);
+    }
+    return true;
+  }
+  function guides(kind,L,preferirMapa=true){
+    if(kind==='rampa'){
+      const item=observarMapa(),s=el('bcRampGuide'),q=eixoDoMapa(item.item);
+      selecaoGuiaRampa=item;
+      listarEixos(s,preferirMapa?q:null);
+      if(!s.value&&!q.erro)s.value=q.key;
+      return;
+    }
+    const select=el((kind==='rampa'?'bcRamp':'bcOut')+'Guide'),prev=select.value,options=[];
     const sel=S.selFeat,selectedLayer=sel?.layer||S.layers.find(v=>v.id===sel?.layerId);
     let pre='';
     for(const ly of S.layers){
@@ -1640,51 +2347,100 @@ const boxWorks=(()=>{
     }
     select.replaceChildren(new Option(options.length?'Escolha uma linha do projeto':'Nenhuma linha disponível no projeto',''),...options);
     select.value=options.some(o=>o.value===prev)?prev:pre;
+    return pre;
   }
-  function selectGuide(kind,L,ring,g,destino){
-    const sel=destino||el(kind==='rampa'?'bcRampGuide':'bcOutGuide');
+  function selectGuide(kind,L,ring,g){
+    const sel=el(kind==='rampa'?'bcRampGuide':'bcOutGuide');
+    if(kind==='rampa'){
+      if(!sel.value&&!sincronizarGuiaRampa(true))throw Error(eixoDoMapa(itemEixo()).erro||'Escolha a linha-guia da rampa.');
+      const guia=lerEixo(sel,L);
+      const points=A.clipGuide(guia.points,baciaFechaAnel(ring),Math.max(.1,Math.min(2,g?.step||.5)));
+      return {...guia,points,ref:sel.selectedOptions[0].origemGuia,ligacao:0};
+    }
     if(!sel.value)throw Error('Escolha a feição que servirá como linha-guia.');
     const [id,i,j]=JSON.parse(sel.value),ly=S.layers.find(l=>String(l.id)===id),f=ly?.features[i];
     if(!f||ly===L)throw Error('A linha-guia mudou. Selecione-a novamente.');
     const part=f.multi?f.geom[j]:f.geom;
-    const ligacao=destino?.id==='bcGeoEixo'?{}:null;
-    const points=A.clipGuide(part.map(p=>convert(p,ly.crs,L.crs||S.workCRS)),baciaFechaAnel(ring),Math.max(.1,Math.min(2,g?.step||.5)),ligacao);
-    return {key:sel.value,name:sel.selectedOptions[0].text,points,ligacao:ligacao?.distancia||0};
+    if(!Array.isArray(part)||part.length<2)throw Error('A linha de orientação mudou. Selecione-a novamente.');
+    const original=part.map(p=>convert(p,ly.crs,L.crs||S.workCRS)),name=sel.selectedOptions[0].text;
+    const points=A.clipGuide(original,baciaFechaAnel(ring),Math.max(.1,Math.min(2,g?.step||.5)));
+    return {key:sel.value,name,points,ligacao:0};
   }
   function summary(R){
     if(!R)return '';
     const p=R.end;
-    return (R.hit?'Encontro do eixo com o MDT':R.manualRamp?'Fim projetado da rampa':'Fim no comprimento informado')+' · E '+num(p[0])+' m · N '+num(p[1])+' m\n'+
+    const cotas=Number.isFinite(R.targetElevation)?'Partida '+num(R.zStart)+' m · chegada '+num(R.targetElevation)+' m · declividade '+num(R.gradePct)+'%\n':'';
+    return cotas+(R.hit?'Encontro do eixo com o MDT':R.manualRamp?'Fim projetado da rampa':'Fim no comprimento informado')+' · E '+num(p[0])+' m · N '+num(p[1])+' m\n'+
       'Extensão '+num(R.length)+' m · cota de projeto '+num(R.zEnd)+' m · cota do MDT '+num(R.zTerrain)+' m\n'+
-      (R.volume==null?'Corte indisponível. Confira a cobertura do MDT.':(R.basis==='caixa'?'Corte adicional à caixa ≈ ':'Corte no terreno natural ≈ ')+num(R.volume)+' m³')+(R.terrain?' · '+R.terrain:'')+(R.resolution?' · célula de '+num(R.resolution)+' m':'');
+      (R.volume==null?'Corte indisponível. Confira a cobertura do MDT.':(R.basis==='caixa'?'Corte adicional à caixa ≈ ':'Corte no terreno natural ≈ ')+num(R.volume)+' m³')+(R.terrain?' · '+R.terrain:'')+(R.resolution?' · célula de '+num(R.resolution)+' m':'')+
+      (R.guideDeviation!=null?'\nEixo suavizado · desvio em relação à guia de até '+num(Math.ceil(R.guideDeviation*100)/100)+' m.':'');
   }
   function props(R){
     return {CORTE_M3:R.volume,Z_MDT_FIM:R.zTerrain,FIM_E:R.end[0],FIM_N:R.end[1],TERMINO:R.hit?'Encontro com MDT':'Comprimento informado',GUIA:R.guide||'',L_ESC_M:R.width,TAL_HV:R.side};
   }
   const direction=(a,b)=>{const n=A.distance(a,b);if(n<1e-7)throw Error('O traçado é muito curto.');return [(b[0]-a[0])/n,(b[1]-a[1])/n];};
   const lastRow=rows=>rows[rows.length-1];
-  function geometryData(points,z,slope,width,side,g,limit,base,guide,floor){
+  // A rampa reta deixa o terreno em estacas diferentes ao longo de sua largura.
+  // O comprimento de projeto continua a ser medido no eixo. As seções após
+  // esse ponto servem apenas para fechar o encontro físico pista/terreno.
+  function fecharChegadaReta(rows,terrain,width,grade,step){
+    const fim=rows.at(-1),hw=width/2,div=Math.max(2,Math.ceil(width/step)),
+      normal=fim.n,dir=[normal[1],-normal[0]];
+    const secao=d=>({s:fim.s+d,p:[fim.p[0]+d*dir[0],fim.p[1]+d*dir[1]],n:normal,
+      z:fim.z+d*grade,aposEixo:true});
+    const falta=r=>{
+      let maior=-Infinity;
+      for(let i=0;i<=div;i++){
+        const w=-hw+width*i/div,xy=A.off(r,w),z=terrain.sample(...xy);
+        if(!Number.isFinite(z))throw Error('O MDT termina antes do encontro de toda a largura da rampa com o terreno.');
+        maior=Math.max(maior,z-r.z);
+      }
+      return maior>1e-7;
+    };
+    if(!falta(fim))return;
+    let anterior=0;
+    for(let d=step;d<=terrain.reach;d+=step){
+      const r=secao(d);
+      if(falta(r)){rows.push(r);anterior=d;continue;}
+      let lo=anterior,hi=d;
+      for(let j=0;j<28&&hi-lo>1e-7;j++){
+        const m=(lo+hi)/2;if(falta(secao(m)))lo=m;else hi=m;
+      }
+      rows.push(secao(hi));return;
+    }
+    throw Error('A borda da rampa não encontrou o terreno no MDT.');
+  }
+  function geometryData(points,z,slope,width,side,g,limit,base,guide,floor,chegadaReta=false){
     const step=g?Math.max(.03,Math.min(2,g.step/2)):Math.max(.25,(limit||10)/40);
     if(limit==null&&!g)throw Error('Selecione ou carregue o MDT da caixa para calcular o encontro e a escavação.');
     const route=A.axis(points,z,slope,g?.sample,step,limit);
+    const end=route.at(-1);
+    if(chegadaReta)fecharChegadaReta(route,g,width,slope,step);
     const rows=floor?boxJunction.extension(route,width,floor,step):route;
-    const band=A.corridor(rows,width,side,g?.sample,base,step,!!floor),end=lastRow(rows);
+    const band=A.corridor(rows,width,side,g?.sample,base,step,!!floor);
     const result={end:end.p.slice(),length:end.s,zEnd:end.z,zTerrain:Number.isFinite(end.zt)?end.zt:null,
       volume:band.volume,hit:limit==null,width,side,basis:base?'caixa':'terreno',terrain:g?.name||'',terrainId:g?.id??null,resolution:g?.step??null,guide:guide||''};
     return {rows,band,result};
   }
-  function outletGeometry(e,L,update){
+  function outletGeometry(e,L,update,usarOriginal=false){
     const r=e.alignment,w=e.tipo==='tubo'?e.diametro:e.largura,exc=r.width??w;
     if(!(w>0)||!Number.isFinite(e.cotaSoleira))throw Error('Informe a dimensão da abertura e a cota da soleira.');
     if(!(exc>=w))throw Error('A largura de escavação deve comportar a largura ou o diâmetro da abertura.');
-    const key=JSON.stringify([w,e.cotaSoleira,e.decl||0,r.termination==='length'?e.comp:null,r.width,r.side,r.termination,e.pos,e.dir,r.guide?.key,r.source]);
+    const encontro=r.termination==='mdt'?r.encontroMDT:null;
+    const limite=r.termination==='length'?e.comp:encontro?.length??null;
+    const assinatura=[w,e.cotaSoleira,e.decl||0,limite,r.width,r.side,r.termination,e.pos,e.dir,r.guide?.key,r.source];
+    if(encontro)assinatura.push(encontro.zTerrain);
+    const key=JSON.stringify(assinatura);
     if(update||r.key!==key||!r.sections?.length){
-      const U=BACIA.ultima?.Lv===L?BACIA.ultima:null,g=ground(L,U?.g||baciaGrade(),r.source);
-      const limit=r.termination==='length'?e.comp:null;
+      const U=BACIA.ultima?.Lv===L?BACIA.ultima:null,g=ground(L,U?.g||baciaGrade(),r.source,usarOriginal);
+      const limit=limite;
       if(!g&&limit==null)throw Error('Carregue o MDT para localizar a saída. O comprimento informado também permite desenhar sem MDT.');
       const reach=limit??g.reach,points=r.guide?.points||[e.pos,[e.pos[0]+reach*e.dir[0],e.pos[1]+reach*e.dir[1]]];
       const out=geometryData(points,e.cotaSoleira,-(e.decl||0)/100,exc,r.side,g,limit,null,r.guide?.name);
-      e.alignment={...r,key,requestedLength:r.requestedLength??e.comp,sections:out.rows,report:out.result};
+      if(encontro){
+        out.result.hit=true;out.result.zTerrain=encontro.zTerrain;lastRow(out.rows).zt=encontro.zTerrain;
+      }
+      e.alignment={...r,key,requestedLength:r.termination==='mdt'?null:r.requestedLength??e.comp,sections:out.rows,report:out.result};
       e.fim=out.result.end;e.cotaSaida=out.result.zEnd;e.comp=out.result.length;
     }
     const {sections,report}=e.alignment;
@@ -1712,8 +2468,10 @@ const boxWorks=(()=>{
     if(!isBox(L)||!S.layers.includes(L))throw Error('Selecione uma caixa de retenção do projeto.');
     if(L.locked||typeof canEditLayer==='function'&&!canEditLayer(L,false))throw Error('A camada da caixa está bloqueada para edição.');
   }
+  let rampIssue=null;
   function resultPanel(kind,msg){
     const target=el(kind==='rampa'?'bcRampResult':'bcOutResult');target.textContent=msg||'';target.hidden=!msg;
+    if(kind==='rampa'){rampIssue=null;el('bcRampLocate').textContent='Ver término no mapa';el('bcRampSmooth').hidden=true;}
     el(kind==='rampa'?'bcRampLocate':'bcOutLocate').hidden=true;
   }
   function refreshResults(U){
@@ -1725,7 +2483,7 @@ const boxWorks=(()=>{
   function restorePlacement(U){
     const e=rainOpenings(U?.Lv?.tinSurface).find(v=>v.id===el('bcExtAlvo').value);
     if(e?.pos){
-      el('bcExtI').value=e.decl??2;el('bcExtComp').value=e.alignment?.requestedLength||e.comp||6;el('bcExtAz').value=e.azManual??'';
+      el('bcExtI').value=e.decl??2;el('bcExtComp').value=e.alignment?.termination==='mdt'?'':e.alignment?.requestedLength??e.comp??6;el('bcExtAz').value=e.azManual??'';
       el('bcOutTrench').value=e.alignment?.width??'';el('bcOutSide').value=e.alignment?.side??0;
       el('bcOutFinish').value=e.alignment?.termination||'length';
       const guide=e.alignment?.guide;
@@ -1747,15 +2505,26 @@ const boxWorks=(()=>{
     label.textContent=(ramp?'Rampa de limpeza':(e.nome||e.id))+' · '+L.name+'\n'+summary(r);
     map.panTo(ll,{animate:false});window.L.popup().setLatLng(ll).setContent(label).openOn(map);
   }
+  function porCota(){return activeMode()==='rampa'&&el('bcRampCriteria').value==='elevation';}
+  function cotaPedida(){
+    const texto=el('bcRampZ').value.trim(),z=Number(texto.replace(',','.'));
+    if(!/^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(texto)||!Number.isFinite(z))throw Error('Informe a cota Z de chegada em metros.');
+    return z;
+  }
   function method(kind){
     const ramp=kind==='rampa',pr=ramp?'bcRamp':'bcOut',guide=el(pr+'Method').value==='guide';
     el(pr+'GuideRow').hidden=!guide;
     if(!ramp){el('bcExtAz').disabled=guide;el('bcExtComp').disabled=el('bcOutFinish').value!=='length';}
-    else el('bcRampaAz').disabled=guide;
-    if(ramp){el('btnBaciaRampa').textContent=guide?'Gerar rampa pela linha-guia':'Gerar rampa — indicar chegada';}
+    else {el('bcRampaAz').disabled=guide;el('bcRampDaSelecao').hidden=!guide;}
+    if(ramp){
+      const cota=porCota(),botao=el('btnBaciaRampa');
+      el('bcRampGradeRow').hidden=cota;el('bcRampZRow').hidden=el('bcRampZHint').hidden=!cota;
+      botao.textContent=cota?(guide?'Conferir rampa pela linha-guia':'Conferir rampa — indicar partida'):(guide?'Gerar rampa pela linha-guia':'Gerar rampa — indicar chegada');
+      botao.title=cota?'Calcular a declividade até a cota informada':botao.textContent;
+    }
     else{el('btnBaciaExtDesenhar').textContent=guide?'Adicionar extravasor pela guia':'Adicionar extravasor na borda';}
   }
-  function syncBox(populate=true,saidaSelecionada){
+  function syncBox(populate=true,saidaSelecionada,caixaExplicita=null){
     const mode=activeMode();if(!['rampa','extravasores'].includes(mode))return;
     const select=el('bcWorkBox'),boxes=S.layers.filter(isBox);
     if(populate){
@@ -1763,40 +2532,72 @@ const boxWorks=(()=>{
       select.replaceChildren(new Option('Escolha uma caixa',''),...boxes.map(l=>new Option(l.name,String(l.id))));
       select.value=chosen?String(chosen.id):'';
     }
+    if(caixaExplicita)select.value=boxes.includes(caixaExplicita)?String(caixaExplicita.id):'';
     const L=boxes.find(l=>String(l.id)===select.value);
+    if(mode==='rampa')baciaMostraAnguloDaRampa(L?.tinSurface);
+    el('bcRampAbrirExtravasores').hidden=mode!=='rampa'||!rainOpenings(L?.tinSurface).length;
     const source=el('bcWorkMDT'),old=source.dataset.box===String(L?.id)?source.value:'';
-    const rasters=baciaMDTs().filter(o=>o.id==='hidro'||terrainRaster(S.rasters.find(r=>String(r.id)===String(o.id))));
+    const rasters=drenMDTsDisponiveis().filter(o=>o.id==='hidro'||terrainRaster(S.rasters.find(r=>String(r.id)===String(o.id))));
     source.replaceChildren(new Option('MDT vinculado à caixa',''),...rasters.map(r=>new Option(r.nome,String(r.id))));
     source.dataset.box=String(L?.id);if(old&&[...source.options].some(o=>o.value===old))source.value=old;
-    if(!L){if(mode==='extravasores')geometriaSaida.sincronizar(null);resultPanel(mode,'Selecione a caixa que receberá '+(mode==='rampa'?'a rampa.':'os extravasores.'));return;}
+    if(!L){if(mode==='extravasores')geometriaSaida.sincronizar(null);else {guides(mode,null,populate);baciaAtualizaBotaoMDT();}resultPanel(mode,'Selecione a caixa que receberá '+(mode==='rampa'?'a rampa.':'os extravasores.'));return;}
     const U=baciaAdotaSelecionada();
-    guides(mode,L);baciaAtualizaBotaoMDT();
+    guides(mode,L,populate);baciaAtualizaBotaoMDT();
+    if(mode==='rampa'){
+      const z=U?.rampaInfo?.targetElevation;
+      el('bcRampCriteria').value=Number.isFinite(z)?'elevation':'grade';
+      el('bcRampZ').value=Number.isFinite(z)?String(z).replace('.',','):'';
+    }
     if(mode==='rampa'&&U?.rampaInfo){
       const R=U.rampaInfo;
       if(R.largura>0)el('bcRampaW').value=R.largura;
       if(R.ir>0)el('bcRampaI').value=Number((R.ir*100).toFixed(5));
-      el('bcRampMethod').value=R.sections?'guide':'map';
-      if(R.guide){const select=el('bcRampGuide');select.value=[...select.options].find(o=>o.value===R.guideKey||o.text===R.guide)?.value||'';}
+      el('bcRampMethod').value=R.placement||(R.sections?'guide':'map');
+      if(R.guide&&eixoDoMapa(itemEixo()).erro){
+        const select=el('bcRampGuide'),opcoes=[...select.options];
+        select.value=(opcoes.find(o=>o.value===R.guideKey&&o.text===R.guide)||opcoes.find(o=>o.text===R.guide))?.value||'';
+      }
     }
     method(mode);
     if(mode==='extravasores'){restorePlacement(U);geometriaSaida.sincronizar(L,saidaSelecionada);}else refreshResults(U);
   }
-  function open(mode){
+  function open(mode,caixa=null){
     const panel=el('secBacia');panel.dataset.workMode=mode;if(mode!=='extravasores')geometriaSaida.limparMapa();
     if(mode==='caixa')el('bcCardResults').querySelector('.gm-card-step').textContent='4';
-    if(mode==='rampa'||mode==='extravasores')syncBox();
+    if(mode==='rampa'||mode==='extravasores')syncBox(true,undefined,caixa);
+    if(mode==='rampa')prepararGuiaRampa();
   }
   function bind(){
     geometriaSaida.vincular();
-    el('bcRampLocate').onclick=()=>locate('rampa');el('bcOutLocate').onclick=()=>locate('extravasores');
+    el('bcRampCriteria').onchange=()=>{method('rampa');resultPanel('rampa','');};
+    el('bcRampSmooth').onclick=()=>guidedRamp(true);
+    el('bcRampDaSelecao').onclick=()=>{prepararGuiaRampa();sincronizarGuiaRampa(true);};
+    el('bcRampGuide').addEventListener('change',()=>{selecaoGuiaRampa=observarMapa();resultPanel('rampa','');});
+    el('bcAngCorte').addEventListener('input',()=>{
+      if(!activeMode())el('bcRampSideAngle').placeholder=el('bcAngCorte').value.replace('.',',')||'45';
+    });
+    for(const id of ['bcRampGuide','bcRampMethod','bcRampZ','bcRampSideAngle','bcRampaW','bcRampaI','bcWorkMDT','bcWorkBox','bcRampaOn']){
+      const reset=()=>{if(rampIssue||!el('bcRampSmooth').hidden)resultPanel('rampa','');};
+      el(id).addEventListener('input',reset);el(id).addEventListener('change',reset);
+    }
+    el('bcRampLocate').onclick=()=>{
+      if(!rampIssue)return locate('rampa');
+      const {layer,position,message}=rampIssue;
+      if(!S.layers.includes(layer)||String(layer.id)!==el('bcWorkBox').value)return;
+      const ll=toWGS(layer.crs||S.workCRS,...position).reverse(),label=document.createElement('div');
+      label.textContent=message;map.panTo(ll,{animate:false});window.L.popup().setLatLng(ll).setContent(label).openOn(map);
+    };el('bcOutLocate').onclick=()=>locate('extravasores');
     el('bcWorkBox').onchange=()=>{
       const L=S.layers.find(l=>isBox(l)&&String(l.id)===el('bcWorkBox').value);
-      if(L){S.selFeat=null;S.activeId=L.id;}
+      if(L&&(activeMode()!=='rampa'||eixoDoMapa(itemEixo()).erro)){S.selFeat=null;S.activeId=L.id;}
       syncBox(false);
     };
     for(const kind of ['rampa','extravasores']){
       const p=kind==='rampa'?'bcRamp':'bcOut';
-      el(p+'Method').onchange=()=>{guides(kind,S.layers.find(l=>String(l.id)===el('bcWorkBox').value));method(kind);};
+      el(p+'Method').onchange=()=>{
+        guides(kind,S.layers.find(l=>String(l.id)===el('bcWorkBox').value));method(kind);
+        if(kind==='rampa')prepararGuiaRampa();
+      };
     }
     el('bcOutFinish').onchange=()=>method('extravasores');
     el('bcExtAlvo').addEventListener('change',()=>restorePlacement(BACIA.ultima));
@@ -1814,8 +2615,8 @@ const boxWorks=(()=>{
       if(input.type==='number')return input.valueAsNumber;
       return /^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(v)?Number(v.replace(',','.')):NaN;
     }
-    let previa=null,ocupado=false,overlay=null,edicao=null;
-    const parametrosDoTracado=()=>JSON.stringify([el('bcWorkMDT').value,...['Modo','Eixo','Comp'].map(n=>campo(n).value)]);
+    let previa=null,ocupado=false,overlay=null,edicao=null,tarefaAtual=null;
+    const parametrosDoTracado=()=>JSON.stringify([el('bcWorkMDT').value,...['Modo','Eixo'].map(n=>campo(n).value)]);
     const taludeSalvo=e=>e?.alignment?.side??e?.alignment?.report?.side??0;
     const anguloDoTalude=talude=>Number((Math.atan2(1,talude)*180/Math.PI).toPrecision(13));
     function profundidadeDaSoleira(D){
@@ -1845,16 +2646,67 @@ const boxWorks=(()=>{
       const t=campo('Tipo').value;campo('AltRow').hidden=t!=='orifRet';
       campo('Lbl').textContent=t==='tubo'?'Diâmetro interno (m)':'Largura útil (m)';
     }
-    function metodo(L){
+    let mapaObservado=null;
+    function sincronizarEixo(forcar=false){
+      if(activeMode()!=='extravasores'||campo('Modo').value!=='guide'||!caixa()||ocupado&&!forcar)return false;
+      const agora=observarMapa(),ant=mapaObservado,s=campo('Eixo');
+      const mesmoItem=ant&&ant.item===agora.item&&ant.idx===agora.idx&&ant.parte===agora.parte&&ant.projeto===agora.projeto;
+      if(!forcar&&mesmoItem&&(ant.f!==agora.f||ant.geom===agora.geom||s.selectedOptions[0]?.origemGuia?.f!==agora.f))return false;
+      mapaObservado=agora;
+      const q=eixoDoMapa(agora.item);
+      if(q.erro){
+        if(q.ly&&s.value){
+          s.value='';s.dispatchEvent(new Event('change',{bubbles:true}));
+        }
+        if(q.ly||forcar)avisar(q.erro);
+        return false;
+      }
+      s.value=q.key;
+      const ref=s.selectedOptions[0]?.origemGuia;
+      if(ref?.f!==q.f||ref?.part!==q.part)listarEixos(s,q);
+      if(!s.value)return false;
+      s.dispatchEvent(new Event('input',{bubbles:true}));
+      s.dispatchEvent(new Event('change',{bubbles:true}));
+      avisar('Linha de orientação · '+s.selectedOptions[0].text);
+      return true;
+    }
+    // Use the same proposed fall as the outlet design form. The result records
+    // the actual adopted value and the field accepts an explicit zero.
+    const caimentoPadrao=Number(el('bcExtI').defaultValue);
+    function mostrarDistanciaMDT(distancia){
+      const mostrar=Number.isFinite(distancia)&&distancia>0&&!campo('Comp').value.trim();
+      campo('CompMedidoRow').hidden=!mostrar;
+      campo('CompMedido').value=mostrar?num(distancia):'';
+    }
+    function criterioDeParada(){
+      const automatico=!campo('Comp').value.trim();
+      campo('I').placeholder=automatico?decimal(caimentoPadrao)+' (padrão)':'Pela cota na saída';
+      campo('CompHint').textContent=automatico?
+        'Em branco, o fundo segue o caimento de projeto até o primeiro encontro com o MDT.':
+        'Distância medida da crista até a saída, mesmo que ela fique abaixo do terreno.';
+    }
+    function metodo(L,preferirMapa=false){
       const guia=campo('Modo').value==='guide';
       campo('EixoRow').hidden=!guia;
-      if(guia&&L)guides('extravasores',L,campo('Eixo'));
+      criterioDeParada();mostrarDistanciaMDT(null);
+      if(guia&&L){
+        mapaObservado=observarMapa();
+        const q=preferirMapa?eixoDoMapa(mapaObservado.item):null;
+        listarEixos(campo('Eixo'),q);
+        if(q?.erro&&q.ly&&!campo('Eixo').value)avisar(q.erro);
+      }
     }
     function preencher(L){
       const e=rainOpenings(L?.tinSurface).find(o=>o.id===campo('Abrir').value);
       campo('Tipo').value=e?.tipo||'ret';campo('Alt').value=e?.altura??'';
       campo('Largura').value=decimal(e?.tipo==='tubo'?e.diametro:e?.largura);
-      campo('Comp').value=e?.alignment?.requestedLength??e?.comp??'';
+      campo('Comp').value=e?.alignment?.termination==='mdt'?'':decimal(e?.alignment?.requestedLength??e?.comp);
+      const fonteSalva=e?.alignment?.source;
+      if(fonteSalva!=null){
+        const select=el('bcWorkMDT'),valor=String(fonteSalva);
+        if(!Array.from(select.options,o=>o.value).includes(valor))select.add(new Option('MDT da saída indisponível',valor));
+        select.value=valor;
+      }
       const D=L?.tinSurface;
       const profAntiga=Number.isFinite(e?.cotaSoleira)&&Number.isFinite(D?.zAresta)?Number((D.zAresta-e.cotaSoleira).toFixed(9)):'';
       const salva=e?.geometria?.profundidadeSoleira;
@@ -1863,19 +2715,43 @@ const boxWorks=(()=>{
       campo('AngCorte').value=decimal(anguloDoTalude(taludeSalvo(e)));
       campo('I').value=e?.geometria?.caimentoAutomatico?'':e?.decl??'';
       mostrarCotas(D);
+      campo('Eixo').replaceChildren();mapaObservado=observarMapa();
       campo('Modo').value=e?.alignment?.guide?'guide':'auto';tipo();metodo(L);
-      if(e?.alignment?.guide){const select=campo('Eixo'),guia=e.alignment.guide;select.value=[...select.options].find(o=>o.value===guia.key||o.text===guia.name)?.value||'';}
+      if(e?.alignment?.guide){
+        const select=campo('Eixo'),guia=e.alignment.guide,opcoes=Array.from(select.options);
+        const salvos=guia.originalPoints||guia.points||[];
+        let camadaId;try{camadaId=String(JSON.parse(guia.key)[0]);}catch{}
+        const fontes=opcoes.filter(o=>o.origemGuia&&String(o.origemGuia.ly.id)===camadaId);
+        const mesma=fontes.filter(o=>{
+          const {ly,part}=o.origemGuia;
+          return part.length===salvos.length&&part.every((q,i)=>A.distance(convert(q,ly.crs,L.crs||S.workCRS),salvos[i])<1e-6);
+        });
+        const nomes=fontes.filter(o=>o.text===guia.name&&o.origemGuia.nome);
+        const exata=mesma.find(o=>o.value===guia.key)||mesma[0]||(nomes.length===1?nomes[0]:null);
+        if(exata)select.value=exata.value;
+        else if((guia.originalPoints||guia.points)?.length>=2){
+          select.add(new Option('Orientação salva · '+guia.name,'salva'));select.value='salva';
+        }else select.value='';
+      }
+      if(e?.alignment?.termination==='mdt')mostrarDistanciaMDT(e.comp);
       campo('Desenhar').textContent=e?'Atualizar extravasor':'Desenhar extravasor';
+      atualizarApagar(L);
       edicao=e?{obra:e,parametros:parametrosDoTracado()}:null;
+      for(const input of el('bcGeometriaExtravasor').querySelectorAll('input'))input.dataset.valorAplicado=input.value;
       let resumo=e?.geometria?.resumo||'';
       if(e)resumo+='\n'+(e.nome||e.id)+' · '+campo('Lbl').textContent.replace(' (m)','')+' '+decimal(e.tipo==='tubo'?e.diametro:e.largura)+' m. '+descreverCorte(anguloDoTalude(taludeSalvo(e)));
-      if(e?.alignment?.report?.encaixeObliquo)resumo+='\nA tomada encontra o talude por um trecho interno oblíquo. O eixo externo segue a guia do projeto.';
+      if(e?.alignment?.report?.encaixeObliquo)resumo+='\nA tomada encontra o talude por um trecho interno oblíquo. O eixo externo segue a orientação do projeto.';
       previa=null;limparMapa();avisar(resumo.trim());baciaBotaoDesfazerSaida(L);
     }
     const caixa=()=>S.layers.find(o=>isBox(o)&&String(o.id)===el('bcWorkBox').value);
+    function atualizarApagar(L){
+      campo('Apagar').disabled=ocupado||!L||!canEditLayer(L,false)||!rainOpenings(L.tinSurface).some(o=>o.id===campo('Abrir').value);
+    }
+    let caixaDasOpcoes;
     function sincronizar(L,selecionar){
       const sx=campo('Abrir'),xs=rainOpenings(L?.tinSurface),sig=JSON.stringify([S.projectId,L?.id,xs.map(e=>[e.id,e.nome])]);
-      if(sx.dataset.sig===sig&&selecionar===undefined){baciaBotaoDesfazerSaida(L);return;}
+      if(caixaDasOpcoes===L&&sx.dataset.sig===sig&&selecionar===undefined){atualizarApagar(L);baciaBotaoDesfazerSaida(L);return;}
+      caixaDasOpcoes=L;
       const mesmaCaixa=sx.dataset.caixa===String(L?.id)&&sx.dataset.projeto===String(S.projectId);
       const era=mesmaCaixa?sx.value:xs.length===1?xs[0].id:'';
       sx.dataset.projeto=String(S.projectId);
@@ -1884,18 +2760,19 @@ const boxWorks=(()=>{
       campo('AbrirRow').hidden=!xs.length;preencher(L);
     }
     function entrada(L,desenhar){
-      const D=L.tinSurface,t=campo('Tipo').value,w=numero('Largura'),len=numero('Comp'),altura=numero('Alt'),s=numero('I');
+      const D=L.tinSurface,t=campo('Tipo').value,w=numero('Largura'),len=numero('Comp'),altura=numero('Alt'),informado=numero('I');
+      const adotarPadrao=len==null&&informado==null,s=adotarPadrao?caimentoPadrao:informado;
       const prof=profundidadeDaSoleira(D),z=D.zAresta-prof,angulo=numero('AngCorte');
       if(!Number.isFinite(angulo)||angulo<=0||angulo>90)throw Error('Informe um ângulo de corte maior que 0° e até 90°, medido a partir da horizontal.');
       const anterior=taludeSalvo(edicao?.obra);
       const lado=angulo===anguloDoTalude(anterior)?anterior:angulo===90?0:1/Math.tan(angulo*Math.PI/180);
       if(!Number.isFinite(lado))throw Error('O ângulo informado não define um talude finito.');
-      if(!(len==null&&campo('Modo').value==='guide')&&!(len>0&&Number.isFinite(len)))throw Error('Informe o comprimento da crista da caixa até a saída.');
+      if(len!=null&&!(len>0&&Number.isFinite(len)))throw Error('Informe um comprimento positivo ou deixe o campo em branco para encontrar o MDT.');
       if((desenhar||w!=null)&&!(w>0&&Number.isFinite(w)))throw Error(t==='tubo'?'Informe o diâmetro interno.':'Informe a largura útil da planilha.');
       if(desenhar&&t==='orifRet'&&!(altura>0))throw Error('Informe a altura livre do orifício.');
       if(!Number.isFinite(z)||z<D.zFundo-.00001||z>D.zAresta+.00001)throw Error('A cota da soleira deve estar entre o fundo e a crista da caixa.');
       if(s!=null&&!(Number.isFinite(s)&&s>=0))throw Error('O caimento de projeto precisa ser um número igual ou superior a zero.');
-      return {z,prof,angulo,lado,s,len,w:w||0,t,altura,id:campo('Abrir').value};
+      return {z,prof,angulo,lado,s,adotarPadrao,len,w:w||0,t,altura,id:campo('Abrir').value};
     }
     function rota(points,len){
       const eixo=[points[0]];let restante=len;
@@ -1915,47 +2792,140 @@ const boxWorks=(()=>{
       const dados=Number.isFinite(zt0)&&Number.isFinite(zt1);
       const i=p.s??(dados?Math.max(0,100*(p.z-zt1)/p.len):0);
       const gradeNatural=dados?100*(zt0-zt1)/p.len:null,zFim=p.z-p.len*i/100;
-      const faixa=p.w/2,cortes=[],rampa=D.rampa?.corredor||D.rampa?.pista;
-      let acima=0,subida=0,ant=zt0,completo=dados;
+      const faixa=p.w/2,rampa=D.rampa?.corredor||D.rampa?.pista;
+      let subida=0,ant=zt0,completo=dados;
       if(auto&&rainOpenings(D).some(e=>e.id!==p.id&&e.pos&&A.distance(entrada.p,e.pos)<faixa+(e.largura||e.diametro||0)/2+.001))return null;
       for(let j=0;j<=amostras;j++){
-        const r=caminho.at(p.len*j/amostras),zProj=p.z-i*r.s/100;
+        const r=caminho.at(p.len*j/amostras);
         if(j&&dentroCaixa(r.p,D.arestaR))return null;
         const offsets=faixa?[-faixa,0,faixa]:[0];
-        let corteSecao=0;
         for(const w of offsets){
           const q=A.off(r,w);
           if(auto&&dentroCaixa(q,rampa))return null;
           const z=g?.sample(...q);
           if(!Number.isFinite(z)){completo=false;continue;}
-          corteSecao+=Math.max(0,z-zProj);acima=Math.max(acima,zProj-z);
           if(!w){if(Number.isFinite(ant))subida+=Math.max(0,z-ant);ant=z;}
         }
-        cortes.push(corteSecao/offsets.length);
       }
-      if(auto&&!completo)return null;
+      if(auto&&g&&!completo)return null;
       const dif=dados?zt1-zFim:null;
-      const pontuacao=[dif==null||dif>.02?1:0,Math.max(0,dif??0),acima>.05?1:0,cortes.reduce((a,b)=>a+b,0)/cortes.length,subida];
-      return {pts,dir:direction(pts[0],pts[1]),zt0,zt1,zFim,i,dif,gradeNatural,subida:completo?subida:null,pontuacao};
+      return {pts,dir:direction(pts[0],pts[1]),zt0,zt1,zFim,i,dif,gradeNatural,subida:completo?subida:null};
     }
-    function candidatos(D,p,g){
-      if(!g)throw Error('Escolha um MDT para localizar automaticamente a saída. Com um eixo do projeto, também é possível desenhar pela geometria da caixa.');
+    async function cotasDoTerreno(pontos,L,g,fonte,atual){
+      if(!atual()||fonte&&!fonte.current())throw new DOMException('O terreno ou o traçado mudou.','AbortError');
+      if(!fonte)return pontos.map(q=>g.sample(...q));
+      const coords=pontos.map(q=>convert(q,L.crs||S.workCRS,S.workCRS));
+      const zs=await fonte.read(coords,'bilinear');
+      if(!atual()||!fonte.current())throw new DOMException('O terreno ou o traçado mudou.','AbortError');
+      return zs;
+    }
+    // A estação de sondagem depende da célula e da largura da seção. O comprimento
+    // solicitado para o desenho não participa da escolha da boca e do azimute.
+    async function locaisNoTerreno(D,p,L,g,fonte,atual){
       const ring=baciaFechaAnel(D.arestaR),lens=ring.slice(1).map((q,i)=>A.distance(q,ring[i])),total=lens.reduce((a,b)=>a+b,0);
-      const n=Math.min(240,Math.max(16,Math.ceil(total/Math.max(.5,p.w/2)))),ret=[];
+      const n=Math.min(240,Math.max(16,Math.ceil(total/Math.max(.5,p.w/2))));
+      const sonda=Math.max(2*(fonte?.resolution||g.step),p.w);
+      const locais=[],leituras=[],larguras=p.w?[-p.w/2,0,p.w/2]:[0];
+      const rampa=D.rampa?.corredor||D.rampa?.pista,outras=rainOpenings(D).filter(e=>e.id!==p.id&&e.pos);
       let idx=0,start=0;
       for(let j=0;j<n;j++){
         const s=(j+.5)*total/n;
-        while(idx<lens.length-1&&start+lens[idx]<=s){start+=lens[idx++];}
-        const a=ring[idx],b=ring[idx+1],len=lens[idx];if(!(len>0))continue;
+        while(idx<lens.length-1&&start+lens[idx]<=s)start+=lens[idx++];
+        const a=ring[idx],b=ring[idx+1];if(!(lens[idx]>0))continue;
         const u=direction(a,b),xy=[a[0]+u[0]*(s-start),a[1]+u[1]*(s-start)];
+        if(outras.some(e=>A.distance(xy,e.pos)<(p.w+(e.largura||e.diametro||0))/2+.001))continue;
         let nx=u[1],ny=-u[0];
         if(baciaDentro(xy[0]+nx*.02,xy[1]+ny*.02,ring)){nx=-nx;ny=-ny;}
         for(const ang of [0,-Math.PI/6,Math.PI/6]){
           const ux=nx*Math.cos(ang)-ny*Math.sin(ang),uy=nx*Math.sin(ang)+ny*Math.cos(ang);
-          const c=avaliar([xy,[xy[0]+p.len*ux,xy[1]+p.len*uy]],p,g,D,true);if(c)ret.push(c);
+          const fim=[xy[0]+sonda*ux,xy[1]+sonda*uy];
+          if(baciaDentro(...fim,ring))continue;
+          const pontos=[];
+          for(const t of [0,.5,1])for(const w of larguras)
+            pontos.push([xy[0]+t*sonda*ux-w*uy,xy[1]+t*sonda*uy+w*ux]);
+          if(rampa?.length&&pontos.some(q=>baciaDentro(...q,rampa)))continue;
+          locais.push({points:[xy,fim],inicio:leituras.length});
+          leituras.push(...pontos);
         }
       }
-      return ret.sort((a,b)=>{for(let k=0;k<a.pontuacao.length;k++){const dif=a.pontuacao[k]-b.pontuacao[k];if(Math.abs(dif)>1e-7)return dif;}return 0;});
+      const cotas=[];
+      for(let i=0;i<leituras.length;i+=2048){
+        cotas.push(...await cotasDoTerreno(leituras.slice(i,i+2048),L,g,fonte,atual));await respira();
+      }
+      const validos=[],k=larguras.length;
+      for(const local of locais){
+        const zs=cotas.slice(local.inicio,local.inicio+3*k);
+        if(!zs.every(Number.isFinite))continue;
+        const medias=[0,1,2].map(j=>zs.slice(j*k,(j+1)*k).reduce((a,b)=>a+b,0)/k);
+        const subida=Math.max(0,medias[1]-medias[0])+Math.max(0,medias[2]-medias[1]);
+        const corte=zs.reduce((s,z)=>s+Math.max(0,z-p.z),0)/zs.length;
+        const centro=zs[Math.floor(k/2)];
+        local.peso=[centro<p.z-1e-6?1:0,subida,corte,medias[2]-medias[0]];
+        validos.push(local);
+      }
+      return validos.sort((a,b)=>{
+        for(let i=0;i<a.peso.length;i++){const d=a.peso[i]-b.peso[i];if(Math.abs(d)>1e-7)return d;}
+        return 0;
+      });
+    }
+    const semEncontro=msg=>Object.assign(Error(msg),{code:'SEM_ENCONTRO_MDT'});
+    async function primeiroEncontro(points,p,L,g,fonte,atual){
+      const caminho=A.measured(points),res=fonte?.resolution||g.step;
+      const grade=fonte?.g||g.grid,crs=fonte?.crs||g.crs;
+      const limites=limitesDeLeitura(caminho,grade,crs===(L.crs||S.workCRS),res/2);
+      const ler=ss=>cotasDoTerreno(ss.map(s=>caminho.at(s).p),L,g,fonte,atual);
+      const fundo=s=>p.z-p.s*s/100;
+      const lacuna=()=>semEncontro('O MDT termina ou tem uma lacuna antes do encontro do fundo. Confira a cobertura, o eixo e o caimento.');
+      let s0=0,z0=(await ler([0]))[0];
+      if(!Number.isFinite(z0))throw lacuna();
+      if(z0<p.z-1e-7)throw semEncontro('A soleira começa acima do MDT nesta posição. Confira a profundidade e o eixo.');
+      async function refinar(a,b,za,zb){
+        for(let j=0;j<36&&b-a>1e-6;j++){
+          const da=za-fundo(a),db=zb-fundo(b);
+          if(Math.abs(db)<=1e-8)return {length:b,zTerrain:zb};
+          const t=da/(da-db),s=a+(b-a)*(t>.05&&t<.95?t:.5),z=(await ler([s]))[0];
+          if(!Number.isFinite(z))throw lacuna();
+          if(Math.abs(z-fundo(s))<=1e-8)return {length:s,zTerrain:z};
+          if(z>fundo(s)){a=s;za=z;}else{b=s;zb=z;}
+        }
+        return {length:b,zTerrain:zb};
+      }
+      let proxima=limites.next();
+      while(!proxima.done){
+        const estacas=[];let anterior=s0;
+        while(!proxima.done&&estacas.length<256){
+          const s=proxima.value;
+          if(s>anterior+1e-10){estacas.push((anterior+s)/2,s);anterior=s;}
+          proxima=limites.next();
+        }
+        const zs=await ler(estacas);
+        for(let j=0;j<estacas.length;j+=2){
+          const meio=estacas[j],fim=estacas[j+1],zm=zs[j],zf=zs[j+1];
+          const d0=z0-fundo(s0),dm=zm-fundo(meio),df=zf-fundo(fim);
+          if(!Number.isFinite(zm))throw lacuna();
+          const amostras=[[meio,zm],[fim,zf]];
+          if(Number.isFinite(zf)){
+            const a=2*(d0-2*dm+df),b=df-d0-a,t=-b/(2*a);
+            const extremo=d0+t*(b+a*t);
+            // Uma concavidade pode aflorar e voltar ao corte dentro da mesma célula.
+            if(t>1e-6&&t<1-1e-6&&Math.abs(t-.5)>1e-6&&
+                (a>0&&extremo<=1e-8||s0===0&&d0<=1e-8&&a<0&&extremo>1e-8)){
+              const s=s0+t*(fim-s0);
+              amostras.splice(t<.5?0:1,0,[s,(await ler([s]))[0]]);
+            }
+          }
+          for(const [s,z] of amostras){
+            if(!Number.isFinite(z))throw lacuna();
+            if(z-fundo(s)<=1e-8){
+              if(z0-fundo(s0)<=1e-8)throw semEncontro('O fundo já está à superfície na boca da caixa. Confira a profundidade e o caimento.');
+              return refinar(s0,s,z0,z);
+            }
+            s0=s;z0=z;
+          }
+        }
+        await respira();
+      }
+      throw semEncontro('O fundo não encontrou o MDT até o limite do terreno. Confira o eixo, o caimento e a cobertura.');
     }
     async function fonteDoPerfil(g,atual){
       const r=S.rasters.find(r=>r.id===g?.id);
@@ -1993,121 +2963,387 @@ const boxWorks=(()=>{
       c.dif=Number.isFinite(ultimo)?ultimo-c.zFim:null;c.subida=completo?subida:null;
     }
     function texto(c,p,nome){
-      const partes=[nome+' · comprimento da crista até a saída '+num(p.len)+' m.'];
-      if(p.ligacao>.01)partes.push('Ligação da crista ao primeiro vértice do eixo: '+num(p.ligacao)+' m, incluídos no comprimento.');
-      if(p.prolongado>.01)partes.push('Prolongamento pelo último segmento do eixo: '+num(p.prolongado)+' m.');
+      const partes=[nome+(p.ateMDT?' · comprimento calculado da crista até o primeiro encontro do fundo com o MDT ':' · comprimento da crista até a saída ')+num(p.len)+' m.'];
+      if(p.orientado){
+        const az=(Math.atan2(c.dir[0],c.dir[1])*180/Math.PI+360)%360;
+        partes.push('Azimute de saída '+num(az,1)+'°. Boca na crista em E '+num(c.pts[0][0])+' m e N '+num(c.pts[0][1])+' m.');
+      }
       if(c.gradeMDT)partes.push('Perfil do terreno · '+c.gradeMDT+'.');
       if(c.gradeNatural!=null){
         partes.push('MDT no início '+num(c.zt0)+' m e no fim '+num(c.zt1)+' m. Caimento médio do terreno '+num(c.gradeNatural)+'%.');
         if(c.subida>.03)partes.push('Subida acumulada ao longo do eixo no MDT: '+num(c.subida)+' m.');
         if(c.subida==null)partes.push('Há trecho sem cota do MDT entre os extremos.');
       }else partes.push('Caimento natural indisponível sem cobertura do MDT nos extremos.');
-      partes.push('Profundidade abaixo da boca '+num(p.prof,3)+' m. Soleira '+num(p.z,3)+' m. Cota final de projeto '+num(c.zFim)+' m. Caimento de projeto '+num(c.i)+'%.');
+      partes.push('Profundidade abaixo da boca '+num(p.prof,3)+' m. Soleira '+num(p.z,3)+' m. Cota final de projeto '+num(c.zFim)+' m. Caimento de projeto '+num(c.i)+'%'+(p.adotarPadrao?' (padrão)':'')+'.');
       if(p.s==null&&c.i===0)partes.push('Fundo horizontal provisório. Defina o caimento pela cota de chegada a jusante.');
       if(c.dif>.02)partes.push('A saída termina '+num(c.dif)+' m abaixo do terreno. Confira a ligação a jusante.');
       if(c.dif<-.02)partes.push('A saída termina '+num(-c.dif)+' m acima do terreno.');
       return partes.join('\n');
     }
     async function executar(desenhar){
-      if(ocupado)return;ocupado=true;
-      const bt=campo('Desenhar'),cf=campo('Conferir');bt.disabled=cf.disabled=true;
+      if(ocupado)return;
+      ocupado=true;const tarefa=tarefaAtual={cancelada:false};
+      const bt=campo('Desenhar'),cf=campo('Conferir');bt.disabled=cf.disabled=campo('Apagar').disabled=true;
       let fonte,gravado=false;
       try{
-        const L=caixa();context(L);const U=baciaAdotaSelecionada();if(U?.Lv!==L)throw Error('Selecione a caixa que receberá o extravasor.');
-        const D=L.tinSurface,p=entrada(L,desenhar),source=el('bcWorkMDT').value,g=ground(L,U.g,source),auto=campo('Modo').value==='auto';
+        const L=caixa();context(L);
+        const U=baciaAdotaSelecionada();
+        if(U?.Lv!==L)throw Error('Selecione a caixa que receberá o extravasor.');
+        if(campo('Modo').value==='guide'&&!campo('Eixo').value&&!sincronizarEixo(true))
+          throw Error(eixoDoMapa(itemEixo()).erro||'Escolha a linha de orientação do extravasor.');
+        const D=L.tinSurface,p=entrada(L,desenhar),source=el('bcWorkMDT').value,g=ground(L,U.g,source);
+        const auto=campo('Modo').value==='auto',ateMDT=p.len==null;
+        if(!g&&(auto||ateMDT))throw Error('Escolha um MDT de terreno para localizar a saída.');
         const selecao=Array.from(el('bcGeometriaExtravasor').querySelectorAll('input,select'),c=>[c,c.value]);
-        const projeto=S.projectId,aberturas=D.extravasores,selecaoAtual=()=>S.projectId===projeto&&caixa()===L&&L.tinSurface===D&&D.extravasores===aberturas&&activeMode()==='extravasores'&&
+        let guiaVigente=()=>true;
+        const projeto=S.projectId,aberturas=D.extravasores,selecaoAtual=()=>!tarefa.cancelada&&guiaVigente()&&S.projectId===projeto&&caixa()===L&&L.tinSurface===D&&D.extravasores===aberturas&&activeMode()==='extravasores'&&
           source===el('bcWorkMDT').value&&selecao.every(([c,v])=>c.value===v);
         const atual=rainOpenings(D).find(e=>e.id===p.id);
         const manterEixo=atual?.pos&&atual.dir&&edicao?.obra===atual&&edicao.parametros===parametrosDoTracado();
-        let lista,guia=null;
-        if(!auto){
-          guia=manterEixo&&!campo('Eixo').value&&atual.alignment?.guide?.points?.length>=2
-            ?atual.alignment.guide:selectGuide('extravasores',L,U.arestaR,g,campo('Eixo'));
-          const comprimentoEixo=A.measured(guia.points).len;
-          p.len??=comprimentoEixo;p.prolongado=Math.max(0,p.len-comprimentoEixo);
-          p.ligacao=guia.ligacao;
-          if(p.ligacao&&p.len<=p.ligacao)throw Error('O comprimento precisa alcançar a linha escolhida. Da crista ao primeiro vértice são '+num(p.ligacao)+' m.');
-        }
-        const key=JSON.stringify([S.projectId,L.id,source,D.rasterId,auto,campo('Eixo').value,p.len,p.z,p.s,p.id,p.t,p.lado]);
-        avisar('Conferindo o traçado…');await respira();
+        const key=JSON.stringify([projeto,L.id,source,D.rasterId,auto,campo('Eixo').value,auto?null:p.len,p.z,p.s,p.id,p.t,p.lado,p.w]);
+        avisar(ateMDT?'Procurando o encontro do fundo com o MDT…':'Conferindo o traçado…');await respira();
         if(!selecaoAtual())return;
-        if(auto){
-          if(manterEixo){
-            const fim=[atual.pos[0]+p.len*atual.dir[0],atual.pos[1]+p.len*atual.dir[1]];
-            const c=avaliar([atual.pos,fim],p,g,D,false);
-            lista=c?[c]:[];
-          }else if(previa?.key===key&&previa.D===D&&previa.g===g?.id){
-            const c=avaliar(previa.pts,p,g,D,true);
-            if(!c)throw Error('A largura informada não cabe no eixo conferido. Use “Conferir eixo e caimento” para procurar outra posição.');
-            lista=[c];
-          }else lista=candidatos(D,p,g);
-        }else{
-          const eixo=rota(guia.points,p.len);guia={...guia,points:eixo};
-          const c=avaliar(eixo,p,g,D,false);lista=c?[c]:[];
-        }
-        if(!lista.length)throw Error('Não encontrei um traçado com esse comprimento e cobertura do MDT que saia da caixa. Confira o eixo, o MDT ou o comprimento.');
-        const nome=auto?'Traçado automático':'Eixo '+guia.name;
         fonte=await fonteDoPerfil(g,selecaoAtual);
         if(!selecaoAtual())return;
-        if(!desenhar){
-          const c=lista[0];await medirPerfil(c,p,L,fonte,g);if(!selecaoAtual())return;
-          previa={key,D,g:g?.id,pts:c.pts};visualizar(L,c.pts);avisar(texto(c,p,nome)+'\n'+descreverCorte(p.angulo));return;
-        }
-        const id=atual?.id||rainNextId(rainOpenings(D));
-        const larguraAnterior=atual?.tipo==='tubo'?atual.diametro:atual?.largura;
-        const vala=atual?.alignment?.width;
+        let locais,guia=null;
+        const conferido=previa?.key===key&&previa.D===D&&previa.grade===(fonte?.g||g?.grid);
+        if(!auto){
+          const anterior=atual?.alignment?.guide;
+          if(campo('Eixo').value==='salva'&&anterior){
+            guia={key:anterior.key,name:anterior.name,points:anterior.originalPoints||anterior.points};
+          }else{
+            const {vigente,...referencia}=lerEixo(campo('Eixo'),L);
+            guia=referencia;guiaVigente=vigente;
+          }
+          locais=A.orientarGuia(guia.points,D.arestaR,p.w,p.len??g.reach,atual?.pos);
+        }else if(manterEixo){
+          locais=[{points:[atual.pos,[atual.pos[0]+atual.dir[0],atual.pos[1]+atual.dir[1]]]}];
+        }else if(conferido){
+          locais=[{points:previa.eixo}];
+        }else locais=await locaisNoTerreno(D,p,L,g,fonte,selecaoAtual);
+        const nome=auto?'Traçado automático':'Orientação · '+guia.name,id=atual?.id||rainNextId(rainOpenings(D));
+        const larguraAnterior=atual?.tipo==='tubo'?atual.diametro:atual?.largura,vala=atual?.alignment?.width;
         const larguraDeCorte=vala>larguraAnterior+1e-8?Math.max(vala,p.w):null;
-        let erro;
-        for(const c of lista){
-          await medirPerfil(c,p,L,fonte,g);if(!selecaoAtual())return;
-          const resumo=texto(c,p,nome),e={...atual,id,nome:atual?.nome||id,on:true,ok:true,tipo:p.t,largura:p.w,comp:p.len,cotaSoleira:p.z,soleiraAdotada:p.z,
+        const procurarSaidaNatural=auto&&!manterEixo&&!conferido&&p.s!=null;
+        // Com caimento conhecido, priorizamos as bocas que permitem aflorar no MDT,
+        // inclusive quando a obra será desenhada com uma extensão informada.
+        const semAfloramento=[];
+        let erro,semSaida;
+        for(let i=0;i<locais.length+semAfloramento.length;i++){
+          await respira();if(!selecaoAtual())return;
+          const alternativa=i>=locais.length,local=alternativa?semAfloramento[i-locais.length]:locais[i];
+          const pontos=local.points,distGuia=A.measured(pontos).len;
+          let encontro=null;
+          if(ateMDT||procurarSaidaNatural&&!alternativa){
+            const prolongada=guia?pontos:rota(pontos,distGuia+g.reach);
+            try{encontro=await primeiroEncontro(prolongada,p,L,g,fonte,selecaoAtual);}
+            catch(err){
+              if(err.code!=='SEM_ENCONTRO_MDT'||auto&&(manterEixo||conferido))throw err;
+              if(!ateMDT)semAfloramento.push(local);
+              semSaida=err;continue;
+            }
+          }
+          const len=ateMDT?encontro.length:p.len;
+          const pedido={...p,len,ateMDT,orientado:!!guia};
+          const pts=rota(pontos,len);
+          const exterior=!guia||A.eixoExterior(pts[0],pts.at(-1),D.arestaR);
+          const c=exterior&&avaliar(pts,pedido,g,D,!auto||!manterEixo);
+          if(!c){
+            erro=Error('O traçado sai da área válida do MDT ou interfere na caixa ou na rampa. Confira o eixo e a extensão.');
+            if(auto&&(!ateMDT||manterEixo||conferido))throw erro;
+            continue;
+          }
+          await medirPerfil(c,pedido,L,fonte,g);
+          if(!selecaoAtual())return;
+          if(!guiaVigente(true))throw Error('A linha de orientação mudou durante o cálculo. Confira o traçado novamente.');
+          const resumo=texto(c,pedido,nome);
+          const alinhamento={termination:ateMDT?'mdt':'length',requestedLength:p.len,source,side:p.lado,width:larguraDeCorte,
+            guide:guia?{key:guia.key,name:guia.name,originalPoints:guia.points,points:pts,orientacao:true}:null};
+          if(ateMDT)alinhamento.encontroMDT=encontro;
+          const e={...atual,id,nome:atual?.nome||id,on:true,ok:true,tipo:p.t,largura:p.w,comp:len,cotaSoleira:p.z,soleiraAdotada:p.z,
             larguraAdotada:p.w,decl:c.i,descricao:p.t==='tubo'?'Tubo de '+num(p.w)+' m':'Abertura de '+num(p.w)+' m',
-            geometria:{profundidadeSoleira:p.prof,cotaAutomatica:numero('Prof')==null,caimentoAutomatico:numero('I')==null,origem:auto?'mdt':'eixo',cotaInicioMDT:c.zt0,cotaFimMDT:c.zt1,caimentoTerreno:c.gradeNatural,gradeMDT:c.gradeMDT,resumo}};
+            geometria:{profundidadeSoleira:p.prof,cotaAutomatica:numero('Prof')==null,caimentoAutomatico:p.s==null,origem:auto?'mdt':'eixo',cotaInicioMDT:c.zt0,cotaFimMDT:c.zt1,caimentoTerreno:c.gradeNatural,gradeMDT:c.gradeMDT,resumo}};
           if(p.t==='tubo'){e.diametro=p.w;e.area=Math.PI*p.w*p.w/4;}
           if(p.t==='orifRet')e.altura=p.altura;
-          try{place(U,e,c.pts[0],c.dir,{termination:'length',source,side:p.lado,width:larguraDeCorte,guide:guia});}
-          catch(err){erro=err;if(!auto||previa?.key===key||rainOpenings(D).some(o=>o.geometria===e.geometria))throw err;continue;}
-          gravado=true;sincronizar(L,id);return;
+          try{
+            if(desenhar)place(U,e,pts[0],c.dir,alinhamento);
+            else if(p.w>0){
+              const lista=structuredClone(rainOpenings(D)),i=lista.findIndex(o=>o.id===id);
+              lista[i>=0?i:lista.length]={...e,pos:pts[0],dir:c.dir,alignment:alinhamento};
+              encaixeExtravasor.preparar(L,lista);
+            }
+          }catch(err){
+            erro=err;
+            const encaixe=err.code==='TOMADA_INCOMPATIVEL';
+            const tentarOutro=auto ? !manterEixo&&!conferido&&(ateMDT||encaixe)
+                                   : encaixe||String(err.message).startsWith('O MDT não cobre');
+            if(!tentarOutro||rainOpenings(D).some(o=>o.geometria===e.geometria))throw err;
+            continue;
+          }
+          if(desenhar){gravado=true;sincronizar(L,id);}
+          else{
+            previa={key,D,grade:fonte?.g||g?.grid,eixo:pontos};visualizar(L,pts);
+            mostrarDistanciaMDT(ateMDT?len:null);
+            avisar(resumo+'\n'+descreverCorte(p.angulo));
+          }
+          return;
         }
-        throw erro||Error('A tomada não cabe na face interna da caixa com a largura informada.');
-      }catch(err){if(err.name!=='AbortError'){avisar(err.message);toast(err.message);}}finally{fonte?.close?.();ocupado=false;bt.disabled=cf.disabled=false;if(gravado)bt.focus({preventScroll:true});}
+        if(erro)throw erro;
+        if(guia&&semSaida)throw Error('Na orientação de “'+guia.name+'”, o fundo não encontrou o MDT dentro da cobertura válida. Confira a soleira, o caimento e o terreno selecionado.');
+        if(semSaida)throw Error('Nenhuma saída da caixa encontrou o MDT com a soleira e o caimento informados dentro da cobertura válida do terreno.');
+        throw Error('Não há uma posição livre na boca da caixa com cobertura do MDT para a largura informada.');
+      }catch(err){
+        if(err.name!=='AbortError'){limparMapa();avisar(err.message);toast(err.message);}
+      }finally{fonte?.close?.();tarefaAtual=null;ocupado=false;bt.disabled=cf.disabled=false;atualizarApagar(caixa());if(gravado)bt.focus({preventScroll:true});}
+    }
+    async function apagar(){
+      const L=caixa(),id=campo('Abrir').value,D=L?.tinSurface,projeto=S.projectId;
+      const lista=rainOpenings(D),e=lista.find(o=>o.id===id);
+      if(ocupado||!e||caixaDasOpcoes!==L||activeMode()!=='extravasores')return;
+      if(!canEditLayer(L,true))return;
+      const nome=e.nome||id;
+      if(!window.confirm('Apagar o extravasor “'+nome+'” da caixa “'+L.name+'”?'))return;
+      const assinatura=baciaAssinaturaSaida(e);
+      ocupado=true;campo('Apagar').disabled=true;
+      try{
+        if(!window.polygonClipping&&lista.some(o=>o.id!==id&&o.pos&&o.dir&&o.tipo==='ret'))await ensurePolyClip();
+        const atuais=rainOpenings(L.tinSurface);
+        if(S.projectId!==projeto||caixa()!==L||L.tinSurface!==D||campo('Abrir').value!==id||
+            activeMode()!=='extravasores'||!campo('Apagar').getClientRects().length||
+            baciaAssinaturaSaida(atuais.find(o=>o.id===id))!==assinatura)throw Error('A seleção mudou. Escolha novamente a caixa e o extravasor.');
+        context(L);
+        const feicoes=L.features;
+        baciaGravaExtravasor(L,atuais.filter(o=>o.id!==id),id);
+        baciaAtualizaSelecaoSaida(L,feicoes);
+        if(typeof BACIA_EXT!=='undefined'&&BACIA_EXT?.U?.Lv===L&&BACIA_EXT.E?.id===id){
+          BACIA_EXT=null;if(S.tool==='baciaExt')setTool('select');
+        }
+        drawLayer(L);refreshUI();zApply();boxWorks.syncBox(false,'');
+        if(S._view==='v3d')v3Auto();
+        window.GeoMineSessionAutosave?.markDirty('Exclusão de extravasor');
+        const mensagem='Extravasor '+nome+' apagado da caixa '+L.name+'.';
+        avisar(mensagem);toast(mensagem);
+      }catch(err){avisar(err.message);toast(err.message);}
+      finally{
+        ocupado=false;atualizarApagar(caixa());
+      }
+    }
+    function vincularDesfazer(){
+      const painel=el('bcGeometriaExtravasor');
+      let teclaPendente=null;
+      function consumido(ev){
+        if(ev.cancelable)ev.preventDefault();
+        ev.stopImmediatePropagation();
+      }
+      function aoDesfazer(ev){
+        const nativo=ev.type==='beforeinput';
+        if(ev.defaultPrevented||ev.isComposing)return;
+        if(nativo?ev.inputType!=='historyUndo':!(gmUndoShortcut(ev)||ev.key==='Undo'))return;
+        if(!nativo&&ev.repeat&&teclaPendente&&teclaPendente.solta==null){consumido(ev);return;}
+        // Durante a digitação, o histórico de texto continua pertencendo ao campo.
+        const editavel=ev.target?.closest?.('input,textarea,[contenteditable="true"]')||document.activeElement;
+        if(gmUndoFocoDeTexto(editavel)&&(!painel.contains(editavel)||editavel.dataset.valorAplicado!==editavel.value||editavel.validity?.badInput))return;
+        if(nativo&&teclaPendente&&(teclaPendente.solta==null||performance.now()-teclaPendente.solta<250)){
+          teclaPendente=null;consumido(ev);return;
+        }
+        const aberta=activeMode()==='extravasores'&&painel.getClientRects().length>0;
+        if(tarefaAtual&&aberta){
+          consumido(ev);if(ev.repeat)return;
+          tarefaAtual.cancelada=true;previa=null;limparMapa();avisar('Operação do extravasor cancelada.');
+        }else{
+          if(!['select','pan'].includes(S.tool)||S._view==='cava'||S._view==='cava2')return;
+          const acao=S.undo.at(-1);
+          const disponivel=acao?.t==='boxoutlet'&&acao.project===S.projectId&&S.layers.includes(acao.L)&&!gmUndoProdutoPendente();
+          if(!disponivel&&!(aberta&&baciaSaidaSalvaParaDesfazer()))return;
+          consumido(ev);if(ev.repeat)return;
+          doUndo();
+        }
+        if(!nativo)teclaPendente={solta:null};
+      }
+      window.addEventListener('keydown',aoDesfazer,true);
+      window.addEventListener('beforeinput',aoDesfazer,true);
+      window.addEventListener('keyup',ev=>{
+        if(teclaPendente&&(ev.code==='KeyZ'||['z','meta','control','alt'].includes(ev.key.toLowerCase())))teclaPendente.solta=performance.now();
+      },true);
+      window.addEventListener('pointerdown',()=>{teclaPendente=null;},true);
+      window.addEventListener('blur',()=>{teclaPendente=null;});
     }
     function vincular(){
+      vincularDesfazer();
       campo('Prof').oninput=()=>mostrarCotas(caixa()?.tinSurface);
       campo('Tipo').onchange=tipo;campo('Abrir').onchange=()=>preencher(caixa());
-      campo('Modo').onchange=()=>{previa=null;limparMapa();metodo(caixa());avisar('');};
+      campo('Modo').onchange=()=>{previa=null;limparMapa();avisar('');metodo(caixa(),true);};
+      campo('Eixo').onchange=()=>{mapaObservado=observarMapa();invalidarMedida();};
+      campo('DaSelecao').onclick=()=>sincronizarEixo(true);
       campo('Conferir').onclick=()=>{previa=null;executar(false);};
       campo('Desenhar').onclick=()=>executar(true);
+      campo('Apagar').onclick=apagar;
       campo('Desfazer').onclick=()=>{
         const L=caixa(),acao=baciaUltimaEdicaoSaida(L);
         if(acao)baciaDesfazExtravasor(acao);
         else baciaDesfazSaidaSalva(true);
         baciaBotaoDesfazerSaida(L);
       };
-      el('bcGeometriaExtravasor').addEventListener('input',ev=>{if(ev.target!==campo('Abrir'))avisar('');});
+      function invalidarMedida(){
+        criterioDeParada();mostrarDistanciaMDT(null);
+        if(campo('Modo').value==='guide'){limparMapa();previa=null;}
+        avisar('');
+      }
+      el('bcGeometriaExtravasor').addEventListener('input',ev=>{if(ev.target!==campo('Abrir'))invalidarMedida();});
+      el('bcWorkMDT').addEventListener('change',()=>{if(activeMode()==='extravasores')invalidarMedida();});
     }
-    return {sincronizar,vincular,limparMapa};
+    return {sincronizar,sincronizarEixo,vincular,limparMapa};
   })();
 
-  function rampModel(L,base,terrain,points,name,key,width,grade){
-    const D=L.tinSurface,B=base.tinSurface,tan=Math.tan(B.p.angCorte*Math.PI/180),hw=width/2;
-    if(!(tan>0&&Number.isFinite(tan)))throw Error('Confira o ângulo do talude de corte da caixa.');
+  // Na grade bilinear, o perfil de cada segmento entre centros de células é
+  // quadrático. Incluímos essas quebras, as bordas do raster e os vértices da guia.
+  function* limitesDeLeitura(caminho,grade,mesmoCRS,passo){
+    const regular=mesmoCRS&&grade&&!grade.tin&&grade.cs>0&&(grade.csy||grade.cs)>0&&Number.isFinite(grade.xll)&&Number.isFinite(grade.yll);
+    for(let i=1;i<caminho.stations.length;i++){
+      const s0=caminho.stations[i-1],len=caminho.stations[i]-s0;
+      if(!regular){
+        const n=Math.ceil(len/passo);
+        for(let j=1;j<=n;j++)yield s0+len*j/n;
+        continue;
+      }
+      const a=caminho.at(s0).p,b=caminho.at(s0+len).p;
+      const dx=grade.cs,dy=grade.csy||dx;
+      let fim=1;
+      const proximas=[0,1].map(i=>{
+        const delta=b[i]-a[i],h=i?dy:dx,base=i?grade.yll:grade.xll,ext=base+h*(i?grade.nr:grade.nc);
+        if(Math.abs(delta)<1e-12)return {t:Infinity,dt:Infinity};
+        const saida=((delta>0?ext:base)-a[i])/delta;
+        fim=Math.min(fim,Math.max(0,saida));
+        const u=(a[i]-base)/h-.5,proxima=delta>0?Math.floor(u+1e-10)+1:Math.ceil(u-1e-10)-1;
+        return {t:(proxima-u)*h/delta,dt:h/Math.abs(delta)};
+      });
+      let t=0;
+      while(t<fim-1e-12){
+        t=Math.min(fim,proximas[0].t,proximas[1].t);
+        yield s0+len*t;
+        for(const d of proximas)if(d.t<=t+1e-12)d.t+=d.dt;
+      }
+      if(fim<1-1e-12)return;
+    }
+  }
+  function primeiraEstacaNaCota(pontos,terreno,crs,alvo){
+    const caminho=A.measured(pontos,false),eps=1e-7;
+    const cota=s=>terreno.sample(...caminho.at(s).p);
+    const semDado=s=>Object.assign(Error('O MDT termina ou tem uma lacuna na estaca '+num(s)+' m antes da cota '+num(alvo)+' m.'),{code:'MISSING_MDT',position:caminho.at(s).p});
+    const partida=cota(0);
+    if(!Number.isFinite(partida))throw semDado(0);
+    if(Math.abs(partida-alvo)<=eps)throw Error('O MDT já tem a cota informada na partida. A distância é zero e não define uma declividade.');
+    const sinal=Math.sign(partida-alvo),diferenca=s=>(cota(s)-alvo)*sinal;
+    const mesmoCRS=terreno.crs===crs,grade=terreno.grid;
+    const estacas=mesmoCRS&&grade.tin?profEstacoesDasFaces(pontos,[{malha:grade.tin,aneis:grade.tin.clip}]):
+      limitesDeLeitura(caminho,grade,mesmoCRS,terreno.step/2);
+    let inicio=0,d0=Math.abs(partida-alvo);
+    for(const proxima of estacas){
+      if(proxima<=inicio+1e-9)continue;
+      let fim=proxima,meio=(inicio+fim)/2,dm=diferenca(meio),df=diferenca(fim);
+      const lacuna=!Number.isFinite(dm)||!Number.isFinite(df);
+      if(lacuna){
+        // Uma cota pode ser atingida entre a última amostra válida e a borda da cobertura.
+        let a=Number.isFinite(dm)?meio:inicio,b=Number.isFinite(dm)?fim:meio;
+        for(let i=0;i<40&&b-a>1e-8;i++){
+          const s=(a+b)/2;if(Number.isFinite(diferenca(s)))a=s;else b=s;
+        }
+        fim=a;meio=(inicio+fim)/2;dm=diferenca(meio);df=diferenca(fim);
+      }
+      const sondas=[meio,fim];
+      // Em uma célula bilinear o perfil oblíquo é quadrático. Seu mínimo pode
+      // tocar ou cruzar a cota e voltar antes da próxima estação.
+      const a=2*(d0-2*dm+df),b=df-d0-a,t=-b/(2*a);
+      if(a>0&&t>0&&t<1){
+        sondas.splice(t<.5?0:1,0,inicio+t*(fim-inicio));
+      }
+      let anterior=inicio;
+      for(const s of sondas){
+        const d=diferenca(s);
+        if(!Number.isFinite(d))throw semDado(s);
+        if(Math.abs(d)<=eps)return s;
+        if(d<0){
+          let lo=anterior,hi=s;
+          for(let i=0;i<48&&hi-lo>1e-8;i++){
+            const mid=(lo+hi)/2,dmid=diferenca(mid);
+            if(!Number.isFinite(dmid))throw semDado(mid);
+            if(dmid>0)lo=mid;else hi=mid;
+          }
+          return (lo+hi)/2;
+        }
+        anterior=s;
+      }
+      if(lacuna)throw semDado(fim);
+      inicio=fim;d0=df;
+    }
+    if(inicio<caminho.len-1e-6)throw semDado(inicio);
+    throw Object.assign(Error('O traçado termina antes de o MDT atingir '+num(alvo)+' m. Confira a cota ou prolongue o traçado.'),{code:'GUIDE_END',position:caminho.at(inicio).p});
+  }
+
+  function conferirDeclividade(r){
+    document.getElementById('bcRampReview')?.close('voltar');
+    const dlg=document.createElement('dialog');dlg.id='bcRampReview';dlg.className='pr-grade-dialog';
+    dlg.setAttribute('aria-labelledby','bcRampReviewTitle');
+    dlg.innerHTML='<h3 id="bcRampReviewTitle">Conferir rampa</h3><dl></dl>'+
+      '<form method="dialog" class="row2"><button class="mini" value="voltar" autofocus>Voltar</button>'+
+      '<button class="tbtn gm-card-primary" value="aplicar">Aplicar rampa</button></form>';
+    const tabela=dlg.querySelector('dl');
+    for(const [nome,valor] of [['Cota de partida',num(r.zStart)+' m'],['Cota de chegada no MDT',num(r.zTerrain)+' m'],
+        ['Comprimento em planta',num(r.length)+' m'],['Declividade calculada',num(r.gradePct)+'%']]){
+      const dt=document.createElement('dt'),dd=document.createElement('dd');
+      dt.textContent=nome;dd.textContent=valor;tabela.append(dt,dd);
+    }
+    return new Promise(resolve=>{
+      dlg.addEventListener('close',()=>{dlg.remove();resolve(dlg.returnValue==='aplicar');},{once:true});
+      document.body.append(dlg);dlg.showModal();
+    });
+  }
+
+  function armarPartida(){
+    try{
+      const U=baciaAdotaSelecionada();context(U?.Lv);cotaPedida();baciaAnguloDaRampaInformado();
+      if(!(el('bcRampaW').valueAsNumber>0))throw Error('Informe uma largura positiva para a rampa.');
+      if(!ground(U.Lv,U.g,el('bcWorkMDT').value))throw Error('Carregue o MDT da rampa.');
+      BACIA_RAMPA={Lv:U.Lv,porCota:true};setTool('baciaRampa');baciaRampaBackstop();
+      const msg='Toque na borda do fundo para indicar a partida da rampa.';
+      resultPanel('rampa',msg);toast(msg);
+    }catch(err){fail('rampa',err);}
+  }
+
+  function rampModel(L,base,terrain,points,name,key,width,grade,target=null,chegadaReta=false,anguloInformado=null){
+    const B=base.tinSurface,angCorte=baciaAnguloTaludeRampa(B.p,anguloInformado);
+    const tan=Math.tan(angCorte*Math.PI/180),hw=width/2;
     const rim=baciaFechaAnel(B.daylightR);
     const reference=(q,z)=>baciaCotaEng(...q,B.ctr,B.p,B.fundoR,B.arestaR,rim,B.zFundo,B.zAresta,z)??z;
-    const {rows,band,result}=geometryData(points,B.zFundo,grade,width,1/tan,terrain,null,reference,name,B.fundoR);
+    const length=target==null?null:primeiraEstacaNaCota(points,terrain,L.crs||S.workCRS,target);
+    if(length!=null)grade=(target-B.zFundo)/length;
+    const {rows,band,result}=geometryData(points,B.zFundo,grade,width,1/tan,terrain,length,reference,name,B.fundoR,chegadaReta);
+    if(target!=null){
+      const fora=rows.find(r=>r.s>=0&&(!Number.isFinite(r.zt)||r.z>r.zt+.001));
+      if(fora)throw Error('A rampa de '+num(grade*100)+'% sai do corte antes da chegada, na estaca '+num(fora.s)+' m. Confira a cota ou o traçado.');
+      result.hit=true;result.targetElevation=target;result.zStart=B.zFundo;result.gradePct=grade*100;
+    }
     const cut=band.cutMask;if(result.volume==null||!cut?.length)throw Error('Não há uma faixa contínua de escavação com cotas válidas no MDT.');
     const mp=polygonClipping.union([[rim]],cut);
     if(mp.length!==1||mp[0].length!==1)throw Error('A rampa deve formar uma escavação contínua com a caixa. Confira a guia.');
-    const limit=mp[0][0],axis=rows.filter(r=>r.s>=0),dir=direction(axis[0].p,axis[1].p),perp=[-dir[1],dir[0]];
+    const limit=boxJunction.boundaryWithOriginalNodes(mp[0][0],rim),axis=rows.filter(r=>r.s>=0&&!r.aposEixo),dir=direction(axis[0].p,axis[1].p),perp=[-dir[1],dir[0]];
     const rampa={sections:rows,survey:result,guide:name,guideKey:key,guidePoints:points.map(p=>p.slice()),joinVersion:1,cutMask:cut,
-      rampaLen:result.length,sCenter:result.length,P:grade*result.length,ir:grade,largura:width,hw,cutSide:1/tan,tanC:tan,
+      rampaLen:result.length,sCenter:result.length,P:grade*result.length,ir:grade,largura:width,hw,angCorte,cutSide:1/tan,tanC:tan,
       pFundo:axis[0].p,dirO:dir,perp,pista:band.foot,corredor:cut[0][0],baseDaylight:rim,limiteUnico:limit,interseccao:limit};
+    if(target!=null)rampa.targetElevation=target;
+    const features=linhasDoModeloDeRampa(base,rampa,terrain,limit);
+    return {rampa,limit,rim,features,terrain,base,anguloInformado};
+  }
+  function linhasDoModeloDeRampa(base,rampa,terrain,limit){
+    const {sections:rows,survey:result,largura:width,hw,cutMask:cut,ir:grade}=rampa;
+    const B=base.tinSurface,rim=rampa.baseDaylight,axis=rows.filter(r=>r.s>=0&&!r.aposEixo);
+    const reference=(q,z)=>baciaCotaEng(...q,B.ctr,B.p,B.fundoR,B.arestaR,rim,B.zFundo,B.zAresta,z)??z;
     const make=(tipo,geom,zg)=>({geom,zg,multi:false,props:{ORIGEM:'Rampa',TIPO:tipo,LARG_M:width,COMP_M:result.length,DECL_PCT:grade*100,COTA_INI:B.zFundo,COTA_FIM:result.zEnd,...props(result)}});
-    const old=base.features.filter(f=>f.props?.ORIGEM!=='Extravasor'&&!/^(Crista do corte \/ encontro com terreno|Limite externo|Contorno fundido|Daylight)$/i.test(f.props?.TIPO||''));
-    const features=old.flatMap(f=>Array.isArray(f.zg)&&!f.multi?boxJunction.trim(f,cut,false):[f]);
+    const old=base.features.filter(f=>!['Extravasor','Caixa + extravasor'].includes(f.props?.ORIGEM)&&
+      !/^(Crista do corte \/ encontro com terreno|Limite externo|Contorno fundido|Daylight)$/i.test(f.props?.TIPO||''));
+    const features=old.flatMap(f=>!baciaLinhaCadastro(f)&&Array.isArray(f.zg)&&!f.multi?boxJunction.trim(f,cut,false):[f]);
     features.push(make('Eixo da rampa',axis.map(q=>q.p),axis.map(q=>q.z)));
-    for(const [label,edge] of [['esquerdo',band.left],['direito',band.right]]){
+    for(const [label,edge] of [['esquerdo',rows.map(r=>A.off(r,hw))],['direito',rows.map(r=>A.off(r,-hw))]]){
       features.push(...boxJunction.trim(make('Pé do talude '+label+' da rampa',edge,rows.map(q=>q.z)),cut,true));
     }
     for(const poly of cut)for(const ring of poly){
@@ -2115,40 +3351,159 @@ const boxWorks=(()=>{
       features.push(make('Concordância dos taludes da rampa com a caixa e o terreno',ring,zs));
     }
     const end=axis.at(-1),left=A.off(end,hw),right=A.off(end,-hw);
-    features.push(...boxJunction.trim(make('Seção terminal da rampa',[left,end.p,right],[end.z,end.z,end.z]),cut,true));
-    const zs=limit.map(q=>terrain.sample(...q));if(!zs.every(Number.isFinite))throw Error('O MDT não cobre todo o limite da caixa e da rampa.');
+    if(!rows.at(-1).aposEixo)features.push(...boxJunction.trim(make('Seção terminal da rampa',[left,end.p,right],[end.z,end.z,end.z]),cut,true));
+    const original=base.features.filter(f=>!f.multi&&Array.isArray(f.geom)&&Array.isArray(f.zg)&&f.zg.length===f.geom.length&&
+      /^(?:Limite externo|Crista do corte \/ encontro com terreno|Contorno fundido|Daylight)$/i.test(f.props?.TIPO||''));
+    const zs=limit.map(q=>{
+      for(const f of original){
+        const a=baciaProjLinha(q,f.geom);
+        if(a&&a.d<=1e-6){
+          const lo=f.zg[a.i-1],hi=f.zg[a.i];
+          if(Number.isFinite(lo)&&Number.isFinite(hi))return lo+a.t*(hi-lo);
+        }
+      }
+      return terrain.sample(...q);
+    });
+    if(!zs.every(Number.isFinite))throw Error('O MDT não cobre o limite da rampa.');
     features.push({geom:limit,zg:zs,multi:false,props:{ORIGEM:'Caixa + rampa',TIPO:'Limite externo'}});
-    return {rampa,limit,rim,features,terrain,base};
+    return features;
+  }
+  function aplicarRampaReta(L,U,p,start,dir){
+    const source=activeMode()==='rampa'?el('bcWorkMDT').value:null;
+    const terrain=ground(L,p.g,source);
+    if(!terrain)throw Error('Carregue o MDT da caixa para calcular a rampa com berma.');
+    const base=baciaCapturaEstadoBase(encaixeExtravasor.camadaBase(L));
+    const end=start.map((v,i)=>v+dir[i]*terrain.reach);
+    const model=rampModel(L,base,terrain,[start.slice(),end],'','',p.rampaW,p.rampaI/100,null,true,p.rampaAngCorte??null);
+    model.rampa.placement='map';model.rampa.cadastroPreservado=true;
+    // The surveyed end is retained separately; the original azimuth defines
+    // a ray, so rebuilding the ramp can find the contact with the terrain.
+    installRamp(L,model,U);
+    L.visible=true;baciaLigaFuroTerreno(terrain.grid,L);
+    drawLayer(L);refreshUI();baciaAtualizaBotaoMDT();refreshResults(U);
+    window.GeoMineSessionAutosave?.markDirty('Rampa de limpeza');
   }
   function installRamp(L,model,U){
     const {rampa,limit,rim,features,terrain,base}=model,D=L.tinSurface;
-    const next={...D,p:{...D.p,rampaI:rampa.ir*100,rampaW:rampa.largura},rampa,caixaSemRampa:base,daylightRSemRampa:rim,
+    const next={...D,p:{...D.p,rampaI:rampa.ir*100,rampaW:rampa.largura,rampaAngCorte:model.anguloInformado},rampa,caixaSemRampa:base,daylightRSemRampa:rim,
       daylightR:limit,limites:[limit],cornerVersion:1,intersecaoVersion:2,intersecaoMetodo:'Interseção dos taludes da caixa e da rampa com o terreno'};
     delete next.encaixeExtravasor;delete next.volumeEscavacao;delete next.celulasVolume;
     if(terrain.id!=null)next.rasterId=terrain.id;
     L.features=features.concat(L.features.filter(f=>f.props?.ORIGEM==='Extravasor'));L.tinSurface=next;L._tinClipRings=[limit];L.fields=(L.fields||[]).slice();fields(L);
-    if(U){U.rampaInfo=rampa;U._baseState=base;U._baseDaylightR=rim;U.daylightR=limit;U.Lrampa=L;U.Lfinal=L;delete U.volumeEscavacao;
-      const m=S.rasters.find(r=>String(r.id)===String(terrain.id));if(m?.d){U.g=m.d;U.p.g=m.d;}}
+    if(U){U.p.rampaAngCorte=model.anguloInformado;U.rampaInfo=rampa;U._baseState=base;U._baseDaylightR=rim;U.daylightR=limit;U.Lrampa=L;U.Lfinal=L;delete U.volumeEscavacao;
+      if(terrain.grid){U.g=terrain.grid;U.p.g=terrain.grid;}}
   }
-  async function guidedRamp(){
+  const isGuideBend=err=>err.code==='GUIDE_BEND'||err.code==='GUIDE_CROSS';
+  const guideAllowance=width=>Math.floor(Math.min(.5,width/6)*100)/100;
+  function guidedModel(L,base,terrain,guide,width,grade,smooth,target,anguloInformado){
+    const build=points=>rampModel(L,base,terrain,points,guide.name,guide.key,width,grade,target,false,anguloInformado);
+    let original;
+    try{return build(guide.points);}catch(err){if(!smooth||!isGuideBend(err))throw err;original=err;}
+    // Never turn a self-crossing alignment into a different route.
+    try{A.checkOutline(guide.points,false);}catch(err){
+      if(err.code!=='GUIDE_CROSS')throw err;
+      err.message='A linha-guia cruza a si mesma. Separe os dois trechos no desenho da guia.';throw err;
+    }
+    const limit=guideAllowance(width),floor=base.tinSurface.fundoR,seen=new Set();
+    let coverage;
+    for(const fraction of [.125,.5,1])for(const round of [false,true]){
+      const option=A.smoothGuide(guide.points,limit*fraction,round);
+      if(option.deviation<1e-7)continue;
+      const signature=JSON.stringify(option.points);if(seen.has(signature))continue;seen.add(signature);
+      if(option.points.some((p,i)=>i&&!A.eixoExterior(option.points[i-1],p,floor)))continue;
+      try{
+        A.checkOutline(option.points,false);
+        const model=build(option.points);
+        model.rampa.survey.guideDeviation=option.deviation;
+        return model;
+      }catch(err){
+        if(err.code==='GUIDE_END'||err.code==='MISSING_MDT')coverage=err;
+        else if(!isGuideBend(err))throw err;
+      }
+    }
+    if(coverage){coverage.message='A verificação do traçado suavizado encontrou outra limitação. '+coverage.message;throw coverage;}
+    original.message+=' A suavização de até '+num(limit)+' m foi insuficiente.';throw original;
+  }
+  let guideRun=0;
+  async function guidedRamp(smooth=false,partida=null){
+    const run=++guideRun;
+    let allowance=0,layer;
     try{
       const U=baciaAdotaSelecionada(),L=U?.Lv;context(L);
       if(String(L.id)!==el('bcWorkBox').value)throw Error('Selecione a caixa para gerar a rampa.');
       const D=L.tinSurface,project=S.projectId,originalFeatures=L.features;
-      const width=el('bcRampaW').valueAsNumber,grade=el('bcRampaI').valueAsNumber/100;
-      if(!(width>0&&grade>0))throw Error('Informe uma largura e uma declividade positivas para a rampa.');
-      const terrain=ground(L,U.g,el('bcWorkMDT').value);if(!terrain)throw Error('Carregue o MDT da rampa.');
-      const guide=selectGuide('rampa',L,U.fundoR,terrain);
+      const width=el('bcRampaW').valueAsNumber,target=porCota()?cotaPedida():null;
+      const anguloLateral=baciaAnguloDaRampaInformado();
+      const grade=target==null?el('bcRampaI').valueAsNumber/100:null;
+      if(!(width>0)||target==null&&!(grade>0))throw Error('Informe uma largura e uma declividade positivas para a rampa.');
+      const source=el('bcWorkMDT').value,terrain=ground(L,U.g,source);if(!terrain)throw Error('Carregue o MDT da rampa.');
+      layer=L;
+      const method=partida?'map':'guide';
+      const guide=partida?{points:[partida.p,partida.p.map((v,i)=>v+partida.dir[i]*terrain.reach)],name:'',key:''}:selectGuide('rampa',L,U.fundoR,terrain);
+      const selectedGuide=el('bcRampGuide').value,zGrid=terrain.grid.z,tin=terrain.grid.tin;
+      allowance=partida?0:guideAllowance(width);
+      function conferir(){
+        if(S.projectId!==project||!S.layers.includes(L)||L.tinSurface!==D||L.features!==originalFeatures||String(L.id)!==el('bcWorkBox').value||activeMode()!=='rampa'||target!=null&&!el('secBacia').getClientRects().length)throw Error('A seleção mudou. Abra a rampa da caixa desejada.');
+        context(L);
+        if(el('bcRampMethod').value!==method||el('bcWorkMDT').value!==source||ground(L,U.g,source)?.grid!==terrain.grid||
+            terrain.grid.z!==zGrid||terrain.grid.tin!==tin||
+            el('bcRampaW').valueAsNumber!==width||baciaAnguloDaRampaInformado()!==anguloLateral||porCota()!==(target!=null)||
+            (target==null?el('bcRampaI').valueAsNumber/100!==grade:cotaPedida()!==target)||
+            !partida&&(!guide.vigente(true)||el('bcRampGuide').value!==selectedGuide||el('bcRampGuide').selectedOptions[0]?.origemGuia?.f!==guide.ref.f))
+          throw Error('Os dados da rampa mudaram. Confira a rampa novamente.');
+      }
       await ensurePolyClip();
-      if(S.projectId!==project||!S.layers.includes(L)||L.tinSurface!==D||L.features!==originalFeatures||String(L.id)!==el('bcWorkBox').value||activeMode()!=='rampa')throw Error('A seleção mudou. Abra a rampa da caixa desejada.');
-      context(L);
+      if(run!==guideRun)return;
+      conferir();
       const base=U.rampaInfo?baciaBaseSemRampa(L,U.g):baciaCapturaEstadoBase(encaixeExtravasor.camadaBase(L));
-      const model=rampModel(L,base,terrain,guide.points,guide.name,guide.key,width,grade);
+      // A linha CAD desenhada na caixa é um dado do usuário. Guarde-a inteira,
+      // inclusive se ela foi acrescentada depois de uma rampa já existente.
+      const f=guide.ref?.f,mesmaCamada=guide.ref?.ly===L;
+      const desenho=mesmaCamada&&!/^(Caixa(?:$| [+/])|Rampa$|Extravasor$)/i.test(f.props?.ORIGEM||'');
+      if(desenho){
+        const geom=JSON.stringify(f.geom),props=JSON.stringify(f.props||{});
+        const idx=base.features.findIndex(v=>JSON.stringify(v.geom)===geom&&JSON.stringify(v.props||{})===props);
+        if(idx>=0)base.features.splice(idx,1);
+      }
+      const model=guidedModel(L,base,terrain,guide,width,grade,smooth,target,anguloLateral);
+      if(target!=null){
+        model.rampa.placement=method;
+        if(partida)model.rampa.guidePoints=[partida.p.slice(),model.rampa.survey.end.slice()];
+        const aplicar=await conferirDeclividade(model.rampa.survey);
+        if(run!==guideRun)return;
+        if(!aplicar){
+          if(activeMode()==='rampa'&&String(L.id)===el('bcWorkBox').value)resultPanel('rampa','Prévia descartada. Ajuste a cota ou o traçado e confira novamente.');
+          return;
+        }
+        conferir();
+      }
+      const selecionadas=mesmaCamada?[S.selFeat,...(S.msel?.items||[])].filter(s=>s&&
+        String(s.layerId??s.layer?.id)===String(L.id)&&L.features[s.idx]===f):[];
+      if(desenho){
+        model.features.push(f);
+        base.features.push(baciaClonaDados(f));
+      }
       const historico=baciaAntesDaRampa(U);
       installRamp(L,model,U);L.visible=true;baciaLigaFuroTerreno(U.g,L);
+      if(desenho){
+        const idx=L.features.indexOf(f),key=JSON.stringify([String(L.id),idx,JSON.parse(guide.key)[2]]);
+        for(const s of selecionadas)s.idx=idx;
+        const select=el('bcRampGuide');
+        listarEixos(select,{key});model.rampa.guideKey=key;model.rampa.guide=select.selectedOptions[0].text;
+        selecaoGuiaRampa=observarMapa();
+      }
       baciaRegistraRampa(historico,'geração da rampa de limpeza');drawLayer(L);refreshUI();baciaAtualizaBotaoMDT();refreshResults(U);
-      window.GeoMineSessionAutosave?.markDirty('Rampa de limpeza pela linha-guia');toast('Rampa pela guia gerada em '+L.name);
-    }catch(err){resultPanel('rampa',err.message);toast(err.message);}
+      window.GeoMineSessionAutosave?.markDirty('Rampa de limpeza');toast('Rampa gerada em '+L.name);
+    }catch(err){
+      if(run!==guideRun)return;
+      const offer=!smooth&&allowance>0&&isGuideBend(err);
+      resultPanel('rampa',err.message+(offer?' A suavização admite um desvio de até '+num(allowance)+' m no eixo.':''));
+      if(layer&&err.position){
+        rampIssue={layer,position:err.position,message:err.message};
+        const at=el('bcRampLocate');at.textContent=isGuideBend(err)?'Ver curva no mapa':'Ver ponto no mapa';at.hidden=false;
+      }
+      el('bcRampSmooth').hidden=!offer;toast(err.message);
+    }
   }
   const upgrades=new WeakSet();
   function repair(L,g){
@@ -2174,7 +3529,10 @@ const boxWorks=(()=>{
       if(!fixBase(tmp))return false;base.tinSurface=tmp.tinSurface;base.features=tmp.features;base.clip=tmp._tinClipRings;
       const terrain=ground(L,g,D.rasterId==null?'':String(D.rasterId));if(!terrain)return false;
       const points=R.guidePoints||R.sections.filter(r=>r.s>=0).map(r=>r.p.slice());
-      const model=rampModel(L,base,terrain,points,R.guide||'',R.guideKey||'',R.largura,R.ir);
+      const angulo=baciaAnguloRampaGravado(R,D.p);
+      const model=rampModel(L,base,terrain,points,R.guide||'',R.guideKey||'',R.largura,R.ir,R.targetElevation,false,angulo);
+      model.anguloInformado=D.p.rampaAngCorte??(Math.abs(angulo-base.tinSurface.p.angCorte)>1e-8?angulo:null);
+      if(R.placement)model.rampa.placement=R.placement;
       installRamp(L,model,BACIA.ultima?.Lv===L?BACIA.ultima:null);
     }
     return true;
@@ -2197,7 +3555,7 @@ const boxWorks=(()=>{
     const L=U.Lv;context(L);if(!S.layers.includes(L))throw Error('A caixa não está mais no projeto.');
     const e={...E,pos:pos.slice(),dir:dir.slice(),az:(Math.atan2(dir[0],dir[1])*180/Math.PI+360)%360,alignment};
     const list=rainOpenings(L.tinSurface).slice(),width=v=>v.tipo==='tubo'?v.diametro:v.largura;
-    if(list.some(o=>o.id!==e.id&&o.pos&&Math.abs(o.cotaSoleira-e.cotaSoleira)<.001&&A.distance(o.pos,pos)<(width(o)+width(e))/2-.001))throw Error('As aberturas se sobrepõem. Escolha outra posição na borda.');
+    if(list.some(o=>o.id!==e.id&&o.pos&&Math.abs(o.cotaSoleira-e.cotaSoleira)<.001&&A.distance(o.pos,pos)<(width(o)+width(e))/2-.001))throw Object.assign(Error('As aberturas se sobrepõem. Escolha outra posição na borda.'),{code:'TOMADA_INCOMPATIVEL'});
     const idx=list.findIndex(o=>o.id===e.id);
     if(idx>=0)list[idx]=e;else list.push(e);
     baciaGravaExtravasor(L,list,e.id);baciaCamposExtravasor(L);fields(L);L.visible=true;S.activeId=L.id;
@@ -2216,7 +3574,7 @@ const boxWorks=(()=>{
     try{
       g=ground(U.Lv,U.g,el('bcWorkMDT').value);
       const ref=(q,z)=>baciaCotaEng(...q,base.ctr,base.p,base.fundoR,base.arestaR,base.daylightR,base.zFundo,base.zAresta,z)??z;
-      const out=geometryData([start,end],U.zFundo,slope,R.largura,1/(R.tanC||1),g,R.rampaLen,ref,'');
+      const out=geometryData([start,end],U.zFundo,slope,R.largura,1/Math.tan(baciaAnguloRampaGravado(R,D.p)*Math.PI/180),g,R.rampaLen,ref,'');
       R.survey=out.result;
     }catch(err){
       R.survey={end,length:R.rampaLen,zEnd:U.zFundo+R.rampaLen*slope,zTerrain:g?.sample(...end),volume:null,terrain:g?.name||''};
@@ -2226,7 +3584,7 @@ const boxWorks=(()=>{
     D.rampa.survey=R.survey;refreshResults(U);
     window.GeoMineSessionAutosave?.markDirty('Escavação da rampa de limpeza');
   }
-  return {open,bind,syncBox,refreshResults,method,activeMode,ground,repair,outletStart,outletGeometry,place,fail,guidedRamp,surveyManual,summary,fields};
+  return {guias:{opcoes:opcoesLinhaGuia,listar:listarEixos,ler:lerEixo,selecionada:()=>eixoDoMapa(itemEixo()),deItem:eixoDoMapa},open,bind,syncBox,guiaNoMapa,sincronizarGuiaRampa,sincronizarEixo:geometriaSaida.sincronizarEixo,refreshResults,method,activeMode,ground,linhasDoModeloDeRampa,repair,outletStart,outletGeometry,place,fail,guidedRamp,armarPartida,aplicarRampaReta,surveyManual,summary,fields};
 })();
 
 // Persistent openings belong to their box; the older single entry represents the first opening.
@@ -2252,13 +3610,13 @@ const encaixeExtravasor=(()=>{
     }
     return z??zt;
   }
-  function modelar(L,base,e,anteriores){
+  function modelar(L,base,e,anteriores,usarOriginal){
     const D=L.tinSurface,w=e.tipo==='tubo'?e.diametro:e.largura;
-    const raw=rainGeometry(e,L),r=e.alignment||{};
+    const raw=rainGeometry(e,L,usarOriginal),r=e.alignment||{};
     if(!raw.length||!(w>0)||!Array.isArray(e.dir))
       return {linhas:raw.length?raw:L.features.filter(f=>f.props?.ORIGEM==='Extravasor'&&(f.props.EXT_ID||'E1')===e.id)};
     const largura=r.width??w,side=r.side??0,z0=e.cotaSoleira,hw=w/2;
-    const chao=boxWorks.ground(L,BACIA.ultima?.Lv===L?BACIA.ultima.g:null,r.source);
+    const chao=boxWorks.ground(L,BACIA.ultima?.Lv===L?BACIA.ultima.g:null,r.source,usarOriginal);
     const step=Math.max(.04,Math.min(.5,(chao?.step||D.cs||.5)/2,largura/3));
     const linha=raw.find(f=>f.props.TIPO==='Eixo do extravasor');
     const pts=linha.geom,dx=pts[1][0]-pts[0][0],dy=pts[1][1]-pts[0][1],n=Math.hypot(dx,dy);
@@ -2312,10 +3670,10 @@ const encaixeExtravasor=(()=>{
         if(entrada){obliqua=true;break;}
       }
     }
-    if(!entrada)throw Error('A soleira ou a largura da tomada não encontra a face interna da caixa neste alinhamento. Confira a posição, a cota e a largura.');
+    if(!entrada)throw Object.assign(Error('A soleira ou a largura da tomada não encontra a face interna da caixa neste alinhamento. Confira a posição, a cota e a largura.'),{code:'TOMADA_INCOMPATIVEL'});
     const boca=(offset,z=z0)=>{
       const s=entrada.estaca(offset,z);
-      if(s==null)throw Error('A seção da tomada não cabe integralmente na face interna da caixa.');
+      if(s==null)throw Object.assign(Error('A seção da tomada não cabe integralmente na face interna da caixa.'),{code:'TOMADA_INCOMPATIVEL'});
       return entrada.ponto(s,offset);
     };
     const esquerda=boca(hw),direita=boca(-hw),centro=boca(0);
@@ -2377,14 +3735,14 @@ const encaixeExtravasor=(()=>{
     }
     return {linhas,m};
   }
-  function preparar(L,list){
+  function preparar(L,list,usarOriginal=false){
     const D=L.tinSurface,prev=D.encaixeExtravasor;
     const base=prev?.base||{features:L.features.filter(deObra),daylightR:D.daylightR,limites:D.limites||[D.daylightR]};
     const adicionais=L.features.filter(f=>!deObra(f)&&!['Extravasor','Caixa + extravasor'].includes(f.props?.ORIGEM));
     const modelos=[],saidas=[];let pendente=false;
     for(const e of list){
       if(!e.pos||!e.dir)continue;
-      const resultado=modelar(L,base,e,modelos);pendente||=!!resultado.pendente;
+      const resultado=modelar(L,base,e,modelos,usarOriginal);pendente||=!!resultado.pendente;
       saidas.push(...resultado.linhas);if(resultado.m)modelos.push(resultado.m);
     }
     let rings=base.limites,fs=base.features;
@@ -2393,7 +3751,7 @@ const encaixeExtravasor=(()=>{
       const uniao=polygonClipping.union(ringsToPolys(rings),cortes);
       rings=uniao.flat();
       fs=fs.filter(f=>!limite(f)).flatMap(f=>f.zg&&!f.multi?boxJunction.trim(f,cortes,false):[f]);
-      const chao=boxWorks.ground(L,BACIA.ultima?.Lv===L?BACIA.ultima.g:null,'');
+      const chao=boxWorks.ground(L,BACIA.ultima?.Lv===L?BACIA.ultima.g:null,'',usarOriginal);
       for(const ring of rings){
         const zg=ring.map(q=>{const z=chao?.sample(...q);return Number.isFinite(z)?z:cotaBase(D,base,q,NaN);});
         if(!zg.every(Number.isFinite))throw Error('O MDT não cobre o limite da caixa com o extravasor.');
@@ -2402,16 +3760,16 @@ const encaixeExtravasor=(()=>{
     }
     return {features:[...fs,...adicionais,...saidas],rings,estado:{base,modelos,pendente,revisao:(prev?.revisao||0)+1}};
   }
-  function instalar(L,plano){
+  function instalar(L,plano,refazerObra=false){
     const D=L.tinSurface,antes=D.encaixeExtravasor;
     L.features=plano.features;D.limites=plano.rings;L._tinClipRings=plano.rings;
     D.daylightR=plano.rings[0];D.encaixeExtravasor=plano.estado;
     if(BACIA.ultima?.Lv===L)BACIA.ultima.daylightR=D.daylightR;
     if(plano.estado.pendente)cmdLog('Tomada ligada à caixa. O MDT de terreno é necessário para atualizar a escavação do vertedor.','avisa');
-    if(plano.estado.modelos.length||antes?.modelos.length){
+    if(refazerObra||plano.estado.modelos.length||antes?.modelos.length){
       delete D.volumeEscavacao;delete D.celulasVolume;
       if(BACIA.ultima?.Lv===L)delete BACIA.ultima.volumeEscavacao;
-      atualizarProdutos(L);
+      if(refazerObra)atualizarAposObra(L);else atualizarProdutos(L);
     }
   }
   async function malha(D,g){
@@ -2437,21 +3795,16 @@ const encaixeExtravasor=(()=>{
           prev=id;
         }
       }
-      mesh={positions:new Float64Array(pos),indices:tri};feitos.push(m);
+      mesh={positions:new Float64Array(pos),indices:new Uint32Array(tri)};feitos.push(m);
     }
     return mesh;
-  }
-  function componentes(mesh){
-    const xs=[],ys=[],zs=[],pos=mesh.positions;
-    for(let k=0;k<pos.length;k+=3){xs.push(pos[k]);ys.push(pos[k+1]);zs.push(pos[k+2]);}
-    return {xs,ys,zs,tri:mesh.indices};
   }
   function mascara(L,r){
     const id=r._v3?.limId;
     if(id==null||id===''||String(id)===String(L.id))return null;
     const outra=S.layers.find(o=>String(o.id)===String(id));
     if(outra)return tinLimiteDaGeracao(outra,'layer')||r._exactClipRings;
-    const original=L.tinSurface.encaixeExtravasor.base.limites,rec=r._extravasorLimiteFixo||r._exactClipRings;
+    const original=L.tinSurface.encaixeExtravasor?.base?.limites||L.tinSurface.limites,rec=r._extravasorLimiteFixo||r._exactClipRings;
     if(!rec?.length)return null;
     // Alguns arquivos guardaram o ID de uma cópia já removida do contorno.
     // Só acompanhar a obra quando os dois recortes coincidem na escala de um pixel.
@@ -2477,23 +3830,29 @@ const encaixeExtravasor=(()=>{
     r._st=null;r._stFull=null;r.d=d;
     if(S.hidro?.dem===antiga){S.hidro.dem=d;hInvalidaD8(d);}
   }
-  async function reconstruir(L,alvo){
-    const D=L.tinSurface,estado=D.encaixeExtravasor,rs=S.rasters.filter(r=>(!alvo||r===alvo)&&vinculado(r,L));
-    const g=baciaMdtDaSuperficie(L)?.d;
-    if(!g||!rs.length)return;
-    const valido=()=>S.layers.includes(L)&&L.tinSurface===D&&D.encaixeExtravasor===estado;
-    const mesh=await malha(D,g);if(!mesh||!valido())return;
-    const dados=componentes(mesh);
+  async function reconstruir(L,alvo,aoAbrir){
+    const D=L.tinSurface,estado=D.encaixeExtravasor,rs=S.rasters.filter(r=>(!alvo||r===alvo)&&vinculado(r,L)&&(!aoAbrir||rasterMalhaSalvaDaCaixa(r)?.revisao!==estado?.revisao));
+    if(!rs.length)return;
+    const recalcularObra=!!D.mdtObraPendente;
+    if(recalcularObra&&estado?.pendente)return;
+    const terreno=recalcularObra?terrenoDaObra(L):baciaMdtDaSuperficie(L);
+    if(!terreno?.d||vinculado(terreno,L))return;
+    const g=recalcularObra?gradeDaObra(terreno.d):terreno.d._full||terreno.d;
+    if(!g?.z)return;
+    const valido=()=>S.layers.includes(L)&&L.tinSurface===D&&D.encaixeExtravasor===estado&&
+      (!recalcularObra||S.rasters.includes(terreno)&&gradeDaObra(terreno.d)===g);
+    const mesh=await baciaMalhaExata(D,g);if(!mesh||!valido())return;
+    const dados=rasterComponentesMalha(mesh);
     for(const r of rs){
       if(!valido()||!S.rasters.includes(r))continue;
       const extra=mascara(L,r),m=extra?await tinMalhaExata(dados.xs,dados.ys,dados.zs,dados.tri,0,extra,false,true):mesh;
       if(!valido()||!S.rasters.includes(r))continue;
       if(!m?.indices?.length){
         const d=r.d;trocarGrade(r,{nc:d.nc,nr:d.nr,cs:d.cs,csy:d.csy,xll:d.xll,yll:d.yll,crs:d.crs,srcCRS:d.srcCRS,z:new Float32Array(d.nc*d.nr).fill(NaN)});
-        r._tinMesh={positions:new Float64Array(0),indices:[]};r._extravasorLimiteFixo=extra;
+        r._tinMesh={positions:new Float64Array(0),indices:new Uint32Array(0)};r._extravasorLimiteFixo=extra;
         r._exactClipRings=[];renderRaster(r);projectAutoSaveRaster(r);continue;
       }
-      const v=extra?componentes(m):dados,anterior=r.d,cs=anterior.cs,dy=anterior.csy||cs;
+      const v=extra?rasterComponentesMalha(m):dados,anterior=r.d,cs=anterior.cs,dy=anterior.csy||cs;
       if(!(cs>0&&dy>0))continue;
       let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity;
       for(let i=0;i<v.xs.length;i++){xmin=Math.min(xmin,v.xs[i]);xmax=Math.max(xmax,v.xs[i]);ymin=Math.min(ymin,v.ys[i]);ymax=Math.max(ymax,v.ys[i]);}
@@ -2506,14 +3865,20 @@ const encaixeExtravasor=(()=>{
       const rings=extra?polygonClipping.intersection(ringsToPolys(D.limites),ringsToPolys(extra)).flat():D.limites;
       if(r.tinPuro)tinAnexaExato(d,v.xs,v.ys,v.zs,v.tri,0,rings);
       trocarGrade(r,d);r._tinMesh=m;r._exactClipRings=rings;r._tinSourceId=L.id;
+      if(!r.tinPuro)malhaRasterDaCaixa.set(d,{...v,mesh:m,revisao:estado?.revisao});
       if(extra)r._extravasorLimiteFixo=extra;else delete r._extravasorLimiteFixo;
       if(!extra)r._v3={...r._v3,papel:'projeto',limId:L.id};
       r._rev=(r._rev||0)+1;renderRaster(r);projectAutoSaveRaster(r);
     }
-    if(valido()){refreshUI();v3Auto();}
+    if(valido()){
+      if(!alvo&&D.mdtObraPendente){
+        delete D.mdtObraPendente;window.GeoMineSessionAutosave?.markDirty('MDT da caixa atualizado');
+      }
+      refreshUI();v3Auto();
+    }
   }
-  function atualizarProdutos(L,alvo){
-    const p=reconstruir(L,alvo).catch(err=>{
+  function atualizarProdutos(L,alvo,aoAbrir=false){
+    const p=reconstruir(L,alvo,aoAbrir).catch(err=>{
       cmdLog('Superfície da caixa '+L.name+' · '+err.message,'erro');toast(err.message);throw err;
     });
     tarefas.set(L,p);p.catch(()=>{});return p;
@@ -2524,17 +3889,46 @@ const encaixeExtravasor=(()=>{
     return {...L,features:[...base.features,...adicional],_tinClipRings:base.limites,
       tinSurface:{...D,daylightR:base.daylightR,limites:base.limites,encaixeExtravasor:null}};
   }
+  // Em arquivos antigos o fator de reamostragem pode não ter sido gravado,
+  // inclusive para a grade inteira usada para gerar a caixa.
+  function gradeDaObra(d){
+    if(d?._full?.z)return d._full;
+    if(!d?.z||d.resampled>1||rasterTemPrevia(d,rasterGradeDaFonte(d)))return null;
+    return d;
+  }
+  function terrenoDaObra(L){
+    const id=L.tinSurface.rasterId;
+    return id!=null?S.rasters.find(r=>String(r.id)===String(id)):baciaMdtDaSuperficie(L);
+  }
+  const recalculosObra=new WeakMap();
+  function atualizarAposObra(L){
+    const D=L.tinSurface;
+    if(!S.rasters.some(r=>vinculado(r,L)))return;
+    D.mdtObraPendente=true;
+    const estado=D.encaixeExtravasor,grade=gradeDaObra(terrenoDaObra(L)?.d),anterior=recalculosObra.get(D);
+    if(anterior&&anterior.estado===estado&&anterior.grade===grade)return anterior.tarefa;
+    const tarefa=atualizarProdutos(L),atual={estado,grade,tarefa};recalculosObra.set(D,atual);
+    const fim=()=>{if(recalculosObra.get(D)===atual)recalculosObra.delete(D);};
+    tarefa.then(fim,fim);return tarefa;
+  }
   function retomarComTerreno(r){
     for(const L of S.layers||[]){
-      const D=L.tinSurface;if(!D?.encaixeExtravasor?.pendente||String(D.rasterId)!==String(r.id))continue;
+      const D=L.tinSurface,estado=D?.encaixeExtravasor;
+      if(!(D?.mdtObraPendente||estado?.pendente)||vinculado(r,L)||!gradeDaObra(r.d))continue;
+      const daCaixa=r===terrenoDaObra(L);
+      if(!estado?.pendente){
+        if(daCaixa)queueMicrotask(()=>{if(S.layers.includes(L)&&L.tinSurface===D&&D.mdtObraPendente)atualizarAposObra(L);});
+        continue;
+      }
+      if(!daCaixa&&!rainOpenings(D).some(e=>String(e.alignment?.source)===String(r.id)))continue;
       queueMicrotask(()=>{
-        if(!S.layers.includes(L)||L.tinSurface!==D||!D.encaixeExtravasor?.pendente||!baciaMdtDaSuperficie(L)?.d?.z)return;
-        try{rainStoreOpenings(L,rainOpenings(D));drawLayer(L);refreshUI();}
+        if(!S.layers.includes(L)||L.tinSurface!==D||D.encaixeExtravasor!==estado)return;
+        try{rainStoreOpenings(L,rainOpenings(D),true);drawLayer(L);refreshUI();}
         catch(err){cmdLog('Encaixe do extravasor · '+err.message,'avisa');}
       });
     }
   }
-  return {preparar,instalar,malha,atualizarProdutos,retomarComTerreno,camadaBase,tarefa:L=>tarefas.get(L)||Promise.resolve()};
+  return {deObra,gradeDaObra,preparar,instalar,malha,atualizarProdutos,atualizarAposObra,retomarComTerreno,camadaBase,tarefa:L=>tarefas.get(L)||Promise.resolve()};
 })();
 window.GeoMineEncaixeSaida=encaixeExtravasor;
 function rainOpenings(D){
@@ -2555,12 +3949,15 @@ function baciaAssinaturaSaida(e){
 }
 
 function baciaGravaExtravasor(L,lista,id){
-  const antes=baciaClonaDados(rainOpenings(L.tinSurface).find(e=>e.id===id)||null);
-  rainStoreOpenings(L,lista);
+  const anteriores=rainOpenings(L.tinSurface),indice=anteriores.findIndex(e=>e.id===id);
+  const antes=baciaClonaDados(anteriores[indice]||null);
+  rainStoreOpenings(L,lista,!!antes?.pos&&!lista.some(o=>o.id===id));
   const depois=rainOpenings(L.tinSurface).find(e=>e.id===id);
   const assinatura=baciaAssinaturaSaida(depois);
   if(assinatura!==baciaAssinaturaSaida(antes)){
-    undoPush({t:'boxoutlet',project:S.projectId,L,id,antes,assinatura});
+    const acao={t:'boxoutlet',project:S.projectId,L,id,antes,assinatura};
+    if(antes&&!depois)acao.removidoEm=indice;
+    undoPush(acao);
   }
 }
 
@@ -2575,12 +3972,12 @@ function baciaBotaoDesfazerSaida(L){
   const e=rainOpenings(L?.tinSurface).find(o=>o.id===(acao?.id||selecionada));
   const salva=e?.pos&&e.dir&&!S.undo.length&&!gmUndoProdutoPendente();
   botao.hidden=!acao&&!salva;
-  if(!botao.hidden)botao.textContent=(acao?.antes?'Desfazer alteração de ':'Desfazer desenho de ')+(e?.nome||e?.id||acao.id);
+  if(!botao.hidden)botao.textContent=(Number.isInteger(acao?.removidoEm)?'Desfazer exclusão de ':acao?.antes?'Desfazer alteração de ':'Desfazer desenho de ')+(e?.nome||e?.id||acao.antes?.nome||acao.id);
 }
 
 // Um arquivo anterior pode trazer o desenho e a caixa-base, sem passos de
 // edição. Nesse caso o desfazer se refere à abertura escolhida no painel.
-function baciaDesfazSaidaSalva(peloBotao=false){
+function baciaSaidaSalvaParaDesfazer(peloBotao=false){
   const painel=document.getElementById('bcGeometriaExtravasor');
   if(S.undo.length||gmUndoProdutoPendente()||boxWorks.activeMode()!=='extravasores'||
      !painel?.getClientRects().length||!peloBotao&&!['select','pan'].includes(S.tool))return false;
@@ -2588,54 +3985,83 @@ function baciaDesfazSaidaSalva(peloBotao=false){
   const caixa=document.getElementById('bcWorkBox').value;
   const L=S.layers.find(l=>String(l.id)===caixa);
   const e=rainOpenings(L?.tinSurface).find(v=>v.id===id);
-  if(!e?.pos||!e.dir)return false;
-  baciaDesfazExtravasor({project:S.projectId,L,id,antes:null,assinatura:baciaAssinaturaSaida(e)},false);
+  return e?.pos&&e.dir?{project:S.projectId,L,id,antes:null,assinatura:baciaAssinaturaSaida(e)}:null;
+}
+function baciaDesfazSaidaSalva(peloBotao=false){
+  const acao=baciaSaidaSalvaParaDesfazer(peloBotao);
+  if(!acao)return false;
+  baciaDesfazExtravasor(acao,false);
   return true;
 }
 
 function baciaDesfazExtravasor(acao,registrada=true){
   if(registrada&&S.undo.at(-1)!==acao)return;
-  const {L,id,antes}=acao;
+  const {L,id,antes}=acao,exclusao=Number.isInteger(acao.removidoEm);
   const lista=rainOpenings(L?.tinSurface).slice(),i=lista.findIndex(e=>e.id===id);
-  if(acao.project!==S.projectId||!S.layers.includes(L)||i<0||baciaAssinaturaSaida(lista[i])!==acao.assinatura){
+  if(acao.project!==S.projectId||!S.layers.includes(L)||(!exclusao&&i<0)||baciaAssinaturaSaida(lista[i])!==acao.assinatura){
     if(registrada)S.undo.pop();
     toast('O extravasor deste comando foi substituído.');return;
   }
   if(!canEditLayer(L,true))return;
-  const nome=lista[i].nome||id,sel=S.selFeat;
-  const feicao=sel&&(sel.layer===L||sel.layerId===L.id)?L.features[sel.idx]:null;
-  if(antes)lista[i]=baciaClonaDados(antes);
+  const nome=lista[i]?.nome||antes?.nome||id,feicoes=L.features;
+  if(exclusao){
+    if(antes.pos&&antes.dir&&antes.tipo==='ret'&&!window.polygonClipping){
+      const D=L.tinSurface,aberturas=D.extravasores,ativa=S.activeId,alvo=document.getElementById('bcWorkBox').value;
+      ensurePolyClip().then(()=>{
+        if(S.undo.at(-1)!==acao||gmUndoProdutoPendente()||S.projectId!==acao.project||!S.layers.includes(L)||
+            L.tinSurface!==D||D.extravasores!==aberturas||S.activeId!==ativa||document.getElementById('bcWorkBox').value!==alvo)return;
+        baciaDesfazExtravasor(acao,registrada);
+      }).catch(err=>toast(err.message));return;
+    }
+    lista.splice(Math.min(acao.removidoEm,lista.length),0,baciaClonaDados(antes));
+  }else if(antes)lista[i]=baciaClonaDados(antes);
   else lista.splice(i,1);
-  try{rainStoreOpenings(L,lista);}
+  try{rainStoreOpenings(L,lista,true);}
   catch(err){toast(err.message);return;}
   if(registrada)S.undo.pop();
-  if(feicao){
-    let indice=L.features.indexOf(feicao);
-    if(indice<0&&feicao.props?.ORIGEM==='Extravasor')
-      indice=L.features.findIndex(f=>f.props?.ORIGEM==='Extravasor'&&f.props.EXT_ID===feicao.props.EXT_ID&&f.props.TIPO===feicao.props.TIPO);
-    if(indice<0){S.selFeat=null;clearVertices();}
-    else sel.idx=indice;
-  }
+  baciaAtualizaSelecaoSaida(L,feicoes);
   drawLayer(L);refreshUI();zApply();
-  if(feicao)highlightSel();
   if(boxWorks.activeMode()==='extravasores'&&String(L.id)===document.getElementById('bcWorkBox').value){
     boxWorks.syncBox(false,antes?id:'');
   }
   if(S._view==='v3d')v3Auto();
   window.GeoMineSessionAutosave?.markDirty('Desfazer extravasor '+nome);
   const outras=rainOpenings(L.tinSurface).some(e=>e.pos&&e.dir);
-  toast(antes?'Edição de '+nome+' desfeita.':outras?'Desenho de '+nome+' desfeito.':'Desenho de '+nome+' desfeito. Caixa sem extravasor.');
+  toast(exclusao?'Extravasor '+nome+' restaurado.':antes?'Edição de '+nome+' desfeita.':outras?'Desenho de '+nome+' desfeito.':'Desenho de '+nome+' desfeito. Caixa sem extravasor.');
 }
 
-function rainStoreOpenings(L,list){
+function baciaAtualizaSelecaoSaida(L,anteriores){
+  const daCamada=s=>s&&String(s.layerId??s.layer?.id)===String(L.id);
+  function indice(s){
+    const f=anteriores[s.idx],i=L.features.indexOf(f);
+    if(i>=0||f?.props?.ORIGEM!=='Extravasor')return i;
+    return L.features.findIndex(atual=>atual.props?.ORIGEM==='Extravasor'&&atual.props.EXT_ID===f.props.EXT_ID&&atual.props.TIPO===f.props.TIPO);
+  }
+  if(daCamada(S.selFeat)){
+    const i=indice(S.selFeat);
+    if(i<0){S.selFeat=null;clearVertices();}
+    else S.selFeat={...S.selFeat,idx:i};
+    highlightSel();
+  }
+  if(S.msel?.items?.some(daCamada)){
+    S.msel.items=S.msel.items.flatMap(s=>{
+      if(!daCamada(s))return [s];
+      const i=indice(s);return i<0?[]:[{...s,idx:i}];
+    });
+    mselHL();mselCount();
+  }
+}
+function rainStoreOpenings(L,list,atualizarObra=false){
   list=list.map(o=>({...o,...(o.alignment?{alignment:{...o.alignment,report:o.alignment.report&&{...o.alignment.report}}}:{})}));
   const D=L.tinSurface,tem=list.some(e=>e.pos&&e.dir);
-  const plano=(tem||D.encaixeExtravasor)?encaixeExtravasor.preparar(L,list):null;
+  const desenhoAnterior=L.features.some(f=>f.props?.ORIGEM==='Extravasor');
+  atualizarObra||=!!D.mdtObraPendente;
+  const plano=(tem||D.encaixeExtravasor||desenhoAnterior)?encaixeExtravasor.preparar(L,list,atualizarObra):null;
   D.extravasores=list;
   D.extravasor=list[0]||null;
   if(D.p)D.p.extravasor=D.extravasor;
   if(plano){
-    encaixeExtravasor.instalar(L,plano);
+    encaixeExtravasor.instalar(L,plano,atualizarObra);
     // A malha usa a caixa-base até terminar. Depois, a caixa sem tomadas
     // volta a aceitar as correções e edições normais de sua superfície.
     if(!tem)encaixeExtravasor.tarefa(L).then(()=>{
@@ -2647,8 +4073,8 @@ function rainStoreOpenings(L,list){
     BACIA.ultima.p.extravasor=D.extravasor;
   }
 }
-function rainGeometry(e,L){
-  if(e.alignment&&L)return boxWorks.outletGeometry(e,L,false);
+function rainGeometry(e,L,usarOriginal=false){
+  if(e.alignment&&L)return boxWorks.outletGeometry(e,L,false,usarOriginal);
   const p=e.pos,dir=e.dir,w=e.tipo==='tubo'?e.diametro:e.largura;
   if(!p||!dir||!Number.isFinite(w)||w<=0||!Number.isFinite(e.cotaSoleira))return [];
   const l=e.comp||6,end=[p[0]+dir[0]*l,p[1]+dir[1]*l],side=[-dir[1]*w/2,dir[0]*w/2];
@@ -3121,6 +4547,7 @@ function baciaArma(){
     rampaW:num('bcRampaW'), rampaI:num('bcRampaI'), rampaAz:num('bcRampaAz')||0,
     extravasor:boxWorks.activeMode()==='caixa'?{on:false}:baciaExtravasorParametros(), g
   };
+  if(p.rampaOn){try{p.rampaAngCorte=baciaAnguloDaRampaInformado();}catch(err){toast(err.message);return;}}
   if(!(p.P>0)){ toast('Confira a profundidade P'); return; }
   if(modo==='feicao'){
     const sel=document.getElementById('bcFeic'); const fid=sel? sel.value : '';
@@ -3487,6 +4914,17 @@ function baciaCotaEng(x,y, ctr,p, fundoR, arestaR, daylightR, zFundo, zAresta, z
       zAresta+baciaCorteHEmDist(offset,tanC,p,Number.isFinite(zTerr)?Math.max(0,zTerr-zAresta):1e6);
   return Number.isFinite(zTerr)?Math.min(z,zTerr):z;
 }
+function baciaAnguloTaludeRampa(p,informado=p.rampaAngCorte){
+  const angulo=Number(informado??p.angCorte??45);
+  if(!(angulo>0&&angulo<90))throw Error('O ângulo do talude lateral da rampa deve ser maior que 0° e menor que 90°.');
+  return angulo;
+}
+function baciaAnguloRampaGravado(R,p){
+  if(R.angCorte!=null)return baciaAnguloTaludeRampa(p,R.angCorte);
+  // Earlier projects saved the tangent or the horizontal/vertical run of the ramp.
+  const tan=R.tanC>0?R.tanC:R.cutSide>0?1/R.cutSide:null;
+  return tan==null?baciaAnguloTaludeRampa(p):Math.atan(tan)*180/Math.PI;
+}
 function baciaRampaCota(x,y, ctr,p, zFundo, rampaLen){
   const dirO=baciaRot(1,0,p.rampaAz);
   const proj=(x-ctr[0])*dirO[0]+(y-ctr[1])*dirO[1];
@@ -3550,7 +4988,7 @@ function baciaEscava(g, ctr, p, fundoR, arestaR, daylightR, zFundo, zAresta, ram
     if(g._bb) dNovo._bb=g._bb.slice();
     const r={id:(typeof rid!=='undefined'?rid++:Date.now()),
       name:'Bacia — superfície de projeto', d:dNovo,
-      src:{file:'bacia', at:new Date().toISOString()},
+      src:{file:'bacia', terrainOperation:'min', at:new Date().toISOString()},
       style:{mode:'hipso_hs', opacity:0.9}, visible:true, overlay:null};
     const Llim=BACIA.ultima&&(BACIA.ultima.Lfinal||BACIA.ultima.Lrampa||BACIA.ultima.Lv);
     if(Llim)r._tinSourceId=Llim.id;
@@ -3567,9 +5005,14 @@ function baciaEscava(g, ctr, p, fundoR, arestaR, daylightR, zFundo, zAresta, ram
       const Dsup=Llim&&Llim.tinSurface;
       if(Dsup&&Dsup.kind==='bacia-rampa-v1'){
         (async()=>{ try{
+          const estado=Dsup.encaixeExtravasor;
           const M=await baciaMalhaExata(Dsup,g);
-          if(M&&M.indices.length){
-            r._tinMesh={positions:M.positions,indices:M.indices};
+          if(M?.indices.length&&S.rasters.includes(r)&&Llim.tinSurface===Dsup&&Dsup.encaixeExtravasor===estado){
+            r._tinMesh=M;
+            if(estado?.modelos?.length)
+              malhaRasterDaCaixa.set(r.d,{...rasterComponentesMalha(M),mesh:M,revisao:estado.revisao});
+            else rasterGuardaFacesDoRecorte(r,M);
+            renderRaster(r);
             r._tinMethod='bacia-exata'; r._rev=(r._rev||0)+1;
             try{cmdLog('Superfície EXATA da caixa: '+(M.indices.length/3)+' triângulos — linhas e superfície no mesmo XYZ','info');}catch(_){}
             if(typeof v3Auto==='function')v3Auto();
@@ -3577,7 +5020,7 @@ function baciaEscava(g, ctr, p, fundoR, arestaR, daylightR, zFundo, zAresta, ram
         }catch(e2){ try{cmdLog('Malha exata da caixa falhou ('+(e2&&e2.message||e2)+') — usando a grade','avisa');}catch(_){} } })();
       }
     }catch(e){}
-    S.rasters.push(r);placeProductAbove(r,Llim||orig);
+    addProjectRaster(r,Llim||orig,p.treeDestination);
     projectAutoSaveRaster(r);
     try{ if(typeof renderRaster==='function') renderRaster(r); }
     catch(e){ try{ cmdLog('MDT cortado criado, mas renderRaster falhou: '+(e&&e.message||e),'avisa'); }catch(_){} }
@@ -3924,8 +5367,25 @@ async function baciaMalhaExata(D,g){
   if(D.encaixeExtravasor?.modelos.length)return encaixeExtravasor.malha(D,g);
   if(D.rampa?.cutMask){
     await ensurePolyClip();
-    const rim=D.daylightRSemRampa,base=await baciaMalhaExata({...D,rampa:null,daylightR:rim,limites:[rim]},g);
-    return boxJunction.clippedMesh(base,D.rampa);
+    const rim=D.daylightRSemRampa,salva=D.caixaSemRampa;
+    let base;
+    if(salva?.features?.length&&salva.tinSurface){
+      // As cotas das quebras (fundo, crista, bermas e encontro com o MDT)
+      // pertencem à caixa salva. Construa a malha no seu próprio sistema XY,
+      // inclusive quando apenas a prévia do MDT está disponível neste aparelho.
+      const camada={gtype:'line',crs:S.workCRS,tinSurface:salva.tinSurface,
+        features:salva.features.filter(encaixeExtravasor.deObra)};
+      const t=tinQuebrasDaCaixa(camada,null,D.cs);
+      if(t){
+        const m=await tinMalhaExata(t.xs,t.ys,t.zs,t.triangles,0,[rim],false,true);
+        if(m?.exactClip&&m.indices.length)base=m;
+      }
+    }
+    base??=await baciaMalhaExata({...D,rampa:null,daylightR:rim,limites:[rim]},g);
+    // A rampa parte da cota do fundo e só sobe. Um triângulo entre estacas
+    // pode invadir o piso em planta, mas nenhum aterro faz parte do corte.
+    const corte=polygonClipping.difference(D.rampa.cutMask,[[D.fundoR]]);
+    return corte.length?boxJunction.clippedMesh(base,{...D.rampa,cutMask:corte}):base;
   }
   const p=Object.assign({},D.p,{g}), ctr=(D.ctr||[0,0]).slice();
   const zA=+D.zAresta, zF=+D.zFundo;
@@ -4088,8 +5548,9 @@ async function baciaMalhaExata(D,g){
     const pF=R.pFundo.slice(), sE=+R.sLeft||+R.rampaLen, sD=+R.sRight||+R.rampaLen;
     const tolSolda=Math.max(.05,Math.min(2,(g.cs||1)*.75));
     const peE=[pF[0]+perp[0]*hw,pF[1]+perp[1]*hw], peD=[pF[0]-perp[0]*hw,pF[1]-perp[1]*hw];
-    const talE=baciaRampaTaludeLateral(g,p,ctr,fundoR,arestaR,dayRing,zF,zA,pF,dirO,perp,+1,hw,decl,sE);
-    const talD=baciaRampaTaludeLateral(g,p,ctr,fundoR,arestaR,dayRing,zF,zA,pF,dirO,perp,-1,hw,decl,sD);
+    const angulo=baciaAnguloRampaGravado(R,p);
+    const talE=baciaRampaTaludeLateral(g,p,ctr,fundoR,arestaR,dayRing,zF,zA,pF,dirO,perp,+1,hw,decl,sE,angulo);
+    const talD=baciaRampaTaludeLateral(g,p,ctr,fundoR,arestaR,dayRing,zF,zA,pF,dirO,perp,-1,hw,decl,sD,angulo);
     [[talE,peE],[talD,peD]].forEach(([tal,pe0])=>{
       tal.pe[0]=pe0.slice(); tal.zp[0]=zF;
       tal.encontro[0]=pe0.slice(); tal.ze[0]=zF;                   // crista nasce no pé (como a linha)
@@ -4270,18 +5731,12 @@ function baciaGeraBoca(bocaR, p, ctr){
   /* Mantém as linhas de engenharia (pés, cristas e bordas de berma), mas
      força talSym=false para retirar SOMENTE os pequenos traços decorativos
      conhecidos como cílios/dentes de talude. */
-  /* Pés, cristas e bermas entram na MESMA camada da caixa. A rotina legada
-     ainda é reaproveitada para calcular as linhas, mas a camada auxiliar é
-     absorvida e removida imediatamente. */
-  let Lsim=null;
-  try{ Lsim=baciaCriaSimbolos(Object.assign({},p,{talSym:false}),arestaR,fundoR,
-    (daylight&&daylight.length>=3)?daylight:arestaR,zAresta,zFundo,null); }catch(e){}
-  if(Lv&&Lsim){
-    (Lsim.features||[]).forEach(f=>Lv.features.push({geom:(f.geom||[]).map(q=>q.slice()),multi:false,
-      zg:(f.zg||[]).slice(),props:{...(f.props||{}),ORIGEM:'Caixa'}}));
-    try{if(Lsim.llayer)map.removeLayer(Lsim.llayer);}catch(e){}
-    const ix=S.layers.indexOf(Lsim);if(ix>=0)S.layers.splice(ix,1);
-    Lsim=null;try{drawLayer(Lv);}catch(e){}
+  if(Lv){
+    try{
+      const linhas=baciaFeicoesSimbolos({...p,talSym:false},arestaR,fundoR,
+        daylight&&daylight.length>=3?daylight:arestaR,zAresta,zFundo,null);
+      for(const f of linhas){f.props.ORIGEM='Caixa';Lv.features.push(f);}
+    }catch(e){console.warn('Linhas de berma da caixa',e);}
   }
   /* As bermas são calculadas depois da superfície principal; passa a camada
      completa uma segunda vez pelo mesmo recorte para que também os extremos
@@ -4344,10 +5799,10 @@ function baciaAntesDaRampa(U){
     mensagem:document.getElementById('bcOut')?.innerHTML};
 }
 
-function baciaRegistraRampa(acao,descricao){
+function baciaRegistraRampa(acao,descricao,saidasAplicadas=false){
   const {L}=acao,D=L.tinSurface;
   if(acao.project!==S.projectId||!S.layers.includes(L))return;
-  if(rainOpenings(D).some(o=>o.pos&&o.dir)){
+  if(!saidasAplicadas&&rainOpenings(D).some(o=>o.pos&&o.dir)){
     rainStoreOpenings(L,rainOpenings(D));drawLayer(L);
   }
   acao.descricao=descricao;
@@ -4404,7 +5859,8 @@ function baciaDesfazRampa(acao){
     if(['extravasores','rampa'].includes(boxWorks.activeMode()))boxWorks.syncBox(false);
   }
   if(mudouSaida&&rainOpenings(L.tinSurface).some(o=>o.pos&&o.dir))rainStoreOpenings(L,rainOpenings(L.tinSurface));
-  else if(L.tinSurface.encaixeExtravasor)encaixeExtravasor.atualizarProdutos(L);
+  if(acao.rampaApagada)encaixeExtravasor.atualizarAposObra(L);
+  else if(!mudouSaida&&L.tinSurface.encaixeExtravasor)encaixeExtravasor.atualizarProdutos(L);
   drawLayer(L);refreshUI();zApply();
   if(S._view==='v3d'&&typeof v3Auto==='function')v3Auto();
   window.GeoMineSessionAutosave?.markDirty('Desfazer '+acao.descricao);
@@ -4484,10 +5940,15 @@ function baciaRestauraCaixaSemRampa(U){
     if(B.tinSurface.p)B.tinSurface.p.extravasor=B.tinSurface.extravasor;
   }
   B.fields=baciaClonaDados(L.fields);
-  B.features=(B.features||[]).filter(f=>f.props?.ORIGEM!=='Extravasor');
-  if(extras.length)B.features=(B.features||[]).filter(f=>String(f.props?.ORIGEM||'')!=='Extravasor')
-    .concat(baciaClonaDados(extras));
+  const cadastro=(L.features||[]).filter(baciaLinhaCadastro);
+  // As primeiras rampas manuais incorporavam desenhos como linhas da caixa.
+  // As versões recentes guardam o cadastro em separado, inclusive edições posteriores.
+  const legados=!L.tinSurface?.rampa?.sections&&!L.tinSurface?.rampa?.cadastroPreservado
+    ?baciaRecuperaCadastroAntigo(B.features.filter(baciaLinhaCadastro),cadastro):[];
+  const semRampa=B.features.filter(encaixeExtravasor.deObra).concat(legados,cadastro);
+  B.features=semRampa.concat(extras);
   if(!baciaAplicaEstadoCamada(U,B))return false;
+  U._baseState={...U._baseState,features:baciaClonaDados(semRampa),fields:baciaClonaDados(B.fields)};
   U.Lrampa=null;U.Lfinal=null;U.rampaInfo=null;
   U.extravasorInfo=extras.length?baciaClonaDados(L.tinSurface?.extravasor):null;
   U.daylightR=(U._baseDaylightR||U.arestaR||[]).map(q=>q.slice());
@@ -4541,7 +6002,7 @@ function baciaAdotaSelecionada(){
   const fundoR=anel(D.fundoR),arestaR=anel(D.arestaR);
   if(!fundoR||fundoR.length<3||!arestaR||arestaR.length<3){
     toast('A camada selecionada não guarda a geometria da caixa');
-    return BACIA.ultima||null;
+    return specific?null:BACIA.ultima||null;
   }
   const daylightR=anel(D.daylightR)||arestaR.map(q=>q.slice());
   const rampaInfo=baciaClonaDados(D.rampa||null);
@@ -4578,7 +6039,13 @@ function baciaAtualizaBotaoMDT(){
   const rr=document.getElementById('btnBaciaRelocar');
   const lr=document.getElementById('btnBaciaLimparRampa');
   if(rr)rr.style.display=(BACIA.ultima&&BACIA.ultima.rampaInfo)?'':'none';
-  if(lr)lr.style.display=(BACIA.ultima&&BACIA.ultima.rampaInfo)?'':'none';
+  if(lr){
+    const naRampa=boxWorks.activeMode()==='rampa';
+    const caixa=naRampa?S.layers.find(l=>String(l.id)===document.getElementById('bcWorkBox').value):baciaCamadaSelecionada();
+    lr.style.display=naRampa||caixa?.tinSurface?.rampa?'':'none';
+    lr.disabled=!caixa?.tinSurface?.rampa||!canEditLayer(caixa,false);
+    lr.title=caixa?.tinSurface?.rampa?'Apagar a rampa de '+caixa.name:'Escolha uma caixa que tenha rampa.';
+  }
   const ex=document.getElementById('btnBaciaExtDesenhar');
   if(ex){
     let E=null;try{E=baciaDimensionaExtravasor(baciaExtravasorParametros());}catch(e){}
@@ -4727,7 +6194,7 @@ function baciaDetalhamento(escolha){
   if(!dir&&D.arestaR&&D.arestaR.length>1){const a=D.arestaR[0],b=D.arestaR[1],n=Math.hypot(b[0]-a[0],b[1]-a[1])||1;dir=[(b[0]-a[0])/n,(b[1]-a[1])/n];}
   dir=dir||[1,0]; const proj=todos.map(p=>(p[0]-D.ctr[0])*dir[0]+(p[1]-D.ctr[1])*dir[1]);
   let s0=Math.min(...proj),s1=Math.max(...proj),sec=[];
-  if(D.rampa?.sections){s0=0;s1=D.rampa.rampaLen;sec=D.rampa.sections.filter(row=>row.s>=0).map(row=>[row.s,row.z]);}
+  if(D.rampa?.sections){s0=0;s1=D.rampa.rampaLen;sec=D.rampa.sections.filter(row=>row.s>=0&&!row.aposEixo).map(row=>[row.s,row.z]);}
   else for(let i=0;i<=320;i++){const s=s0+(s1-s0)*i/320,x=D.ctr[0]+dir[0]*s,y=D.ctr[1]+dir[1]*s,z=tinSurfaceZ(D,x,y);if(z!=null)sec.push([s,z]);}
   const pb={x:945,y:90,w:510,h:305};c.strokeStyle='#bbb';c.strokeRect(pb.x,pb.y,pb.w,pb.h);
   c.fillStyle='#111';c.font='bold 15px Signika';c.fillText('PERFIL LATERAL — EIXO DA RAMPA',pb.x+8,pb.y+22);
@@ -4764,6 +6231,8 @@ function baciaDetalhamento(escolha){
     c.fillStyle='#777';c.font='14px Signika';c.fillText('Corte transversal não incluído.',tb.x+25,tb.y+60);
   }
   const P=D.p||{},R=D.rampa||{},META=op.meta||{};c.fillStyle='#111';c.font='13px Signika';
+  const taludeRampa=Number.isFinite(R.angCorte)
+    ? ' · talude lateral '+R.angCorte.toLocaleString('pt-BR')+'°' : '';
   const dados=[
     `Profundidade: ${(P.P||0).toFixed(2)} m`,
     `Fundo: ${D.zFundo.toFixed(2)} m · aresta: ${D.zAresta.toFixed(2)} m`,
@@ -4771,7 +6240,7 @@ function baciaDetalhamento(escolha){
     `Bermas: ${P.bermOn?'SIM':'NÃO'} · lance ${(P.talH||0).toFixed(1)} m · largura ${(P.bermW||0).toFixed(1)} m`,
     `Berma na boca: ${baciaBermaBoca(P)>0?baciaBermaBoca(P).toFixed(1)+' m':'não prevista'}`,
     `Ativação das bermas: altura ≥ ${(P.bermMinH||0).toFixed(1)} m`,
-    R.rampaLen?`Rampa: ${R.largura.toFixed(1)} m × ${R.rampaLen.toFixed(1)} m · ${((R.ir!=null?R.ir*100:100*P.P/R.rampaLen)).toFixed(1)}%`:'Rampa: —',
+    R.rampaLen?`Rampa: ${R.largura.toFixed(1)} m × ${R.rampaLen.toFixed(1)} m · ${((R.ir!=null?R.ir*100:100*P.P/R.rampaLen)).toFixed(1)}%${taludeRampa}`:'Rampa: —',
     `Extravasores previstos: ${rainOpenings(D).length} · posições em planta: ${rainOpenings(D).filter(o=>o.pos).length}`
   ];
   dados.forEach((t,i)=>c.fillText(t,55,780+i*18));
@@ -4815,7 +6284,16 @@ function baciaDetalhamento(escolha){
   txt('2. FIGURA DE IMPLANTAÇÃO E PERFIL',margem,330,23,laranja,'700');hline(342);
   const fy=360,fh=638;
   x.fillStyle='#f5f8fa';x.fillRect(margem,fy,util,fh);
-  x.drawImage(cv,0,0,W,745,margem+12,fy+12,util-24,fh-24);
+  const cropHeight=745, figureLeft=margem+12,figureTop=fy+12,figureWidth=util-24,figureHeight=fh-24;
+  x.drawImage(cv,0,0,W,cropHeight,figureLeft,figureTop,figureWidth,figureHeight);
+  let mapOnPage=null;
+  if(op.planta){
+    const dw=bx.w-2*pad,dh=bx.h-2*pad;
+    const map={crs:Q.L.crs||S.workCRS,rect:[bx.x+pad,bx.y+pad,dw,dh],
+      bounds:[xmin,ymin,xmin+dw/sc,ymin+dh/sc]};
+    const pixelMap=pdfPlaceMap(map,figureLeft,figureTop,figureWidth/W,figureHeight/cropHeight);
+    mapOnPage=pdfPlaceMap(pixelMap,0,0,210/RW,297/RH);
+  }
   txt('Figura 1 — Planta construtiva, corte longitudinal e corte transversal da caixa.',margem,1025,17,cinza,'400');
 
   txt('3. QUADRO GEOMÉTRICO E CONSTRUTIVO',margem,1072,23,laranja,'700');hline(1084);
@@ -4829,7 +6307,7 @@ function baciaDetalhamento(escolha){
     ['Talude interno / corte',`${fmt(P.angInt,1)}° / ${fmt(P.angCorte,1)}°`],
     ['Bermas',P.bermOn?`a cada ${fmt(P.talH,1)} m · largura ${fmt(P.bermW,1)} m`:'não previstas'],
     ['Berma na boca',baciaBermaBoca(P)>0?`${fmt(baciaBermaBoca(P),1)} m, na cota da aresta`:'não prevista'],
-    ['Rampa de acesso',R.rampaLen?`${fmt(R.largura,1)} × ${fmt(R.rampaLen,1)} m · ${fmt((R.ir!=null?R.ir*100:100*prof/R.rampaLen),1)}%`:'não prevista'],
+    ['Rampa de acesso',R.rampaLen?`${fmt(R.largura,1)} × ${fmt(R.rampaLen,1)} m · ${fmt((R.ir!=null?R.ir*100:100*prof/R.rampaLen),1)}%${taludeRampa}`:'não prevista'],
     ['Saída / extravasor',extResumo]
   ];
   let ry=1118;rows.forEach((r,i)=>{
@@ -4987,18 +6465,37 @@ function baciaDetalhamento(escolha){
     all.toBlob(b=>{if(b)download(b,'memorial_descritivo_caixa_retencao.png');else toast('Use o PDF para exportar todas as páginas neste dispositivo');},'image/png');
   });
   document.getElementById('bdPDF').onclick=e=>withPages(e.currentTarget,pages=>{
-    const pags=pages.map(pg=>({jpeg:b64ToBytes(pg.toDataURL('image/jpeg',0.94).split(',')[1]),PW:210,PH:297,pxW:RW,pxH:RH}));
+    const pags=pages.map(pg=>({jpeg:b64ToBytes(pg.toDataURL('image/jpeg',0.94).split(',')[1]),PW:210,PH:297,pxW:RW,pxH:RH,geo:pg===rc?mapOnPage:null}));
     download(buildPDFmulti(pags),'memorial_descritivo_caixa_retencao.pdf');toast('Memorial descritivo e hidráulico exportado em PDF');
   });
+}
+function baciaAnguloDaRampaInformado(){
+  const campo=document.getElementById('bcRampSideAngle'),texto=campo.value.trim();
+  if(!texto)return null;
+  const angulo=Number(texto.replace(',','.'));
+  if(!/^[+]?(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(texto)||!(angulo>0&&angulo<90)){
+    throw Error('Informe um ângulo lateral da rampa maior que 0° e menor que 90°, ou deixe o campo em branco para usar o talude da caixa.');
+  }
+  return angulo;
+}
+function baciaMostraAnguloDaRampa(D){
+  const campo=document.getElementById('bcRampSideAngle');
+  const caixa=D?.p?.angCorte??document.getElementById('bcAngCorte').valueAsNumber;
+  campo.placeholder=Number.isFinite(caixa)?String(caixa).replace('.',','):'45';
+  const proprio=D?.rampa?D.p?.rampaAngCorte:null;
+  campo.value=Number.isFinite(proprio)?String(proprio).replace('.',','):'';
 }
 /* Arma ou reloca a rampa. Na relocação, a camada final é guardada para que
    Esc ou qualquer falha restaure integralmente a posição anterior. */
 function baciaArmaRampaBotao(relocar){
   const independent=boxWorks.activeMode()==='rampa';
   if(independent&&document.getElementById('bcRampMethod').value==='guide')return boxWorks.guidedRamp();
+  if(independent&&document.getElementById('bcRampCriteria').value==='elevation')return boxWorks.armarPartida();
   const U=baciaAdotaSelecionada();
   if(!U){ toast('Selecione a camada de uma caixa (ou crie uma) antes de indicar a rampa'); return; }
   const num=id=>parseFloat(String((document.getElementById(id)||{}).value).replace(',','.'));
+  let anguloLateral;
+  try{anguloLateral=baciaAnguloDaRampaInformado();}catch(err){toast(err.message);return;}
   if(!canEditLayer(U.Lv,true))return;
   const historico=baciaAntesDaRampa(U);
   if(independent){
@@ -5027,22 +6524,70 @@ function baciaArmaRampaBotao(relocar){
     state:baciaCapturaEstadoBase(U.Lv),rampaInfo:baciaClonaDados(U.rampaInfo),
     daylightR:baciaClonaDados(U.daylightR),extravasorInfo:baciaClonaDados(U.extravasorInfo)
   };
-  baciaArmaRampa(U.Lv,U.p,U.ctr,U.fundoR,U.daylightR||U.arestaR,U.zFundo,U.zAresta,!!relocar,historico);
+  baciaArmaRampa(U.Lv,{...U.p,rampaAngCorte:anguloLateral},U.ctr,U.fundoR,U.daylightR||U.arestaR,U.zFundo,U.zAresta,!!relocar,historico);
 }
-function baciaLimpaRampa(){
-  const U=baciaAdotaSelecionada();if(!U||!U.rampaInfo){toast('Não há rampa para limpar');return;}
-  if(!canEditLayer(U.Lv,true))return;
-  const historico=baciaAntesDaRampa(U);
-  delete U._relocarRollback;
-  delete U._rampaTransaction;
-  if(!baciaRestauraCaixaSemRampa(U)){toast('Não foi possível restaurar a caixa original');return;}
-  BACIA_RAMPA=null;if(typeof setTool==='function')setTool('select');
-  baciaAtualizaBotaoMDT();
-  const out=document.getElementById('bcOut');
-  if(out)out.innerHTML+='<br><b>Rampa removida.</b> A geometria original da caixa foi restaurada.';
-  baciaRegistraRampa(historico,'remoção da rampa de limpeza');
-  boxWorks.refreshResults(U);window.GeoMineSessionAutosave?.markDirty('Remoção da rampa de limpeza');
-  toast('Rampa removida; caixa original restaurada');
+function baciaLinhaCadastro(f){
+  return !encaixeExtravasor.deObra(f)&&!['Extravasor','Caixa + extravasor'].includes(f.props?.ORIGEM);
+}
+function baciaRecuperaCadastroAntigo(base,atuais){
+  const id=f=>f.id??f.fid??f.props?.FID??f.props?.OBJECTID??null;
+  const atributos=f=>JSON.stringify(Object.entries(f.props||{}).sort(([a],[b])=>a.localeCompare(b)));
+  const porAtributos=new Map();
+  for(const f of base){
+    const chave=atributos(f);porAtributos.set(chave,(porAtributos.get(chave)||0)+1);
+  }
+  return base.filter(f=>!atuais.some(g=>
+    id(f)!=null&&id(g)!=null&&String(id(f))===String(id(g))||
+    JSON.stringify(f.geom)===JSON.stringify(g.geom)||
+    Object.keys(f.props||{}).length&&porAtributos.get(atributos(f))===1&&atributos(f)===atributos(g)));
+}
+async function baciaLimpaRampa(){
+  const U=baciaAdotaSelecionada(),L=U?.Lv;
+  const caixaEscolhida=()=>boxWorks.activeMode()==='rampa'
+    ?S.layers.find(l=>String(l.id)===document.getElementById('bcWorkBox').value)
+    :baciaCamadaSelecionada();
+  if(!L||L!==caixaEscolhida()||!L.tinSurface?.rampa){toast('Selecione a caixa que contém a rampa a apagar.');return;}
+  if(!canEditLayer(L,true))return;
+  const D=L.tinSurface,projeto=S.projectId;
+  if(!window.polygonClipping&&rainOpenings(D).some(o=>o.tipo==='ret'&&o.pos&&o.dir))await ensurePolyClip();
+  if(S.projectId!==projeto||L!==caixaEscolhida()||!S.layers.includes(L)||D!==L.tinSurface||!D.rampa||!canEditLayer(L,true))return;
+
+  const base=baciaBaseSemRampa(L,U.g);
+  if(!base?.tinSurface||!base.features?.length){toast('Não foi possível recuperar a geometria da caixa sem a rampa.');return;}
+  const B=base.tinSurface;
+  B.rampa=null;delete B.encaixeExtravasor;delete B.volumeEscavacao;delete B.celulasVolume;
+  const atuais=L.features.filter(baciaLinhaCadastro);
+  const feicoes=base.features.filter(encaixeExtravasor.deObra);
+  // No traçado manual antigo, as linhas CAD da caixa eram convertidas em
+  // segmentos com origem Caixa. O registro anterior guarda o desenho inteiro.
+  if(!D.rampa.sections&&!D.rampa.cadastroPreservado){
+    feicoes.push(...baciaRecuperaCadastroAntigo(base.features.filter(baciaLinhaCadastro),atuais));
+  }
+  feicoes.push(...atuais,...L.features.filter(f=>f.props?.ORIGEM==='Extravasor'));
+  const saidas=baciaClonaDados(rainOpenings(D));
+  B.extravasores=saidas;B.extravasor=saidas[0]||baciaClonaDados(D.extravasor||D.p?.extravasor||null);
+  if(B.p)B.p.extravasor=B.extravasor;
+  if('chuvaCritica' in D)B.chuvaCritica=D.chuvaCritica;else delete B.chuvaCritica;
+  // Prepare o encaixe dos extravasores antes de alterar a camada. Se o
+  // terreno não admitir o encaixe, a rampa e o histórico continuam íntegros.
+  const plano=saidas.some(o=>o.pos&&o.dir)?encaixeExtravasor.preparar({...L,tinSurface:B,features:feicoes},saidas,true):null;
+  const historico=baciaAntesDaRampa(U),anteriores=L.features;
+  L.tinSurface=B;L.features=feicoes;L._tinClipRings=base.clip||B.limites;
+  delete L._baciaIntersecao;delete L._baciaTopoVersion;
+  U.rampaInfo=null;U.Lrampa=null;U.Lfinal=null;U._baseState=null;
+  U._baseDaylightR=U.daylightR=B.daylightR;U.extravasorInfo=B.extravasor;U.p.extravasor=B.extravasor;
+  delete U.volumeEscavacao;delete U._relocarRollback;delete U._rampaTransaction;
+  if(BACIA_RAMPA?.Lv===L){BACIA_RAMPA=null;setTool('select');}
+  if(plano)encaixeExtravasor.instalar(L,plano,true);else encaixeExtravasor.atualizarAposObra(L);
+  baciaAtualizaSelecaoSaida(L,anteriores);
+  historico.rampaApagada=true;
+  baciaRegistraRampa(historico,'exclusão da rampa',true);
+  drawLayer(L);highlightSel();refreshUI();zApply();
+  if(S._view==='v3d'&&typeof v3Auto==='function')v3Auto();
+  baciaAtualizaBotaoMDT();boxWorks.refreshResults(U);
+  baciaMostraAnguloDaRampa(L.tinSurface);
+  window.GeoMineSessionAutosave?.markDirty('Rampa apagada');
+  toast('Rampa apagada de '+L.name+'.');
 }
 /* gera o MDT cortado (escavado) no limite da última bacia criada */
 function baciaGeraMDTCortado(){
@@ -5114,6 +6659,12 @@ function baciaRampaBackstop(){
 async function baciaRampaClick(latlng){
   const R=BACIA_RAMPA,U=BACIA.ultima;
   if(!R||!U||U.Lv!==R.Lv||R.gerando)return;
+  if(R.porCota){
+    BACIA_RAMPA=null;setTool('select');
+    if(boxWorks.activeMode()!=='rampa'||document.getElementById('bcRampCriteria').value!=='elevation'||document.getElementById('bcRampMethod').value!=='map'||String(R.Lv.id)!==document.getElementById('bcWorkBox').value)return;
+    const p=fromWGS(R.Lv.crs||S.workCRS,latlng.lng,latlng.lat);
+    return boxWorks.guidedRamp(false,baciaChegadaOrtogonal(p[0],p[1],U.fundoR,U.ctr));
+  }
   R.gerando=true;
   const historico=R.historico||baciaAntesDaRampa(U);
   const vigente=()=>R===BACIA_RAMPA&&BACIA.ultima===U&&S.projectId===historico.project&&S.layers.includes(R.Lv);
@@ -5215,7 +6766,7 @@ async function baciaGeraRampa(Lv, p, ctr, fundoR, bocaR, zFundo, zMin, pDest, di
   const dirO=(dirForcada&&isFinite(dirForcada[0])&&isFinite(dirForcada[1]))
     ? [dirForcada[0],dirForcada[1]] : [dx/dn,dy/dn];
   const perp=[-dirO[1],dirO[0]], hw=p.rampaW/2;
-  const tanC=Math.tan(p.angCorte*Math.PI/180);
+  const angCorte=baciaAnguloTaludeRampa(p),tanC=Math.tan(angCorte*Math.PI/180);
   const ir=p.rampaI/100, rampaLen=p.P/ir;
   const pFundo=[pDest[0], pDest[1]];                          // pé da rampa = ponto tocado (no fundo)
   const pTopo =[pFundo[0]+dirO[0]*rampaLen, pFundo[1]+dirO[1]*rampaLen]; // sobe p/ fora até o terreno
@@ -5260,7 +6811,7 @@ async function baciaGeraRampa(Lv, p, ctr, fundoR, bocaR, zFundo, zMin, pDest, di
     const ring=bordaPista.concat(bordaTopo.slice().reverse()); ring.push(ring[0].slice());
     const zg=zgP.concat(zgT.slice().reverse()); zg.push(zg[0]);
     feats.push({geom:ring, multi:false, zg,
-      props:{TIPO:'Rampa — talude '+(lado<0?'esq.':'dir.'), DECL_PCT:+p.angCorte.toFixed(1)}});
+      props:{TIPO:'Rampa — talude '+(lado<0?'esq.':'dir.'), DECL_PCT:+angCorte.toFixed(1)}});
     ladosInfo.push({lado,ring:ring.map(q=>q.slice()),bp:bordaPista.map(q=>q.slice()),
       bt:bordaTopo.map(q=>q.slice()),zp:zgP.slice(),zt:zgT.slice()});
   }
@@ -5388,13 +6939,13 @@ async function baciaGeraRampa(Lv, p, ctr, fundoR, bocaR, zFundo, zMin, pDest, di
        entre seções que apenas se sobrepunham em planta. */
     Lnovo.tinSurface={
       kind:'bacia-rampa-v1',cs:g.cs||1,ctr:ctr.slice(),
-      p:{P:p.P,angInt:p.angInt,angCorte:p.angCorte,bermOn:!!p.bermOn,
+      p:{P:p.P,angInt:p.angInt,angCorte:p.angCorte,rampaAngCorte:p.rampaAngCorte??null,bermOn:!!p.bermOn,
         talH:p.talH,bermW:p.bermW,bermMinH:p.bermMinH,talSym:!!p.talSym,bermBoca:baciaBermaBoca(p),C:p.C,L:p.L,ang:p.ang,
         extravasor:p.extravasor||null},
       fundoR:fecha(fundoR),arestaR:fecha(arestaProjeto),
       daylightR:base.map(q=>q.slice()),zFundo,zAresta:zMin,
       limites:contorno.flatMap(f=>f.geom.map(r=>r.map(q=>q.slice()))),
-      rampa:{pFundo:pFundo.slice(),dirO:dirO.slice(),rampaLen,P:p.P,largura:p.rampaW,
+      rampa:{pFundo:pFundo.slice(),dirO:dirO.slice(),rampaLen,P:p.P,largura:p.rampaW,angCorte,tanC,cutSide:1/tanC,
         pista:pista.map(q=>q.slice()),lados:ladosInfo},
       extravasor:p.extravasor||null
     };
@@ -5404,7 +6955,7 @@ async function baciaGeraRampa(Lv, p, ctr, fundoR, bocaR, zFundo, zMin, pDest, di
   if(Lnovo){
     const antiga=BACIA.ultima&&BACIA.ultima.Lsim;
     if(antiga){ antiga.visible=false; try{ drawLayer(antiga); }catch(e){} }
-    try{ Lsim=baciaCriaSimbolos(p,arestaProjeto,fundoR,base,zMin,zFundo,pista);placeProductAbove(Lsim,Lnovo); }catch(e){}
+    try{ Lsim=baciaCriaSimbolos(p,arestaProjeto,fundoR,base,zMin,zFundo,pista);if(!treePlacedAtSelection.has(Lsim))placeProductAbove(Lsim,Lnovo); }catch(e){}
     S.activeId=Lnovo.id;
   }
   // desliga a camada só-da-caixa (mantém no projeto, mas a nova é a boa)
@@ -5417,7 +6968,7 @@ async function baciaGeraRampa(Lv, p, ctr, fundoR, bocaR, zFundo, zMin, pDest, di
     BACIA.ultima.rampaInfo={ pista: pista.slice(), pFundo:[pFundo[0],pFundo[1]], dirO:[dirO[0],dirO[1]], rampaLen, P:p.P };
   }
   const out=document.getElementById('bcOut');
-  if(out) out.innerHTML+='<br><b>Rampa criada</b> · '+p.rampaW+' m × '+rampaLen.toFixed(1)+' m ('+p.rampaI+'%), taludes a '+p.angCorte+'°'+
+  if(out) out.innerHTML+='<br><b>Rampa criada</b> · '+p.rampaW+' m × '+rampaLen.toFixed(1)+' m ('+p.rampaI+'%), taludes a '+angCorte+'°'+
     '<br><span style="color:var(--ink-dim)">Um único contorno externo; fundo, aresta, pista e taludes com Z por vértice, prontos para TIN e perfis.</span>';
   try{ baciaAtualizaBotaoMDT(); }catch(e){}
   toast('Caixa e rampa fundidas em uma única camada');
@@ -5479,8 +7030,8 @@ function baciaRampaIntersecao(g,pFundo,dirO,perp,afast,zFundo,decl,maxBase){
    talude de corte alcançar a caixa/MDT. As pontas coincidem com a pista, por
    isso o polígono lateral é soldável ao daylight da caixa sem remendos. */
 function baciaRampaTaludeLateral(g,p,ctr,fundoR,arestaR,bocaR,zFundo,zAresta,
-  pFundo,dirO,perp,lado,largura,decl,comprimento){
-  const tanC=Math.tan((p.angCorte||45)*Math.PI/180);
+  pFundo,dirO,perp,lado,largura,decl,comprimento,anguloInformado=p.rampaAngCorte){
+  const tanC=Math.tan(baciaAnguloTaludeRampa(p,anguloInformado)*Math.PI/180);
   const ds=Math.max(.5,Math.min(2,g.cs||1));
   const dt=Math.max(.35,Math.min(1.5,(g.cs||1)*.5));
   const n=Math.max(2,Math.ceil(comprimento/ds));
@@ -5573,9 +7124,9 @@ function baciaRampaTaludeLateral(g,p,ctr,fundoR,arestaR,bocaR,zFundo,zAresta,
       let zeMax=-Infinity;for(let i=0;i<ze.length;i++)if(Number.isFinite(ze[i])&&ze[i]>zeMax)zeMax=ze[i];
       const hExt=zeMax-zAresta;
       if(baciaUsaBermas(p,hExt)){
-        const kMax=Math.min(24,Math.floor((hExt-1e-7)/p.talH));
+        const kMax=Math.min(24,Math.floor((hExt-1e-7)/p.talH)),tanCaixa=Math.tan(p.angCorte*Math.PI/180);
         for(let k=1;k<=kMax;k++){
-          const h=k*p.talH,dPe=baciaBermaBoca(p)+h/tanC+(k-1)*p.bermW;
+          const h=k*p.talH,dPe=baciaBermaBoca(p)+h/tanCaixa+(k-1)*p.bermW;
           const rPe=bufferPoligono(fecha(arestaR),dPe,false,8);
           const rCr=bufferPoligono(fecha(arestaR),dPe+p.bermW,false,8);
           if(rPe&&rPe.length>2)quebras.push(fecha(rPe));
@@ -5602,7 +7153,8 @@ function baciaRampaTaludeLateral(g,p,ctr,fundoR,arestaR,bocaR,zFundo,zAresta,
         const zq=superficie(q[0],q[1]);
         if(Math.hypot(q[0]-A[0],q[1]-A[1])<1e-6||Math.hypot(q[0]-B[0],q[1]-B[1])<1e-6)continue;
         encontro.splice(i,0,[q[0],q[1]]);
-        ze.splice(i,0,Number.isFinite(zq)?zq:aIns.zh);
+        const colapsado=Math.hypot(q[0]-aIns.B[0],q[1]-aIns.B[1])<1e-6;
+        ze.splice(i,0,colapsado?aIns.zr:(Number.isFinite(zq)?zq:aIns.zh));
         pe.splice(i,0,aIns.B);
         zp.splice(i,0,aIns.zr);
         ss.splice(i,0,sIns);
@@ -5890,6 +7442,9 @@ function baciaReparaLinhasExistentes(L){
     const m=baciaMdtDaSuperficie(L);
     if(m?.d&&boxWorks.repair(L,m.d))return {changed:true,added:0,intersecao:{ok:true,nos:L.tinSurface.intersecaoNos||0}};
   }
+  // As bermas da rampa por seções já foram cortadas por sua máscara de escavação.
+  // O reparo legado abaixo trabalha com linhas de pé e crista do traçado anterior.
+  if(R?.sections)return {changed:false,added:0};
   let bermaRecuperada=0;
   /* Versões anteriores apagavam por nome a berma inteira ao pôr a rampa.
      Reabrir esses projetos recupera só essa linha, cortada pelo corredor,
@@ -5909,7 +7464,6 @@ function baciaReparaLinhasExistentes(L){
      união 2D. Ao abrir o projeto, localiza o MDT correspondente e refaz o
      produto construtivo pelo mesmo método da cava. A versão impede trabalho
      repetido em todo refresh. */
-  if(R?.sections)return {changed:false,added:0};
   if(+D.intersecaoVersion<2){
     const M=baciaMdtDaSuperficie(L);
     if(M&&M.d)try{inter=baciaAplicaIntersecaoSuperficie(L,M.d,{soldar:false});}catch(e){
@@ -5951,6 +7505,17 @@ baciaGeraRampa = async function(Lv,p,ctr,fundoR,bocaR,zFundo,zMin,pDest,dirForca
   const dirO=(dirForcada&&isFinite(dirForcada[0])&&isFinite(dirForcada[1]))
     ?[dirForcada[0],dirForcada[1]]:[dx/dn,dy/dn];
   const dl=Math.hypot(dirO[0],dirO[1])||1;dirO[0]/=dl;dirO[1]/=dl;
+  const U=BACIA.ultima;
+  if(U?.Lv===Lv&&g&&!g.vazia&&(baciaBermaBoca(p)>0||Lv.features.some(f=>encaixeExtravasor.deObra(f)&&/^Berma (interna|externa)/i.test(f.props?.TIPO||'')))){
+    showLoad('Calculando o encontro da rampa com a caixa e o terreno…');
+    try{
+      await ensurePolyClip();
+      if(!vigente())return;
+      if(!canEditLayer(Lv,true))throw Error('A camada da caixa está bloqueada.');
+      boxWorks.aplicarRampaReta(Lv,U,p,pDest,dirO);
+    }finally{hideLoad();}
+    return;
+  }
   const perp=[-dirO[1],dirO[0]],hw=Math.max(.1,p.rampaW/2);
   const decl=Math.max(.0001,p.rampaI/100);
   const baseLen=Math.max(1,p.P/decl);
@@ -6070,7 +7635,9 @@ baciaGeraRampa = async function(Lv,p,ctr,fundoR,bocaR,zFundo,zMin,pDest,dirForca
   /* Só o limite antigo é substituído pelo encontro caixa+rampa. "Boca"
      também faz parte do nome da BERMA: filtrá-la apagava todo o perímetro,
      inclusive os trechos que não têm contato algum com a rampa. */
-  const semIntersecao=baciaCaixaParaLinhas(encaixeExtravasor.camadaBase(Lv),corredor).filter(f=>
+  const caixaSemSaida=encaixeExtravasor.camadaBase(Lv);
+  const cadastroPreservado=caixaSemSaida.features.filter(baciaLinhaCadastro);
+  const semIntersecao=baciaCaixaParaLinhas({features:caixaSemSaida.features.filter(f=>!baciaLinhaCadastro(f))},corredor).filter(f=>
     !/^(?:Crista do corte \/ encontro com terreno|Limite externo|Contorno fundido|Boca(?:\s*\/\s*daylight)?|Daylight)$/i
       .test(String((f.props||{}).TIPO||'')));
   /* Consolida também os pés/cristas das bermas. Os cílios nunca entram aqui:
@@ -6110,10 +7677,11 @@ baciaGeraRampa = async function(Lv,p,ctr,fundoR,bocaR,zFundo,zMin,pDest,dirForca
   }
   /* Polígono técnico apenas em memória para recortar o raster da pista.
      Não entra como feição e não aparece no painel de camadas. */
+  const angCorte=baciaAnguloTaludeRampa(p),tanC=Math.tan(angCorte*Math.PI/180);
   const rampaInfo={
     pista:pista.map(q=>q.slice()),pFundo:pFundo.slice(),dirO:dirO.slice(),
     perp:perp.slice(),hw,ir:decl,sLeft:esq.s,sCenter:eixoLenFinal,sRight:dir.s,
-    rampaLen:eixoLenFinal,P:decl*eixoLenFinal,largura:p.rampaW,tanC:Math.tan((p.angCorte||45)*Math.PI/180),
+    rampaLen:eixoLenFinal,P:decl*eixoLenFinal,largura:p.rampaW,angCorte,tanC,cutSide:1/tanC,
     corredor:corredor.map(q=>q.slice()),limiteUnico:limiteUnico.map(q=>q.slice()),
     taludes:{esq:talE.encontro.map(q=>q.slice()),dir:talD.encontro.map(q=>q.slice())},
     interseccao:limiteUnico.map(q=>q.slice()),bermasContinuadas:bermasRampa.length
@@ -6124,7 +7692,7 @@ baciaGeraRampa = async function(Lv,p,ctr,fundoR,bocaR,zFundo,zMin,pDest,dirForca
        rampa permanece estritamente linear, como linha de quebra. */
     const descricaoSuperficie={
       kind:'bacia-rampa-v1',cs:g.cs||1,ctr:ctr.slice(),rampaLocalVersion:1,
-      p:{P:p.P,angInt:p.angInt,angCorte:p.angCorte,bermOn:!!p.bermOn,
+      p:{P:p.P,angInt:p.angInt,angCorte:p.angCorte,rampaAngCorte:p.rampaAngCorte??null,bermOn:!!p.bermOn,
         talH:p.talH,bermW:p.bermW,bermMinH:p.bermMinH,talSym:false,bermBoca:baciaBermaBoca(p),C:p.C,L:p.L,ang:p.ang,
         extravasor:p.extravasor||null},
       fundoR:(fundoR||[]).map(q=>q.slice()),
@@ -6177,6 +7745,7 @@ baciaGeraRampa = async function(Lv,p,ctr,fundoR,bocaR,zFundo,zMin,pDest,dirForca
         rampaInfo.limiteUnico=interFinal.ring.map(q=>q.slice());
         rampaInfo.interseccao=interFinal.ring.map(q=>q.slice());
       }
+      rampaInfo.cadastroPreservado=true;Lr.features.push(...cadastroPreservado);
       if(repTopo.changed)try{drawLayer(Lr);}catch(e){}
     }
     BACIA.ultima.Lrampa=Lr;
@@ -6201,7 +7770,7 @@ baciaGeraRampa = async function(Lv,p,ctr,fundoR,bocaR,zFundo,zMin,pDest,dirForca
   const fallback=[esq,eixo,dir].some(h=>h.fallback);
   const out=document.getElementById('bcOut');
   if(out)out.innerHTML+='<br><b>Camada final da caixa e rampa criada em linhas 3D</b> · largura '+
-    p.rampaW+' m · declividade '+p.rampaI+'% · eixo '+eixo.s.toFixed(1)+' m'+
+    p.rampaW+' m · declividade '+p.rampaI+'% · eixo '+eixo.s.toFixed(1)+' m · taludes laterais a '+angCorte+'°'+
     (bermasRampa.length?'<br><b>Bermas da rampa:</b> '+bermasRampa.length+
       ' linha(s) de mesma cota unida(s) às bermas da caixa.':'')+
     '<br><span style="color:var(--ink-dim)">Inclui fundo, pés, cristas, bermas, chegada, eixo, bordas e encontro com o MDT. Somente os cílios decorativos foram retirados.</span>'+
@@ -6295,6 +7864,7 @@ function baciaDaylight(arestaR, ctr, g, zgAresta, p){
 
 function drenClick(latlng){
 
+  if(S._drenBuf&&S._drenCalculando===S._drenBuf)return;
   if(!S._drenBuf) S._drenBuf=[];
   // Guard contra DUPLO registro: um mesmo toque dispara pointerup (backstop) E
   // click (Leaflet). Sem isto, cada vértice virava um PAR de pontos a ~0,1 m,
@@ -6310,48 +7880,67 @@ function drenClick(latlng){
   const buf=S._drenBuf;
   if(buf.length){
     const prev=buf[buf.length-1];
-    const cprev=fromWGS(S.workCRS, prev[1], prev[0]);
-    const cnow=fromWGS(S.workCRS, latlng.lng, latlng.lat);
-    if(Math.hypot(cnow[0]-cprev[0], cnow[1]-cprev[1])<0.20){ return; }   // < 20 cm: ignora
+    if(map.distance(prev,latlng)<0.20)return;   // < 20 cm: ignora
   }
   S._drenBuf.push([latlng.lat,latlng.lng]);
   drenRedrawTmp();
   // prévia da cota no ponto tocado
-  const d=drenGrade(); if(d){ const c=fromWGS(S.workCRS,latlng.lng,latlng.lat); let z=null;
-    try{ z=sampleZbil(d,c[0],c[1]); }catch(e){}
-    cmdLog(`ponto ${S._drenBuf.length}${z!=null?` · cota ${z.toFixed(2)} m`:''}`,'info'); }
+  const id=S._drenConfig?.mdt,fonte=drenProjeto.fontes().find(r=>String(r.id)===id);
+  if(fonte){
+    const pt=fromWGS(S.workCRS,latlng.lng,latlng.lat),d=fonte.d._full||fonte.d;
+    const z=GeoMineVectorDrape.sample({r:fonte,d,crs:d.crs||d.srcCRS||fonte.crs||S.workCRS},...pt);
+    cmdLog('Ponto '+buf.length+(Number.isFinite(z)?' · '+fonte.name+' · '+z.toFixed(2)+' m':''),'info');
+  }
 }
-function drenFinaliza(){
-  const buf=S._drenBuf||[];
-  if(S._drenTmp){ try{ map.removeLayer(S._drenTmp); }catch(e){} S._drenTmp=null; }
-  S._drenBuf=null;
-  try{ setTool('select'); }catch(e){ S.tool='select'; }
-  const b=document.getElementById('btnDrenDraw'); if(b) b.textContent='✏ Desenhar feição';
-  if(buf.length<2){ toast('A feição precisa de ao menos 2 pontos'); return; }
-  const tipoKey=S._drenTipo||'dreno';
-  const d=drenGrade();
-  let ptsCRS=buf.map(([lat,lng])=>{ const c=fromWGS(S.workCRS,lng,lat); return [c[0],c[1]]; });
-  ptsCRS=drenLimpaVertices(ptsCRS);       // remove vértices redundantes (< 20 cm) e colineares
-  if(ptsCRS.length<2){ toast('A feição precisa de ao menos 2 pontos distintos'); return; }
-  const G=drenDadosGeom(ptsCRS, d);
-  const rev=DREN_TIPOS[tipoKey].rev || (document.getElementById('drenRevest')||{}).value || 'Concreto liso';
-  const secao=drenSecaoPadraoStr(tipoKey);
-  const feat={geom:ptsCRS, multi:true, zg:G.z.map(v=>v==null?NaN:v),
-    props:{ NOME:(S._drenNome||DREN_TIPOS[tipoKey].nome+' 1'), TIPO:DREN_TIPOS[tipoKey].nome, REVEST:rev,
-      COTA_INI:G.COTA_INI, COTA_FIM:G.COTA_FIM, DESNIVEL_M:G.DESNIVEL_M,
-      COMP_2D:G.COMP_2D, COMP_3D:G.COMP_3D, DECL_PCT:G.DECL_PCT, DECL_GR:G.DECL_GR,
-      SENTIDO:G.SENTIDO, SECAO:secao, S0_PCT:null, Q_PROJ_M3S:null, V_MS:null }};
-  const L=drenCamada(tipoKey);
+function drenValoresCalculados(G){
+  const {z,zIni,zFim,dH,...props}=G;
+  return props;
+}
+function drenFeicaoCalculada(resultado,cfg,tipoKey,crs,nome,anterior){
+  const {geom,zg,G,obra}=resultado;
+  return {...anterior,geom:geom.map(p=>drenProjeto.converter(p,S.workCRS,crs)),zg,multi:false,drenObra:obra,drenCalculo:null,
+    props:{...anterior?.props,NOME:nome,TIPO:DREN_TIPOS[tipoKey].nome,REVEST:cfg.revest,
+      ...drenValoresCalculados(G),MDT:obra.nome,MDT_ID:String(obra.mdt),SECAO:drenSecaoPadraoStr(tipoKey,obra.secao),
+      S0_PCT:anterior?.props?.S0_PCT??null,Q_PROJ_M3S:anterior?.props?.Q_PROJ_M3S??null,V_MS:null}};
+}
+async function drenFinaliza(){
+  const buf=S._drenBuf||[],tipoKey=S._drenTipo||'dreno';
+  if(S._drenCalculando===buf)return;
+  if(buf.length<2){toast('A feição precisa de ao menos dois pontos.');return;}
+  const pts=buf.map(([lat,lng])=>fromWGS(S.workCRS,lng,lat));
+  const camadas=S.layers,continua=S._drenCont,orig=continua?.L.features[continua.idx],nome=S._drenNome;
+  const instante=JSON.stringify(buf),valido=()=>S._drenBuf===buf&&S.layers===camadas&&S.tool==='dren'&&
+    (!continua||S.layers.includes(continua.L)&&continua.L.features[continua.idx]===orig);
+  let resultado,cfg;
+  S._drenCalculando=buf;
+  try{
+    cfg=drenProjeto.formulario(tipoKey);
+    resultado=await drenProjeto.calcular(pts,cfg,valido);
+    if(!valido()||JSON.stringify(buf)!==instante)return;
+    if(continua&&!canEditLayer(continua.L,true))return;
+  }catch(err){if(valido()){S._drenProximaFerramenta=null;drenProjeto.mensagem(err);}return;}
+  finally{if(S._drenCalculando===buf)S._drenCalculando=null;}
+  const desenho=S._drenConfig||{},existente=continua?.L||S.layers.find(l=>l.id===desenho.camadaDoTrecho);
+  if(desenho.camadaDoTrecho!=null&&!existente){toast('A camada do trecho foi removida.');return;}
+  if(existente&&!canEditLayer(existente,true))return;
+  const feat=drenFeicaoCalculada(resultado,cfg,tipoKey,existente?.crs||S.workCRS,nome||DREN_TIPOS[tipoKey].nome+' 1',orig);
+  const G=resultado.G;
+  if(S._drenTmp){map.removeLayer(S._drenTmp);S._drenTmp=null;}
+  const proxima=S._drenProximaFerramenta||'select';
+  S._drenBuf=null;S._drenConfig=null;S._drenProximaFerramenta=null;
+  setTool('select');drenProjeto.limparAviso();
+  document.getElementById('btnDrenDraw').textContent='✏ Desenhar feição';
+  const ativaAntes=S.activeId,L=existente||drenCamada(tipoKey,desenho.destinoNaArvore,desenho.sequencia||1);
   let idx;
-  const contOk = S._drenCont && (S._drenCont.L===L || (S._drenCont.L && S._drenCont.L.id===L.id))
-              && L.features[S._drenCont.idx];
+  const contOk=continua&&continua.L===L&&L.features[continua.idx]===orig;
   if(contOk){
-    const anterior=L.features[S._drenCont.idx].props||{};
-    feat.props.S0_PCT=anterior.S0_PCT??null;
-    feat.props.Q_PROJ_M3S=anterior.Q_PROJ_M3S??null;
-    feat.props.REVEST=anterior.REVEST||rev;
-    L.features[S._drenCont.idx]=feat; idx=S._drenCont.idx;   // continuou: atualiza a mesma feição
-  } else { L.features.push(feat); idx=L.features.length-1; }  // nova feição na camada
+    idx=continua.idx;undoPush({t:'featpart',L,idx,before:L.features[idx]});
+    L.features[idx]=feat;
+  }else{
+    L.features.push(feat);idx=L.features.length-1;
+    if(existente)undoPush({t:'feat',L,feat});else gmUndoProduto(L,ativaAntes,false);
+  }
+  drenCamposMDT(L);
   S._drenCont=null; S._drenNome=null;
   // corrige nomes duplicados antigos na camada (não mexe na feição recém-salva:
   // ela já saiu com nome único; a varredura mantém a 1ª ocorrência de cada nome)
@@ -6360,15 +7949,21 @@ function drenFinaliza(){
   S.activeId=L.id; S.selFeat={layer:L, layerId:L.id, idx};
   refreshUI();                       // <- salva na árvore de camadas como shape (vai no .ccmgis)
   drenPainelInfo(L, feat);
+  if(proxima!=='select')setTool(proxima);
   toast(`${esc(feat.props.NOME||DREN_TIPOS[tipoKey].nome)} salvo: ${fmtLen(G.COMP_2D)} · decl. ${G.DECL_PCT!=null?G.DECL_PCT.toFixed(2)+'%':'—'}`);
 }
-function drenSecaoPadraoStr(tipoKey){
-  const s=DREN_SECAO_PAD[DREN_TIPOS[tipoKey].secao];
+function drenCamposMDT(L){
+  L.fields=L.fields||[];
+  for(const name of ['MDT','MDT_ID'])if(!L.fields.some(f=>(f.name||f)===name))L.fields.push({name,type:'C',length:name==='MDT'?96:32,decimal:0});
+}
+function drenSecaoPadraoStr(tipoKey,secao){
+  const s=secao||DREN_SECAO_PAD[DREN_TIPOS[tipoKey].secao];
   if(!s||s.tipo==='nen') return '—';
-  if(s.tipo==='tri')  return `triangular · taludes 1:${s.z1}/1:${s.z2}`;
-  if(s.tipo==='trap') return `trapezoidal · base ${s.b} m · taludes 1:${s.z1}/1:${s.z2}`;
+  if(s.tipo==='guia')return `meio-fio · largura ${s.b} m · altura ${s.h} m`;
+  if(s.tipo==='tri')  return `triangular · profundidade ${s.y} m · taludes 1:${s.z1}/1:${s.z2}`;
+  if(s.tipo==='trap') return `trapezoidal · base ${s.b} m · profundidade ${s.y} m · taludes 1:${s.z1}/1:${s.z2}`;
   if(s.tipo==='ret')  return `retangular · ${s.b}×${s.y} m`;
-  if(s.tipo==='circ') return `circular · Ø ${(s.D*1000).toFixed(0)} mm`;
+  if(s.tipo==='circ') return `circular · Ø ${(s.D*1000).toFixed(0)} mm`+(Number.isFinite(s.rec)?` · topo interno a ${s.rec} m do MDT`:'');
   if(s.tipo==='leira') return `leira (cordão) · base ${s.b} m · altura ${s.h} m · taludes 1:${s.z1}/1:${s.z2}`;
   return '—';
 }
@@ -6415,9 +8010,11 @@ function drenDesenhaSecao(sec, y, opt){
   else if(sec.tipo==='tri'){ const yt=sec.y||Math.max(y||0.3,0.3); topo=yt*((sec.z1||0)+(sec.z2||0)); alturaTot=yt; }
   else if(sec.tipo==='trap'){ const yt=sec.y||Math.max(y||0.4,0.4); topo=sec.b+yt*((sec.z1||0)+(sec.z2||0)); alturaTot=yt; }
   else if(sec.tipo==='ret'){ topo=sec.b; alturaTot=sec.y||Math.max(y||0.4,0.4); }
+  else if(sec.tipo==='leira'||sec.tipo==='guia'){topo=sec.b;alturaTot=sec.h;}
   else return '<div style="color:var(--ink-dim);font-size:12px">Sem seção transversal (feição linear simples).</div>';
   const esc=Math.min((W-2*pad)/Math.max(topo,1e-3), (H-2*pad)/Math.max(alturaTot,1e-3));
-  const cx=W/2, base=H-pad;
+  const meio=(sec.tipo==='tri'||sec.tipo==='trap')?(sec.z2-sec.z1)*alturaTot/2:0;
+  const cx=W/2-meio*esc, base=H-pad;
   const X=x=>cx+x*esc, Yc=yy=>base-yy*esc;   // x centrado, y para cima
   let paredes='', agua='';
   if(sec.tipo==='tri'){ const yt=alturaTot, z1=sec.z1,z2=sec.z2;
@@ -6431,6 +8028,9 @@ function drenDesenhaSecao(sec, y, opt){
   } else if(sec.tipo==='ret'){ const yt=alturaTot, b=sec.b;
     paredes=`<path d="M${X(-b/2)},${Yc(yt)} L${X(-b/2)},${Yc(0)} L${X(b/2)},${Yc(0)} L${X(b/2)},${Yc(yt)}" fill="none" stroke="#c9d1d9" stroke-width="2"/>`;
     if(y>0) agua=`<rect x="${X(-b/2)}" y="${Yc(y)}" width="${b*esc}" height="${y*esc}" fill="#4aa3ff55" stroke="#4aa3ff" stroke-width="1"/>`;
+  } else if(sec.tipo==='leira'||sec.tipo==='guia'){
+    const meia=sec.b/2,topoEsq=-meia+(sec.z1||0)*sec.h,topoDir=meia-(sec.z2||0)*sec.h;
+    paredes=`<path d="M${X(-meia)},${Yc(0)} L${X(topoEsq)},${Yc(sec.h)} L${X(topoDir)},${Yc(sec.h)} L${X(meia)},${Yc(0)} Z" fill="none" stroke="#c9d1d9" stroke-width="2"/>`;
   } else if(sec.tipo==='circ'){ const r=sec.D/2;
     paredes=`<circle cx="${X(0)}" cy="${Yc(r)}" r="${r*esc}" fill="none" stroke="#c9d1d9" stroke-width="2"/>`;
     if(y>0){ const yy=Math.min(y,sec.D); const th=2*Math.acos(1-yy/r);
@@ -6478,7 +8078,7 @@ function drenGuardaFundo(sel,percentual){
   if(!campos.some(c=>(c.name||c)==='S0_PCT'))campos.push(drenCampoFundo());
   p.S0_PCT=percentual;sel.fundo=percentual;
   // A new grade invalidates the old normal depth and velocity, not the design discharge.
-  p.V_MS=null;p.SECAO=drenSecaoPadraoStr(tipoKey);delete f.drenCalculo;
+  p.V_MS=null;p.SECAO=drenSecaoPadraoStr(tipoKey,f.drenObra?.secao);delete f.drenCalculo;
   drenPainelInfo(L,f);
   window.GeoMineSessionAutosave?.markDirty('declividade de fundo do trecho');
 }
@@ -6493,6 +8093,7 @@ function drenPainelInfo(L, f){
     vazao.value=p.Q_PROJ_M3S??vazao.defaultValue;
   }
   const tipoKey = L._dren || Object.keys(DREN_TIPOS).find(k=>DREN_TIPOS[k].nome===p.TIPO) || 'dreno';
+  if(nova)drenProjeto.carregar(tipoKey,f);
   const calculo=f.drenCalculo;
   const desatualizado=calculo && (calculo.fundo!==p.S0_PCT || calculo.vazao!==p.Q_PROJ_M3S ||
     calculo.revest!==p.REVEST || calculo.tipo!==tipoKey);
@@ -6500,12 +8101,13 @@ function drenPainelInfo(L, f){
   let html=`<div style="font-weight:600;color:var(--ink-bright)">${esc(p.NOME||p.TIPO||'Feição')}</div>`+
     (p.NOME&&p.NOME!==p.TIPO?`<div style="font-size:11px;color:var(--ink-dim);margin-bottom:2px">${esc(p.TIPO||'')}</div>`:'')+
     `<table style="border-collapse:collapse;font-size:12px;margin-top:4px">`+
+    (f.drenObra?`<tr><td>MDT de trabalho</td><td>${esc(f.drenObra.nome)} · ${f.drenObra.grade==='preview'?'prévia':'original'} · ${n(f.drenObra.resolucao,3)} m</td></tr>`:'')+
     `<tr><td style="color:var(--ink-dim);padding:1px 8px 1px 0">Terreno · cota inicial → final</td><td><b>${n(p.COTA_INI,3)}</b> → <b>${n(p.COTA_FIM,3)}</b> m</td></tr>`+
     `<tr><td style="color:var(--ink-dim);padding:1px 8px 1px 0">Desnível</td><td><b>${n(p.DESNIVEL_M,3)}</b> m · ${esc(p.SENTIDO||'—')}</td></tr>`+
     `<tr><td style="color:var(--ink-dim);padding:1px 8px 1px 0">Comprimento 2D / 3D</td><td><b>${n(p.COMP_2D,2)}</b> / ${n(p.COMP_3D,2)} m</td></tr>`+
     `<tr><td style="color:var(--ink-dim);padding:1px 8px 1px 0">Declividade média do terreno (MDT)</td><td><b>${n(p.DECL_PCT,2)} %</b> · ${n(p.DECL_GR,2)}°</td></tr>`+
     (p.S0_PCT!=null && p.COMP_2D>0?`<tr><td style="color:var(--ink-dim);padding:1px 8px 1px 0">Queda de fundo no trecho</td><td>${n(p.S0_PCT*p.COMP_2D/100,3)} m</td></tr>`:'')+
-    `<tr><td style="color:var(--ink-dim);padding:1px 8px 1px 0">Seção</td><td>${esc(desatualizado?drenSecaoPadraoStr(tipoKey):p.SECAO||'—')}</td></tr>`+
+    `<tr><td style="color:var(--ink-dim);padding:1px 8px 1px 0">Seção</td><td>${esc(desatualizado?drenSecaoPadraoStr(tipoKey,f.drenObra?.secao):p.SECAO||'—')}</td></tr>`+
     (p.Q_PROJ_M3S!=null?`<tr><td style="color:var(--amber);padding:1px 8px 1px 0">Q de projeto</td><td><b>${n(p.Q_PROJ_M3S,4)}</b> m³/s${p.V_MS!=null&&!desatualizado?' · V '+n(p.V_MS,2)+' m/s':''}</td></tr>`:'')+
     (desatualizado?'<tr><td colspan="2">Parâmetros alterados. Dimensione a seção para atualizar o resultado.</td></tr>':'')+
     (!calculo && p.V_MS!=null && p.S0_PCT==null?'<tr><td colspan="2">Cálculo anterior sem registro da declividade de fundo.</td></tr>':'')+
@@ -6513,7 +8115,7 @@ function drenPainelInfo(L, f){
   out.innerHTML=html;
   const secDiv=document.getElementById('drenSecao');
   if(secDiv){
-    const sec=DREN_SECAO_PAD[DREN_TIPOS[tipoKey].secao];
+    const sec=f.drenObra?.secao||DREN_SECAO_PAD[DREN_TIPOS[tipoKey].secao];
     const lamina=calculo && !desatualizado?calculo.lamina:0;
     secDiv.innerHTML=drenDesenhaSecao(sec,lamina);
   }
@@ -6528,7 +8130,7 @@ function drenDimensionar(){
   const secTipo=DREN_TIPOS[tipoKey].secao;
   if(secTipo==='nen'){ toast('Esta feição não tem seção para dimensionar'); return; }
   if(secTipo==='leira'){
-    const s=DREN_SECAO_PAD.leira;
+    const s=f.drenObra?.secao||DREN_SECAO_PAD.leira;
     toast('Leira é barreira/direcionamento — não se dimensiona por Manning. '+
           `Seção padrão: base ${s.b} m · altura ${s.h} m · taludes 1:${s.z1}/1:${s.z2}.`, 5000);
     return;
@@ -6549,10 +8151,10 @@ function drenDimensionar(){
   const rev=p.REVEST||(document.getElementById('drenRevest')||{}).value||'Concreto liso';
   const nMan=DREN_MANNING[rev]||0.013;
   // parte da seção padrão e verifica; para tri/trap/ret ajusta a lâmina; circ acha enchimento
-  const sec=Object.assign({}, DREN_SECAO_PAD[secTipo]);
+  const sec=f.drenObra?.secao||DREN_SECAO_PAD[secTipo];
   const r=drenLaminaPorQ(sec, Q, nMan, S0);
   const AP=drenAP(sec, r.y);
-  const secStr=drenSecaoPadraoStr(tipoKey)+` · lâmina ${r.y.toFixed(2)} m`+(r.cheia?' (SEÇÃO CHEIA)':'');
+  const secStr=drenSecaoPadraoStr(tipoKey,sec)+` · lâmina ${r.y.toFixed(2)} m`+(r.cheia?' (SEÇÃO CHEIA)':'');
   f.props=Object.assign(f.props||{}, {Q_PROJ_M3S:+Q.toFixed(4), V_MS:+r.V.toFixed(3), SECAO:secStr, REVEST:rev});
   f.drenCalculo={fundo,vazao:f.props.Q_PROJ_M3S,revest:rev,tipo:tipoKey,lamina:r.y};
   try{ drawLayer(L); }catch(e){}
@@ -6565,7 +8167,7 @@ function drenDimensionar(){
   const Vadm=DREN_VADM[rev]||3.0;
   let fr='';
   if(r.cheia){
-    fr='<span style="color:var(--sel,#e05252)">A seção padrão NÃO comporta o Q — está cheia. Aumente a seção ou reduza o Q.</span>';
+    fr='<span style="color:var(--sel,#e05252)">A seção informada não comporta o Q — está cheia. Aumente a seção ou reduza o Q.</span>';
   } else if(r.V>Vadm){
     const excesso=(r.V/Vadm-1)*100;
     fr='<span style="color:var(--sel,#e05252)">V = '+r.V.toFixed(2)+' m/s acima do admissível para '+rev+
@@ -6597,30 +8199,19 @@ function drenDimensionar(){
     const upd=()=>{
       const k=selT.value||'dreno',d=DREN_TIPOS[k]; if(!d)return;
       const box=document.getElementById('drenTipoDesc'); if(box)box.textContent=d.desc;
+      drenProjeto.secaoUI(k);
       if(cur)cur.innerHTML=`<span class="dren-type-icon">${ico(k)}</span>`+
         `<span><b>${esc(d.nome)}</b><small style="display:block;color:var(--ink-dim);font-weight:400;margin-top:2px">${esc(curta(d.desc))}</small></span>`+
         '<span aria-hidden="true">▾</span>';
       if(menu)menu.querySelectorAll('.dren-type-row').forEach(r=>r.classList.toggle('sel',r.dataset.tipo===k));
     };
     window.drenTipoVisualUpdate=upd;
-    if(menu)menu.innerHTML=Object.keys(DREN_TIPOS).map(k=>{
-      const d=DREN_TIPOS[k];
-      return `<div class="dren-type-row" role="option" data-tipo="${k}">`+
-        `<span class="dren-type-icon">${ico(k)}</span>`+
-        `<span><b>${esc(d.nome)}</b><small>${esc(curta(d.desc))}</small></span></div>`;
-    }).join('');
-    if(cur&&menu){
-      cur.onclick=e=>{e.stopPropagation();const on=!menu.classList.contains('on');
-        if(on){const r=cur.getBoundingClientRect(),mh=Math.min(480,innerHeight*.62);
-          menu.style.left=Math.max(6,r.left)+'px';menu.style.width=Math.min(r.width,innerWidth-12)+'px';
-          menu.style.top=((r.bottom+4+mh>innerHeight&&r.top>mh)?Math.max(6,r.top-mh-4):r.bottom+4)+'px';}
-        menu.classList.toggle('on',on);cur.classList.toggle('on',on);cur.setAttribute('aria-expanded',on?'true':'false');};
-      menu.onclick=e=>{const row=e.target.closest('.dren-type-row');if(!row)return;
-        selT.value=row.dataset.tipo;selT.dispatchEvent(new Event('change'));
-        menu.classList.remove('on');cur.classList.remove('on');cur.setAttribute('aria-expanded','false');};
-      document.addEventListener('click',()=>{menu.classList.remove('on');cur.classList.remove('on');cur.setAttribute('aria-expanded','false');});
-    }
+    if(cur){cur.setAttribute('aria-haspopup','dialog');cur.onclick=e=>{e.stopPropagation();window.GeoMineTiffLists.abrir(selT,cur,{titulo:'Tipo de dispositivo de drenagem',amostra:(linha,o)=>{const ic=document.createElement('span');ic.className='dren-type-icon';ic.innerHTML=ico(o.value);linha.append(ic);}},e.detail===0);};}
     selT.onchange=upd; upd(); }
+  const mdt=document.getElementById('drenMdtTrabalho');
+  mdt.addEventListener('pointerdown',drenProjeto.atualizarMDTs);
+  mdt.addEventListener('focus',drenProjeto.atualizarMDTs);
+  mdt.addEventListener('change',drenProjeto.limparAviso);
   const selR=document.getElementById('drenRevest');
   if(selR) selR.innerHTML=Object.keys(DREN_MANNING).map(k=>`<option value="${k}">${k} (n=${DREN_MANNING[k]})</option>`).join('');
   // botões
@@ -6636,11 +8227,15 @@ function drenDimensionar(){
     if(sel && (valor===null || Number.isFinite(valor)&&valor>=0) && canEditLayer(sel.L,true))drenGuardaFundo(sel,valor);
   };
   const bDim=document.getElementById('btnDrenDimBtn'); if(bDim) bDim.onclick=drenDimensionar;
-  const bRc=document.getElementById('btnDrenRecalc'); if(bRc) bRc.onclick=()=>{
+  const bRc=document.getElementById('btnDrenRecalc'); if(bRc) bRc.onclick=async()=>{
     const sel=drenSelecaoAtual();if(!sel){toast('Selecione uma feição de drenagem');return;}
     if(!canEditLayer(sel.L,true))return;
-    const G=drenAplicaGeom(sel.L, sel.f); if(!G){ toast('Carregue o MDT antes'); return; }
-    try{ drawLayer(sel.L); }catch(e){} refreshUI(); drenPainelInfo(sel.L, sel.f); toast('Geometria recalculada pelo MDT'); };
+    try{
+      const cfg=drenProjeto.formulario(sel.tipoKey),before=structuredClone(sel.f);
+      const G=await drenRecalcularProjeto(sel.L,sel.f,cfg);if(!G)return;
+      undoPush({t:'featpart',L:sel.L,idx:sel.L.features.indexOf(sel.f),before});
+      drenProjeto.limparAviso();refreshUI();drenPainelInfo(sel.L,sel.f);toast('Geometria recalculada no MDT '+cfg.nome);
+    }catch(err){drenProjeto.mensagem(err);} };
   const bLp=document.getElementById('btnDrenLimpa'); if(bLp) bLp.onclick=()=>drenLimpaCamadas();
 })();
 /* init próprio da BACIA — independente do drenInit, para nunca falhar junto */
@@ -6648,10 +8243,13 @@ function drenDimensionar(){
   try{
     boxWorks.bind();
     const bBc=document.getElementById('btnBaciaArma');
-    if(bBc){ bBc.onclick=()=>{ try{ baciaArma(); }catch(e){ toast('Falha: '+(e&&e.message||e)); } };
-      try{ if(typeof baciaPreencheMDT==='function') baciaPreencheMDT(); }catch(e){}
-      const selB=document.getElementById('bcMDT');
-      if(selB) selB.addEventListener('mousedown',()=>{ try{ baciaPreencheMDT(); }catch(e){} }); }
+    if(bBc)bBc.onclick=()=>{ try{ baciaArma(); }catch(e){ toast('Falha: '+(e&&e.message||e)); } };
+    const terreno=document.getElementById('bcMDT');
+    if(terreno){
+      baciaPreencheMDT();
+      terreno.addEventListener('focus',baciaPreencheMDT);
+      terreno.addEventListener('pointerdown',baciaPreencheMDT);
+    }
     const bMdt=document.getElementById('btnBaciaMDT');
     if(bMdt) bMdt.onclick=()=>{ try{ baciaGeraMDTCortado(); }catch(e){ toast('Falha: '+(e&&e.message||e)); } };
     const bRmp=document.getElementById('btnBaciaRampa');
@@ -6659,7 +8257,7 @@ function drenDimensionar(){
     const bRel=document.getElementById('btnBaciaRelocar');
     if(bRel)bRel.onclick=()=>{try{baciaArmaRampaBotao(true);}catch(e){toast('Falha ao relocar: '+(e&&e.message||e));}};
     const bLim=document.getElementById('btnBaciaLimparRampa');
-    if(bLim)bLim.onclick=()=>{try{baciaLimpaRampa();}catch(e){toast('Falha ao limpar a rampa: '+(e&&e.message||e));}};
+    if(bLim)bLim.onclick=()=>baciaLimpaRampa().catch(e=>toast('Falha ao apagar a rampa: '+(e.message||e)));
     const bDet=document.getElementById('btnBaciaDetalhe');
     if(bDet) bDet.onclick=()=>{ try{ baciaDetalhamento(); }catch(e){ toast('Falha no detalhamento: '+(e&&e.message||e)); } };
     const bExt=document.getElementById('btnBaciaExt');

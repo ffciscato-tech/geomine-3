@@ -439,7 +439,7 @@ async function buildLayerExportArtifact(job,usedNames){
     const grid=checked.grid;actualCRS=gmBatchRasterCRS(source,grid);cellCount=grid.nc*grid.nr;dimensions=[grid.nc,grid.nr];
     if(format==='tif'){
       if(typeof gridParaGeoTIFF!=='function')throw new Error('Gravador GeoTIFF indisponível');
-      files.push({path:folder+base+'.tif',data:gridParaGeoTIFF(grid,actualCRS,-9999)});
+      files.push({path:folder+base+'.tif',data:gridParaGeoTIFF(grid,actualCRS,-9999,rasterMetadadosDasFaces(source,grid,actualCRS))});
     }else if(format==='asc'){
       if(typeof gridParaASC!=='function')throw new Error('Gravador ASCII Grid indisponível');
       files.push({path:folder+base+'.asc',data:gridParaASC(grid,-9999)});

@@ -64,19 +64,20 @@ async function trailOf(id,readOnly){
   }
   return chain;
 }
-async function children(folderId){
+async function children(folderId,extensao='',soPasta=false){
   const base={corpora:'allDrives',includeItemsFromAllDrives:'true',pageSize:'200',orderBy:'name_natural'},
     inside="'"+quote(folderId)+"' in parents and trashed = false";
   const [folders,files]=await Promise.all([
     call(FILES,{...base,q:inside+" and (mimeType = '"+FOLDER+"' or mimeType = '"+SHORTCUT+"')",
       fields:'files(id,name,mimeType,shortcutDetails(targetId,targetMimeType),capabilities(canAddChildren))'}),
-    call(FILES,{...base,q:inside+" and mimeType != '"+FOLDER+"' and name contains 'ccmgis'",fields:'files(id,name,size,modifiedTime)'})]);
+    soPasta?{files:[]}:call(FILES,{...base,q:inside+" and mimeType != '"+FOLDER+"' and "+
+      (extensao?"(mimeType contains 'image/' or name contains '"+quote(extensao)+"')":"name contains 'ccmgis'"),fields:'files(id,name,size,modifiedTime)'})]);
   return {
     folders:(folders.files||[]).map(f=>f.mimeType===SHORTCUT
         ?(f.shortcutDetails?.targetMimeType===FOLDER&&ID.test(f.shortcutDetails.targetId||'')?{id:f.shortcutDetails.targetId,name:f.name,shortcut:true}:null)
         :{id:f.id,name:f.name,canAdd:f.capabilities?.canAddChildren!==false})
       .filter(f=>f&&ID.test(f.id||'')),
-    files:(files.files||[]).filter(f=>PROJECT.test(f.name||'')).map(f=>({id:f.id,name:f.name,size:Number(f.size)||0,modified:Date.parse(f.modifiedTime)||0}))
+    files:(files.files||[]).filter(f=>extensao?String(f.name||'').toLowerCase().endsWith(extensao):PROJECT.test(f.name||'')).map(f=>({id:f.id,name:f.name,size:Number(f.size)||0,modified:Date.parse(f.modifiedTime)||0}))
   };
 }
 function css(){
@@ -178,7 +179,14 @@ function open(options={}){
           <button type="button" class="tbtn gdb-cancel">Cancelar</button><button type="button" class="tbtn gdb-ok">Salvar aqui</button></div>
       </div></div>`;
     const $=s=>bg.querySelector(s),list=$('.gdb-list'),path=$('.gdb-path'),nameInput=$('.gdb-name-input'),ok=$('.gdb-ok'),novo=$('.gdb-new'),msg=$('.gdb-msg');
-    nameInput.value=String(options.name||'projeto').replace(PROJECT,'');
+    const extensao=options.imageName?.match(/(\.[a-z0-9]+)$/i)?.[1].toLowerCase()||'';
+    const semExtensao=nome=>extensao?(nome.toLowerCase().endsWith(extensao)?nome.slice(0,-extensao.length):nome):nome.replace(PROJECT,'');
+    nameInput.value=semExtensao(String(options.imageName||options.name||'projeto'));
+    if(extensao){
+      $('.gdb-namebox span:last-child').textContent=extensao;
+      bg.querySelector('.modal').setAttribute('aria-label',options.title);bg.querySelector('.modal-h b').textContent=options.title;
+      ok.textContent=options.okLabel||'Salvar aqui';
+    }
     /* folderOnly: a mesma janela, para escolher só a pasta (pasta de trabalho do projeto novo). */
     const soPasta=options.folderOnly===true;
     if(soPasta){
@@ -194,7 +202,8 @@ function open(options={}){
        consultar o Drive de novo. */
     const hist=[];let temVista=false;
     const current=()=>mode==='folder'?trail[trail.length-1]||null:null;
-    const clean=text=>String(text||'').trim().replace(/[\\/:*?"<>|\u0000-\u001f]/g,'_').replace(PROJECT,'').trim();
+    const conteudo=id=>children(id,extensao,soPasta);
+    const clean=text=>semExtensao(String(text||'').trim().replace(/[\\/:*?"<>|\u0000-\u001f]/g,'_')).trim();
     function finish(value){
       if(done)return;done=true;document.removeEventListener('keydown',keys,true);bg.remove();
       value?resolve(value):reject(abort());
@@ -216,7 +225,7 @@ function open(options={}){
           '<span class="gdb-nome">'+html(f.name)+'</span>'+ICON.go.replace('<svg','<svg class="gdb-go"')+'</button>')
         .concat(items.files.map((f,i)=>'<button type="button" class="gdb-row arquivo" data-file="'+i+'" title="Usar este nome para gravar por cima">'+ICON.file+
           '<span class="gdb-nome">'+html(f.name)+'</span><span class="gdb-meta">'+html([megas(f.size),day(f.modified)].filter(Boolean).join(' · '))+'</span></button>'));
-      list.innerHTML=rows.length?rows.join(''):'<div class="gdb-vazio">'+(mode==='search'?'Nenhuma pasta com esse nome.':mode==='starred'?'Nenhuma pasta com estrela. Marque a estrela de uma pasta na janela Abrir ou no Google Drive.':mode==='drives'?'Nenhum drive compartilhado nesta conta.':'Pasta sem subpastas e sem projetos.')+'</div>';
+      list.innerHTML=rows.length?rows.join(''):'<div class="gdb-vazio">'+(mode==='search'?'Nenhuma pasta com esse nome.':mode==='starred'?'Nenhuma pasta com estrela. Marque a estrela de uma pasta na janela Abrir ou no Google Drive.':mode==='drives'?'Nenhum drive compartilhado nesta conta.':soPasta?'Pasta sem subpastas.':extensao?'Pasta sem subpastas e sem imagens deste formato.':'Pasta sem subpastas e sem projetos.')+'</div>';
       if(mode!=='search')$('.gdb-search').value='';
       list.scrollTop=0;path.scrollLeft=path.scrollWidth;controls();
     }
@@ -233,7 +242,7 @@ function open(options={}){
     const setFolder=(chain,kids)=>()=>{mode='folder';trail=chain;items=kids;};
     // Entra numa pasta pelo id, resolvendo o caminho até a raiz.
     function enter(id,onError){
-      return load(async()=>{const [chain,kids]=await Promise.all([trailOf(id),children(id)]);
+      return load(async()=>{const [chain,kids]=await Promise.all([trailOf(id),conteudo(id)]);
         if(chain[0])chain[0].sharedDrive=!!chain[0].driveId;
         return setFolder(chain,kids);},onError);
     }
@@ -241,7 +250,7 @@ function open(options={}){
       const chain=[...trail,{id:folder.id,name:folder.name,canAdd:folder.canAdd}];
       // Atalho ou resultado de busca: o caminho real é outro; resolve do zero.
       if(folder.shortcut||mode!=='folder')return enter(folder.id);
-      return load(async()=>{const kids=await children(folder.id);let here=chain[chain.length-1];
+      return load(async()=>{const kids=await conteudo(folder.id);let here=chain[chain.length-1];
         if(here.canAdd===undefined)try{here.canAdd=(await info(folder.id)).canAdd;}catch(_){}
         return setFolder(chain,kids);});
     }
@@ -280,13 +289,13 @@ function open(options={}){
     nameInput.addEventListener('keydown',e=>{if(e.key==='Enter'&&!ok.disabled){e.preventDefault();ok.click();}});
     bg.querySelector('.gdb-back').onclick=()=>{const v=hist.pop();if(!v)return;++seq;mode=v.mode;trail=v.trail;items=v.items;label=v.label;render();};
     path.onclick=e=>{const b=e.target.closest('.gdb-crumb[data-i]');if(!b)return;const i=+b.dataset.i,chain=trail.slice(0,i+1);
-      if(i===trail.length-1)return;load(async()=>setFolder(chain,await children(chain[i].id)));};
+      if(i===trail.length-1)return;load(async()=>setFolder(chain,await conteudo(chain[i].id)));};
     list.onclick=e=>{
       const row=e.target.closest('.gdb-row');if(!row)return;
       if(row.dataset.folder!=null){const f=items.folders[+row.dataset.folder];if(!f)return;
-        if(f.drive)load(async()=>{const kids=await children(f.id);return setFolder([{id:f.id,name:f.name,canAdd:true,sharedDrive:true}],kids);});
+        if(f.drive)load(async()=>{const kids=await conteudo(f.id);return setFolder([{id:f.id,name:f.name,canAdd:true,sharedDrive:true}],kids);});
         else enterChild(f);
-      }else if(row.dataset.file!=null&&!soPasta){const f=items.files[+row.dataset.file];if(f){nameInput.value=f.name.replace(PROJECT,'');controls();}}
+      }else if(row.dataset.file!=null&&!soPasta){const f=items.files[+row.dataset.file];if(f){nameInput.value=semExtensao(f.name);controls();}}
     };
     novo.onclick=async()=>{
       const here=current();if(!here)return;
@@ -300,7 +309,7 @@ function open(options={}){
       const here=current(),name=clean(nameInput.value);if(!here||here.canAdd===false)return;
       if(soPasta){finish({folder:{id:here.id,name:here.name},path:trail.map(f=>f.name)});return;}
       if(!name)return;
-      const full=name+'.ccmgis';
+      const full=name+(extensao||'.ccmgis');
       finish({folder:{id:here.id,name:here.name},name:full,existing:items.files.find(f=>f.name.toLowerCase()===full.toLowerCase())||null});
     };
     document.body.append(bg);

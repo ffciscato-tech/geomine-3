@@ -6,7 +6,8 @@ function projectData(options){
   autoAreaSyncAll();
   /* Salva os controles da prancha e, com o cadeado aberto, a composição atual.
      A convenção congelada permanece separada dos estilos vivos do projeto. */
-  try{if(S.plates&&S.plates.length&&typeof plateCapture==='function')plateCapture();}catch(e){}
+  if(S.loMode==='fig')figureCapture();
+  else if(S.loMode==='a4'&&S.plates.length){plateCapture();plateUpdateNumbers();}
   /* Uma prancha antiga pode estar aplicada temporariamente aos objetos de
      mapa enquanto o usuário está no Layout. O arquivo do projeto, porém,
      deve continuar guardando como estado principal o mapa 2D que existia
@@ -47,6 +48,7 @@ function projectData(options){
     projectId:S.projectId||null,
     projectFileName:S.auto?.name||S.currentProjectName||null,
     workCRS:S.workCRS,
+    stairProfiles:window.GeoMineHydraulicStairs?.snapshotAbas()??null,
     screen:window.GeoMineProjectScreen?.capture()||null,
     projectMeta:cProjectReferenceMeta(S.projectMeta),
     gisPresentation:window.GeoMinePresentation?.snapshot()||null,
@@ -147,13 +149,13 @@ function projectData(options){
       figLegendVis:S._figLegendVis?{...S._figLegendVis}:{}, figW:gv('loFigW'),
       figH:gv('loFigH'), txt:gv('loTxt'),
       legFS:gv('loLegFS'), coordFS:gv('loCoordFS'), coordV:LAYOUT_COORD_VERSAO, barFS:gv('loBarFS'), barSc:gv('loBarSc'), sym:gv('loSym'), legSc:gv('loLegSc'), cartFS:gv('loCartFS'), titFS:gv('loTitFS'),
-      legColGap:gv('loLegColGap'), mapSym:gv('loMapSym'), dashDens:gv('loDash'),dashGap:gv('loDashGap'),
+      legColGap:gv('loLegColGap'), legRowSpacing:gv('loLegRowSpacing'), mapSym:gv('loMapSym'), dashDens:gv('loDash'),dashGap:gv('loDashGap'),
       coords:gc('loCoords'), coordTop:gc('loCoordTop'), coordBottom:gc('loCoordBottom'),
       coordLeft:gc('loCoordLeft'), coordRight:gc('loCoordRight'), cart:gc('loCart'),
       legOut:gc('loLegOut'), legPos:gv('loLegPos')||'auto',
       barPasso:gv('loBarPasso'), barAuto:gc('loBarAuto'), mapSymbols:layoutSymbolConfig(S.layoutMapSymbols)},
     stack:(mapa2D&&Array.isArray(mapa2D.stack)?mapa2D.stack:(S.stack||[])).slice(),
-    wms:(S.wms||[]).map(w=>({id:w.id,name:w.name,provider:w.provider||'',url:w.url,
+    wms:(S.wms||[]).map(w=>({id:w.id,name:w.name,groupId:w.groupId??null,provider:w.provider||'',url:w.url,
       layers:w.layers,version:w.version||'1.3.0',opacity:w.opacity??0.85,protocol:w.protocol||'WMS',wmts:w.wmts||null,
       visible:w.visible!==false,attribution:w.attribution||'',clipLayerId:w.clipLayerId||null,extent:w.extent||null})),
     plates:(S.plates||[]).map(pl=>({id:pl.id, _collabId:pl._collabId||null,
@@ -164,13 +166,16 @@ function projectData(options){
       legendVis:pl.legendVis?{...pl.legendVis}:{},
       nota:pl.nota?{...pl.nota}:null,             // caixa de texto da legenda (A3)
       groups:pl.groups?pl.groups.map(g=>({...g})):null})),
-    plateId:S.plateId,
+    plateId:S.plateId, plateTotals:{...S.plateTotals},
+    figures:S.figures.map((fig,i)=>({id:fig.id,name:figureName(fig,i),autoName:fig.autoName===true,...figureCopy(fig)})),
+    figureId:S.figureId,
     rasters:(S.rasters||[]).filter(r=>!options?.rasterIds||options.rasterIds.includes(r.id)).map(r=>{
       const c=convSalva('R',r.id),
+        tinObra=rasterMalhaSalvaDaCaixa(r),
         source=typeof projectNativeRasterGradeToSave==='function'?projectNativeRasterGradeToSave(r):r.d,
         // Calculated geostatistical grids have no external TIFF to recover
         // later. Persist every authored cell at its selected resolution.
-        g=(source?._coverDetail||window.GeoMineCZonal?.isC(r))?source:['raster-mask-clip','geostatistics','cava2-clipped','cava2-clipped-terrain','cava2-terrain-reference'].includes(r.src?.kind)?source:gradeParaSalvar(source);
+        g=(r.src?.dique?.tipo==='aterro'||source?._coverDetail||window.GeoMineCZonal?.isC(r)||topoFonteDoProjeto(r,source))?source:['final-topography','raster-mask-clip','geostatistics','cava2-clipped','cava2-clipped-terrain','cava2-terrain-reference'].includes(r.src?.kind)?source:gradeParaSalvar(source);
       /* Se a grade Original foi editada sem alterar a prévia de tela, estas
          células precisam sobreviver mesmo quando a cópia TIFF não pode ser
          gravada. Um simples cache Original não muda a grade portátil. */
@@ -198,13 +203,11 @@ function projectData(options){
       srcName:r.srcName||null,
       sig:(r.d && (r.d._sig || (r.src&&r.src.sig))) || (function(){ try{ return assinaturaMDT(r.d._full||r.d); }catch(e){ return null; } })(),
       tinPuro:!!r.tinPuro,
-      tin:(r.tinPuro&&r.d&&r.d.tin)?(T=>{
-        const n=T.xs.length, rx=new Float32Array(n), ry=new Float32Array(n), rz=new Float32Array(n);
-        const x0=r.d.xll, y0=r.d.yll;
-        for(let i=0;i<n;i++){ rx[i]=T.xs[i]-x0; ry[i]=T.ys[i]-y0; rz[i]=T.zs[i]; }
-        return { n, x:f32ToB64(rx), y:f32ToB64(ry), z:f32ToB64(rz),
-                 tri:f32ToB64(tinTriFiltrados(T)) };   /* bytes crus — lidos como u32 */
-      })(r.d.tin):null,
+      tin:(tinObra||r.tinPuro&&r.d?.tin)?(T=>{
+        const x0=r.d.xll,y0=r.d.yll,tri=tinObra?Uint32Array.from(T.tri):tinTriFiltrados(T);
+        return {...rasterCodificaFaces(T,x0,y0,tri),...(tinObra?{origem:[x0,y0],
+          ...(tinObra.recorte?{recorte:true}:{caixa:true,revisao:tinObra.revisao})}:{})};
+      })(tinObra||r.d.tin):null,
       d:(g=>({nc:g.nc, nr:g.nr, cs:g.cs, csy:g.csy??null, xll:g.xll, yll:g.yll,
          // PROCEDÊNCIA da grade: sem isto o projeto reabre sem saber que a grade
          // gravada é a de TELA, e os produtos (perfil, curvas) saem suavizados.
@@ -214,7 +217,7 @@ function projectData(options){
          resampled:g.resampled??null, srcDims:g.srcDims||r.d.srcDims||null, ovr:r.d.ovr??null,
          previewMethod:g.previewMethod||r.d.previewMethod||null,
          crs:g.crs||r.d.crs||null,srcCRS:g.srcCRS||r.d.srcCRS||null,
-         ...(profGradeIntegral(r,g)?{profileNativeGrid:true}:{}),
+         ...((profGradeIntegral(r,g)||topoFonteDoProjeto(r,g))?{profileNativeGrid:true}:{}),
          native: (g.native!==undefined ? !!g.native : !!r.d.native),
          z:f32ToB64(window.GeoMineCZonal?.isC(r)?GeoMineCZonal.valuesForSave(g,r):g.z instanceof Float32Array?g.z:Float32Array.from(g.z))
        }))(g)
@@ -661,6 +664,10 @@ function loadProject(d){
      mesmo quando ambos reutilizam os mesmos IDs de camadas. Invalidar também
      renderizações em voo antes de montar qualquer dado do novo projeto. */
   if(typeof layoutInvalidateOrtho==='function')layoutInvalidateOrtho('project-load',false);
+  figureControl('loFigureDialog').classList.remove('on');
+  S.figures=[];S.figureId=null;S.loMode='fig';S.loCenter=null;
+  for(const id of FIGURE_FIELDS){const e=figureControl(id);e.value=e.tagName==='SELECT'?(Array.from(e.options).find(o=>o.defaultSelected)||e.options[0]).value:e.defaultValue;}
+  for(const id of PLATE_CHECKS){const e=figureControl(id);e.checked=e.defaultChecked;}
   S._preLayoutMapState=null;S._lastSVG=null;S._lastOrthoDpi=null;
   S._loDraftVis=null;S._loDraftConv=null;S._loDraftStack=null;S._loAppliedPlateId=null;
   S._figFrozenVis=null;S._figFrozenState=null;S._figLegendVis={};S.loFrozen=false;
@@ -709,7 +716,7 @@ function loadProject(d){
   S.layers.forEach(L=>{ if(L.llayer) map.removeLayer(L.llayer); });
   (S.wms||[]).forEach(w=>{ if(w.llayer) map.removeLayer(w.llayer); });
   if(S.img && S.img.overlay) map.removeLayer(S.img.overlay);
-  S.layers=[]; S.wms=[]; S.selFeat=null; S.img=null; S.stack=[]; S.plates=[]; S.plateId=null;
+  S.layers=[]; S.wms=[]; S.selFeat=null; S.img=null; S.stack=[]; S.plates=[]; S.plateTotals={}; S.plateId=null;
   S.ortofotos=(Array.isArray(d.ortofotos)?d.ortofotos:[]).filter(o=>o&&typeof o.url==='string'&&Array.isArray(o.b)&&o.b.length===4)
     .map(o=>({...o,b:o.b.slice(),_llbounds:o._llbounds||null}));
 
@@ -806,8 +813,10 @@ function loadProject(d){
        símbolo. Ao abrir, a biblioteca reconhece o campo e migra cada valor
        para sua placa, sem alterar camadas pontuais comuns. */
     try{if(window.GeoMinePointSymbols)window.GeoMinePointSymbols.autoApplyLayer(L);}catch(e){}
+    window.GeoMineHydraulicStairs?.atualizarPisosAntigos(L);
     S.layers.push(L);window.GeoMinePerfilDinamico?.camada(L); GeoMineProjectOpening.restore(L,'L');
   });
+  window.GeoMineHydraulicStairs?.restaurarAbas(d.stairProfiles);
   // rasters (MDE GeoTIFF)
   /* Tiles dinamicos fecham sobre o objeto raster que existia quando foram
      criados. Ao trocar de projeto, limpa-los antes de reutilizar um rid evita
@@ -846,7 +855,7 @@ function loadProject(d){
       flowDirectionNative:o.flowDirectionNative||null,
       hydroRouting:o.hydroRouting||null,
       projectSavePending:!!o.projectSavePending,
-      quantity:o.quantity||null, unit:o.unit||null,
+      quantity:o.quantity||(o.style?.mode==='slopeclass'?'slopeClass':null), unit:o.unit||null,
       groupId:o.groupId??null,
       style:{mode:(o.style&&o.style.mode)||'hipso_hs', opacity:(o.style&&o.style.opacity)??0.8,
              classes:(o.style&&o.style.classes)||null,
@@ -877,23 +886,34 @@ function loadProject(d){
     }
     /* Superfície TIN salva: reanexa a triangulação exata (coords relativas
        f32 + índices u32; o filtro de aresta/recorte já veio aplicado) */
-    if(o.tinPuro&&o.tin&&o.tin.x){
+    if((o.tinPuro||o.tin?.caixa||o.tin?.recorte)&&o.tin?.x){
       try{
         const rx=b64ToF32(o.tin.x), ry=b64ToF32(o.tin.y), rz=b64ToF32(o.tin.z),
           tri=b64ToU32(o.tin.tri), n=o.tin.n||rx.length;
         const xs=new Array(n), ys=new Array(n), zs=new Array(n);
-        for(let i=0;i<n;i++){ xs[i]=g.xll+rx[i]; ys[i]=g.yll+ry[i]; zs[i]=rz[i]; }
-        tinAnexaExato(g,xs,ys,zs,tri,0,null);
+        const [ox,oy]=o.tin.origem||[g.xll,g.yll];
+        for(let i=0;i<n;i++){ xs[i]=ox+rx[i]; ys[i]=oy+ry[i]; zs[i]=rz[i]; }
+        if(o.tinPuro)tinAnexaExato(g,xs,ys,zs,tri,0,null);
         /* a Visão 3D usa a malha exata (_tinMesh); sem reconstruí-la aqui, o
            3D de um projeto reaberto cairia na grade-retrato grosseira */
-        const pos=new Float32Array(n*3);
-        for(let i=0;i<n;i++){ pos[3*i]=xs[i]; pos[3*i+1]=ys[i]; pos[3*i+2]=zs[i]; }
-        r._tinMesh={positions:pos, indices:tri};
+        const pos=new Float64Array(n*3);
+        for(let i=0;i<n;i++){pos[3*i]=xs[i];pos[3*i+1]=ys[i];pos[3*i+2]=zs[i];}
+        r._tinMesh={positions:pos,indices:tri};
+        if(!o.tinPuro)malhaRasterDaCaixa.set(g,{xs,ys,zs,tri,mesh:r._tinMesh,recorte:o.tin.recorte,revisao:o.tin.revisao});
       }catch(e){ console.warn('tin do projeto',e); }
     }
     rid=Math.max(rid, r.id+1);
+    topoAssocia(r);
     S.rasters.push(r); GeoMineProjectOpening.restore(r,'R');
   });
+  // Usar as mesmas linhas gravadas com o raster, antes das migrações das obras.
+  for(const r of S.rasters){
+    if(r._tinMethod!=='delaunay'||r.tinPuro||!r._exactClipRings?.length)continue;
+    const L=S.layers.find(l=>String(l.id)===String(r._tinSourceId));
+    if(r._tinMesh&&!tinFonteDeQuebrasDaCaixa(L))continue;
+    if(L?.tinSurface?.encaixeExtravasor?.modelos?.length)continue;
+    rasterAgendaRecorte(r,L);
+  }
   /* Migração topológica na abertura: corrige também as camadas que já
      estavam gravadas no projeto, sem exigir que o usuário apague e gere a
      cava/bacia novamente. */
@@ -939,9 +959,10 @@ function loadProject(d){
     }catch(e){console.warn('reparo topológico da bacia',L&&L.name,e);}
     const D=L.tinSurface;
     if(D?.kind==='bacia-rampa-v1')try{
-      if((!D.encaixeExtravasor||D.encaixeExtravasor.pendente&&baciaMdtDaSuperficie(L)?.d?.z)&&rainOpenings(D).some(o=>o.pos&&o.dir)){
+      if((!D.encaixeExtravasor||D.encaixeExtravasor.pendente&&encaixeExtravasor.gradeDaObra(baciaMdtDaSuperficie(L)?.d))&&rainOpenings(D).some(o=>o.pos&&o.dir)){
         rainStoreOpenings(L,rainOpenings(D));mudou=true;
-      }else if(D.encaixeExtravasor?.modelos.length)encaixeExtravasor.atualizarProdutos(L);
+      }else if(D.mdtObraPendente)encaixeExtravasor.atualizarAposObra(L);
+      else if(D.encaixeExtravasor?.modelos.length)encaixeExtravasor.atualizarProdutos(L,null,true);
     }catch(e){cmdLog('Encaixe do extravasor em '+L.name+' · '+e.message,'avisa');}
     if(mudou)try{drawLayer(L);}catch(e){}
   });
@@ -1021,6 +1042,7 @@ function loadProject(d){
        typeof orthoMigrateLegacyPreview==='function')
       orthoMigrateLegacyPreview(S.img,S.workCRS).catch(e=>console.warn('migração da ortofoto:',e));
   }
+  (d.wms||[]).forEach(w=>{ try{ wmsCreateLayer(w,false,true); }catch(e){ console.warn('WMS:',e); } });
   /* A ordem de desenho vive em S.stack, com chaves 'L:id'/'R:id'. Projetos
      antigos não gravavam o id das camadas, então essas chaves ficavam órfãs:
      o stackSync as descartava e reinseria tudo com unshift, invertendo a
@@ -1033,7 +1055,7 @@ function loadProject(d){
     // produzindo uma ordem errada com aparência de válida.
     const temIds=(d.layers||[]).length===0 || (d.layers||[]).every(o=>o && o.id!=null);
     const validas=new Set([...S.layers.map(l=>'L:'+l.id), ...S.rasters.map(r=>'R:'+r.id),
-                           ...S.groups.map(g=>'G:'+g.id), ...(S.solidos||[]).map(s=>nodeKey('S',s.id)), 'I:0']);
+                           ...S.groups.map(g=>'G:'+g.id), ...(S.wms||[]).map(w=>'W:'+w.id), ...(S.solidos||[]).map(s=>nodeKey('S',s.id)), 'I:0']);
     const casam=st.filter(k=>validas.has(k)).length;
     const alvo=S.layers.length + S.rasters.length + (S.img?1:0);
     if(temIds && (!alvo || casam >= Math.max(1, Math.floor(alvo*0.6)))){
@@ -1053,16 +1075,10 @@ function loadProject(d){
   S.layoutMapSymbols=layoutSymbolConfig(d.layout?.mapSymbols);
   S.plates=Array.isArray(d.plates)? d.plates.map(pl=>({...pl,
     legendVis:pl&&pl.legendVis&&typeof pl.legendVis==='object'?{...pl.legendVis}:{}})) : [];
+  S.plateTotals=plateRestoreTotals(d.plateTotals,S.plates);
   S.plateId=d.plateId ?? (S.plates[0]?S.plates[0].id:null);
   plid=Math.max(1, ...S.plates.map(p=>p.id+1));
-  if(S.plates.length && typeof renderPlateTabs==='function'){
-    const pl=S.plates.find(p=>p.id===S.plateId)||S.plates[0];
-    // NÃO aplicar o instantâneo de visibilidade da prancha aqui: cada camada já
-    // restaurou seu próprio 'visible'. A prancha só reaplica sua visibilidade
-    // quando o usuário CLICA nela (para imprimir aquele recorte). Sem isto, abrir
-    // o projeto sempre voltava as camadas ao estado congelado da prancha.
-    S.plateId=pl.id; plateApply(pl, true, true); renderPlateTabs();
-  }
+  if(S.plates.length&&!S.plates.some(pl=>pl.id===S.plateId))S.plateId=S.plates[0].id;
   zApply();
   { const e=document.getElementById('loGroupNumbers');if(e)e.checked=d.layout?.groupNumbers===true; }
   layoutPresentationDefaults(d.layout);
@@ -1078,6 +1094,7 @@ function loadProject(d){
     if(d.layout.dashGap!=null) sv('loDashGap',d.layout.dashGap);
     if(d.layout.legSc!==undefined) sv('loLegSc',d.layout.legSc);
     if(d.layout.legColGap!==undefined) sv('loLegColGap',d.layout.legColGap);
+    sv('loLegRowSpacing',d.layout.legRowSpacing);
     if(d.layout.legPos!==undefined) sv('loLegPos',d.layout.legPos);
     if(d.layout.barPasso!==undefined) sv('loBarPasso',d.layout.barPasso);
     /* Marca direto no elemento: o helper sc() só é declarado adiante neste
@@ -1118,8 +1135,9 @@ function loadProject(d){
     S._figFrozenVis=d.layout.figFrozenVis?{...d.layout.figFrozenVis}:null;
     S._figLegendVis=d.layout.figLegendVis&&typeof d.layout.figLegendVis==='object'?{...d.layout.figLegendVis}:{};
     window.GeoMineLayoutLive?.sync();
-    ['loLegFS','loBarFS','loBarSc','loSym','loLegColGap','loMapSym','loDash','loDashGap','loTxt','loFigW','loFigH'].forEach(id=>{const e=document.getElementById(id);if(e)e.dispatchEvent(new Event('input'));});
+    ['loLegFS','loBarFS','loBarSc','loSym','loLegColGap','loLegRowSpacing','loMapSym','loDash','loDashGap','loTxt','loFigW','loFigH'].forEach(id=>{const e=document.getElementById(id);if(e)e.dispatchEvent(new Event('input'));});
   }
+  figureRestoreProject(d);
   if(d.hidro){
     S.hidro.cnOrthoId=d.hidro.cnOrthoId||null;
     if(document.getElementById('hCnProduct'))document.getElementById('hCnProduct').value=d.hidro.cnProduct==='c'?'c':'cn';
@@ -1138,7 +1156,6 @@ function loadProject(d){
     if(d.hidro.idf) S.hidro.idf=d.hidro.idf;
   }
   GeoMineBoxRain.restoreIDF(d);
-  (d.wms||[]).forEach(w=>{ try{ wmsCreateLayer(w,false); }catch(e){ console.warn('WMS:',e); } });
   /* Caixa de retenção já desenhada no arquivo volta a ser a caixa corrente:
      rampa, extravasor, MDT recortado e memorial nascem habilitados, sem
      depender de o usuário lembrar de selecionar a camada. */

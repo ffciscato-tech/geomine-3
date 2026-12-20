@@ -178,6 +178,103 @@ function autoAreaSyncAll(){
 function autoAreaFieldReadOnly(field){
   return !!(field&&['N','F'].includes(field.type)&&autoAreaFieldKind(field));
 }
+// Uma obra pode ter várias camadas e vários níveis de água calculados.
+// Os números pertencem à obra pelo ID persistente, mesmo após renomear camadas.
+window.GeoMineFichaBarragem=(()=>{
+  const numero=(v,casas=2)=>v.toLocaleString('pt-BR',{maximumFractionDigits:casas});
+  const linha=(rotulo,v,unidade='',casas=2)=>Number.isFinite(v)
+    ?ppMetricLine(rotulo,numero(v,casas)+(unidade?' '+unidade:'')):'';
+  const sub=t=>'<div class="hint" style="margin:6px 0 2px"><b>'+esc(t)+'</b></div>';
+  const primeiro=l=>l?.features?.[0]?.props||{};
+
+  function cenarios(item,camadas,previa){
+    const m=item.src.barragem;
+    const aguas=m.tipo==='agua'?[item]:camadas.filter(l=>l.src.barragem.tipo==='agua');
+    function medidas(borda,nivel,area,volume,modo,pendente=false){
+      let s=linha('Borda livre',borda,'m')+linha('Nível da água',nivel,'m');
+      if(Number.isFinite(area))s+=ppMetricLine('Área alagada',numero(area)+' m² · '+numero(area/10000,4)+' ha');
+      if(Number.isFinite(volume))s+=linha('Volume de água',volume,'m³');
+      else if(!pendente)s+=ppMetricLine('Volume de água','Sem valor registrado');
+      if(modo)s+=ppMetricLine('Ponto a montante',esc(modo));
+      if(pendente)s+='<div class="hint">Área e volume de água aguardam o cálculo da lâmina.</div>';
+      return s;
+    }
+    let body='';
+    for(const l of aguas){
+      const a=primeiro(l);
+      body+=sub(l.name)+medidas(a.LIVRE_M,a.NIVEL_M,a.AREA_M2,a.VOLAGUA_M3,a.MONT_MODO);
+    }
+    const c=m.condicao;
+    const a=previa?.resultado?.agua;
+    const mesmaCondicao=c&&a&&previa.bordaLivre===c.bordaLivre&&a.automatico===c.automatico&&
+      (!Number.isFinite(c.areaM2)||c.areaM2===a.areaM2)&&(!Number.isFinite(c.volumeM3)||c.volumeM3===a.volumeM3);
+    if(!aguas.length&&Number.isFinite(c?.bordaLivre)&&!mesmaCondicao){
+      const nivel=Number.isFinite(c.nivel)?c.nivel:m.crista-c.bordaLivre;
+      body+=sub('Na projeção do corpo')+medidas(c.bordaLivre,nivel,c.areaM2,c.volumeM3,
+        typeof c.automatico==='boolean'?(c.automatico?'Automático':'Manual'):'',!Number.isFinite(c.volumeM3));
+    }
+    // A seleção da própria lâmina apresenta exclusivamente o cenário salvo nela.
+    if(item.src.barragem.tipo!=='agua' && previa){
+      const a=previa.resultado.agua;
+      const repetida=a&&aguas.some(l=>{
+        const p=primeiro(l);
+        return p.LIVRE_M===previa.bordaLivre && p.NIVEL_M===a.cotaAgua &&
+          p.AREA_M2===a.areaM2 && p.VOLAGUA_M3===a.volumeM3 &&
+          p.MONT_MODO===(a.automatico?'Automático':'Manual');
+      });
+      if(a&&!repetida)body+=sub('Prévia atual')+
+        medidas(previa.bordaLivre,a.cotaAgua,a.areaM2,a.volumeM3,a.automatico?'Automático':'Manual');
+      if(!a&&previa.resultado.erroAgua)body+=sub('Prévia atual')+
+        '<div class="hint">'+esc(previa.resultado.erroAgua)+'</div>';
+    }
+    return ppCardHTML('Área represada',body||'<div class="hint">Nenhuma área represada gravada para esta barragem. Informe a borda livre na ferramenta Barragem para calcular a lâmina.</div>');
+  }
+
+  function conteudo(item){
+    const m=item.src.barragem;
+    const camadas=S.layers.filter(l=>l.src?.barragem?.id===m.id);
+    const eixo=camadas.find(l=>l.src.barragem.tipo==='eixo');
+    const p=primeiro(eixo||camadas.find(l=>l.src.barragem.tipo==='corpo')||item);
+    let s=linha('Cota da crista',m.crista??p.CRISTA_M,'m')+linha('Largura da crista',m.largura??p.LARG_M,'m');
+    const talude=m.talude??p.TAL_HV;
+    if(Number.isFinite(talude))s+=ppMetricLine('Talude lateral',numero(talude)+' H : 1 V');
+    s+=linha('Guia original',m.guiaM,'m')+linha('Eixo projetado',m.eixoM??p.COMP_M,'m');
+    s+=linha('Prolongamento inicial',m.inicioM,'m')+linha('Prolongamento final',m.fimM,'m');
+    s+=linha('Linhas da crista',m.cristasM,'m')+linha('Interseção com o terreno (pé)',m.peM,'m');
+    s+=linha('Volume do aterro',m.volumeAterroM3??p.VOL_AT_M3,'m³');
+    return ppCardHTML(m.nome||'Barragem',s)+cenarios(item,camadas,window.GeoMinePreviaDaObra?.(m.id));
+  }
+
+  function html(item){
+    if(item?.src?.dique?.id)return window.GeoMineProjetoDique?.ficha(item)||'';
+    const m=item?.src?.barragem;
+    if(!m?.id)return '';
+    return '<div data-bm-ficha="'+esc(String(m.id))+'" data-bm-item="'+esc(String(item.id))+
+      '" data-bm-tipo="'+esc(m.tipo)+'">'+conteudo(item)+'</div>';
+  }
+
+  function preencher(slot,item){
+    const cards=html(item);
+    slot.hidden=!cards;
+    slot.innerHTML=cards;
+  }
+
+  let quadro=0;
+  function atualizar(){
+    if(quadro)return;
+    quadro=requestAnimationFrame(()=>{
+      quadro=0;
+      for(const slot of document.querySelectorAll('[data-bm-ficha]')){
+        const dados=slot.dataset;
+        const itens=dados.bmTipo==='aterro'?S.rasters:S.layers;
+        const item=itens.find(l=>String(l.id)===dados.bmItem&&l.src?.barragem?.id===dados.bmFicha);
+        if(item)slot.innerHTML=conteudo(item);
+      }
+    });
+  }
+  return {html,preencher,atualizar};
+})();
+
 function ppMetricLine(k,v){return '<div style="display:flex;justify-content:space-between;gap:8px;padding:2px 0">'+
   '<span style="color:var(--ink-dim)">'+esc(k)+'</span><b style="text-align:right;font-size:11px">'+v+'</b></div>';}
 function ppCardStart(title,attrs=''){
@@ -429,7 +526,7 @@ function measDistAoLongo(A,B){
 }
 function measLineClick(latlng){
   if((S.meas.lineRefs||[]).length>=2) clearMeas();
-  const hit=feicaoMaisProximaPx(latlng,S.touch?Math.round(SNAP_PX*1.7):Math.max(18,SNAP_PX),true);
+  const hit=GeoMineRuler.encaixeLinha(latlng);
   if(!hit||!hit.L){ toast('Aponte a mira sobre uma linha'); return; }
   const ref={L:hit.L,f:hit.f,idx:hit.idx,latlng:hit.latlng,z:measHitZ(hit),
     ringIndex:hit.ringIndex,segIndex:hit.segIndex,t:hit.t};
@@ -466,7 +563,9 @@ function drapeSeg(g, a, b){
   return {L3, dh, za:z0, zb:z1, zmin:isFinite(zmin)?zmin:NaN, zmax:isFinite(zmax)?zmax:NaN,
           semZ:vazio>n*0.5};
 }
+let measUpdateId=0;
 async function updateMeas(){
+  const id=++measUpdateId;
   if(measMode()==='points')return GeoMineRuler.update();
   const out=document.getElementById('mbOut'); if(!out) return;
   const B=S.meas.buf;
@@ -482,7 +581,11 @@ async function updateMeas(){
   if(r){
     // grade de trecho (MDT grande) só cobre a linha anterior: relê a cada atualização
     if(S.meas.gridId===r.id && S.meas.grid && !S.meas.grid._trecho) g=S.meas.grid;
-    else { g=await gridProd(r,'medir sobre a superfície',[P]); S.meas.grid=g; S.meas.gridId=r.id; }
+    else {
+      g=await gridProd(r,'medir sobre a superfície',[P]);
+      if(id!==measUpdateId||B!==S.meas.buf||measMode()!=='lines')return;
+      S.meas.grid=g; S.meas.gridId=r.id;
+    }
   }
   if(lidar)measIndiceLidar(lidar);
   document.getElementById('mbMode').textContent = lineZReady?'Linha 3D':(g?'3D MDT':(lidar?'3D LiDAR':'2D'));
@@ -523,13 +626,16 @@ async function updateMeas(){
     let t=Math.atan2(b[0]-a[0], b[1]-a[1])*180/Math.PI; if(t<0)t+=360; return t; })();
 
   if(S.meas.lineResult&&refs.length===2){
-    let z1=Number(refs[0].z),z2=Number(refs[1].z),fonteZ='geometria 3D das linhas';
-    if(g){
-      let nMdt=0;
-      if(!isFinite(z1)){z1=sampleZbil(g,P[0][0],P[0][1]);if(isFinite(z1))nMdt++;}
-      if(!isFinite(z2)){z2=sampleZbil(g,P[1][0],P[1][1]);if(isFinite(z2))nMdt++;}
-      fonteZ=nMdt===2?'MDT selecionado':(nMdt===1?'geometria 3D e MDT selecionado':'geometria 3D das linhas');
-    }
+    const fontes=[];
+    const [z1,z2]=refs.map((ref,i)=>{
+      const vetorial=Number.isFinite(ref.z);
+      const z=vetorial?ref.z:g?sampleZbil(g,...P[i]):lidar?measZLidar(lidar,...P[i]):NaN;
+      fontes.push(!Number.isFinite(z)?'sem cota':vetorial?'vetor 3D':g?'MDT':'LiDAR');
+      return Number.isFinite(z)?z:NaN;
+    });
+    const origens=[...new Set(fontes)];
+    document.getElementById('mbMode').textContent=origens.length===1?
+      ({'vetor 3D':'Linha 3D','MDT':'3D MDT','LiDAR':'3D LiDAR','sem cota':'2D'})[origens[0]]:origens.join(' + ');
     const aoLongo=measDistAoLongo(refs[0],refs[1]);
     const mesmaLinha=isFinite(aoLongo),baseH=(mesmaLinha&&aoLongo>0)?aoLongo:tot2;
     const temZ=isFinite(z1)&&isFinite(z2),dz=temZ?z2-z1:NaN;
@@ -541,10 +647,10 @@ async function updateMeas(){
     const sinal=v=>v>=0?'+':'',linha=(rot,val)=>`<span>${rot}</span><b>${val}</b>`;
     let linhasHtml=linha('Distância horizontal',fmtLen(tot2));
     if(mesmaLinha)linhasHtml+=linha('Distância pelo traço',fmtLen(aoLongo));
+    const formatarCota=z=>Number.isFinite(z)?z.toFixed(2)+' m':'—';
+    linhasHtml+=linha('Cota P1 · '+fontes[0],formatarCota(z1))+linha('Cota P2 · '+fontes[1],formatarCota(z2));
     if(temZ){
-      linhasHtml+=linha('Cota P1',`${z1.toFixed(2)} m`)+
-        linha('Cota P2',`${z2.toFixed(2)} m`)+
-        linha('Desnível P1 → P2',`${sinal(dz)}${dz.toFixed(2)} m`)+
+      linhasHtml+=linha('Desnível P1 → P2',`${sinal(dz)}${dz.toFixed(2)} m`)+
         linha(`Distância 3D${mesmaLinha?' pelo traço':''}`,fmtLen(d3))+
         /* Unidades separadas: porcentagem e graus não ficam mais fundidos
            na mesma frase. É a mesma declividade longitudinal, expressa nos
@@ -554,11 +660,12 @@ async function updateMeas(){
         (isFinite(hv)?linha('Relação H:V',`${hv.toFixed(2)}H : 1V`):'');
     }
     linhasHtml+=linha('Azimute P1 → P2',`${az.toFixed(1)}°`);
+    const nota=!temZ?'Confira as cotas das linhas ou selecione uma superfície de referência.':
+      fontes.includes('MDT')?'Superfície de referência · '+esc(r.name):fontes.includes('LiDAR')?'Nuvem de referência · '+esc(lidar.name):'';
     out.innerHTML=`<div class="meas-title">MEDIÇÃO ENTRE DUAS LINHAS</div>`+
       `<div class="meas-points"><b>P1</b> · ${esc(c1)}<br><b>P2</b> · ${esc(c2)}</div>`+
       `<div class="meas-grid">${linhasHtml}</div>`+
-      `<div class="meas-note">${temZ?`Cotas obtidas da ${esc(fonteZ)}.`:
-        'Cotas indisponíveis: use linhas com Z ou selecione um MDT.'}</div>`;
+      (nota?`<div class="meas-note">${nota}</div>`:'');
     const last=B[B.length-1],rotulo=temZ?`${Math.abs(decl).toFixed(1)}% · ${Math.abs(ang).toFixed(1)}°`:fmtLen(tot2);
     L2.marker(last,{interactive:false,icon:L2.divIcon({className:'',html:`<div class="meas-lbl">${rotulo}</div>`,iconAnchor:[-8,8]}),
       pane:'alagis_regua'}).addTo(S.measLayer);
@@ -689,7 +796,7 @@ function showProps(){
   html+=`Vértices: ${m.nverts} · CRS de medida: ${S.workCRS}</div>`;
   L.fields.forEach(fl=>{ const v=f.props[fl.name]; if(v!=null&&v!=='')
     html+=`<span class="pk">${esc(fl.name)}:</span> <span class="pv">${esc(v)}</span><br>`; });
-  html+=featureDimensionsHTML(L,f)+featureContinueHTML(L,f);
+  html+=GeoMineFichaBarragem.html(L)+featureDimensionsHTML(L,f)+featureContinueHTML(L,f);
   html+=window.GeoMineGeology?.boreholeProperties?.layerActionsHTML(L)||'';
   body.innerHTML=html; box.style.display='block';
   bindFeatureContinue(body,L,f);
@@ -974,8 +1081,13 @@ function lpPointSizeSetAll(L,value){
   const cfg=ptCfg(L),arr=lpPointSizeClasses(L);
   cfg.size=ptSizePx(value,cfg.size);
   cfg.sizeGeneralSet=true;
-  [...(L.sym.cats||[]),...(L.sym.classes||[])].forEach(c=>{if(c)delete c.size;});
+  layerStyleChanged(L,['size']);
   return arr.length;
+}
+function lpPointSizeArrows(input){
+  const size=input.valueAsNumber;
+  document.getElementById('lpPtSizeDown').disabled=size<=Number(input.min);
+  document.getElementById('lpPtSizeUp').disabled=size>=Number(input.max);
 }
 function lpPointSizeSync(L){
   const box=document.getElementById('lpPtSizeBox');
@@ -985,20 +1097,23 @@ function lpPointSizeSync(L){
   if(!show)return;
   const cfg=ptCfg(L),arr=lpPointSizeClasses(L);
   const inp=document.getElementById('lpPtSize'),info=document.getElementById('lpPtSizeInfo');
-  if(inp&&document.activeElement!==inp)inp.value=String(ptSizePx(cfg.size,14));
+  if(inp){
+    if(document.activeElement!==inp)inp.value=String(ptSizePx(cfg.size,14));
+    lpPointSizeArrows(inp);
+  }
   if(info){
     const own=arr.filter(lpPointSizeHasOwn).length;
     info.innerHTML=`Padrão atual: <b>${ptSizePx(cfg.size,14)} px</b> · ${own?`<b>${own}</b> ${own===1?'exceção individual':'exceções individuais'}`:'todas as categorias seguem o tamanho geral'}.`;
   }
 }
 function clsEditor(idx, item, label, count, layer){
-  const s=layer.sym; const isPoly=layer.gtype==='polygon'; const isPt=layer.gtype==='point';
+  const s=layer.sym,porClasse=count!=null&&s.mode!=='single'; const isPoly=layer.gtype==='polygon'; const isPt=layer.gtype==='point';
   const weight=item.weight??layerStrokeWeight(layer);
   const hSel=hatchOptionsHTML(item.hatch??s.hatch);
   const dSel=DASH_OPTS.map(([v,l])=>`<option value="${v}" ${(item.dash??s.dash)===v?'selected':''}>${l}</option>`).join('');
   const eye=count!=null?`<span class="eye ceye ${item.vis!==false?'on':''}" data-ci="${idx}">${item.vis!==false?'◉':'○'}</span>`:'';
   const pcfg=isPt? ptCfg(layer):null;
-  const ownSize=isPt&&s.mode!=='single'&&lpPointSizeHasOwn(item);
+  const ownSize=isPt&&porClasse&&lpPointSizeHasOwn(item);
   const shSel=isPt? ptSymOptionsHTML(item.shape||pcfg.shape||'circle'):'';
   const shp=isPt? (item.shape||pcfg.shape||'circle'):'';
   const pparams=isPt?(item.symbolParams||pcfg.symbolParams||null):null;
@@ -1022,8 +1137,8 @@ function clsEditor(idx, item, label, count, layer){
       <select class="ce-shape" style="display:none">${shSel}</select>
       ${ptGaleriaHTML(shp, item.color, item.stroke||item.color, weight)}
       ${ptParamEditorHTML(shp,pparams)}
-      <div class="row2">
-        <div>${s.mode!=='single'?`<label class="field" style="display:flex;align-items:center;gap:7px;cursor:pointer"><input type="checkbox" class="ce-size-own" ${ownSize?'checked':''} style="width:auto;accent-color:var(--amber)"> Tamanho próprio</label>`:'<label class="field">Tamanho (px)</label>'}<input type="number" class="ce-size" value="${ownSize?ptSizePx(item.size,pcfg.size):ptSizePx(pcfg.size,14)}" min="6" max="96" step="1" ${s.mode!=='single'&&!ownSize?'disabled':''}>${s.mode!=='single'?`<div class="hint" style="margin-top:3px"><button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Tamanho herdado" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>Desmarcado: usa ${ptSizePx(pcfg.size,14)} px da camada.</span></button></div>`:''}</div>
+      <div class="gm-campos-empilhados">
+        <div>${porClasse?`<label class="field" style="display:flex;align-items:center;gap:7px;cursor:pointer"><input type="checkbox" class="ce-size-own" ${ownSize?'checked':''} style="width:auto;accent-color:var(--amber)"> Tamanho próprio</label>`:'<label class="field">Tamanho (px)</label>'}<div class="gm-campo-ajuda"><input type="number" class="ce-size" value="${ownSize?ptSizePx(item.size,pcfg.size):ptSizePx(pcfg.size,14)}" min="6" max="96" step="1" ${porClasse&&!ownSize?'disabled':''}>${porClasse?`<button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Tamanho herdado" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>Desmarcado: usa ${ptSizePx(pcfg.size,14)} px da camada.</span></button>`:''}</div></div>
         <div><label class="field">Espessura</label><input type="number" class="ce-weight" value="${weight}" min="0" step="0.1"></div>
       </div>`:''}
       ${isPt?'':`<div class="gm-style-stack">
@@ -1034,19 +1149,19 @@ function clsEditor(idx, item, label, count, layer){
         <div><label class="field">Preenchimento</label><button type="button" class="ce-color ce-color-pick active" data-target="fill" value="${item.color}" style="background:${item.color}" aria-pressed="true" title="Selecionar preenchimento"></button></div>
         <div><label class="field">Contorno</label><button type="button" class="ce-stroke ce-color-pick" data-target="stroke" value="${item.stroke||item.color}" style="background:${item.stroke||item.color}" aria-pressed="false" title="Selecionar contorno"></button></div>
       </div>
-      <div class="ce-pal" data-for="fill" data-palette-pending="1" tabindex="0" aria-label="Paleta de cores com rolagem"></div>
-      <div class="hint" style="margin:-2px 0 4px"><button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Paleta de cores" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>Escolha <b>Preenchimento</b> ou <b>Contorno</b> acima e toque em uma cor abaixo.</span></button></div>
-      ${isPoly?`<label class="field">Hachura</label><select class="ce-hatch">${hSel}</select>
+      <div class="gm-campo-ajuda"><div class="ce-pal" data-for="fill" data-palette-pending="1" tabindex="0" aria-label="Paleta de cores com rolagem"></div><button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Paleta de cores" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>Escolha <b>Preenchimento</b> ou <b>Contorno</b> acima e toque em uma cor abaixo.</span></button></div>
+      
+      ${isPoly?`<label class="field">Hachura</label><div class="gm-campo-ajuda"><select class="ce-hatch">${hSel}</select><button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Hachura" aria-expanded="false"><span aria-hidden="true">i</span><span hidden><b>Espaçamento</b> e <b>espessura do traço</b> multiplicam o desenho do padrão: 1 × é o original. A <b>direção</b> gira o padrão no sentido anti-horário; com o padrão Horizontal, 90° dá traços verticais.</span></button></div>
       <div class="ce-hatch-spacing-row gm-style-stack" style="${['solid','none',''].includes(item.hatch??s.hatch)?'display:none':''}">
         <div><label class="field">Espaçamento da hachura</label><input type="number" class="ce-hatch-scale" value="${item.hatchScale??s.hatchScale??1}" min="0.25" max="8" step="0.25"></div>
         <div><label class="field">Espessura do traço da hachura</label><input type="number" class="ce-hatch-weight" value="${hatchWeightOf(item.hatchWeight??s.hatchWeight)}" min="0.25" max="8" step="0.25"></div>
         <div><label class="field">Direção da hachura</label><input type="number" class="ce-hatch-angle" value="${hatchAngleOf(item.hatchAngle??s.hatchAngle)}" min="0" max="180" step="1"></div>
-        <div class="hint" style="margin:-4px 0 0"><button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Hachura" aria-expanded="false"><span aria-hidden="true">i</span><span hidden><b>Espaçamento</b> e <b>espessura do traço</b> multiplicam o desenho do padrão: 1 × é o original. A <b>direção</b> gira o padrão no sentido anti-horário; com o padrão Horizontal, 90° dá traços verticais.</span></button></div>
+        
       </div>`:''}
       ${isPt?'':`<label class="field">Estilo de linha</label>
       <select class="ce-dash" style="display:none">${dSel}</select>
       ${dsGaleriaHTML(item.dash??s.dash, item.stroke||item.color, weight)}`}
-      ${layer.gtype==='line'&&s.mode!=='single'?`<div class="row2">
+      ${layer.gtype==='line'&&porClasse&&!window.GeoMineDimensions?.isLayer(layer)?`<div class="gm-campos-empilhados">
         <div><label class="field">Seta desta categoria</label><select class="ce-arrow-end">
           <option value="inherit" ${item.arrowEnd==null?'selected':''}>Usar padrão da camada</option>
           <option value="none" ${item.arrowEnd==='none'?'selected':''}>Sem seta</option>
@@ -1084,16 +1199,19 @@ function lpSyncCtrl(){
   }
   document.getElementById('lpMode').value=s.mode;
   lpPointSizeSync(L);
+  renderGeneralStyle(L);
   const showCls=s.mode!=='single';
   document.getElementById('lpClsOpts').style.display=showCls?'block':'none';
   { const b=document.getElementById('lpPointSymbolsBox');
     if(b)b.style.display=(L.gtype==='point'&&s.mode==='cat')?'block':'none'; }
-  document.getElementById('lpGradOpts').style.display=s.mode==='grad'?'flex':'none';
-  document.getElementById('lpRamp').value=s.ramp||'amber';
+  document.getElementById('lpGradOpts').hidden=s.mode!=='grad';
+  document.getElementById('btnLpClassify').textContent=s.mode==='cat'?'Classificar valores':'Gerar / regerar classes';
+  syncClassRamp('lpRamp',s);
+
   // campos: numéricos p/ graduado, todos p/ categorizado
-  const fields=(s.mode==='grad')?L.fields.filter(f=>f.type==='N'||f.type==='F'):L.fields;
-  document.getElementById('lpField').innerHTML=fields.length
-    ? fields.map(f=>`<option value="${f.name}" ${f.name===s.field?'selected':''}>${f.name}</option>`).join('')
+  const names=classificationFields(L,s.mode);
+  document.getElementById('lpField').innerHTML=names.length
+    ? names.map(k=>`<option value="${esc(k)}" ${k===s.field?'selected':''}>${esc(k)}</option>`).join('')
     : '<option value="">(sem campos compatíveis)</option>';
 }
 function lpBindPtPreview(root){
@@ -1160,25 +1278,27 @@ function lpBindPtPreview(root){
     }
   });
 }
-function renderLpClasses(){
+function renderLpClasses(rows=null){
   const L=lpLayer; if(!L) return; const s=L.sym;
   const box=document.getElementById('lpClasses'); let html='';
-  if(L.gtype==='line'){
+  rows=rows||filteredClassRows(L);
+  box.dataset.classFilter=classFilterKey(L);
+  box.dataset.classRows=classEditorState(L,rows);
+  if(L.gtype==='line'&&!window.GeoMineDimensions?.isLayer(L)){
     const a=window.GeoMineLineArrows?GeoMineLineArrows.style(s):{arrowEnd:'none',arrowSize:3};
-    html+=`<div class="card" style="margin-bottom:12px"><div class="row2">
-      <div><label class="field">Seta no final da linha — padrão da camada</label><select class="lp-arrow-end">
+    html+=`<div class="card" style="margin-bottom:12px"><div class="gm-campos-empilhados">
+      <div><label class="field" for="lpArrowEnd">Seta no final da linha — padrão da camada</label><select class="lp-arrow-end" id="lpArrowEnd">
         <option value="none" ${a.arrowEnd==='none'?'selected':''}>Sem seta</option>
         <option value="open" ${a.arrowEnd==='open'?'selected':''}>Seta aberta →</option>
         <option value="filled" ${a.arrowEnd==='filled'?'selected':''}>Seta preenchida ➤</option>
-      </select></div><div><label class="field">Comprimento da ponta (mm na plotagem)</label><input class="lp-arrow-size" type="number" min="0.5" max="20" step="0.5" value="${a.arrowSize}"></div></div>
-      <div class="hint"><button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Direção da seta" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>A ponta coincide sempre com o último vértice de cada linha, seguindo o sentido do desenho. Não muda a geometria. Categorias podem usar uma configuração própria.</span></button></div></div>`;
+      </select></div><div><label class="field" for="lpArrowSize">Comprimento da ponta (mm na plotagem)</label><div class="gm-campo-ajuda"><input class="lp-arrow-size" id="lpArrowSize" type="number" min="0.5" max="20" step="0.5" value="${a.arrowSize}"><button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Direção da seta" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>A ponta coincide sempre com o último vértice de cada linha, seguindo o sentido do desenho. Não muda a geometria. Categorias podem usar uma configuração própria.</span></button></div></div></div>
+      </div>`;
   }
-  if(s.mode==='grad' && s.classes.length){
-    html+='<label class="field">Classes (toque para personalizar cada uma)</label>';
-    s.classes.forEach((c,i)=>{ html+=clsEditor(i,c,GeoMineNumberFormat.category(L,c),c.count,L); });
-  } else if(s.mode==='cat' && s.cats.length){
-    html+='<label class="field">Categorias (toque para personalizar cada uma)</label>';
-    s.cats.forEach((c,i)=>{ html+=clsEditor(i,c,GeoMineNumberFormat.category(L,c),c.count,L); });
+  if((s.mode==='grad'&&s.classes.length)||(s.mode==='cat'&&s.cats.length)){
+    if(rows.length){
+      html+='<label class="field">'+(s.mode==='cat'?'Valores únicos':'Classes')+' (toque para personalizar)</label>';
+      rows.forEach(({c,i,count})=>{html+=clsEditor(i,c,GeoMineNumberFormat.category(L,c),count,L);});
+    }else html+='<div class="hint">Nenhuma classe com feições que atendam ao filtro.</div>';
   } else if(s.mode==='single'){
     html+='<label class="field">Símbolo único</label>';
     html+=clsEditor(0,{color:s.color,stroke:s.stroke,hatch:s.hatch,weight:s.weight,fill:s.fill,dash:s.dash},L.name,null,L);
@@ -1240,6 +1360,7 @@ function clsBindEditors(box,camada){
     });
   });
   lpBindPtPreview(box);
+  for(const row of box.querySelectorAll('.cls'))row._styleValues=rowStyleValues(row,camada());
 }
 /* Origem do arquivo, formatada. Navegadores não entregam o caminho absoluto do
    disco (sandbox) — mostramos o nome do arquivo, a pasta relativa (quando a
@@ -1277,6 +1398,7 @@ function lpAcoesHTML(L){
 }
 /* Preenche o painel do i e a faixa de ações, e religa os botões das duas. */
 function lpInfoRender(L){
+  GeoMineFichaBarragem.preencher(document.getElementById('lpFichaBarragem'),L);
   const info=document.getElementById('lpInfo'), acoes=document.getElementById('lpAcoes');
   if(info){
     info.innerHTML=lpInfoHTML(L);
@@ -1295,35 +1417,6 @@ function openLayerProps(L){
     return window.GeoMineGeology.meshes.open(L._geology.meshId);
   lpLayer=L;
   if(typeof gmpOpen==='function') gmpOpen('lpModal');
-  { const v=document.getElementById('lpVisReal');
-    if(v){ v.checked=!!L.visReal;
-      v.onchange=e=>{ L.visReal=!!e.target.checked;
-        if(L.visReal && typeof visRealTerreno==='function' && !visRealTerreno())
-          toast('Nenhum MDT visível com cotas — ligue um raster de elevação para a visibilidade real agir');
-        drawLayer(L); refreshUI();
-        const pp=document.getElementById('ppVisReal'); if(pp) pp.checked=L.visReal;
-      };
-    } }
-  /* seletor do MDT usado na interseção/visibilidade — espelho do seletor da
-     cava (que recalcula a linha e grava na receita ao trocar) */
-  { const box=document.getElementById('lpMdtBox'),ms=document.getElementById('lpMdtSel');
-    if(box&&ms){
-      const rs=(S.rasters||[]);
-      if(!rs.length){ box.style.display='none'; }
-      else{
-        box.style.display='';
-        const cava=document.getElementById('cavaMdtSel');
-        ms.innerHTML='<option value="">— escolha o MDT —</option>'+
-          rs.map(r2=>`<option value="${r2.id}">${esc(r2.name)}</option>`).join('');
-        if(cava&&cava.value&&[...ms.options].some(o=>o.value===String(cava.value)))
-          ms.value=String(cava.value);
-        ms.onchange=()=>{
-          if(!ms.value)return;
-          if(cava){ cava.value=String(ms.value); if(cava.onchange)cava.onchange(); }
-          else toast('Painel da cava indisponível — abra a Cava Paramétrica uma vez');
-        };
-      }
-    } }
   document.getElementById('lpRename').value=L.name;
   document.getElementById('lpName').textContent=L.name;
   document.getElementById('lpMeta').textContent=`${L.gtype} · ${L.features.length} feições`;
@@ -1332,21 +1425,11 @@ function openLayerProps(L){
   renderLpClasses();
   lpFillLabels(L);
   lpFillFilter(L);
-  { const cp=document.getElementById('lpStyleCopy'),ps=document.getElementById('lpStylePaste');
-    if(cp)cp.onclick=()=>{layerStyleCopy(L);if(ps)ps.disabled=!S._layerStyleClipboard||S._layerStyleClipboard.gtype!==L.gtype;};
-    if(ps){ps.disabled=!S._layerStyleClipboard||S._layerStyleClipboard.gtype!==L.gtype;ps.onclick=()=>{
-      if(!layerStylePaste(L))return;lpSyncCtrl();renderLpClasses();lpFillLabels(L);lpFillFilter(L);
-      lpInfoRender(L);
-    };}
-  }
   lpTab('sym');
   document.getElementById('lpModal').classList.add('on');
-  cnRefresh(L);
-  const bcn=document.getElementById('btnCnRun');
-  if(bcn) bcn.onclick=()=>cnApply(L);
 }
 async function abreLocalFonteCamada(L){
-  if(!window.showOpenFilePicker){toast('O navegador não permite mostrar a pasta deste arquivo.');return;}
+  if(!fsApiOK()||!window.showOpenFilePicker||!fsHandlesOK()){toast('O navegador não permite mostrar a pasta deste arquivo.');return;}
   let start='documents';
   if(L&&L.projectFile)try{const ds=await projectDirs(false);if(ds)start=ds.shapes;}catch(e){}
   try{
@@ -1399,7 +1482,11 @@ function lpFillFilter(L){
   lpFilterSuggestions(L,q.field||field.value);
   lpFilterSyncOp();
 }
-function lpApplyFilter(){
+function syncOpenAttributeTable(L){
+  if(document.getElementById('attrPanel')?.classList.contains('open')&&attrView?.layer===L&&!attrView.selection)
+    openAttr(undefined,{layer:L});
+}
+function lpApplyFilter(rules=[],join='and'){
   const L=lpLayer;if(!L)return;
   if(typeof canEditLayer==='function'&&!canEditLayer(L,false)){canEditLayer(L,true);return;}
   const field=document.getElementById('lpFltField').value,op=document.getElementById('lpFltOp').value,
@@ -1408,11 +1495,12 @@ function lpApplyFilter(){
   if(!field){toast('Escolha o campo que será filtrado');return;}
   if(!['empty','notempty'].includes(op)&&String(value).trim()===''){toast('Informe o valor do filtro');return;}
   if(op==='between'&&String(value2).trim()===''){toast('Informe os valores inicial e final');return;}
-  L.attrFilter={enabled:true,field,op,value,value2,caseSensitive};
+  delete L.attrFilterRules;delete L.attrFilterLogic;
+  L.attrFilter={enabled:true,field,op,value,value2,caseSensitive,...(rules.length?{rules,join}:{})};
   if(S.selFeat&&S.selFeat.layerId===L.id&&!attrFilterMatch(L,L.features[S.selFeat.idx])){S.selFeat=null;try{highlightSel();}catch(e){}}
   S.msel.items=(S.msel.items||[]).filter(it=>{const X=S.layers.find(x=>x.id===it.layerId),f=X&&X.features[it.idx];return X&&f&&attrFilterMatch(X,f);});
   try{mselHL();mselCount();}catch(e){}
-  drawLayer(L);refreshUI();layoutSeVisivel();lpFillFilter(L);
+  drawLayer(L);refreshUI();layoutSeVisivel();lpFillFilter(L);syncOpenAttributeTable(L);
   lpInfoRender(L);
   document.getElementById('lpMeta').textContent=`${L.gtype} · ${attrFilterCount(L)} de ${L.features.length} feições`;
   toast('Filtro aplicado: '+attrFilterCount(L).toLocaleString('pt-BR')+' de '+L.features.length.toLocaleString('pt-BR')+' feições');
@@ -1420,7 +1508,8 @@ function lpApplyFilter(){
 function lpClearFilter(){
   const L=lpLayer;if(!L)return;
   if(typeof canEditLayer==='function'&&!canEditLayer(L,false)){canEditLayer(L,true);return;}
-  delete L.attrFilter;drawLayer(L);refreshUI();layoutSeVisivel();lpFillFilter(L);
+  delete L.attrFilter;delete L.attrFilterRules;delete L.attrFilterLogic;
+  drawLayer(L);refreshUI();layoutSeVisivel();lpFillFilter(L);syncOpenAttributeTable(L);
   lpInfoRender(L);
   document.getElementById('lpMeta').textContent=`${L.gtype} · ${L.features.length} feições`;
   toast('Filtro removido — todas as feições estão visíveis');
@@ -1445,6 +1534,7 @@ function lpFormulaInsere(txt){
   e.focus();e.setSelectionRange(a+dentro,a+dentro);lpPreview();lpOptsAtivo(true);
 }
 function lpLabelRepBoxSync(L,place){
+  window.GeoMineDimensions?.syncPlacement(L,place);
   const box=document.getElementById('lbCurvaBox');
   if(!box)return;
   /* Linhas podem repetir o rótulo em qualquer posição. Para polígonos, o
@@ -1455,7 +1545,7 @@ function lpLabelRepBoxSync(L,place){
   if(!L)return;
   const c=labelCfg(L);
   document.getElementById('lbRot').value=String(c.rot??'1')!=='0' &&
-    (place==='curva'||(L.gtype==='line' && +document.getElementById('lbRep').value>0))?'1':'0';
+    (window.GeoMineDimensions?.isLayer(L)||place==='curva'||(L.gtype==='line' && +document.getElementById('lbRep').value>0))?'1':'0';
 }
 function lpFillLabelFields(L, campos) {
   const picker = document.getElementById('lbField');
@@ -1601,7 +1691,7 @@ function lpFillLabels(L){
   const unicoRow=document.getElementById('lbUniqueRow');
   const unicoHint=document.getElementById('lbUniqueHint');
   const pontoHint=document.getElementById('lbPointUniqueHint');
-  if(unicoRow)unicoRow.style.display=ehPonto?'none':'flex';
+  if(unicoRow)unicoRow.hidden=ehPonto;
   if(unicoHint)unicoHint.style.display=ehPonto?'none':'';
   if(pontoHint)pontoHint.style.display=ehPonto?'':'none';
   lpLabelRepBoxSync(L,c.place);
@@ -1701,7 +1791,7 @@ function lpOptsAtivo(on){
 document.getElementById('lbRot').onchange=e=>{
   const L=lpLayer;if(!L || !canEditLayer(L,true))return;
   labelCfg(L).rot=e.target.value;labelCfg(L).lineOrientationSet=true;
-  if(e.target.value==='1')document.getElementById('lbPlace').value='curva';
+  if(e.target.value==='1'&&!window.GeoMineDimensions?.isLayer(L))document.getElementById('lbPlace').value='curva';
   lpReadLabels();lpLabelRepBoxSync(L,labelCfg(L).place);lpPreview();
 };
 document.getElementById('lbRep').addEventListener('input',()=>{
@@ -1744,33 +1834,157 @@ document.getElementById('lbApply').onclick=()=>{
    aplicação ao vivo como nela. "Usar o padrão da camada" tira as exceções da
    classe e mantém só a cor, que é o que distingue a classe. */
 const CLS_PROPRIOS=['stroke','hatch','hatchScale','hatchWeight','hatchAngle','weight','fill','dash','arrowEnd','arrowSize','shape','size','symbolParams'];
-/* A leitura do editor materializa valores antes herdados da camada. Compare
-   a aparência resolvida, e não a presença das propriedades: só normalizar
-   stroke/weight/etc. não pode apagar o estilo individual de uma feição. */
-function layerStyleAppearanceStamp(L,onlyClass){
-  const s=L.sym||{},cfg=s.pt||{},isPt=L.gtype==='point';
-  const num=v=>Number.isFinite(+v)?+v:v;
-  const color=v=>{const c=String(v??'').trim().toLowerCase();return /^#[0-9a-f]{3}$/.test(c)?'#'+[...c.slice(1)].map(x=>x+x).join(''):c;};
-  const point=c=>{
-    const shape=c?.shape||cfg.shape||'circle',defs=(PT_SYMS[shape]||PT_SYMS.circle).paramDefs||{},raw=c?.symbolParams||cfg.symbolParams||{},params={};
-    Object.keys(defs).sort().forEach(k=>{const d=defs[k],v=raw[k]??d.default??'';params[k]=d.type==='number'?num(v):String(v);});
-    const own=c&&Object.prototype.hasOwnProperty.call(c,'size')&&Number.isFinite(+c.size);
-    return {shape,size:ptSizePx(own?c.size:cfg.size,ptSizePx(cfg.size,14)),params,
-      rot:+cfg.rot||0,rotField:cfg.rotField||'',dipField:cfg.dipField||''};
-  };
-  const appearance=c=>{
-    const a=c||s,base={color:color(a.color),stroke:color(c?(c.stroke||c.color):s.stroke),
-      weight:num(a.weight??s.weight)};
-    if(L.gtype==='polygon')Object.assign(base,{hatch:a.hatch??s.hatch,hatchScale:num(a.hatchScale??s.hatchScale??1),hatchWeight:hatchWeightOf(a.hatchWeight??s.hatchWeight),hatchAngle:hatchAngleOf(a.hatchAngle??s.hatchAngle),fill:num(a.fill??s.fill),dash:a.dash??s.dash??''});
-    else if(L.gtype==='line')Object.assign(base,{dash:a.dash??s.dash??'',...GeoMineLineArrows.style(a,s)});
-    if(isPt)base.point=point(c);
-    return base;
-  };
-  const entry=c=>({key:s.mode==='grad'?[num(c.min),num(c.max)]:String(c.value),style:appearance(c)});
-  return JSON.stringify(onlyClass?{gtype:L.gtype,mode:s.mode,field:s.field||'',entry:entry(onlyClass)}:
-    {gtype:L.gtype,mode:s.mode,field:s.mode==='single'?'':s.field||'',base:appearance(null),
-      classes:((s.mode==='grad'?s.classes:s.mode==='cat'?s.cats:[])||[]).map(entry)});
+/* Uma edição do símbolo altera apenas as propriedades que o usuário mudou. */
+function classStylesOf(L){
+  const s=L.sym;
+  return new Set([...(s.cats||[]),...(s.classes||[]),...(s.filteredGraduation?.all||[])]);
 }
+function changedStyleKeys(before,after){
+  return [...new Set([...Object.keys(before),...Object.keys(after)])].filter(key=>{
+    const a=before[key],b=after[key];
+    return a!==b&&(typeof a!=='object'||typeof b!=='object'||JSON.stringify(a)!==JSON.stringify(b));
+  });
+}
+function polygonOpacityInSymbol(L){
+  return L.gtype==='polygon'&&L.sym?.absoluteFeatureOpacity===true&&!L._geology?.meshRole;
+}
+function layerStyleChanged(L,changed){
+  if(!changed.length)return;
+  const s=L.sym,keys=new Set(changed);
+  if(keys.has('opacity')){
+    s.absoluteFeatureOpacity=true;
+    if(L.gtype==='polygon'){
+      // O preenchimento e o contorno recebem a mesma opacidade uma única vez.
+      s.fill=L._geology?.meshRole?1:s.opacity;
+      keys.add('fill');
+    }
+  }
+  if(keys.has('shape'))keys.add('symbolParams');
+  if(keys.has('size')&&L.gtype==='point')ptCfg(L).sizeGeneralSet=true;
+  for(const c of classStylesOf(L)){
+    if(!c)continue;
+    // Quando o contorno usava a cor da classe, conservar sua cor ao editar apenas o preenchimento.
+    if(keys.has('color')&&!keys.has('stroke')&&!c.stroke)c.stroke=c.color;
+    for(const key of keys){
+      if(key==='color'||key==='stroke')c[key]=s[key];
+      else delete c[key];
+    }
+  }
+  if(s.mode!=='single'||s.unclassifiedStyle){
+    for(const key of ['color','stroke','hatch']){
+      if(keys.has(key))(s.unclassifiedStyle??={})[key]=s[key];
+    }
+  }
+  if(keys.has('color'))L.color=s.color;
+  if(keys.has('weight'))L.weight=s.weight;
+  if(keys.has('fill'))L.fill=s.fill;
+  if(L.gtype==='point'&&(keys.has('color')||keys.has('stroke')||keys.has('weight'))){
+    const manual=s.rgbStyleKeys??={};
+    for(const key of ['color','stroke','weight'])if(keys.has(key))manual[key]=true;
+  }
+  window.GeoMineFeatureStyleBrush?.resetLayer(L,{keys});
+  window.GeoMineSessionAutosave?.markDirty('simbologia da camada');
+}
+function rowStyleValues(row,L){
+  const values={};
+  clsLerEditor(row,values,L);
+  return values;
+}
+function applyStyleRow(row,L,cls){
+  const next=rowStyleValues(row,L),keys=changedStyleKeys(row._styleValues||next,next);
+  row._styleValues=next;
+  if(!keys.length)return keys;
+  if(cls&&keys.includes('color')&&!keys.includes('stroke')&&!cls.stroke)cls.stroke=cls.color;
+  for(const key of keys){
+    const dst=cls||(L.gtype==='point'&&['size','shape','symbolParams'].includes(key)?ptCfg(L):L.sym);
+    if(next[key]===undefined)delete dst[key];else dst[key]=next[key];
+  }
+  if(cls){
+    window.GeoMineFeatureStyleBrush?.resetLayer(L,{keys,predicate:f=>classOf(L,f)===cls});
+    window.GeoMineSessionAutosave?.markDirty('simbologia da classe');
+  }else layerStyleChanged(L,keys);
+  return keys;
+}
+function renderGeneralStyle(L){
+  const host=document.getElementById('lpEstiloGeral'),row=host.querySelector('.cls');
+  const open=host._layer===L&&row?.classList.contains('open');
+  host._layer=L;host.hidden=L.sym.mode==='single';
+  host.innerHTML=host.hidden?'':clsEditor(-1,L.sym,'Estilo geral da camada',null,L);
+  if(host.hidden)return;
+  const editor=host.firstElementChild,heading=editor.querySelector('.cls-h');
+  editor.classList.toggle('open',!!open);
+  heading.tabIndex=0;heading.setAttribute('role','button');heading.setAttribute('aria-expanded',String(!!open));
+  heading.onclick=()=>heading.setAttribute('aria-expanded',String(editor.classList.toggle('open')));
+  heading.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();heading.click();}};
+  clsBindEditors(host,()=>L);
+}
+function refreshClassInputs(L){
+  const box=document.getElementById('lpClasses');
+  const open=new Set([...box.querySelectorAll('.cls.open')].map(el=>el.dataset.i));
+  renderLpClasses();
+  for(const row of box.querySelectorAll('.cls'))if(open.has(row.dataset.i))row.querySelector('.cls-h').click();
+}
+function applyLayerStyleInput(el,L,forceOpacity=false){
+  if(!L||!canEditLayer(L,false))return;
+  const s=L.sym,row=el.closest('.cls');
+  if(row){
+    const classes=s.mode==='cat'?s.cats:s.mode==='grad'?s.classes:null;
+    const general=!!row.closest('#lpEstiloGeral')||s.mode==='single';
+    const cls=general?null:classes?.[Number(row.dataset.i)];
+    if(!general&&!cls)return;
+    if(applyStyleRow(row,L,cls).length&&!cls&&classes)refreshClassInputs(L);
+    return;
+  }
+  const id=el.id;
+  if(id==='lpOpacity'){
+    const opacity=Math.max(0,Math.min(1,Number(el.value)));
+    if(!forceOpacity&&opacity===Number(s.opacity??1))return;
+    s.opacity=opacity;
+    layerStyleChanged(L,['opacity']);
+    if(L.gtype==='polygon'){
+      // Atualizar somente o controle irmão. O slider em uso mantém o foco e a captura do toque.
+      for(const fill of document.querySelectorAll('#lpEstiloGeral .ce-fill,#lpClasses .ce-fill')){
+        fill.value=String(s.fill);fill._gmSlider?.();
+        const editor=fill.closest('.cls');if(editor._styleValues)editor._styleValues.fill=s.fill;
+      }
+    }
+    return;
+  }
+  let target=s,key,value;
+  if(el.matches('.lp-arrow-end,.lp-arrow-size')){
+    key=el.matches('.lp-arrow-end')?'arrowEnd':'arrowSize';
+    value=GeoMineLineArrows.style({[key]:el.value})[key];
+    if(GeoMineLineArrows.style(s)[key]===value)return;
+  }else if(id==='lpRotField'||id==='lpDipField'||id==='lpRotFix'){
+    target=ptCfg(L);key={lpRotField:'rotField',lpDipField:'dipField',lpRotFix:'rot'}[id];
+    value=key==='rot'?Number(el.value)||0:el.value;
+    if((target[key]??(key==='rot'?0:''))===value)return;
+  }else return;
+  target[key]=value;layerStyleChanged(L,[key]);
+  if(s.mode!=='single'&&key.startsWith('arrow')){
+    // As classes voltam a herdar a seta. Não substituir o campo que está sendo digitado.
+    const sel=key==='arrowEnd'?'.ce-arrow-end':'.ce-arrow-size';
+    for(const field of document.querySelectorAll('#lpClasses '+sel)){
+      field.value=key==='arrowEnd'?'inherit':'';
+      const values=field.closest('.cls')._styleValues;if(values)delete values[key];
+    }
+  }
+}
+/* Reclassificar ou importar pode trocar vários símbolos ao mesmo tempo. Guardar
+   o estilo herdado só das feições com exceção e liberar o que mudou para cada uma. */
+function trackInheritedStyle(L,predicate){
+  const inherited=f=>{
+    const base=baseFeatureStyle(L,f);
+    if(L.gtype!=='point')return {...base};
+    const {shape,size,rot,dip,params}=ptStyleOf(L,f,base,true);
+    return {...base,shape,size,rot,dip,symbolParams:params};
+  };
+  const old=new Map();
+  for(const f of L.features||[])if(f?._featureStyle&&(!predicate||predicate(f)))old.set(f,inherited(f));
+  return ()=>{if(old.size)window.GeoMineFeatureStyleBrush?.resetLayer(L,{
+    predicate:f=>old.has(f),keys:f=>changedStyleKeys(old.get(f),inherited(f))});};
+}
+
 function openClassProps(L,ci){
   const s=L&&L.sym,arr=s&&(s.mode==='grad'?s.classes:s.mode==='cat'?s.cats:null),c=arr&&arr[ci];
   if(!c){toast('Classe não encontrada');return;}
@@ -1783,9 +1997,7 @@ function openClassProps(L,ci){
   const aplica=()=>{
     clearTimeout(t);t=null;
     if(!el||typeof canEditLayer==='function'&&!canEditLayer(L,false))return;
-    const before=layerStyleAppearanceStamp(L,c);
-    clsLerEditor(el,c,L);
-    if(layerStyleAppearanceStamp(L,c)!==before)window.GeoMineFeatureStyleBrush?.resetLayer(L,{predicate:f=>classOf(L,f)===c});
+    applyStyleRow(el,L,c);
     drawLayer(L);refreshUI();
     try{if(typeof layoutSeVisivel==='function')layoutSeVisivel();}catch(_){}
   };
@@ -1798,7 +2010,7 @@ function openClassProps(L,ci){
         <div style="display:flex;gap:8px;margin-bottom:8px"><input type="text" id="cpNome" maxlength="120" value="${esc(String(c.value))}" autocomplete="off" style="flex:1">
           <button class="tbtn" id="cpRenomear" title="Troca o valor no campo “${esc(s.field)}” de todas as feições desta classe">Renomear</button></div>
         <div class="hint" style="margin:-4px 0 8px"><button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Nome da classe" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>Renomear troca o valor do campo “${esc(s.field)}” nas ${c.count??''} feição(ões) desta classe; legenda, rótulos e tabela acompanham.</span></button></div>`:''}
-        ${clsEditor(ci,c,rotulo,c.count,L)}</div>
+        ${clsEditor(ci,c,rotulo,filteredClassRows(L).find(row=>row.i===ci)?.count??0,L)}</div>
       <div style="padding:10px 12px;border-top:1px solid var(--line);display:flex;gap:8px;flex-wrap:wrap;flex:none">
         <button class="tbtn" id="cpPadrao" title="Tira as exceções desta classe (contorno, espessura, hachura, linha…); a cor continua">Usar o padrão da camada</button>
         <button class="tbtn" id="cpCompleta">Propriedades da camada…</button>
@@ -1832,7 +2044,7 @@ function openClassProps(L,ci){
     body.addEventListener('input',vivo);body.addEventListener('change',vivo);
     m.querySelector('#cpX').onclick=fecha;m.querySelector('#cpOk').onclick=fecha;
     m.querySelector('#cpPadrao').onclick=()=>{clearTimeout(t);t=null;CLS_PROPRIOS.forEach(k=>delete c[k]);
-      window.GeoMineFeatureStyleBrush?.resetLayer(L,{predicate:f=>classOf(L,f)===c});
+      window.GeoMineFeatureStyleBrush?.resetLayer(L,{keys:CLS_PROPRIOS,predicate:f=>classOf(L,f)===c});
       drawLayer(L);refreshUI();monta();toast('Classe “'+rotulo+'” segue o padrão da camada; a cor continua');};
     m.querySelector('#cpCompleta').onclick=()=>{fecha();S.activeId=L.id;openLayerProps(L);};
   };
@@ -1864,43 +2076,13 @@ function lpCollect(silencioso){
     if(!silencioso)canEditLayer(L,true);
     return;
   }
-  const before=layerStyleAppearanceStamp(L);
-  s.opacity=Math.max(0,Math.min(1,Number(document.getElementById("lpOpacity").value)));
-  const rows=[...document.querySelectorAll('#lpClasses .cls')];
-  const read=(el,sel)=>{const e=el.querySelector(sel);return e?e.value:undefined;};
-  const isPt=L.gtype==='point';
-  if(L.gtype==='line'){
-    const controls=document.getElementById('lpClasses'),mode=read(controls,'.lp-arrow-end'),size=read(controls,'.lp-arrow-size');
-    if(mode!==undefined){const a=GeoMineLineArrows.style({arrowEnd:mode,arrowSize:size});s.arrowEnd=a.arrowEnd;s.arrowSize=a.arrowSize;}
+  // As entradas são gravadas na ordem dos gestos. Aplicar sem editar preserva as exceções.
+  if(!silencioso){
+    applyLayerStyleInput(document.getElementById('lpOpacity'),L);
+    for(const row of document.querySelectorAll('#lpEstiloGeral .cls,#lpClasses .cls'))
+      applyLayerStyleInput(row,L);
   }
-  if(s.mode==='grad'&&s.classes.length || s.mode==='cat'&&s.cats.length){
-    const arr=s.mode==='grad'?s.classes:s.cats;
-    rows.forEach(el=>{ const c=arr[+el.dataset.i]; if(c) clsLerEditor(el,c,L); });
-  } else {
-    const el=rows[0]; if(el){
-      s.color=read(el,'.ce-color'); s.stroke=read(el,'.ce-stroke');
-      const h=read(el,'.ce-hatch'); if(h!==undefined) s.hatch=h;
-      const hs=read(el,'.ce-hatch-scale'); if(hs!==undefined) s.hatchScale=Math.max(.25,Math.min(8,+hs||1));
-      const hw=read(el,'.ce-hatch-weight'); if(hw!==undefined) s.hatchWeight=hatchWeightOf(hw);
-      const ha=read(el,'.ce-hatch-angle'); if(ha!==undefined) s.hatchAngle=hatchAngleOf(ha);
-      s.weight=+read(el,'.ce-weight');
-      const fl=read(el,'.ce-fill'); if(fl!==undefined) s.fill=+fl;
-      const dh=read(el,'.ce-dash'); if(dh!==undefined) s.dash=dh;
-      if(isPt){ const cfg=ptCfg(L);
-        const sh=read(el,'.ce-shape'); if(sh!==undefined) cfg.shape=sh;
-        const sz=read(el,'.ce-size'); if(sz!==undefined) cfg.size=ptSizePx(sz,cfg.size);
-        const pp=ptParamsFromEditor(el); if(Object.keys(pp).length)cfg.symbolParams=pp;else delete cfg.symbolParams; }
-      L.color=s.color; L.weight=s.weight; L.fill=s.fill; }
-  }
-  if(isPt){ const cfg=ptCfg(L);
-    const rf=document.getElementById('lpRotField'); if(rf) cfg.rotField=rf.value;
-    const df=document.getElementById('lpDipField'); if(df) cfg.dipField=df.value;
-    const rr=document.getElementById('lpRotFix');   if(rr) cfg.rot=+rr.value||0; }
-  if(isPt && s.mode==='cat' && window.GeoMinePointSymbols)
-    window.GeoMinePointSymbols.rememberLayer(L);
-  /* Abrir propriedades, rotular ou filtrar não mexe nas exceções. Alterar a
-     simbologia (ou confirmar Aplicar) devolve as feições ao estilo da camada. */
-  if(!silencioso||layerStyleAppearanceStamp(L)!==before)window.GeoMineFeatureStyleBrush?.resetLayer(L);
+  if(L.gtype==='point'&&s.mode==='cat')window.GeoMinePointSymbols?.rememberLayer(L);
   drawLayer(L); refreshUI(); renderClassList();
   lpInfoRender(L);
   lpPointSizeSync(L);
@@ -1917,21 +2099,28 @@ function lpCollect(silencioso){
    atraso cresce, para o redesenho não engasgar o arrasto.
    ========================================================================== */
 let _lpVivoT=null;
+const lpStyleTimers=new WeakMap();
 function lpAplicaVivo(qual){
   const L=lpLayer; if(!L) return;
   const n=(L.features||[]).length;
   const espera = n>20000 ? 400 : n>4000 ? 200 : 90;
+  if(qual==='simb'){
+    clearTimeout(lpStyleTimers.get(L));
+    lpStyleTimers.set(L,setTimeout(()=>{
+      lpStyleTimers.delete(L);
+      if(!S.layers.includes(L))return;
+      if(lpLayer===L)lpCollect(true);else{drawLayer(L);refreshUI();}
+      layoutSeVisivel();
+    },espera));
+    return;
+  }
   clearTimeout(_lpVivoT);
   _lpVivoT=setTimeout(()=>{
     try{
       if(lpLayer!==L||!S.layers.includes(L))return;
-      if(qual==='rotulo'){
-        lpReadLabels(); drawLayer(L); refreshUI(); lpPreview();
-        const st=document.getElementById('stLabel');
-        if(st && S.activeId===L.id) st.value=labelCfg(L).expr?'__formula__':(L.labelField||'');
-      }else{
-        lpCollect(true);                       // silencioso: sem toast a cada ajuste
-      }
+      lpReadLabels();drawLayer(L);refreshUI();lpPreview();
+      const st=document.getElementById('stLabel');
+      if(st&&S.activeId===L.id)st.value=labelCfg(L).expr?'__formula__':(L.labelField||'');
       layoutSeVisivel();                       // a prancha acompanha, se estiver aberta
     }catch(e){}
   }, espera);
@@ -1945,24 +2134,39 @@ function lpAplicaVivo(qual){
     const trata=e=>{
       const el=e.target; if(!el||!el.id&&!el.className) return;
       if(el.closest('#lbField'))return; // já aplicado à camada no mesmo toque
-      if(el.id==='lpOpacity') return lpAplicaVivo('simb');
+      if(el.id==='lpOpacity'||el.closest('#lpEstiloGeral,#lpClasses')||['lpRotField','lpDipField','lpRotFix'].includes(el.id)){
+        applyLayerStyleInput(el,lpLayer);
+        return lpAplicaVivo('simb');
+      }
       if(el.id==='lpRename') return;           // nome só muda no botão Renomear
       if(ehRotulo(el)) return lpAplicaVivo('rotulo');
-      if(el.closest && el.closest('#lpClasses')) return lpAplicaVivo('simb');
-      if(el.id==='lpRotField'||el.id==='lpDipField'||el.id==='lpRotFix') return lpAplicaVivo('simb');
     };
     modal.addEventListener('input',trata);
     modal.addEventListener('change',trata);
   }
 }
-document.getElementById('lpDecimals').addEventListener('change',()=>{
+document.getElementById('lpUniformOpacity').onclick=()=>{
+  if(!lpLayer||!canEditLayer(lpLayer,true))return;
+  applyLayerStyleInput(document.getElementById('lpOpacity'),lpLayer,true);
+  lpCollect(true);layoutSeVisivel();
+};
+function setLayerDecimals(L,decimals){
+  L.sym.decimals=decimals;
+  labelCfg(L).dec=-1;
+  if(lpLayer===L){
+    document.getElementById('lpDecimals').value=String(decimals);
+    for(const id of ['lbDec','lbFormatDec'])document.getElementById(id).value='-1';
+  }
+}
+document.getElementById('lpDecimals').addEventListener('change',event=>{
   const L=lpLayer;if(!L)return;
   if(typeof canEditLayer==='function'&&!canEditLayer(L,false)){
     document.getElementById('lpDecimals').value=String(GeoMineNumberFormat.decimals(L));canEditLayer(L,true);return;
   }
+  setLayerDecimals(L,Number(event.currentTarget.value));
   clearTimeout(_lpVivoT);lpCollect(true);
-  L.sym.decimals=Number(document.getElementById('lpDecimals').value);
-  renderLpClasses();drawLayer(L);refreshUI();renderClassList();lpPreview();layoutSeVisivel();
+  renderLpClasses();lpPreview();layoutSeVisivel();
+  window.GeoMineSessionAutosave?.markDirty('precisão da camada');
   const body=document.getElementById('attrBody'),panel=document.getElementById('attrPanel');
   if(panel.classList.contains('open')&&(body.dataset.lid===String(L.id)||attrView?.selection?.has(L))){
     openAttr(undefined,{layer:attrView?.layer||L,selection:attrView?.selection||undefined});
@@ -2045,10 +2249,10 @@ function undoPush(a){
    camada aqui, com o mesmo contador de ordem de S.undo; o desfazer remove a
    camada quando ela é a ação mais recente. Camadas criadas juntas pelo mesmo
    comando (p.ex. curvas + mestras) saem juntas. */
-function gmUndoProduto(L,ativaAntes){
+function gmUndoProduto(L,ativaAntes,agrupar=true){
   const fila=S._undoProdutos||(S._undoProdutos=[]),agora=Date.now(),ult=fila[fila.length-1],ord=undoNextOrder();
   fila.push({L,ord,at:agora,project:S.projectId,ativa:ativaAntes,
-    grupo:ult&&ult.project===S.projectId&&agora-ult.at<=400?ult.grupo:ord});
+    agrupar,grupo:agrupar&&ult&&ult.agrupar!==false&&ult.project===S.projectId&&agora-ult.at<=400?ult.grupo:ord});
   if(fila.length>60)fila.shift();
 }
 function gmUndoProdutoPendente(){
@@ -2092,6 +2296,8 @@ function doUndo(){
   const produto=gmUndoProdutoPendente();
   if(produto){gmUndoProdutoDesfaz(produto);return;}
   const proxima=S.undo[S.undo.length-1];
+  if(proxima?.t==='dique'){GeoMineProjetoDique.desfazer(proxima);return;}
+  if(proxima?.t==='barragem'){GeoMineBarragem.desfazer(proxima);return;}
   if(proxima?.t==='boxoutlet'){baciaDesfazExtravasor(proxima);return;}
   if(!proxima&&baciaDesfazSaidaSalva())return;
   if(proxima?.t==='boxramp'){baciaDesfazRampa(proxima);return;}
@@ -2264,6 +2470,7 @@ function doUndo(){
   } else if(a.t==='wms'){
     if(a.project!==S.projectId||(S.wms||[]).some(w=>w.id===a.w.id))return;
     S.wms.splice(Math.min(a.idx,S.wms.length),0,a.w);
+    if(a.stackIdx>=0)S.stack.splice(Math.min(a.stackIdx,S.stack.length),0,'W:'+a.w.id);
     if(a.w.visible)a.w.llayer.addTo(map);
     wmsApplyOrder();refreshUI();window.GeoMineWorkspaceResume?.request();
     toast('Camada restaurada: '+a.w.name);
@@ -2281,15 +2488,15 @@ function doUndo(){
    o Alt+Z chega como "Ω" e alguns teclados entregam o Ctrl+Z como caractere de
    controle; nesses casos vale a tecla física (code). */
 function gmUndoShortcut(e){
-  if(!e||!(e.ctrlKey||e.metaKey||e.altKey))return false;
+  if(!e||e.shiftKey||!(e.ctrlKey||e.metaKey||e.altKey||e.getModifierState?.('Meta')))return false;
   const k=String(e.key||'');
-  return /^[a-z]$/i.test(k)?k.toLowerCase()==='z':e.code==='KeyZ';
+  return /^[a-z]$/i.test(k)?k.toLowerCase()==='z':e.code==='KeyZ'||((!e.code||e.code==='Unidentified')&&(e.keyCode===90||e.which===90));
 }
 /* Campo em que se digita: o desfazer é o do próprio campo. Interruptores,
    botões e controles deslizantes ficam com o foco depois do clique e não
    podem engolir o atalho. */
-function gmUndoFocoDeTexto(){
-  const el=document.activeElement,tag=(el&&el.tagName)||'';
+function gmUndoFocoDeTexto(el=document.activeElement){
+  const tag=(el&&el.tagName)||'';
   if(tag==='TEXTAREA'||(el&&el.isContentEditable))return true;
   return tag==='INPUT'&&!/^(checkbox|radio|range|button|submit|reset|color|file|image)$/i.test(el.type||'');
 }
@@ -2410,6 +2617,15 @@ document.getElementById('lpApply').onclick=()=>{
     document.getElementById('lbApply').click();
     return;
   }
+  const dimFields=document.getElementById('gmDimLayerStyle');
+  if(window.GeoMineDimensions?.isLayer(lpLayer)&&dimFields?.applyChanges&&!dimFields.applyChanges())return;
+  if(lpLayer?.sym.mode==='cat'){
+    const s=lpLayer.sym,field=document.getElementById('lpField').value,ramp=document.getElementById('lpRamp').value;
+    if(!s.cats?.length||s.field!==field||s.ramp!==ramp){
+      document.getElementById('btnLpClassify').click();
+      return;
+    }
+  }
   lpCollect(); layoutSeVisivel();
 };
 document.getElementById('lpZoom').onclick=()=>{ if(lpLayer) fitLayer(lpLayer); document.getElementById('lpModal').classList.remove('on'); };
@@ -2421,8 +2637,10 @@ document.getElementById('lpMode').addEventListener('change',()=>{
   if(!lpLayer) return;
   if(typeof canEditLayer==='function'&&!canEditLayer(lpLayer,false)){canEditLayer(lpLayer,true);lpSyncCtrl();return;}
   const mode=document.getElementById('lpMode').value,changed=lpLayer.sym.mode!==mode;
+  const done=changed?trackInheritedStyle(lpLayer):null;
+  if(changed&&lpLayer.sym.mode==='grad')lpLayer.sym.graduatedField=lpLayer.sym.field;
   lpLayer.sym.mode=mode;
-  if(changed){window.GeoMineFeatureStyleBrush?.resetLayer(lpLayer);drawLayer(lpLayer);refreshUI();}
+  if(changed){done();drawLayer(lpLayer);refreshUI();}
   lpSyncCtrl(); renderLpClasses(); syncSymPanel(); });
 document.getElementById('btnLpClassify').onclick=()=>{
   if(!lpLayer) return;
@@ -2437,26 +2655,35 @@ document.getElementById('btnLpClassify').onclick=()=>{
 document.getElementById('btnLpPointSymbols').onclick=()=>{
   if(!lpLayer||!window.GeoMinePointSymbols)return;
   if(typeof canEditLayer==='function'&&!canEditLayer(lpLayer,false)){canEditLayer(lpLayer,true);return;}
+  const done=trackInheritedStyle(lpLayer);
   const n=window.GeoMinePointSymbols.applyToLayer(lpLayer,{force:true});
-  window.GeoMineFeatureStyleBrush?.resetLayer(lpLayer);
+  done();
   renderLpClasses();drawLayer(lpLayer);refreshUI();renderClassList();layoutSeVisivel();
   lpInfoRender(lpLayer);
   toast(n?`${n} categoria${n===1?'':'s'} associada${n===1?'':'s'} à biblioteca de símbolos`:'Nenhum valor conhecido na biblioteca');
 };
-function lpApplyPointSizeAll(){
+function lpApplyPointSizeAll(step=0){
   const L=lpLayer,inp=document.getElementById('lpPtSize');
   if(!L||L.gtype!=='point'||!inp)return;
   if(typeof canEditLayer==='function'&&!canEditLayer(L,false)){canEditLayer(L,true);return;}
+  if(!Number.isFinite(inp.valueAsNumber))inp.value=String(ptCfg(L).size);
+  if(step)inp.stepUp(step);
   const n=lpPointSizeSetAll(L,inp.value);
-  window.GeoMineFeatureStyleBrush?.resetLayer(L);
+  renderGeneralStyle(L);
   inp.value=String(ptCfg(L).size);
   if(L.sym.mode==='cat'&&window.GeoMinePointSymbols)window.GeoMinePointSymbols.rememberLayer(L);
   renderLpClasses();drawLayer(L);refreshUI();renderClassList();layoutSeVisivel();lpPointSizeSync(L);
   toast(`Tamanho geral de ${ptCfg(L).size} px aplicado a ${n} categoria${n===1?'':'s'}`);
 }
 { const b=document.getElementById('lpPtSizeAll'),inp=document.getElementById('lpPtSize');
-  if(b)b.onclick=lpApplyPointSizeAll;
-  if(inp){inp.addEventListener('change',lpApplyPointSizeAll);inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();lpApplyPointSizeAll();}});}
+  if(b)b.onclick=()=>lpApplyPointSizeAll();
+  document.getElementById('lpPtSizeDown').onclick=()=>lpApplyPointSizeAll(-1);
+  document.getElementById('lpPtSizeUp').onclick=()=>lpApplyPointSizeAll(1);
+  if(inp){
+    inp.addEventListener('input',()=>lpPointSizeArrows(inp));
+    inp.addEventListener('change',()=>lpApplyPointSizeAll());
+    inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();lpApplyPointSizeAll();}});
+  }
 }
 document.getElementById('lpModal').addEventListener('click',e=>{ if(e.target.id==='lpModal') document.getElementById('lpModal').classList.remove('on'); });
 
@@ -2565,6 +2792,91 @@ function offsetRing(pts, d, closed){
   }
   return out;
 }
+/* A costura de uma polilinha fechada é uma quina como qualquer outra.
+   O cálculo é feito em metros. Distâncias positivas ficam à esquerda. */
+function cadContornosParalelos(poligonos,delta,antiHorario){
+  const lib=window.ClipperLib,origem=poligonos[0][0][0],escala=1e6;
+  const offset=new lib.ClipperOffset(8);
+  for(const pol of poligonos)pol.forEach((anel,i)=>{
+    const path=anel.map(p=>({X:Math.round((p[0]-origem[0])*escala),Y:Math.round((p[1]-origem[1])*escala)}));
+    if(lib.Clipper.Orientation(path)!==(i===0))path.reverse();
+    offset.AddPath(path,lib.JoinType.jtMiter,lib.EndType.etClosedPolygon);
+  });
+  const saidas=[];
+  offset.Execute(saidas,delta*escala);
+  return saidas.filter(path=>path.length>=3).map(path=>{
+    if(!antiHorario)path.reverse();
+    const anel=path.map(p=>[origem[0]+p.X/escala,origem[1]+p.Y/escala]);
+    anel.push(anel[0].slice());
+    return anel;
+  });
+}
+
+function cadLadoDoToque(partes,p){
+  let prox=null,menor=Infinity,lado=1;
+  for(const parte of partes){
+    const pts=parte.pts,n=pts.length;
+    for(let i=0;i<(parte.fechada?n:n-1);i++){
+      const a=pts[i],b=pts[(i+1)%n],d=edSegDist(p,a,b).d;
+      if(d>=menor)continue;
+      menor=d;prox=parte;
+      lado=(b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0])>=0?1:-1;
+    }
+  }
+  if(prox?.fechada){
+    const dentro=pointInRing(p[0],p[1],prox.pts);
+    return (dentro?1:-1)*Math.sign(measureRingSignedArea(prox.pts));
+  }
+  return lado;
+}
+
+function cadParalelaGeometria(L,f,distancia,lado,toque=null,aberta=offsetRing){
+  if(!Number.isFinite(distancia)||distancia<=0)throw Error('Informe uma distância positiva em metros.');
+  if(!f||!['line','polygon'].includes(L.gtype))throw Error('Selecione uma linha ou um polígono.');
+  const crs=cadHatchMetricCRS(),origem=L.crs||S.workCRS;
+  const proj=origem===crs?null:proj4(origem,crs);
+  const metros=p=>proj?proj.forward([p[0],p[1]]):[p[0],p[1]];
+  const perto=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])<=1e-6;
+  const partes=edRings(L,f).map(r=>{
+    const pts=[];
+    for(const q of r){
+      const p=metros(q);
+      if(!p.every(Number.isFinite))throw Error('Confira as coordenadas e o CRS da feição.');
+      if(!pts.length||!perto(p,pts.at(-1)))pts.push(p);
+    }
+    const costura=pts.length>2&&perto(pts[0],pts.at(-1));
+    if(costura)pts.pop();
+    const fechada=L.gtype==='polygon'||costura;
+    if(pts.length<(fechada?3:2)||fechada&&Math.abs(measureRingSignedArea(pts))<1e-12)
+      throw Error('A feição não tem vértices distintos suficientes para gerar a paralela.');
+    return {pts,fechada};
+  });
+  const p=toque&&metros(toque);
+  let resultado=[];
+  if(L.gtype==='polygon'){
+    const polys=ringsToPolys(partes.map(({pts})=>[...pts,pts[0]]));
+    if(polys.length){
+      const antiHorario=measureRingSignedArea(polys[0][0])>0;
+      const dentro=p?polys.some(([ext,...furos])=>pointInRing(...p,ext)&&!furos.some(r=>pointInRing(...p,r))):lado===(antiHorario?1:-1);
+      resultado=cadContornosParalelos(polys,dentro?-distancia:distancia,antiHorario);
+    }
+  }else{
+    if(p)lado=cadLadoDoToque(partes,p);
+    for(const {pts,fechada} of partes){
+      if(fechada){
+        const antiHorario=measureRingSignedArea(pts)>0,delta=(antiHorario?-lado:lado)*distancia;
+        for(const anel of cadContornosParalelos([[pts]],delta,antiHorario))resultado.push(anel);
+      }else{
+        const linha=aberta(pts,lado*distancia,false);
+        if(linha?.length>=2)resultado.push(linha);
+      }
+    }
+  }
+  if(!resultado.length)throw Error('O contorno não comporta essa distância de offset interno. Reduza a distância.');
+  if(proj)resultado=resultado.map(r=>r.map(p=>proj.inverse(p)));
+  return {geom:resultado.length===1?resultado[0]:resultado,multi:resultado.length>1};
+}
+
 function cadOffset(){
   if(!S.selFeat){ toast('Toque numa feição de linha/polígono primeiro'); return; }
   const {layer:L,idx}=S.selFeat; const f=L.features[idx];
@@ -2572,23 +2884,17 @@ function cadOffset(){
   let d=parseFloat(String(document.getElementById('cadOffD').value).replace(',','.'));
   if(!isFinite(d)||d===0){ toast('Distância inválida'); return; }
   if(document.getElementById('cadOffSide').value==='dir') d=-d;   // direita = normal negada
-  const ring0=(f.multi&&Array.isArray(f.geom[0][0]))? f.geom[0] : f.geom;
-  const w=ring0.map(pt=>reproj(L.crs,S.workCRS,pt[0],pt[1]));
-  const closed=L.gtype==='polygon';
-  const pts=closed && Math.hypot(w[0][0]-w[w.length-1][0], w[0][1]-w[w.length-1][1])<1e-9
-    ? w.slice(0,-1) : w;
-  const off=offsetRing(pts, d, closed);
-  if(!off||off.length<2){ toast('Não foi possível gerar o offset'); return; }
-  if(closed) off.push([off[0][0],off[0][1]]);
-  // resultado no CRS da CAMADA (para conviver com as demais feições dela)
-  const back=off.map(p=>reproj(S.workCRS,L.crs,p[0],p[1]));
+  if(!canEditLayer(L,true))return;
+  let geometria;
+  try{geometria=cadParalelaGeometria(L,f,Math.abs(d),Math.sign(d));}
+  catch(err){toast(err.message);return;}
   const props={}; (L.fields||[]).forEach(fd=>props[fd.name]=fd.type==='N'||fd.type==='F'?0:'');
   if(props.FID!==undefined) props.FID=L.features.length;
-  const nf={geom:back, multi:false, props};
+  const nf={...geometria,props};
   L.features.push(nf);
   undoPush({t:'feat',L,feat:nf});
   drawLayer(L); refreshUI();
-  toast(`Offset de ${Math.abs(d).toFixed(2)} m gerado (${off.length} vértices)`);
+  toast(`Offset de ${Math.abs(d).toFixed(2)} m gerado (${edRings(L,nf).reduce((s,r)=>s+r.length,0)} vértices)`);
 }
 /* --------------------------------------------------------------------------
    HACHURA CAD VETORIAL

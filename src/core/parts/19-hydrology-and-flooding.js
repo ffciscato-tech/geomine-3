@@ -722,8 +722,7 @@ function ensureGeoTIFF(){
    Em desktop o teto passa a acompanhar a memória da máquina; no celular e no
    tablet segue conservador, porque lá o canvas é o gargalo.
    --------------------------------------------------------------------------- */
-const EH_MOVEL = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent||'') ||
-  (/Macintosh|Mac/i.test((navigator.userAgent||'')+' '+(navigator.platform||''))&&navigator.maxTouchPoints>1) ||
+const EH_MOVEL = geoMineTabletBrowser() ||
   (navigator.maxTouchPoints>1 && !(window.matchMedia&&window.matchMedia('(pointer:fine)').matches));
 /* Perfil manual de desempenho. “Automático” conserva a detecção física,
    “Mobile” permite forçar o LOD leve e “PC” libera a TIN integral. Isto muda
@@ -813,6 +812,20 @@ function v3ApplySurfaceOpacity(r,material,factor){
   material.depthWrite=depthWrite;material.visible=visible;
   if(changed)material.needsUpdate=true;
 }
+/* A cor depende da cota em cada pixel da face. Interpolar somente as cores
+   dos três cantos gerava diagonais de cor até sobre um mesmo plano da rampa. */
+function v3PaletaDeCotasDaCaixa(){
+  const n=101,rgba=new Uint8Array(4*n);
+  for(let i=0;i<n;i++){
+    const rgb=hypsoColor(i/(n-1));
+    for(let j=0;j<3;j++)rgba[4*i+j]=Math.round(255*rgb[j]);
+    rgba[4*i+3]=255;
+  }
+  const tex=new THREE.DataTexture(rgba,n,1,THREE.RGBAFormat);
+  tex.minFilter=tex.magFilter=THREE.LinearFilter;tex.needsUpdate=true;
+  return tex;
+}
+
 function v3SurfaceMaterial(r,opt,flat,tex3d){
   const mat=v3RasterStyleHasLight(r,tex3d)?v3LambertMaterial(opt,flat):new THREE.MeshBasicMaterial(opt||{});
   v3ApplySurfaceOpacity(r,mat,1);
@@ -955,7 +968,7 @@ async function bufferFonte(f,options){
   if(!(f instanceof Blob)) return f;                    // já é buffer
   rasterImportCheck(options);
   if(options?.preferDirect===true)return f; // RGB first frame: range reads; stable copy follows in background.
-  const android=/Android/i.test(navigator.userAgent||'');
+  const android=geoMineAndroidRasterBrowser();
   if(android&&f.size>=64*1024*1024&&f.size<1024*1024*1024&&!(options&&options.copyToMemory===true)&&globalThis.GeoMineRasterSource){
     const result=await GeoMineRasterSource.prepare(f,{...options,onProgress:p=>{
       rasterImportCheck(options);
@@ -984,7 +997,11 @@ async function bufferFonte(f,options){
    sobre a previa por media de blocos apaga picos estreitos e satura detalhes. */
 function geotiffDeclaredStats(img){
   let mn=NaN,mx=NaN;
-  const adota=(a,b)=>{a=Number(a);b=Number(b);if(Number.isFinite(a)&&Number.isFinite(b)&&b>=a){mn=a;mx=b;}};
+  const adota=(a,b)=>{
+    if(a==null||b==null||String(a).trim()===''||String(b).trim()==='')return;
+    a=Number(a);b=Number(b);
+    if(Number.isFinite(a)&&Number.isFinite(b)&&b>=a){mn=a;mx=b;}
+  };
   try{
     const mds=img&&typeof img.getGDALMetadata==='function'
       ?[img.getGDALMetadata(0),img.getGDALMetadata()]:[];
@@ -1930,6 +1947,7 @@ async function pedeFonte(r, motivo){
 /* Usa a fonte nativa quando acessível, sem bloquear a grade numérica já
    carregada. A resolução utilizada permanece explícita no módulo Hidro. */
 async function gridBruto(r, motivo, linhas){
+  if(topoMultirres(r))return topoPedirGrade(r,motivo);
   if(!r) return null;
   if(!precisaFonte(r.d)){ try{ return await demFull(r.d, linhas); }catch(e){ return r.d; } }
   if(r.d._img0){ try{ return await demFull(r.d, linhas); }catch(e){} }
@@ -1983,6 +2001,7 @@ function avisaReduzida(r){
 /* Produtos reutilizam a grade disponível; buscar o original manualmente
    continua disponível nas propriedades da superfície. */
 async function gridProd(r, motivo, linhas){
+  if(topoMultirres(r))return topoPedirGrade(r,motivo);
   const d=r&&r.d?r.d:r;
   if(!precisaFonte(d)){
     if(!S.fullRes) return d;
@@ -2153,13 +2172,13 @@ function hInvalidaD8(d){
   ['btnD8Acc','btnStreams','btnBasin'].forEach(id=>{ const e=document.getElementById(id); if(e) e.disabled=true; });
   const bd=document.getElementById('btnD8Dir'); if(bd) bd.disabled=false;
 }
-function hInstalaDEM(g, rotulo){
+function hInstalaDEM(g, rotulo, raster){
   if(typeof hShadeOff==='function') hShadeOff(true);   // sombreado da grade anterior
   g._hydrologyEdited=true; // uma direção importada não descreve o terreno editado
   S.hidro.dem=g; hInvalidaD8(g);
   const basinMode=document.getElementById('hLamBacia');if(basinMode?.value==='original-d8')basinMode.value='d8';
   window.GeoMineOriginalD8?.refreshRain();
-  window.GeoMineNativeFlood?.bindSource({name:rotulo||'MDE editado',d:g,crs:S.workCRS},g);
+  window.GeoMineNativeFlood?.bindSource(raster||{name:rotulo||'MDE editado',d:g,crs:S.workCRS},g);
   const o=document.getElementById('hDemOut');
   if(o) o.innerHTML=hidroDemHTML(g,g)+`<br><span style="color:var(--amber)">${rotulo} — refaça o preenchimento de depressões antes de gerar fluxos.</span>`;
   ['btnFill','btnShade','btnRaw','btnD8Dir'].forEach(id=>{ const e=document.getElementById(id); if(e) e.disabled=false; });
@@ -2188,7 +2207,7 @@ const HFEIC_DEF={
    volta \u00e0 primeira op\u00e7\u00e3o a cada recarga da p\u00e1gina.                          */
 function hFeicTodasCamadas(){
   const rots=Object.keys(HFEIC_DEF).map(k=>'Drenagem \u2014 '+HFEIC_DEF[k].rot);
-  return S.layers.filter(l=>l.gtype==='line' && rots.includes(l.name));
+  return S.layers.filter(l=>l.gtype==='line' && rots.includes(l.src?.nomeBase||l.name));
 }
 function hFeicAlvo(){
   if(S.selFeat && S.selFeat.layer && /^Drenagem \u2014 /.test(S.selFeat.layer.name||''))
@@ -2212,7 +2231,9 @@ function hFeicSemCamada(out){
 
 function hFeicCamadaExistente(tipo){
   const d=HFEIC_DEF[tipo]; if(!d) return null;
-  return S.layers.find(l=>l.gtype==='line' && l.name==='Drenagem \u2014 '+d.rot) || null;
+  const nome='Drenagem \u2014 '+d.rot,ativa=activeLayer();
+  const corresponde=l=>l?.gtype==='line'&&(l.src?.nomeBase||l.name)===nome;
+  return corresponde(ativa)?ativa:S.layers.find(corresponde)||null;
 }
 /* Cota UMA fei\u00e7\u00e3o sobre a grade indicada. Usada tanto pelo bot\u00e3o quanto pelo
    desenho: fei\u00e7\u00e3o de drenagem sem cota n\u00e3o serve para nada, ent\u00e3o ela nasce
@@ -2331,49 +2352,27 @@ function hFeicEditar(){
      Encerra-se o desenho antes de trocar de ferramenta.                     */
   if(['line','poly'].includes(S.tool) && S.drawBuf.length>=2) finishDraw();
   if(!S.selFeat){
-    // seleciona a \u00faltima fei\u00e7\u00e3o da camada do tipo corrente
-    const Lay=hFeicAlvo();
-    if(Lay && Lay.features && Lay.features.length){
-      S.selFeat={layer:Lay, layerId:Lay.id, idx:Lay.features.length-1};
-      S.activeId=Lay.id;
-    }
+    const alvo=hFeicAlvo();
+    if(alvo)S.activeId=alvo.id;
   }
-  if(!S.selFeat){ setTool('select'); toast('Toque na fei\u00e7\u00e3o a editar \u2014 depois \u2b56 libera os v\u00e9rtices'); return; }
-  setTool('vertex'); showVertices();
-  toast('Arraste os v\u00e9rtices \u00b7 ponto m\u00e9dio insere \u00b7 duplo clique remove');
+  setTool('vertex');
+  if(S.tool==='vertex')toast(S._vtxCtx?'Arraste um vértice para movê-lo':'Toque na feição para editar seus vértices');
 }
 
 function hTopoRefresh(){
   const b=document.getElementById('hTopoBase'); if(!b) return;
-  const cur=b.value;
-  /* o MDE da se\u00e7\u00e3o 3 vive em S.hidro.dem e N\u00c3O entra em S.rasters \u2014 sem esta
-     op\u00e7\u00e3o o painel aparecia vazio para quem s\u00f3 carregou o MDE aqui no Hidro. */
-  const ops=[];
-  if(S.hidro.dem) ops.push(`<option value="__dem">MDE carregado na se\u00e7\u00e3o 3 (${S.hidro.dem.nc}\u00d7${S.hidro.dem.nr})</option>`);
-  ops.push(...S.rasters.map(r=>`<option value="${r.id}">${esc(r.name)}</option>`));
-  b.innerHTML = ops.length? ops.join('')
-    : '<option value="">\u2014 carregue um MDE na se\u00e7\u00e3o 3 ou um GeoTIFF abaixo \u2014</option>';
-  if(cur && (cur==='__dem'||S.rasters.some(r=>String(r.id)===String(cur)))) b.value=cur;
-  else { const p=S.rasters.find(r=>/mdt|mde|primitiv|terreno|topo/i.test(r.name));
-         b.value = p? String(p.id) : (S.hidro.dem? '__dem' : (S.rasters[0]? String(S.rasters[0].id) : '')); }
-
+  const cur=b.selectedOptions[0]?._raster;
+  const rs=S.rasters.filter(topoEhElevacao),dem=S.hidro.dem;
+  b.replaceChildren();
+  if(dem){const o=new Option('MDE da Hidrologia','__dem');o._raster=dem;b.add(o);}
+  for(const r of rs){const o=new Option(r.name,String(r.id));o._raster=r;b.add(o);}
+  const sugerida=topoBaseSugerida(rs,[]),base=rs.includes(cur)?cur:cur&&cur===dem?null:sugerida;
+  if(base)b.value=String(base.id);
+  else if(dem)b.value='__dem';
+  else {b.insertBefore(new Option('Escolha o MDT de base',''),b.firstChild);b.value='';}
   const box=document.getElementById('hTopoSup');
-  const marc={}; box.querySelectorAll('input[type=checkbox]').forEach(i=>marc[i.dataset.rid]=i.checked);
-  const modos={}; box.querySelectorAll('select').forEach(sl=>modos[sl.dataset.rid]=sl.value);
-  box.innerHTML = S.rasters.length ? S.rasters.map(r=>{
-    const sug = /dce|est[ée]ril|pilha|dep[óo]sito|aterro/i.test(r.name) ? 'max'
-              : /cava|lavra|pit|corte/i.test(r.name) ? 'min' : 'min';
-    const md = modos[r.id]||sug;
-    return `<div style="display:flex;align-items:center;gap:6px;margin:3px 0">`+
-      `<input type="checkbox" data-rid="${r.id}" ${marc[r.id]?'checked':''} style="width:auto;accent-color:var(--amber)">`+
-      `<span style="flex:1;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.name)}</span>`+
-      `<select data-rid="${r.id}" style="width:auto;font-size:11px;padding:2px">`+
-      `<option value="min"${md==='min'?' selected':''}>Corte</option>`+
-      `<option value="max"${md==='max'?' selected':''}>Aterro</option>`+
-      `<option value="sub"${md==='sub'?' selected':''}>Substituir</option></select></div>`;
-  }).join('') : '<div class="hint">Nenhuma superf\u00edcie dispon\u00edvel. Carregue a cava e o DCE como '+
-      'GeoTIFF no bot\u00e3o abaixo, ou gere-os no Geoproc/Cubagem \u2014 eles aparecer\u00e3o aqui '+
-      'automaticamente.</div>';
+  topoListaObras(box,rs,base,true);
+  b.onchange=()=>topoListaObras(box,rs,rs.find(r=>String(r.id)===b.value),true);
 
   hFeicMDTRefresh();
   const lay=document.getElementById('hFeicLay');
@@ -2385,59 +2384,7 @@ function hTopoRefresh(){
   }
 }
 
-function hMontaTopo(){
-  const out=document.getElementById('hTopoOut');
-  const bid=(document.getElementById('hTopoBase')||{}).value;
-  const base = (bid==='__dem' && S.hidro.dem)
-    ? {name:'MDE da se\u00e7\u00e3o 3', d:S.hidro.dem}
-    : S.rasters.find(r=>String(r.id)===String(bid));
-  if(!base){ out.innerHTML='<span style="color:#e0a">Escolha o terreno primitivo. Se a lista estiver '+
-    'vazia, carregue um MDE na se\u00e7\u00e3o 3 ou um GeoTIFF no bot\u00e3o desta se\u00e7\u00e3o.</span>'; return; }
-  const alvo=[];
-  document.getElementById('hTopoSup').querySelectorAll('input[type=checkbox]:checked').forEach(i=>{
-    const r=S.rasters.find(x=>String(x.id)===String(i.dataset.rid));
-    const sl=document.getElementById('hTopoSup').querySelector(`select[data-rid="${i.dataset.rid}"]`);
-    if(r && r!==base) alvo.push({r, modo:sl?sl.value:'min'});
-  });
-  showLoad('Montando topografia\u2026');
-  setTimeout(async()=>{
-    try{
-      const gb=base.id!=null ? await gridProd(base,'montar a topografia final na grade original') : base.d;
-      if(!gb)throw new Error('não foi possível obter a resolução original do raster-base');
-      const g=hCloneGrid(gb);
-      const cont={min:0,max:0,sub:0};
-      for(const {r,modo} of alvo){
-        const rg=await gridProd(r,'incorporar '+r.name+' na topografia final');
-        if(!rg)throw new Error('não foi possível obter a resolução original de '+r.name);
-        for(let rr=0;rr<g.nr;rr++){
-          const Y=g.yll+(g.nr-rr-0.5)*g.cs;
-          for(let cc=0;cc<g.nc;cc++){
-            const X=g.xll+(cc+0.5)*g.cs;
-            const v=sampleZbil(rg,X,Y); if(isNaN(v)) continue;
-            const k=rr*g.nc+cc, z0=g.z[k];
-            if(isNaN(z0)){ g.z[k]=v; cont[modo]++; continue; }
-            if(modo==='min'){ if(v<z0){ g.z[k]=v; cont.min++; } }
-            else if(modo==='max'){ if(v>z0){ g.z[k]=v; cont.max++; } }
-            else { g.z[k]=v; cont.sub++; }
-          }
-        }
-      }
-      S.hidro.demBase=hCloneGrid(g); S.hidro.pilha=[];
-      hInstalaDEM(g,'Topografia montada');
-      const nr2={id:rid++, name:'Topografia final', d:{nc:g.nc,nr:g.nr,cs:g.cs,xll:g.xll,yll:g.yll,z:Float64Array.from(g.z)},
-        src:{file:'topografia', at:new Date().toISOString()},
-        style:{mode:'hipso_hs', opacity:0.85}, visible:true, overlay:null};
-      S.rasters.push(nr2);placeProductAbove(nr2,base); renderRaster(nr2); refreshUI();
-      projectAutoSaveRaster(nr2);
-      hideLoad();
-      out.innerHTML=`<b>Topografia final</b> sobre “${esc(base.name)}” · ${g.nc}×${g.nr} · ${g.cs.toFixed(2)} m`+
-        `<br>${alvo.length} superfície(s) incorporada(s) · células alteradas: `+
-        `corte ${cont.min.toLocaleString('pt-BR')} · aterro ${cont.max.toLocaleString('pt-BR')} · substituição ${cont.sub.toLocaleString('pt-BR')}`+
-        `<br><span style="color:var(--ink-dim)">Gravada como raster do projeto e ativa no Hidro.</span>`;
-      toast('⛰ Topografia montada');
-    }catch(e){ hideLoad(); out.innerHTML='<span style="color:#e0a">'+esc(String(e.message||e))+'</span>'; }
-  },30);
-}
+function hMontaTopo(){return topoGerar(true);}
 
 /* Grava a feição na grade. O perfil transversal tem topo plano na largura
    informada e taludes laterais, para que a leira não vire um degrau vertical
@@ -3040,6 +2987,7 @@ function hAccSelectRefresh(selId){
   if([...s.options].some(o=>o.value===String(prev)))s.value=String(prev);
 }
 document.getElementById('btnD8Acc').onclick=async()=>{
+  const treeDestination=destinoNaArvore();
   const source=(S.rasters||[]).find(r=>String(r.id)===String(S.hidro.sourceRasterId));
   const d=S.hidro.dem; if(!d||!d.dir){toast('Gere primeiro a direção de fluxo');return;}
   progStart(`Acumulação de fluxo · ${d.nc}×${d.nr}`);
@@ -3051,7 +2999,7 @@ document.getElementById('btnD8Acc').onclick=async()=>{
     const r={id:rid++,name:'Acumulação de fluxo D8',d:gd,
       src:{file:'D8('+((S.hidro.demName)||'MDE')+')',size:0,at:new Date().toISOString()},
       style:{mode:'hipso',opacity:.82},visible:true,overlay:null};
-    S.rasters.push(r);placeProductAbove(r,source);renderRaster(r);S.selRaster=r;refreshUI();hAccSelectRefresh(r.id);
+    addProjectRaster(r,source,treeDestination);renderRaster(r);S.selRaster=r;refreshUI();hAccSelectRefresh(r.id);
     projectAutoSaveRaster(r);
     document.getElementById('hAccOut').innerHTML=`Acumulação calculada para <b>${d.nc*d.nr}</b> células e adicionada como raster.`;
     ['btnStreams','btnBasin'].forEach(id=>document.getElementById(id).disabled=false);
@@ -4767,11 +4715,15 @@ function rasClassesCoberturaCN(r){
   if(rasTemClassesCobertura(r.style.coverClasses))return r.style.coverClasses;
   return classesTematicasCobertura(r.cnMeta?.classes||[],false);
 }
+function rasEhClasseDeclividade(r){
+  return !!(r?._cnSlope||r?.quantity==='slopeClass'||r?.style?.mode==='slopeclass');
+}
 function rasMudarEstilo(r,modo){
   const s=r.style;
   const isC=window.GeoMineCZonal?.isC(r),isCN=r._cnOrto||r.quantity==='curveNumber';
-  if(isC||isCN){
-    if(modo===(isC?'c':'cn')&&!rasTemClassesCobertura(s.classes)){
+  if(isC||isCN||rasEhClasseDeclividade(r)){
+    const tematico=isC?'c':isCN?'cn':'slopeclass';
+    if(modo===tematico&&!rasTemClassesCobertura(s.classes)){
       const cobertura=isC?rasClassesCoberturaC(r):rasClassesCoberturaCN(r);
       if(cobertura.length){
         if(s.classes?.length&&s.classes.every(c=>c.min!=null&&c.max!=null))s.rangeClasses=s.classes;
@@ -4973,6 +4925,7 @@ function cnMdtRefresh(){
    dentro do limite indicado e depois consolidados em três coberturas. Usa
    cromaticidade, excesso de verde, saturação, luminosidade e textura local. */
 async function gerarCnOrto(){
+  const treeDestination=destinoNaArvore();
   if(cnOrtoBusy)return;
   cnOrtoRefresh();cnMdtRefresh();
   const selected=cnOrtoSelected(),I=selected?.o;
@@ -4997,10 +4950,7 @@ async function gerarCnOrto(){
   let gerado=null,outcome,finalLog;
   const aviso=cInput('hCMissing');cLimparFalha();
   try{
-    /* No iPad o GeoTIFF vai para a pasta do projeto no Google Drive. A
-       classificação demora mais do que o toque vale para o navegador: a
-       autorização do Drive, se venceu, é renovada agora, ainda no toque. */
-    if(isC){try{await window.GeoMineDriveSave?.prepareExport?.(project||null);}catch(_){}check();}
+    check();
     const imageGrid=await cnOrtoPixels(I,check,isC&&!lim.rings.length),grid=isC?cGradeParaPoligono(imageGrid,lim):imageGrid;
     const {src,w,h,b,cs,csy,pixelCRS}=grid,D=src.data;
     const domain=isC?await cAnalysisDomain(grid,lim,crs,check,exclusions,maskStamp):null;
@@ -5171,7 +5121,7 @@ async function gerarCnOrto(){
       _cnOrto:!isC,_runoffOrto:isC,cnMeta:isC?null:metadata,runoffMeta:isC?metadata:null};
     if(isC&&areaEnquadrada)r.name+=' (cenário)';
     if(domain?.exclusions)r.name+=' (com exclusões)';
-    S.rasters.push(r);placeProductAbove(r,I);if(isC){S._runoffRaster=r;S.hidro.cZoneRasterId=r.id;}else S._cnRaster=r;renderRaster(r);S.selRaster=r;
+    addProjectRaster(r,I,treeDestination);if(isC){S._runoffRaster=r;S.hidro.cZoneRasterId=r.id;}else S._cnRaster=r;renderRaster(r);S.selRaster=r;
     // The authored grid is portable in .ccmgis; the C GeoTIFF is written from it after the run.
     const gl=document.getElementById('hLamGrupo');if(!isC&&gl)gl.value=vals.grupo;
     if(mdt){
@@ -5182,9 +5132,9 @@ async function gerarCnOrto(){
           {value:2,label:isC?'Acima de 5 a 10%':'Suave — 3 a 8%',color:'#abd9e9'},
           {value:3,label:isC?'Acima de 10 a 30%':'Moderado — 8 a 20%',color:'#fdae61'},
           {value:4,label:isC?'Acima de 30%':'Íngreme — acima de 20%',color:'#d7191c'}]},
-        visible:false,overlay:null,_cnSlope:true};
+        visible:false,overlay:null,_cnSlope:true,quantity:'slopeClass'};
       if(fhwaSlope)rd.style.classes=[{value:1,label:'Até 2%',color:'#2c7bb6'},{value:2,label:'Acima de 2% a 7%',color:'#abd9e9'},{value:3,label:'Acima de 7%',color:'#fdae61'}];
-      S.rasters.push(rd);placeProductAbove(rd,mdt);renderRaster(rd);
+      addProjectRaster(rd,mdt,treeDestination);renderRaster(rd);
 
     }
     if(!isC){

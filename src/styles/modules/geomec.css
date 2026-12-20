@@ -26,7 +26,17 @@ body.gm-touch-ui.gm-geomec-view .gm-touch-actions{display:none!important}
 .gmg-top>strong{font-size:13px;letter-spacing:.5px;flex:none}
 .gmg-top>.tbtn{flex:none}
 #gmGeomecWorkspace .gmg-ic{padding:5px 9px}
-#gmGeomecWorkspace #gmgSecao{width:auto;max-width:min(250px,30vw);flex:0 1 auto;min-width:90px}
+.gmg-secoes-bar{display:flex;align-items:center;gap:6px;min-width:0;flex:none;padding:3px 8px;border-bottom:1px solid var(--line);background:var(--panel2)}
+#gmgSecoes{display:flex;align-items:stretch;gap:4px;max-width:100%;min-width:0;overflow-x:auto;scrollbar-width:thin;overscroll-behavior-x:contain}
+#gmGeomecWorkspace .gmg-secao-tab{display:flex;align-items:baseline;gap:6px;flex:none;max-width:min(245px,62vw);min-height:31px;padding:5px 10px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:5px 5px 2px 2px;white-space:nowrap;font-weight:600}
+.gmg-secao-tab span{overflow:hidden;text-overflow:ellipsis}
+.gmg-secao-tab small{color:var(--ink-dim);font-variant-numeric:tabular-nums}
+#gmGeomecWorkspace .gmg-secao-tab[aria-selected="true"]{background:var(--blue,#176eac);color:white;border-color:var(--blue,#176eac)}
+.gmg-secao-tab[aria-selected="true"] small{color:inherit}
+.gmg-secao-tab:focus-visible{outline:2px solid var(--amber);outline-offset:-3px}
+.gmg-secoes-bar>[data-a="nova"]{flex:none}
+#gmGeomecWorkspace.gmg-estreito .gmg-top{flex-wrap:wrap}
+.gmg-prop-perfil{display:grid;gap:5px;margin:4px 0 8px}
 .gmg-fs{display:inline-flex;align-items:baseline;gap:7px;padding:3px 9px;border-radius:7px;border:1.5px solid var(--gmg-cor,#7a8794);
   background:color-mix(in srgb,var(--gmg-cor,#7a8794) 14%,transparent);min-width:0;flex:0 1 auto;overflow:hidden;transition:opacity .15s}
 .gmg-fs b{color:var(--gmg-cor,#7a8794);font-size:15px;white-space:nowrap}
@@ -152,7 +162,6 @@ body.gm-touch-ui.gm-geomec-view .gm-touch-actions{display:none!important}
 #gmGeomecWorkspace.gmg-estreito .gmg-side{position:absolute;inset:0 auto 0 0;z-index:6;width:min(300px,88%);flex:none;box-shadow:6px 0 18px #0005}
 #gmGeomecWorkspace.gmg-estreito .gmg-estado{display:none}
 #gmGeomecWorkspace.gmg-estreito .gmg-fs small{display:none}
-#gmGeomecWorkspace.gmg-estreito #gmgSecao{max-width:34vw}
 #gmGeomecWorkspace.gmg-estreito .gmg-res-b{flex-direction:column}
 #gmGeomecWorkspace.gmg-estreito .gmg-tab-html{max-width:none;flex:0 1 auto;max-height:55%}
 #gmGeomecWorkspace.gmg-estreito .gmg-tab-html.sozinha{max-height:none;flex:1}

@@ -1971,7 +1971,7 @@ function limpaProdutosDaTentativaDeRecorte(d,antes){
 }
 async function cortaMdtAtual(forcar){
   if(estado.busyCut)return false;
-  const origem=desenhoAtual(),project=S.projectId,variant=origem?.variante;
+  const origem=desenhoAtual(),project=S.projectId,variant=origem?.variante,treeDestination=destinoNaArvore();
   if(!origem)return false;
   migraSaidasRecortadasAusentes(origem);
   let d=origem,novo=null;
@@ -1988,7 +1988,7 @@ async function cortaMdtAtual(forcar){
   try{
     await new Promise(resolve=>setTimeout(resolve,30));
     if(S.projectId!==project||desenhoAtual()?.id!==origem.id)return false;
-    if(origem.somenteRecortada)return await executaCorteMdtAtual(forcar);
+    if(origem.somenteRecortada)return await executaCorteMdtAtual(forcar,null,treeDestination);
     const pronto=origem.resultadoCorte?.versaoMdt===2&&origem.resultadoCorte?.solidId;
     const criarRevisao=recorteCompletoParaVersao(origem)&&!!pronto;
     estado.regenerandoSaidasId=origem.id;
@@ -1998,7 +1998,7 @@ async function cortaMdtAtual(forcar){
       estado.desenhos.push(d);estado.desenhoId=d.id;estado.outputKey=null;
       estado.regenerandoSaidasId=d.id;atualizaCampos(d);
       return d;
-    }:null);
+    }:null,treeDestination);
     if(concluido){d.recorteGerado=true;salvaRegistroLocal();}
     return concluido;
   }catch(error){
@@ -2191,7 +2191,7 @@ function linhasDoSolido(C,grid,mask){
   return out;
 }
 
-async function executaCorteMdtAtual(forcar,novaRevisao){
+async function executaCorteMdtAtual(forcar,novaRevisao,treeDestination){
   let d=desenhoAtual();if(!d)return false;
   if(d.somenteRecortada){status('Abra o projeto de origem para alterar e recortar esta cava.',true);return false;}
   const def=typeof proj4==='function'?proj4.defs(d.crs||S.workCRS):null;
@@ -2225,7 +2225,7 @@ async function executaCorteMdtAtual(forcar,novaRevisao){
     d=novaRevisao();publicaDesenho(d,design,true);
     for(const f of C.features){f.props.DESIGN_ID=d.id;f.props.DESENHO=d.nome;}
   }
-  const congelado=cava2CongelaCorte(d,R,C,null);
+  const congelado=cava2CongelaCorte(d,R,C,treeDestination);
   if(!congelado?.line)throw Error('A camada de linhas do recorte não foi criada.');
   const superficie=cava2PublicaSuperficieDoCorte(d,R,grid,congelado.line);
   delete C._cava2CutSurface;
@@ -2235,12 +2235,11 @@ async function executaCorteMdtAtual(forcar,novaRevisao){
     mdtNome:R.name,cota:n(d.baseZ),engine:clone(d.engine),versaoMdt:2,surfaceId:superficie.id,
     volumes:grid.cutVolume,sourceVisible:d.resultadoCorte?.sourceVisible??(R.visible!==false)};
   const aba=solIdentificaAba(d,true),regras=[{tipo:'entre',a:d.tipo==='pilha'?superficie.id:R.id,b:d.tipo==='pilha'?R.id:superficie.id}];
-  const sol=solRegistra(null,{nome:aba.nome,origem:'cubagem',modo:'liso',modelo:{},abaCava:aba,regras,
+  const sol=solRegistra(null,{treeDestination:nodeKey('L',congelado.line.id),nome:aba.nome,origem:'cubagem',modo:'liso',modelo:{},abaCava:aba,regras,
     volume:produto.volume,zmin:produto.zmin,zmax:produto.zmax,res:grid.cs,fontes:'raster',
     dom:{x0:grid.xll,y0:grid.yll,x1:grid.xll+grid.nc*grid.cs,y1:grid.yll+grid.nr*grid.csy}});
   d.resultadoCorte.solidId=sol.id;
-  Object.assign(sol,{mesh:produto.mesh,fechado:true,areaXY:produto.area,groupId:d.grupos?.recortada??null});
-  if(typeof placeProductAbove==='function')placeProductAbove(sol,congelado.line);
+  Object.assign(sol,{mesh:produto.mesh,fechado:true,areaXY:produto.area});
   if(typeof solGarantaGrupo==='function')solGarantaGrupo(sol);
   d.variante='recortada';estado.outputKey=null;
   d.cutMdt=false;estado.cutHashes[d.id]=null;
@@ -2912,24 +2911,6 @@ function cava2CopiaAparencia(origem,destino){
   destino.clsOpen=!!origem.clsOpen;destino.attrFilter=clone(origem.attrFilter)||null;
   return destino;
 }
-function cava2OrdenaCorteCongelado(d,camadas){
-  camadas=(camadas||[]).filter(Boolean);if(!camadas.length)return;
-  try{if(typeof stackSync==='function')stackSync();}catch(e){}
-  const novas=new Set(camadas.map(L=>String(L.id))),chaves=camadas.map(L=>`L:${L.id}`);
-  S.stack=(S.stack||[]).filter(k=>!chaves.includes(k));
-  let ancora=-1;
-  for(let i=0;i<S.stack.length;i++){
-    const m=/^L:(.+)$/.exec(S.stack[i]);if(!m)continue;
-    const L=(S.layers||[]).find(q=>String(q.id)===m[1]);if(!L||novas.has(String(L.id)))continue;
-    if(String(L._cava2DesignId||'')===String(d.id)||String(L._cava2CutOf||'')===String(d.id)||
-       String(L._cava2CutFillOf||'')===String(d.id)||String(L._cava2CutSnapshotOf||'')===String(d.id))ancora=i;
-  }
-  S.stack.splice(ancora+1,0,...chaves);
-  const ordem=new Map(S.stack.map((k,i)=>[k,i])),anterior=new Map((S.layers||[]).map((L,i)=>[L.id,i]));
-  S.layers.sort((a,b)=>(ordem.get(`L:${a.id}`)??1e9)-(ordem.get(`L:${b.id}`)??1e9)||
-    (anterior.get(a.id)??0)-(anterior.get(b.id)??0));
-  try{if(typeof zApply==='function')zApply();}catch(e){}
-}
 /* GRUPOS NA ÁRVORE (22/11/2026 — "quando for gerar a Cava, já gera em um grupo, Cava ou PDE,
    DCE1 bruto e DCE1 cortado, já em grupos"). Cada desenho tem dois subgrupos — "<nome> — Bruta"
    (linhas e interseção com o MDT; o preenchimento saiu em 28/11/2026) e "<nome> — Recortada" (o corte
@@ -2959,13 +2940,15 @@ function cava2GrupoRaiz(d){
   return g;
 }
 function cava2NomeGrupo(d,variante){return variante==='recortada'?`${d.nome} — Recortada`:nomeCamada(d);}
-function cava2GrupoVariante(d,variante){
+function cava2GrupoVariante(d,variante,treeDestination=null){
   d.grupos=d.grupos||{};
   let g=cava2GrupoPorId(d.grupos[variante]);
   if(!g){
-    const raiz=cava2GrupoRaiz(d);d.grupos.raiz=raiz.id;
-    g={id:gid++,name:cava2NomeGrupo(d,variante),parentId:raiz.id,collapsed:false};
+    g={id:gid++,name:cava2NomeGrupo(d,variante),parentId:null,collapsed:false};
     S.groups.push(g);d.grupos[variante]=g.id;
+    if(!treeDestination||!placeProductAbove(g,treeDestination)){
+      const raiz=cava2GrupoRaiz(d);d.grupos.raiz=raiz.id;g.parentId=raiz.id;
+    }
   }
   return g;
 }
@@ -2982,7 +2965,7 @@ function cava2AgrupaCamadas(d,dadas){
   for(const [papel,L,variante] of papeis){
     if(!L||d.grupos?.feito?.[papel])continue;
     d.grupos=d.grupos||{};(d.grupos.feito=d.grupos.feito||{})[papel]=1;
-    if(L.groupId!=null&&cava2GrupoPorId(L.groupId))continue;            // já está num grupo: fica onde está
+    if(treePlacedAtSelection.has(L)||L.groupId!=null&&cava2GrupoPorId(L.groupId))continue;            // já está num grupo: fica onde está
     L.groupId=cava2GrupoVariante(d,variante).id;mudou=true;
   }
   if(mudou){
@@ -3014,38 +2997,33 @@ function cava2RasterGerado(r){
 function cava2PublicaSuperficieDoCorte(d,source,grid,line){
   let r=produtosDoRecorte(d).rasters.find(v=>v.src?.kind==='cava2-clipped');
   const novo=!r;
-  if(novo){
-    r={id:rid++,overlay:null,groupId:line.groupId,style:{mode:'hipso_hs',opacity:1}};
-    S.rasters.push(r);
-  }
+  if(novo)r={id:rid++,overlay:null,groupId:line.groupId,style:{mode:'hipso_hs',opacity:1}};
   Object.assign(r,{name:d.nome+' — Superfície de projeto recortada · 0,20 m',d:grid,crs:d.crs||S.workCRS,
     quantity:'elevation',unit:'m',visible:treeCanShowAutomatically(r),
-    src:{kind:'cava2-clipped',designId:d.id,sourceRasterId:source.id,sourceName:source.name,
+    src:{kind:'cava2-clipped',terrainOperation:d.tipo==='pilha'?'max':'min',designId:d.id,sourceRasterId:source.id,sourceName:source.name,
       sourceCellSize:source.d.cs,cellSize:grid.cs,generatedAt:new Date().toISOString(),
       volumes:grid.cutVolume},
-    _v3:{papel:d.tipo==='pilha'?'dce':'cava',cor:d.tipo==='pilha'?'#a6a3a0':'#b99262'}});
-  if(novo&&typeof placeProductAbove==='function')placeProductAbove(r,line);
+    _v3:{...r._v3,papel:d.tipo==='pilha'?'dce':'cava',cor:d.tipo==='pilha'?'#a6a3a0':'#b99262'}});
+  if(novo)addProjectRaster(r,line,nodeKey('L',line.id));
   for(const key of ['_st','_stFull','_geomInfo','_geomInfoKey','_url','_urlHi','_hiKey'])delete r[key];
   r._dataRev=(r._dataRev||0)+1;
   renderRaster(r);
   return r;
 }
-function cava2CongelaCorte(d,R,C,CF){
+function cava2CongelaCorte(d,R,C,treeDestination){
   if(!d||!C||(C.features||[]).length===0)return null;
   if(saidaSuprimida(d,'cutLine'))return null;
   const anterior=camadasResultadoCava(d),original=camadaDoDesenho(d.id),nome=`${d.nome} — Recortada`,
     corteId=d.resultadoCorte?.id||`cava2-cut-${Date.now().toString(36)}-${(++estado.seq).toString(36)}`,
-    grupo=original?.groupId??C.groupId??null,
     comum={crs:d.crs||C.crs||S.workCRS,fields:clone(C.fields||[]),features:clone(C.features||[])
       .filter(f=>['Interseção','Crista','Pé','Rampa','Retorno'].includes(f.props?.ELEMENTO))
       .map((f,i)=>({...f,props:{...f.props,FID:i+1,ELEMENTO:f.props.ELEMENTO==='Retorno'?'Rampa':f.props.ELEMENTO}}))};
-  const L=anterior.line||addLayer({sourceLayer:original||C,name:nome,gtype:'line',...comum,color:C.color||'#111111',
+  const grupo=anterior.line?null:cava2GrupoVariante(d,'recortada',treeDestination);
+  const L=anterior.line||addLayer({treeDestination:'G:'+grupo.id,name:nome,gtype:'line',...comum,color:C.color||'#111111',
     src:'Área 2D · Cava2 · corte congelado'});
   Object.assign(L,comum,{name:nome});
   delete L._cava2DesignId;delete L._cava2CutOf;delete L._cava2CutFillOf;
-  // Camada nova: sai do grupo herdado da interseção e vai para o subgrupo "Recortada" (se a
-  // Bruta está num grupo que a pessoa escolheu, fica junto dela). A que já existia fica onde está.
-  if(!anterior.line){const b=cava2GrupoPorId(d.grupos?.bruta);L.groupId=grupo!=null&&(!b||grupo!==b.id)?grupo:null;cava2CamadaNova(d,'rec');}
+  if(!anterior.line)cava2CamadaNova(d,'rec');
   cava2CopiaAparencia(C,L);L.visible=treeCanShowAutomatically(L);L._cava2Kind=d.tipo;
   L.sym.cats=L.sym.cats.filter(c=>['Interseção','Crista','Pé','Rampa'].includes(c.value));
   for(const c of L.sym.cats)c.count=L.features.filter(f=>f.props.ELEMENTO===c.value).length;
@@ -3053,7 +3031,6 @@ function cava2CongelaCorte(d,R,C,CF){
   L._cava2SnapshotRole='line';L._cava2MdtId=R?.id??null;L._cava2Managed=false;
   if(anterior.fill)removeCamadaGerada(anterior.fill);
   if(typeof drawLayer==='function')drawLayer(L);
-  if(!anterior.line)cava2OrdenaCorteCongelado(d,[L]);
   cava2AgrupaCamadas(d,{rec:L});S.activeId=L.id;
   return {line:L,fill:null,id:corteId,name:nome};
 }

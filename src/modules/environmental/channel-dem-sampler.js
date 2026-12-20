@@ -11,7 +11,7 @@
   function missing(){return Object.assign(new Error('O projeto contém a prévia, mas o TIFF original deste MDT não está acessível. Use “Localizar MDT original” e selecione o arquivo .tif.'),{code:'CHANNEL_NATIVE_MISSING'});}
   const tag=v=>String(v??'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f\s_-]/g,'');
   const nonElevation=new Set(['slope','declividade','aspect','orientacao','mcfindex','cn','curvenumber','runoffcoefficient',
-    'flowaccumulation','accumulation','d8accumulation','flowdirection','d8direction','hillshade','shadedrelief','classification']);
+    'flowaccumulation','accumulation','d8accumulation','flowdirection','d8direction','hillshade','shadedrelief','classification','slopeclass']);
   const nonElevationUnits=new Set(['pct','%','percent','percentage','deg','degree','degrees','grau','graus','°','rad','radian','radians']);
   function isElevation(r){
     if(!r?.d)return false;
@@ -61,14 +61,14 @@
       if(resolution&&(!(resolution[0]>0)||!(resolution[1]<0)))throw new Error('MDT invertido não suportado. Reprojete o TIFF para uma grade norte-acima.');
     }
   }
-  function projection(workCRS,rasterCRS,profile=false){
+  function projection(workCRS,rasterCRS,profile=false,contours=false){
     if(!workCRS||!rasterCRS)throw new Error('Defina o CRS do MDT e um CRS UTM em metros para o projeto.');
     if(typeof root.proj4!=='function')throw new Error('Conversor de coordenadas indisponível.');
     let work,forward,reverse;
     try{
       work=root.proj4(workCRS).oProj;
-      if(!work||(!profile&&work.projName!=='utm')||work.projName==='longlat'||(work.to_meter!=null&&Math.abs(work.to_meter-1)>1e-12)||
-        (work.units&&work.units!=='m'&&work.units!=='meter'&&work.units!=='metre'))throw new Error('utm');
+      if(!work||!contours&&((!profile&&work.projName!=='utm')||work.projName==='longlat'||(work.to_meter!=null&&Math.abs(work.to_meter-1)>1e-12)||
+        (work.units&&work.units!=='m'&&work.units!=='meter'&&work.units!=='metre')))throw new Error('utm');
       // Construct both converters now: unknown definitions must fail explicitly.
       forward=root.proj4(workCRS,rasterCRS);reverse=root.proj4(rasterCRS,workCRS);
     }catch(e){throw new Error('CRS inválido ou indisponível. O CRS de trabalho deve ser UTM em metros e o CRS do MDT deve estar definido.');}
@@ -99,6 +99,8 @@
     if(signal?.aborted)throw aborted();
     if(typeof isCurrent==='function'&&!isCurrent())throw aborted('A fonte do MDT mudou.');
     if(!d)throw new Error('Selecione uma camada raster de MDT.');
+    if(typeof topoMultirres==='function'&&topoMultirres(r))
+      throw new Error('Este cálculo requer uma grade regular. Em Mesclar Rasters, escolha Gerar uma grade uniforme e a célula de cálculo.');
     const profile=options.profileOriginal===true;
     if(!profile&&!isElevation(r))throw new Error('Esta camada contém declividade, orientação ou outro índice, não cotas de terreno. Selecione um MDT com altitudes em metros.');
     const original=d._img0,baseShape=shape(d),f=d._full,fs=fullGrid(f);
@@ -110,7 +112,10 @@
       fullProven=fs&&!(f.resampled>1)&&baseShape&&sameBounds(fs,baseShape)&&
         (f.native===true||fs.nc===Number(dims[0])&&fs.nr===Number(dims[1]))&&
         (!cache||cache.full!==f||!original||cache.sourceImage===original);
-    if(!profile&&fullProven){grid=f;g=fs;}
+    if(options.contourGrid){
+      grid=options.contourGrid;g=fullGrid(grid);
+      if(!g)throw new Error('Grade original da superfície inválida.');
+    }else if(!profile&&fullProven){grid=f;g=fs;}
     else if(profile||!g||d.resampled>1||(original&&Number(dims[0])>0&&Number(dims[1])>0&&
       (g.nc!==Number(dims[0])||g.nr!==Number(dims[1])))||(d.fromProject&&d.native!==true&&
       !(g.nc===Number(dims[0])&&g.nr===Number(dims[1])))){
@@ -146,9 +151,12 @@
     }
     const float32=image?Number(first(fd.SampleFormat))===3&&Number(first(fd.BitsPerSample))===32:grid.z instanceof Float32Array;
     if(!g)throw new Error('Grade do MDT inválida.');
-    const crs=(profile?(d.crs||r.crs||workCRS):null)||recovered?.sourceCRS||grid.crs||d.crs||r.crs||grid.srcCRS||d.srcCRS||r.srcCRS||
+    const nativeCode=keys.ProjectedCSTypeGeoKey??keys.GeographicTypeGeoKey,
+      contourCRS=options.contours&&(grid.crs||d.crs||r.crs||recovered?.sourceCRS||grid.srcCRS||d.srcCRS||r.srcCRS||
+        (Number.isInteger(nativeCode)&&nativeCode>0&&nativeCode<32767?'EPSG:'+nativeCode:workCRS));
+    const crs=contourCRS||(profile?(d.crs||r.crs||workCRS):null)||recovered?.sourceCRS||grid.crs||d.crs||r.crs||grid.srcCRS||d.srcCRS||r.srcCRS||
         (!image&&!original&&generatedInWorkCRS(r)?workCRS:null),
-      proj=projection(workCRS,crs,profile),resolution=metricResolution(g,proj.toWork),
+      proj=projection(workCRS,crs,profile,options.contours),resolution=options.contours?Math.min(g.cs,g.csy):metricResolution(g,proj.toWork),
       clip=r._exactClipRings||grid.clip||grid.tin?.clip||d.clip||d.tin?.clip||null,
       nodata=[grid,d,r].flatMap(v=>[v.noData,v.nodata,v._nd]).map(number).filter(Number.isFinite);
     if(image&&typeof image.getGDALNoData==='function'){

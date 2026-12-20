@@ -126,7 +126,7 @@ async function prepare(file,options={}){
   checkSignal(signal);
   if(!file||!Number.isSafeInteger(total)||total<0||typeof file.slice!=='function')
     throw new TypeError('Arquivo de origem inválido.');
-  const nav=typeof navigator==='object'?navigator:{},android=/Android/i.test(nav.userAgent||'');
+  const nav=typeof navigator==='object'?navigator:{},android=geoMineAndroidRasterBrowser();
   const direct=reason=>{checkSignal(signal);progress(notify,0,total,'direct',reason);return file;};
   if(!android||total<MIN_CACHE_BYTES||localFiles.has(file))return direct('not-needed');
   progress(notify,0,total,'copy');checkSignal(signal);

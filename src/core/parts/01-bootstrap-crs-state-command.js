@@ -10,6 +10,10 @@
  };
  const valid=d=>d!==''&&d!=null&&Number.isInteger(Number(d))&&Number(d)>=0&&Number(d)<=MAX;
  const decimals=L=>valid(L?.sym?.decimals)?Number(L.sym.decimals):DEFAULT;
+ function configuredLabelDecimals(L){
+  if(valid(L?.lbl?.dec))return Number(L.lbl.dec);
+  return valid(L?.sym?.decimals)?Number(L.sym.decimals):null;
+ }
  function format(value,d=DEFAULT){
   const n=number(value);if(n===null)return value==null?'':String(value);
   d=valid(d)?Number(d):DEFAULT;
@@ -30,7 +34,7 @@
   return mode==='grad'?format(c.min,decimals(L))+' – '+format(c.max,decimals(L)):field(L,L?.sym?.field,c.value);
  }
  const raster=(R,c)=>c.label||(c.value!=null?format(c.value):format(c.min)+' – '+format(c.max));
- window.GeoMineNumberFormat={DEFAULT,MAX,number,decimals,format,numericField,field,category,raster};
+ window.GeoMineNumberFormat={DEFAULT,MAX,number,decimals,configuredLabelDecimals,format,numericField,field,category,raster};
 })();
 /* Sliders reuse the existing numeric controls and their style handlers.
    No style is changed while a panel is opened or rebuilt. */
@@ -324,7 +328,7 @@ function setLayerFrozen(L,frozen){
    S.stack guarda a ordem de exibição/desenho (topo primeiro) por chave 'L:3','R:1','I:0'.
    Assim qualquer nó — inclusive a ortofoto e o MDT — pode ser arrastado e agrupado. */
 function nodeKey(t,id){ return t+':'+id; }
-function nodeLayer(n){ return n.t==='L' ? n.o.llayer : n.o.overlay; }
+function nodeLayer(n){ return n.t==='L'||n.t==='W' ? n.o.llayer : n.o.overlay; }
 function allNodes(incluirSolidos=false){
   const out=[];
   S.layers.forEach(L=>out.push({t:'L', id:L.id, o:L}));
@@ -333,44 +337,68 @@ function allNodes(incluirSolidos=false){
   if(incluirSolidos)for(const sol of S.solidos||[])out.push({t:'S',id:sol.id,o:sol});
   return out;
 }
-function stackSync(incluirSolidos=false){
-  const items=buildLayerTree(allNodes(true),S.stack||[]);
+function stackSync(incluirSolidos=false,incluirServicos=false){
+  const items=buildLayerTree(treeSelectableNodes(),S.stack||[]);
   S.stack=items.map(treeItemKey);
-  return items.filter(it=>it.n && (incluirSolidos || it.n.t!=='S')).map(it=>it.n);
+  return items.filter(it=>it.n && (incluirSolidos || it.n.t!=='S') && (incluirServicos || it.n.t!=='W')).map(it=>it.n);
 }
 function destinoNaArvore(){
   const grupo=S._grupoDeDestino;
   if(grupo&&S.groups.includes(grupo))return 'G:'+grupo.id;
-  const nodes=allNodes(true);
-  const ativo=nodes.find(n=>n.o===S._camadaDeDestino)||nodes.find(treeNodeActive);
+  const nodes=treeSelectableNodes();
+  const ativo=nodes.find(treeNodeActive)||nodes.find(n=>n.o===S._camadaDeDestino);
   return ativo?nodeKey(ativo.t,ativo.id):null;
 }
 /* A chave tipada também identifica um grupo vazio. Inserir no grupo deixa o
    resultado como primeiro filho. Inserir em uma camada mantém o mesmo pai. */
 function placeProductAbove(product,source){
-  const nodes=allNodes(true),resolve=ref=>{
-    if(typeof ref==='string')return nodes.find(n=>nodeKey(n.t,n.id)===ref);
-    return nodes.find(n=>n.o===ref||(ref&&ref.o===n.o&&ref.t===n.t));
-  };
-  const grupo=typeof source==='string'&&source.startsWith('G:')?S.groups.find(g=>'G:'+g.id===source):null;
-  const out=resolve(product),base=grupo?null:resolve(source);
-  if(!out||(!grupo&&(!base||out.o===base.o)))return false;
-  stackSync();
-  const key=nodeKey(out.t,out.id),baseKey=grupo?'G:'+grupo.id:nodeKey(base.t,base.id);
-  const stack=S.stack.filter(k=>k!==key),at=stack.indexOf(baseKey);
-  if(at<0)return false;
-  out.o.groupId=grupo?grupo.id:base.o.groupId??null;
-  if(grupo)grupo.collapsed=false;
-  stack.splice(at+(grupo?1:0),0,key);S.stack=stack;stackSync();
-  /* Salvar ou sair do Layout devolve a pilha do mapa 2D. Inclua também nela
-     o produto novo, mantendo a ordem independente das camadas já existentes. */
-  const pre=S._view==='layout'?S._preLayoutMapState:null;
-  if(Array.isArray(pre?.stack)){
-    const saved=buildLayerTree(nodes,pre.stack).map(treeItemKey).filter(k=>k!==key);
-    const atBase=saved.indexOf(baseKey);
-    if(atBase>=0){saved.splice(atBase+(grupo?1:0),0,key);pre.stack=saved;}
+  if(!product||!source)return false;
+  const nodes=treeSelectableNodes(),groups=S.groups||[];
+  function keyOf(ref){
+    if(typeof ref==='string')return ref;
+    const node=nodes.find(n=>n.o===ref||(ref?.o===n.o&&ref.t===n.t));
+    if(node)return nodeKey(node.t,node.id);
+    return groups.includes(ref)?'G:'+ref.id:null;
   }
+  const key=keyOf(product),anchor=keyOf(source);
+  if(!key||!anchor||key===anchor)return false;
+  const entries=buildLayerTree(nodes,S.stack||[]),out=entries.find(it=>treeItemKey(it)===key),
+    base=entries.find(it=>treeItemKey(it)===anchor);
+  if(!out||!base||out.g&&base.ancestors.includes(out.g.id))return false;
+  const parent=base.g?base.g.id:base.parentId;
+  if(out.g)out.g.parentId=parent;else out.n.o.groupId=parent;
+  if(base.g)base.g.collapsed=false;
+  // A prancha e o mapa podem ter ordens diferentes. Insira em relação ao
+  // mesmo vizinho em cada lista, preservando a sequência dos demais irmãos.
+  function insert(stack){
+    const keys=stack.filter(k=>k!==key),index=keys.indexOf(anchor);
+    if(index<0)return stack;
+    keys.splice(index+(base.g?1:0),0,key);
+    return keys;
+  }
+  S.stack=insert(entries.map(treeItemKey));
+  const pre=S._view==='layout'?S._preLayoutMapState:null;
+  if(Array.isArray(pre?.stack))pre.stack=insert(buildLayerTree(nodes,pre.stack).map(treeItemKey));
   return true;
+}
+const treePlacedAtSelection=new WeakSet();
+function placeNewTreeProduct(product,source,destination=destinoNaArvore()){
+  if(destination&&placeProductAbove(product,destination)){
+    treePlacedAtSelection.add(product);
+    return true;
+  }
+  return !!source&&placeProductAbove(product,source);
+}
+function addProjectRaster(raster,source=null,destination=destinoNaArvore()){
+  // Todos os produtos numéricos começam com a mesma representação, inclusive os classificados.
+  raster.style={opacity:.8,...raster.style,mode:'hipso_hs'};
+  if(raster._v3)raster._v3={...raster._v3,tex:'hipso'};
+  return insertRasterInTree(raster,source,destination);
+}
+function insertRasterInTree(raster,source,destination=destinoNaArvore()){
+  S.rasters.push(raster);
+  placeNewTreeProduct(raster,source,destination);
+  return raster;
 }
 function nodeSetVis(n, vis){
   vis=!!vis&&!treeGroupHidden(n.o);
@@ -421,7 +449,7 @@ function panelDosRotulos(chave){
 }
 function zApply(){
   window.GeoMineLayoutLive?.change();
-  const nodes=stackSync(true);
+  const nodes=stackSync(true,true);
   treeSyncHiddenGroups(nodes);
   try{ if(typeof syncOrthoTiles==='function') syncOrthoTiles(); }catch(e){}
   try{ if(typeof syncDemTiles==='function') syncDemTiles(); }catch(e){}
@@ -429,6 +457,11 @@ function zApply(){
   const N=nodes.length,labelBase=Math.max(650,410+(N+1)*2+5),labelTop=labelBase+N;
   nodes.forEach((n,i)=>{
     const z=410+(N-i)*2;                 // topo da pilha = maior z
+    if(n.t==='W'){
+      const pane=map.getPane(panelDaCamada('W'+n.id));
+      pane.style.zIndex=z;
+      return;
+    }
     if(n.t==='S'){
       const pane=map.getPane(panelDaCamada('S'+n.id));
       pane.style.zIndex=z;pane.style.pointerEvents='none';
@@ -465,6 +498,8 @@ function zApply(){
        if(pr) pr.style.zIndex=Math.max(690,labelTop+20); }catch(e){}
   try{ const pd=map.getPane('alagis_desenho');
        if(pd) pd.style.zIndex=Math.max(685,labelTop+15); }catch(e){}
+  const barragemPrevia=map.getPane('gm_barragem_previa');
+  if(barragemPrevia)barragemPrevia.style.zIndex=labelBase-2;
   // As janelas de informação e os avisos do mapa seguem acima dos nomes.
   const tooltip=map.getPane('tooltipPane'),popup=map.getPane('popupPane');
   if(tooltip)tooltip.style.zIndex=Math.max(695,labelTop+30);

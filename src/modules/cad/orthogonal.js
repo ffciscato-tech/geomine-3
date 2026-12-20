@@ -11,9 +11,10 @@ function constrain(a,b,which){
  const p=b.slice();p[1-(which??axis(a,b))]=a[1-(which??axis(a,b))];return p;
 }
 function latlng(crs,p){const w=toWGS(crs,p[0],p[1]);return L2.latLng(w[1],w[0]);}
-function resolve(ll,{anchor=null,crs=S.workCRS,ignore=null,snap=true,flash=false,exclude=null}={}){
- const magnetic=S.snapOn&&snap&&typeof snapLatLng==='function';
- if(!S.orthoOn||!anchor)return magnetic?snapLatLng(ll,ignore,{flash,exclude}):{latlng:ll,snapped:false};
+function resolve(ll,{anchor=null,crs=S.workCRS,ignore=null,snap=true,flash=false,exclude=null,moveAnchor=false,tolerance:raioEncaixe}={}){
+ const magnetic=(S.snapOn||moveAnchor)&&snap&&typeof snapLatLng==='function';
+ const op={flash,exclude,moveAnchor,tolerance:raioEncaixe,force:moveAnchor,verticesOnly:moveAnchor&&!S.snapOn};
+ if(!S.orthoOn||!anchor)return magnetic?snapLatLng(ll,ignore,op):{latlng:ll,snapped:false};
  const a=fromWGS(crs,anchor.lng,anchor.lat),b=fromWGS(crs,ll.lng,ll.lat);
  if(!finite(a)||!finite(b))return {latlng:ll,snapped:false};
  const which=axis(a,b),fixed=1-which,base=constrain(a,b,which),q=latlng(crs,base);
@@ -32,7 +33,7 @@ function resolve(ll,{anchor=null,crs=S.workCRS,ignore=null,snap=true,flash=false
   }
   const hit=latlng(crs,p);return [hit.lat,hit.lng];
  };
- const hit=magnetic?snapLatLng(q,ignore,{flash,accept,segmentPoint,exclude}):{latlng:q,snapped:false};
+ const hit=magnetic?snapLatLng(q,ignore,{...op,accept,segmentPoint}):{latlng:q,snapped:false};
  // Normalize the locked coordinate even after reprojection of a snap target.
  const end=constrain(a,fromWGS(crs,hit.latlng.lng,hit.latlng.lat),which);
  return {...hit,latlng:latlng(crs,end),orthogonal:true,axis:which,kind:'ORTO '+(which===0?'horizontal':'vertical')+(hit.snapped?' · '+hit.kind:'')};

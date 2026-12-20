@@ -12,7 +12,7 @@ function previewLimit(){
   // Android needs only a quick overview to establish the map. Visible tiles
   // and Layout keep reading the unmodified original at their own resolution.
   // Do not spend the first display on a 4K PNG, even on high-memory tablets.
-  if(/Android/i.test(navigator.userAgent))return 1024;
+  if(geoMineAndroidRasterBrowser())return 1024;
   // On desktop macOS, establish the map without decoding/compositing a 4K
   // preview first. Native visible tiles and Layout still read the original.
   // This caps only the overview; it does not resample the stored TIFF.
@@ -69,7 +69,7 @@ function create(width,height,bounds,crs,nd,signal,sourceImage){
   return {block,rows,dispose};
 }
 function stabilize(tiff,file,image){
-  if(!/Android/i.test(navigator.userAgent)||!(file instanceof Blob)||file.size<64*1024*1024||file.size>=1024*1024*1024)return;
+  if(!geoMineAndroidRasterBrowser()||!(file instanceof Blob)||file.size<64*1024*1024||file.size>=1024*1024*1024)return;
   if(!window.GeoMineRasterSource||!window.GeoMineRasterImport?.adoptSource)return;
   const project=S.projectId,generation=window.GeoMineSessionAutosave?.state?.generation,controller=new AbortController();
   const current=()=>S.projectId===project&&window.GeoMineSessionAutosave?.state?.generation===generation&&

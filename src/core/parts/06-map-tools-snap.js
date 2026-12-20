@@ -248,13 +248,12 @@ function feicaoSobPonto(ll,tolerancia){
   if(!map||!ll)return null;
   const ativa=activeLayer();
   const editaVertices=S.tool==='vertex';
-  // A edição nunca atravessa a camada ativa, mesmo sob polígonos preenchidos.
-  // Na seleção normal, tenta a ativa antes de consultar a ordem visual.
-  const ordem=editaVertices?(ativa?[ativa]:[]):
+  // Com uma camada ativa, os vértices pertencem a ela. Sem camada, o primeiro toque escolhe a feição.
+  const ordem=editaVertices&&ativa?[ativa]:
     (S.tool==='select'&&ativa?[ativa,...camadasNaOrdemDeSelecao().filter(L=>L!==ativa)]:camadasNaOrdemDeSelecao());
   for(const L of ordem){
     if(!L||L.visible===false||!L.features?.length)continue;
-    if(editaVertices&&(L.locked||(typeof canEditLayer==='function'&&!canEditLayer(L,false))))continue;
+    if(editaVertices&&(treeGroupHidden(L)||!canEditLayer(L,false)))continue;
     const texto=window.GeoMineDimensions?.labelHit?.(L,ll,tolerancia);
     if(texto)return texto;
     const traco=feicaoMaisProximaPx(ll,tolerancia,false,[L]);
@@ -266,13 +265,53 @@ function feicaoSobPonto(ll,tolerancia){
   }
   return null;
 }
-/* Botão direito confirma o comando como Enter; sem comando, abre o menu da
+// Os resultados que ficaram visíveis no mapa não são um comando armado.
+function comandoDeMapaAtivo(){
+  return !!(S.tool&&!['select','pan'].includes(S.tool)||
+    S._pickPonto||S._pickLimite||S._pickCadHatch||S._pickCavaFreeze||
+    typeof ED!=='undefined'&&(ED.pend||ED.drag));
+}
+function concluirMedicaoNoMapa(){
+  setTool('select');
+  document.getElementById('measBox')?.classList.add('on');
+}
+function encerrarComandoNoMapa(el){
+  const tool=S.tool;
+  if(tool==='diqueProjeto'){window.GeoMinePainelDique?.encerrar();return;}
+  if(tool==='barragemProjeto'){window.GeoMinePainelBarragem?.encerrar();return;}
+  if(tool==='cad-dimension'){GeoMineDimensions.cancel();return;}
+  if(tool==='line'||tool==='poly'){completeDrawing({quick:true,endIncomplete:true});return;}
+  if(tool==='measure'){concluirMedicaoNoMapa();return;}
+  if(tool==='selpoly'){
+    if(S.msel.buf.length>=3)mselFinish();
+    setTool('select');return;
+  }
+  if(tool==='contBusca'){
+    if(S._tinContBusca?.pts?.length>=3)tinContBuscaFinaliza();else tinContBuscaLimpa();
+    return;
+  }
+  // Um comando com confirmação própria decide se o seu traçado está pronto.
+  // Se ele recusar a conclusão (por exemplo, depois de validar a geometria),
+  // mantenha o rascunho para que o usuário possa corrigi-lo.
+  const enter=new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true});
+  if(!el.dispatchEvent(enter)||S.tool!==tool)return;
+  if(tool==='cotado'&&S.cot?.ativo){cotToggle();return;}
+  if(tool==='barr')S._barrBuf=null;
+  if(typeof S._pickCancel==='function')S._pickCancel();
+  S._pickPonto=S._pickLimite=S._pickCavaFreeze=null;
+  encerrarEdicaoPendente();
+  // A troca de ferramenta aciona a limpeza de cada modo e finaliza um
+  // traçado válido de drenagem pelo mesmo caminho usado na barra.
+  setTool('select');
+}
+/* Botão direito encerra o comando ativo; sem comando, abre o menu da
    feição. O botão central continua exclusivo do pan. */
 function bindRightSelect(){
   if(typeof map==='undefined'||!map||!map.getContainer)return false;
   const el=map.getContainer();if(el._alagisRightSelect)return true;el._alagisRightSelect=true;
   const editing=t=>!!(t?.isContentEditable||t?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])'));
   let st=null,last=null;
+  const ctrlMouse=e=>e.button===0&&e.ctrlKey&&(!e.pointerType||e.pointerType==='mouse');
   const now=()=>typeof performance==='object'&&typeof performance.now==='function'?performance.now():Date.now();
   const view=()=>{const c=map.getCenter();return [map.getZoom(),c.lat,c.lng].join('/');};
   const repeated=(x,y,e)=>{
@@ -286,19 +325,14 @@ function bindRightSelect(){
      Windows: selecionar a feição e revelar Propriedades. */
   const secondaryAt=e=>{
     const x=Number(e.clientX)||0,y=Number(e.clientY)||0;
+    // contextmenu pode vir no aperto, na soltura ou sem eventos de ponteiro.
+    if(st?.handled){if(last){last.events.add(e.type);last.at=now();}return true;}
     if(repeated(x,y,e))return true;
-    const mark=(x,y)=>{last={x,y,at:now(),events:new Set([e.type]),view:view(),project:S.projectId};};
-    // No mapa, o clique direito confirma o comando sem inserir outro ponto.
-    if(['line','poly'].includes(S.tool)){
-      mark(x,y);prepareDrawingCommand();return true;
-    }
-    // Snapshot before Enter: a command may finish by switching to select.
-    // That same gesture must never also open a feature's properties.
-    const commandActive=!['select','pan','vertex'].includes(S.tool)||
-      (typeof cmdEmAndamento==='function'&&cmdEmAndamento())||
-      typeof S._pickPonto==='function'||typeof S._pickLimite==='function'||typeof S._pickCadHatch==='function'||typeof S._pickCavaFreeze==='function'||
-      (typeof ED!=='undefined'&&(ED.pend||ED.drag));
-    if(commandActive){el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true}));mark(x,y);return true;}
+    const mark=(x,y)=>{
+      if(st)st.handled=true;
+      last={x,y,at:now(),events:new Set([e.type]),view:view(),project:S.projectId,ctrl:!!st?.ctrl};
+    };
+    if(comandoDeMapaAtivo()){mark(x,y);encerrarComandoNoMapa(el);return true;}
     const r=el.getBoundingClientRect(),ll=map.containerPointToLatLng([x-r.left,y-r.top]);
     const hit=profDonoDaMarca(e)||window.GeoMineDimensions?.componentOwner?.(e)||feicaoSobPonto(ll,S.touch?Math.round(SNAP_PX*1.6):SNAP_PX);
     if(hit){
@@ -309,37 +343,39 @@ function bindRightSelect(){
     }else toast('Nenhuma feição no alcance da seleção');
     mark(x,y);return true;
   };
+  const consume=e=>{e.preventDefault();e.stopImmediatePropagation();};
+  const ultimoCtrl=e=>last?.ctrl&&now()-last.at<700&&Math.hypot(e.clientX-last.x,e.clientY-last.y)<=12;
   el.addEventListener('pointerdown',e=>{
-    if(e.button!==2||editing(e.target))return;
-    last=null;st={id:e.pointerId,x:e.clientX,y:e.clientY};
-    e.preventDefault();e.stopPropagation();
+    if(editing(e.target))return;
+    const ctrl=ctrlMouse(e)&&comandoDeMapaAtivo();
+    if(e.button!==2&&!ctrl){if(last)last.ctrl=false;return;}
+    last=null;st={id:e.pointerId,x:e.clientX,y:e.clientY,ctrl,handled:false};
+    consume(e);
   },true);
-  el.addEventListener('pointerup',e=>{
-    if(e.button!==2||editing(e.target)||st&&e.pointerId!==st.id)return;
-    const start=st;st=null;
-    if(!start||Math.hypot(e.clientX-start.x,e.clientY-start.y)<=8)secondaryAt(e);
+  const secondaryUp=e=>{
+    if(editing(e.target)||e.button!==2&&!(ctrlMouse(e)&&(st?.ctrl||ultimoCtrl(e))))return;
+    if(e.type==='pointerup'&&st&&e.pointerId!==st.id)return;
+    if(!st||st.handled||Math.hypot(e.clientX-st.x,e.clientY-st.y)<=8)secondaryAt(e);
     else last={x:e.clientX,y:e.clientY,at:now(),events:new Set([e.type]),view:view(),project:S.projectId};
-    e.preventDefault();e.stopPropagation();
-  },true);
-  el.addEventListener('mouseup',e=>{
-    if(e.button!==2||editing(e.target))return;
-    if(!st||Math.hypot(e.clientX-st.x,e.clientY-st.y)<=8)secondaryAt(e);
-    st=null;e.preventDefault();e.stopPropagation();
-  },true);
+    st=null;consume(e);
+  };
+  el.addEventListener('pointerup',secondaryUp,true);
+  el.addEventListener('mouseup',secondaryUp,true);
   el.addEventListener('pointercancel',()=>{st=null;},true);
+  el.addEventListener('click',e=>{
+    if(ultimoCtrl(e)&&ctrlMouse(e))consume(e);
+  },true);
   el.addEventListener('contextmenu',e=>{
     if(editing(e.target))return;
-    e.preventDefault();e.stopPropagation();
-    /* Mac: Ctrl+clique continua sendo a seleção aditiva existente. Um
-       contextmenu comum — inclusive button 0 do WebKit/iPad — abre as
-       propriedades, como o botão direito do Windows. */
-    if(e.button===0&&e.ctrlKey&&S.tool==='select'&&!(S.drawBuf&&S.drawBuf.length)){
+    consume(e);
+    // Ctrl+clique no Mac soma à seleção só quando o gesto começou em repouso.
+    if(ctrlMouse(e)&&!st?.ctrl&&!ultimoCtrl(e)&&S.tool==='select'&&!comandoDeMapaAtivo()){
       const r=el.getBoundingClientRect(),ll=map.containerPointToLatLng([e.clientX-r.left,e.clientY-r.top]);
       const hit=profDonoDaMarca(e)||window.GeoMineDimensions?.componentOwner?.(e)||feicaoSobPonto(ll,S.touch?Math.round(SNAP_PX*1.6):SNAP_PX);
       if(hit&&typeof pickFeature==='function')pickFeature(hit.L,hit.idx,ll,{partIdx:hit.ringIndex,originalEvent:e});
       return;
     }
-    st=null;secondaryAt(e);
+    secondaryAt(e);
   },true);
   return true;
 }
@@ -362,13 +398,14 @@ function roZAtualiza(zEl,c){
       const d=X.d; if(X.visible===false||!d||!d.z||!d.nc) continue;
       if(typeof infoEhCota==='function'&&!infoEhCota(X)) continue;
       const cc=Math.floor((c[0]-d.xll)/d.cs), rr=(d.nr-1)-Math.floor((c[1]-d.yll)/(d.csy||d.cs));
+      if(topoMultirres(X)&&cc>=0&&cc<d.nc&&rr>=0&&rr<d.nr){R=X;break;}
       if(cc>=0&&cc<d.nc&&rr>=0&&rr<d.nr){ const v=d.z[rr*d.nc+cc]; if(v!=null&&isFinite(v)){ R=X; break; } }
     }
   }catch(e){}
   const agora=t=>{ _roZ.sync=seq; _roZ.prox=null; zEl.textContent=t; };
   if(!R) return agora('Z: —');
   const d=R.d;
-  if(d.tin||(!(d.resampled>1)&&!precisaFonte(d))){
+  if(!topoMultirres(R)&&(d.tin||(!(d.resampled>1)&&!precisaFonte(d)))){
     let z=NaN;
     try{ if(d.tin) z=sampleZbil(d,c[0],c[1]);
       else{ const cc=Math.floor((c[0]-d.xll)/d.cs), rr=(d.nr-1)-Math.floor((c[1]-d.yll)/(d.csy||d.cs)); z=d.z[rr*d.nc+cc]; } }catch(e){}
@@ -425,7 +462,7 @@ function updateScale(){
 /* Hidrologia, Geologia e Perfis também usam o mapa 2D. A categoria da faixa
    não deve bloquear seleção ou edição enquanto esse mapa está visível. */
 function mapaVista2D(v=S._view){
-  return !['layout','v3d','mina','cub','cava2','licenses','geomec'].includes(v);
+  return !['layout','v3d','mina','cub','cava2','licenses','geomec','escada'].includes(v);
 }
 /* Pan do mapa pela regra de setTool. Quem desliga o arraste durante um gesto
    (vértice, aresta) volta por aqui: ligá-lo direto deixava o botão esquerdo
@@ -441,6 +478,8 @@ function setTool(t){
   if(t!=='cad-dimension')window.GeoMineDimensions?.cancel(false);
   if(t!=='cad-polysplit')window.GeoMinePolygonSplit?.cancel(false);
   window.GeoMinePolygonEdgeDrag?.clear();
+  if(S.tool==='diqueProjeto'&&t!=='diqueProjeto')window.GeoMinePainelDique?.sairDoGesto();
+  if(S.tool==='barragemProjeto'&&t!=='barragemProjeto')window.GeoMinePainelBarragem?.sairDoGesto();
   if(S.tool==='riverChannelAxis'&&t!=='riverChannelAxis')window.GeoMineChannelExtraction?.endDrawing();
   if(S.tool==='thalwegRegion'&&t!=='thalwegRegion')window.GeoMineThalweg?.endDrawing();
   if(S.tool==='geomecSecao'&&t!=='geomecSecao')window.GeoMineGeomec?.fimDesenho();
@@ -462,25 +501,24 @@ function setTool(t){
   // se estávamos desenhando drenagem e há traçado válido, SALVA antes de trocar
   // (evita perder a feição ao clicar num raster / mudar de ferramenta)
   if(!S._drenFinalizando && S.tool==='dren' && t!=='dren' && S._drenBuf && S._drenBuf.length>=2){
-    S._drenFinalizando=true;
-    try{ drenFinaliza(); }catch(e){}
-    S._drenFinalizando=false;
+    S._drenProximaFerramenta=t;
+    void drenFinaliza();
+    return;
   } else if(!S._drenFinalizando && S.tool==='dren' && t!=='dren' && (!S._drenBuf || S._drenBuf.length<2)){
     // traçado incompleto (<2 pontos): descarta o temporário sem erro
     if(S._drenTmp){ try{ map.removeLayer(S._drenTmp); }catch(e){} S._drenTmp=null; }
     S._drenBuf=null; S._drenCont=null; S._drenNome=null;
   }
-  if(S.tool==='profile'&&t!=='profile')profLimpaPrevia();
+  if(S.tool==='profile'&&t!=='profile'){
+    profLimpaPrevia();
+    if(S.prof.buf.length<2)profMarcaModoEixo(null);
+  }
   if(S.tool==='geoSection'&&t!=='geoSection'){
     const geology=window.GeoMineGeology;
     if(geology&&typeof geology.sectionEndPreview==='function')geology.sectionEndPreview();
   }
   S.tool=t; document.querySelectorAll('.mtool').forEach(b=>{ if(b.id==='btnSnap'||b.id==='btnVertexGuides') return; b.classList.toggle('on',b.dataset.tool===t); });
-  const tracarPerfil=document.getElementById('btnPrDraw');
-  if(tracarPerfil){
-    tracarPerfil.setAttribute('aria-pressed',String(t==='profile'));
-    tracarPerfil.classList.toggle('gm-card-primary',t==='profile');
-  }
+  if(t==='profile')profMarcaModoEixo('draw');
   if(typeof inundPointButtonUI==='function')inundPointButtonUI(t==='inund');
   if(t!=='forma' && typeof formaLimpaPrev==='function'){ formaLimpaPrev(); if(typeof FORMA==='object'){ FORMA.tipo=null; FORMA.dim=null; } if(typeof formaArrastoFim==='function') formaArrastoFim(); }
   clearDraw(); clearVertices();
@@ -496,7 +534,7 @@ function setTool(t){
   if(mb){ mb.classList.toggle('on', t==='measure'); if(t==='measure') refreshMeasPanel(); }
   // ferramentas que desenham/clicam NO MAPA: feições ficam transparentes ao ponteiro
   map.getContainer().classList.toggle('drawing',
-    ['point','line','poly','profile','geoSection','geomecSecao','riverChannelAxis','thalwegRegion','basin','measure','info','selpoly','inund','barr','lamina','dren','forma','bacia','baciaRampa','baciaExt','contBusca'].includes(t));
+    ['point','line','poly','profile','geoSection','geomecSecao','barragemProjeto','diqueProjeto','riverChannelAxis','thalwegRegion','basin','measure','info','selpoly','inund','barr','lamina','dren','forma','bacia','baciaRampa','baciaExt','contBusca'].includes(t));
   // No desktop, o botão esquerdo pertence à ferramenta ativa; o mapa só se
   // move com a roda pressionada (bindMiddlePan). Em telas de toque preserva-se
   // o arraste nativo, exceto na seleção múltipla, que usa o gesto para a caixa.
@@ -522,7 +560,7 @@ function setTool(t){
     const bs=document.querySelector('[data-tool="select"]'), ba=document.querySelector('[data-tool="attr"]');
     if(bs) bs.classList.add('on'); if(ba) ba.classList.remove('on');
   }
-  if(t==='vertex' && S.selFeat && String(S.selFeat.layerId)===String(S.activeId)) showVertices();
+  if(t==='vertex')ativarVerticesDaCamada(activeLayer());
   window.GeoMineVertexHandles?.toolChanged();
   // instrução de USO na barra de comandos (estilo linha de comando do CAD)
   if(typeof TOOL_INSTR!=='undefined' && TOOL_INSTR[t]) cmdLog('▸ '+TOOL_INSTR[t], 'cmd');
@@ -545,7 +583,7 @@ const TOOL_INSTR={
   lamina:'LÂMINA pela chuva: toque no ponto de saída da bacia para calcular a lâmina do evento de projeto.',
   dren:'DRENAGEM: toque para traçar a feição sobre o MDT; Ctrl+Z desfaz; Esc conclui e amostra cotas/declividade.',
   del:'APAGAR: toque na feição que deseja remover — ou, fora das feições, num pedaço solto de um raster gerado (MDT recortado).',
-  vertex:'EDITAR VÉRTICES: toque na feição; arraste os vértices, toque no ○ do meio para inserir, duplo-toque apaga.',
+  vertex:'EDITAR VÉRTICES: arraste um vértice. Se os vértices ainda não apareceram, toque na feição desejada. O ponto médio insere um vértice. Um duplo toque no vértice o remove.',
   select:'SELECIONAR: toque numa feição para selecioná-la e editá-la.'
 };
 /* ---------------- SNAP ----------------
@@ -626,10 +664,8 @@ function snapCentroFeicao(L,f){
   });
   an.forEach((a,k)=>{
     if(!a) return;
-    /* contenção testada pelo centroide do próprio anel: um furo que encosta na
-       borda externa tem vértices SOBRE ela, e o teste pelo 1º vértice falhava */
-    const pt=[o[0]+a.c[0],o[1]+a.c[1]];
-    const prof=an.reduce((n,b,m)=>n+(m!==k&&b&&dentro(pt,b.r)?1:0),0);
+    const prof=an.reduce((n,b,m)=>n+(m!==k&&b&&Math.abs(b.cr)>Math.abs(a.cr)&&
+      (dentro(a.r[0],b.r)||dentro(a.r[Math.floor(a.r.length/2)],b.r))?1:0),0);
     const w=Math.abs(a.cr)*(prof%2?-1:1);
     W+=w; X+=a.c[0]*w; Y+=a.c[1]*w;
   });
@@ -759,11 +795,12 @@ function snapRefreshFeatureCache(L,c,f){
 function snapLatLng(latlng, ignoraL, op){
   if(!S.snapOn&&!op?.force) return {latlng, snapped:false};
   const p0=map.latLngToContainerPoint(latlng);
-  let best=null, bestKind='', bd=SNAP_PX*SNAP_PX;
+  const raio=op?.tolerance??SNAP_PX,preferir=!!op?.moveAnchor;
+  let best=null,bestKind='',bd=raio*raio,vertice=null,distVertice=bd,referencia=null;
   // margem geográfica p/ filtro grosso (evita projetar tudo p/ pixel)
-  const p1=map.containerPointToLatLng([p0.x+SNAP_PX, p0.y+SNAP_PX]);
+  const p1=map.containerPointToLatLng([p0.x+raio,p0.y+raio]);
   const dLat=Math.abs(p1.lat-latlng.lat)*1.6, dLng=Math.abs(p1.lng-latlng.lng)*1.6;
-  const scan=(pts,kind,start=0,end=pts.length)=>{
+  const scan=(pts,kind,start=0,end=pts.length,ref=null,layer=null)=>{
     for(let i=start;i<end;i+=2){
       const la=pts[i], lo=pts[i+1];
       if(!Number.isFinite(la)||!Number.isFinite(lo))continue;
@@ -771,13 +808,18 @@ function snapLatLng(latlng, ignoraL, op){
       if(op?.accept&&!op.accept([la,lo]))continue;
       const pp=map.latLngToContainerPoint([la,lo]);
       const d=(pp.x-p0.x)**2+(pp.y-p0.y)**2;
+      if(preferir&&kind==='vértice'&&d<distVertice){
+        vertice=[la,lo];distVertice=d;
+        const xy=ref?.sourceRing?.[i/2];
+        referencia=xy?{xy,crs:layer.crs}:null;
+      }
       if(d<bd){ bd=d; best=[la,lo]; bestKind=kind; }
     }
   };
   // Projeta o cursor perpendicularmente sobre cada segmento e usa o pé da
   // perpendicular como alvo. A tolerância continua em pixels, portanto o
   // comportamento é estável em qualquer escala/zoom do mapa.
-  let near=null,nearKind='',nearDistance=SNAP_PX*SNAP_PX;
+  let near=null,nearKind='',nearDistance=raio*raio;
   const scanSegments=(segs,kind,start=0,end=segs.length)=>{
     for(let i=start;i<end;i+=4){
       const la1=segs[i], lo1=segs[i+1], la2=segs[i+2], lo2=segs[i+3];
@@ -809,9 +851,10 @@ function snapLatLng(latlng, ignoraL, op){
     for(const r of c.refs){
       if(exc?.has(r.f))continue;
       if(r.maxLat<latlng.lat-dLat||r.minLat>latlng.lat+dLat||r.maxLng<latlng.lng-dLng||r.minLng>latlng.lng+dLng)continue;
-      nearby.push(r);
+      if(!preferir||featureVisible(L,r.f))nearby.push(r);
     }
-    if(op?.verticesOnly||S.snapVtxOn!==false)for(const r of nearby)scan(c.pts,'vértice',r.pointStart,r.pointEnd);
+    if(preferir)for(const r of nearby)scan(r.ll,'vértice',0,r.ll.length,r,L);
+    else if(op?.verticesOnly||S.snapVtxOn!==false)for(const r of nearby)scan(c.pts,'vértice',r.pointStart,r.pointEnd);
     if(op?.verticesOnly||L.gtype==='point')return;
     if(S.snapMidOn)for(const r of nearby)scan(c.mids,'ponto médio',r.midStart,r.midEnd);
     if(S.snapEndOn&&L.gtype==='line')for(const r of nearby){
@@ -822,12 +865,12 @@ function snapLatLng(latlng, ignoraL, op){
   };
   // Accept caches made by older code too; validation and finite guards remain.
   const scanRefs=(L,c)=>{
-    const vtx=op?.verticesOnly||S.snapVtxOn!==false, so=!!op?.verticesOnly;
+    const vtx=preferir||op?.verticesOnly||S.snapVtxOn!==false, so=!!op?.verticesOnly;
     for(const r of c.refs){
-      if(exc.has(r.f)) continue;
+      if(exc?.has(r.f)||(preferir&&!featureVisible(L,r.f))) continue;
       const ll=r.ll, n=ll.length;
       if(r.maxLat<latlng.lat-dLat||r.minLat>latlng.lat+dLat||r.maxLng<latlng.lng-dLng||r.minLng>latlng.lng+dLng) continue;
-      if(vtx) scan(ll,'vértice');
+      if(vtx) scan(ll,'vértice',0,ll.length,r,L);
       if(so||L.gtype==='point'||n<4) continue;
       const fecha=r.polygon&&n>4&&(ll[0]!==ll[n-2]||ll[1]!==ll[n-1]);
       if(S.snapMidOn){ const m=[]; for(let i=0;i+3<n;i+=2) m.push((ll[i]+ll[i+2])/2,(ll[i+1]+ll[i+3])/2);
@@ -837,10 +880,10 @@ function snapLatLng(latlng, ignoraL, op){
         if(fecha) sg.push(ll[n-2],ll[n-1],ll[0],ll[1]); scanSegments(sg,'linha'); }
     }
   };
-  const scanCentros=c=>{
+  const scanCentros=(c,L)=>{
     if(!c.cens||!c.cens.length) return;
-    if(!exc){ scan(c.cens,'centro'); return; }
-    const m=[]; for(let i=0;i<c.cens.length;i+=2) if(!exc.has(c.censF[i/2])) m.push(c.cens[i],c.cens[i+1]);
+    if(!exc&&!preferir){ scan(c.cens,'centro'); return; }
+    const m=[]; for(let i=0;i<c.cens.length;i+=2) if(!exc?.has(c.censF[i/2])&&(!preferir||featureVisible(L,c.censF[i/2]))) m.push(c.cens[i],c.cens[i+1]);
     scan(m,'centro');
   };
   const ativa=(!op?.allLayers && S.snapEscopo==='ativa' && typeof activeLayer==='function')? activeLayer() : null;
@@ -852,20 +895,22 @@ function snapLatLng(latlng, ignoraL, op){
     // a camada inteira impedia o snap em todas as outras linhas dela. Só há
     // exclusão total quando uma chamada pedir isso explicitamente.
     if(op&&op.ignoreLayer&&ignoraL&&L===ignoraL) return;
+    if(preferir&&treeGroupHidden(L))return;
     if(ativa && L!==ativa) return;                    // escopo "só camada ativa"
     // While this feature is excluded, its old coordinates cannot attract the
     // pointer. Reuse the gesture's snapshot for every other unchanged feature
     // rather than rebuilding the entire layer after the first pointer move.
     const c=L._vertexSnapCache&&exc?.has(L._vertexEditedFeature)?L._vertexSnapCache:snapCacheOf(L);
-    if(!op?.verticesOnly && S.snapCenterOn) scanCentros(c);
+    if(!op?.verticesOnly && S.snapCenterOn) scanCentros(c,L);
     if(c.refRanges){scanRangeRefs(L,c);return;}
-    if(exc && c.refs.some(r=>exc.has(r.f))){ scanRefs(L,c); return; }
+    if(preferir||(exc && c.refs.some(r=>exc.has(r.f)))){ scanRefs(L,c); return; }
     if(op?.verticesOnly||S.snapVtxOn!==false) scan(c.pts,'vértice');
     if(!op?.verticesOnly && S.snapMidOn && c.mids) scan(c.mids,'ponto médio');
     if(!op?.verticesOnly && S.snapEndOn) scan(endpointsOf(L),'extremidade');
     if(!op?.verticesOnly && S.snapNearOn && c.segs) scanSegments(c.segs,'linha'); }); // qualquer ponto do segmento
   // vértices do próprio traçado em andamento (fechar polígono no 1º ponto)
   if(S.drawBuf&&S.drawBuf.length) scan(S.drawBuf.flatMap(q=>[q[0],q[1]]),'vértice do desenho');
+  if(vertice){best=vertice;bestKind='vértice';}
   if(!best&&near){best=near;bestKind=nearKind;}
   if(best){
     // indicador visual momentâneo
@@ -873,7 +918,7 @@ function snapLatLng(latlng, ignoraL, op){
       const mk=L2.circleMarker(best,{radius:9,color:'#37c0aa',weight:2.5,fill:false,interactive:false}).addTo(map);
       setTimeout(()=>{ try{map.removeLayer(mk);}catch(e){} },450);
     }
-    return {latlng:L2.latLng(best[0],best[1]), snapped:true, kind:bestKind};
+    return {latlng:L2.latLng(best[0],best[1]),snapped:true,kind:bestKind,...(referencia?{native:referencia}:{})};
   }
   return {latlng, snapped:false};
 }
@@ -882,12 +927,16 @@ function snapLatLng(latlng, ignoraL, op){
    desenho (que respeita vértice/meio/extremidade), esta busca considera todo
    o traço: serve para avisar com a cruz e permite selecionar sem precisar
    acertar exatamente uma linha fina. */
-function feicaoMaisProximaPx(latlng, tolerancia, soLinha, camadas){
+const REGUA_EMPATE_PX=1e-5;
+function feicaoMaisProximaPx(latlng, tolerancia, soLinha, camadas, regua=false, aceitarParte=null){
   if(!map || !latlng) return null;
-  const p0=map.latLngToContainerPoint(latlng);
+  const centro=map.latLngToContainerPoint(latlng);
+  // A régua usa pixels contínuos para encaixar nos dois lados de taludes estreitos.
+  const projetar=regua ? q=>map.project(L2.latLng(q)) : q=>map.latLngToContainerPoint(q);
+  const p0=regua?projetar(latlng):centro;
   const tol=tolerancia||SNAP_PX;
   let melhor=null, dMelhor=tol*tol;
-  const p1=map.containerPointToLatLng([p0.x+tol,p0.y+tol]);
+  const p1=map.containerPointToLatLng([centro.x+tol,centro.y+tol]);
   const dLat=Math.abs(p1.lat-latlng.lat)*1.8,dLng=Math.abs(p1.lng-latlng.lng)*1.8;
   /* O escopo "só a camada ativa" pertence ao ÍMÃ (snapLatLng), não à
      SELEÇÃO: com ele aplicado aqui, um clique em qualquer linha devolvia
@@ -903,13 +952,18 @@ function feicaoMaisProximaPx(latlng, tolerancia, soLinha, camadas){
   };
   const testaSegmento=(aLL,bLL,L,idx,f,ringIndex,segIndex,sourceRing,sourceRingIndex)=>{
     if(![...aLL,...bLL].every(Number.isFinite))return;
-    const a=map.latLngToContainerPoint(aLL), b=map.latLngToContainerPoint(bLL);
+    const a=projetar(aLL), b=projetar(bLL);
     const dx=b.x-a.x,dy=b.y-a.y,den=dx*dx+dy*dy;
     let t=den?((p0.x-a.x)*dx+(p0.y-a.y)*dy)/den:0;
     t=Math.max(0,Math.min(1,t));
     const qx=a.x+t*dx,qy=a.y+t*dy,d=(qx-p0.x)**2+(qy-p0.y)**2;
-    if(d<=dMelhor){ dMelhor=d; melhor={d:Math.sqrt(d),L,idx,f,ringIndex,segIndex,sourceRing,sourceRingIndex,t,
-      latlng:map.containerPointToLatLng([qx,qy]),snapped:true,kind:'feição'}; }
+    if(d>(regua?tol*tol:dMelhor))return;
+    const dist=Math.sqrt(d);
+    if(regua&&melhor&&dist>melhor.d+REGUA_EMPATE_PX)return;
+    const candidato={d:dist,L,idx,f,ringIndex,segIndex,sourceRing,sourceRingIndex,t,
+      latlng:regua?map.unproject([qx,qy]):map.containerPointToLatLng([qx,qy]),snapped:true,kind:'feição'};
+    if(regua&&!GeoMineRuler.prefereEncaixe(candidato,melhor))return;
+    melhor=candidato;dMelhor=d;
   };
   for(const L of (camadas||S.layers)){
     if(!L || L.visible===false || !L.features || (ativa && L!==ativa)) continue;
@@ -923,6 +977,7 @@ function feicaoMaisProximaPx(latlng, tolerancia, soLinha, camadas){
       // quantidade; linhas no fim de camadas grandes continuam elegíveis.
       if(e.maxLat<latlng.lat-dLat||e.minLat>latlng.lat+dLat||
          e.maxLng<latlng.lng-dLng||e.minLng>latlng.lng+dLng) continue;
+      if(aceitarParte&&!aceitarParte(L,e.sourceRing))continue;
       if(L.gtype==='point'){
         for(let i=0;i<ll.length;i+=2)testaPonto([ll[i],ll[i+1]],L,idx,f,ringIndex,i/2,e.sourceRing,e.sourceRingIndex);
         continue;
@@ -996,7 +1051,7 @@ function atualizaCursorSnap(latlng){
   if(agora-_cursorSnapTempo<45) return;
   _cursorSnapTempo=agora;
   if(S.tool==='measure' && typeof measMode==='function' && measMode()==='lines'){
-    const hit=feicaoMaisProximaPx(latlng,S.touch?Math.round(SNAP_PX*1.7):Math.max(18,SNAP_PX),true);
+    const hit=GeoMineRuler.encaixeLinha(latlng);
     S._cursorSnapHit=hit||null;
     el.classList.remove('cursor-snap');
     if(S._cursorSnapHit){

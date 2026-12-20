@@ -69,7 +69,7 @@
     const l=addLayer({name:viewName(m,role),gtype:role==='surface'?'polygon':'line',crs:m.crs,
       color:role==='surface'?m.color:'#25333d',fields:[],features:[],
       src:{name:[m.source?.dtmName,m.source?.strName].filter(Boolean).join(' + ')}});
-    configureView(l,m,role);l.groupId=groupId;return l;
+    configureView(l,m,role);if(groupId!==undefined)l.groupId=groupId;return l;
   }
   function restoreLayers(){
     const selected=S.activeId,selectedRaster=S.selRaster;
@@ -119,8 +119,9 @@
         store().push(m);added.push(m);
         const requested=String(options.groupName||'').trim().slice(0,120);
         let group=requested?(S.groups||[]).find(g=>g.name===requested):null;
-        if(requested&&!group){group={id:gid++,name:requested,collapsed:false};S.groups.push(group);S.stack.unshift('G:'+group.id);}
-        const groupId=(group||api.ensureGroup()).id;
+        if(requested&&!group){group={id:gid++,name:requested,collapsed:false};S.groups.push(group);placeNewTreeProduct(group);}
+        const destination=destinoNaArvore();
+        const groupId=group?.id??(destination?undefined:api.ensureGroup().id);
         for(const role of ['surface','vectors']){
           const l=createView(m,role,groupId);layers.push(l);
           if(role==='surface')m.layerId=l.id;else m.vectorLayerId=l.id;
@@ -309,7 +310,7 @@
         if(item.source?.simplification)row.insertAdjacentHTML('beforeend','<p class="gm-mesh-display-note"><b>Visualização simplificada</b> · '+Number(item.source.simplification.originalFaces).toLocaleString('pt-BR')+' → '+item.faces.length.toLocaleString('pt-BR')+' triângulos.<br>Use os arquivos integrais para cubagem e reservas.</p>');
         row.querySelector('[data-color]').onchange=e=>{const m=raw(item.id);m.color=validColor(e.target.value);if(surface){surface.color=m.color;surface.sym.color=m.color;surface.sym.stroke=m.color;drawLayer(surface);}refresh();};
         row.querySelectorAll('[data-role]').forEach(el=>el.onchange=()=>{const v=ls.find(v=>v._geology.meshRole===el.dataset.role);if(v){v.visible=el.checked;drawLayer(v);refresh();}});
-        row.querySelector('[data-opacity]').onchange=e=>{if(surface){surface.sym.opacity=Number(e.target.value)/100;drawLayer(surface);refresh();}};
+        row.querySelector('[data-opacity]').onchange=e=>{if(surface){surface.sym.opacity=Number(e.target.value)/100;layerStyleChanged(surface,['opacity']);drawLayer(surface);refresh();}};
         row.querySelector('[data-zoom]').onclick=()=>{close();switchView('map');fitLayer(l);};
         row.querySelector('[data-remove]').onclick=()=>{if(busy)return;ls.forEach(v=>deleteVectorLayer(v));disposePreview?.();disposePreview=null;refresh();render();};
         row.querySelector('[data-preview]').onclick=()=>{disposePreview?.();try{disposePreview=preview(item.id,root.querySelector('#gmMeshViewer'));}catch(e){setStatus(e.message,true);}};

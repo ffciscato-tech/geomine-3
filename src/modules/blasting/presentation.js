@@ -263,6 +263,7 @@
       plate.f.loSeloPaper=paper;plate.f.loScale=String(scale);plate.f.loArea='BLASTING · '+String(id);
       plate.c.loScaleAuto=false;
     }
+    if(current.loMode==='fig'){figureEnsure();figureCapture();}
     current.loMode='a4';
     // Enter before applying the new page: switchView captures the original
     // 2D visibility/stack, which it must restore when leaving the Layout.

@@ -43,9 +43,9 @@ function addLayer(o){
   if(!L.labelField&&!Array.isArray(L.labelFields)&&!L.lbl.expr&&L.src&&(L.src.url||L.src.provider))window.GeoMineAutomaticLabels?.apply(L,L.src);
   const destino=Object.hasOwn(o,'treeDestination')?o.treeDestination:destinoNaArvore();
   S.layers.unshift(L);
-  if(!Object.hasOwn(o,'groupId')&&!(destino&&placeProductAbove(L,destino))&&o.sourceLayer)
-    placeProductAbove(L,o.sourceLayer);
-  S._camadaDeDestino=null;
+  placeNewTreeProduct(L,o.sourceLayer,destino);
+  S._grupoDeDestino=null;
+  S._camadaDeDestino=L;
   /* Produto de um comando (Mesclar, Dissolver, curvas, bacias...): entra na
      fila do desfazer para o Ctrl+Z remover a camada recém-criada. */
   const ativaAntes=S.activeId;
@@ -178,6 +178,59 @@ function lerpHex(c1,c2,t){ const p=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)
   return '#'+m.map(v=>v.toString(16).padStart(2,'0')).join(''); }
 
 /* ---------- Estilo por feição (respeita classificação) ---------- */
+function classificationFields(L,mode){
+  if(mode==='grad')return (L.fields||[]).filter(f=>['N','F'].includes(f?.type)).map(f=>f.name);
+  const names=new Set(attrFilterFields(L));
+  for(const f of (L.features||[]).slice(0,100))for(const name of Object.keys(f?.props||{}))names.add(name);
+  return [...names];
+}
+function syncClassRamp(id,s){
+  const select=document.getElementById(id),option=select.querySelector('option[value="layer"]');
+  option.hidden=option.disabled=s.mode!=='cat';
+  select.value=s.ramp==='layer'&&s.mode!=='cat'?'amber':s.ramp||'amber';
+}
+function classFilterActive(L){
+  return !!((L.attrFilter?.field&&L.attrFilter.enabled!==false)||L.attrFilterRules?.some(r=>r?.field&&r.enabled!==false));
+}
+function classFilterKey(L){
+  if(!classFilterActive(L))return '';
+  const q=L.attrFilter||{},table=L.attrFilterRules?.length&&!q.rules?.length;
+  const rules=table?L.attrFilterRules:[q,...(q.rules||[])];
+  const join=String(table?L.attrFilterLogic||'and':q.join||'and').toLowerCase();
+  return JSON.stringify([rules.length>1?join:'and',
+    rules.map(r=>[r.field,r.op||'eq',r.value??'',r.value2??'',!!r.caseSensitive,r.enabled!==false])]);
+}
+function restoreGraduationScope(L){
+  const s=L?.sym,scope=s?.filteredGraduation;
+  if(!scope)return;
+  if(scope.field===s.field&&scope.filter===classFilterKey(L)&&s.mode==='grad')return;
+  if(scope.field===s.field)s.classes=scope.all;
+  delete s.filteredGraduation;
+}
+function filteredClassRows(L){
+  const s=L.sym,classes=(s.mode==='cat'?s.cats:s.mode==='grad'?s.classes:null)||[];
+  const rows=classes.map((c,i)=>({c,i,count:c.count}));
+  if(!rows.length||!classFilterActive(L))return rows;
+  const indices=new Map();
+  for(const row of rows){
+    row.count=0;
+    if(s.mode==='cat'&&!indices.has(String(row.c.value)))indices.set(String(row.c.value),row.i);
+  }
+  for(const f of L.features||[]){
+    if(!f?.geom||!attrFilterMatch(L,f))continue;
+    const raw=f.props?.[s.field];
+    const i=s.mode==='cat'?indices.get(String(raw)):classes.findIndex(c=>+raw>=c.min&&+raw<=c.max);
+    if(i>=0)rows[i].count++;
+  }
+  return rows.filter(row=>row.count>0);
+}
+function classBrushScope(L){
+  return classFilterActive(L)?{predicate:f=>f?.geom&&attrFilterMatch(L,f)}:undefined;
+}
+function classEditorState(L,rows){
+  if(!classFilterActive(L))return '';
+  return JSON.stringify(rows.map(({c,i,count})=>[i,c.value,c.min,c.max,count,c.vis!==false]));
+}
 function classOf(L,f){
   const s=L.sym;
   if(s.mode==='grad' && s.field && s.classes.length){
@@ -223,14 +276,27 @@ function attrFilterMatch(L,f){
 }
 function featureVisible(L,f){ const c=classOf(L,f); return !(c && c.vis===false) && attrFilterMatch(L,f); }
 function attrFilterCount(L){let n=0;(L.features||[]).forEach(f=>{if(f&&f.geom&&attrFilterMatch(L,f))n++;});return n;}
+function rgbPointStyle(L,f,style){
+  const p=f.props;
+  if(!p||p.R==null||p.G==null||p.B==null||L._pintaRGB===false)return style;
+  const rgb=`rgb(${p.R|0},${p.G|0},${p.B|0})`,manual=L.sym?.rgbStyleKeys||{},local=f._featureStyle?.style||{};
+  const out={...style};
+  for(const key of ['color','stroke','weight']){
+    if(!manual[key]&&local[key]==null)out[key]=key==='weight'?0.4:rgb;
+  }
+  return out;
+}
 function featureStyle(L,f){
   const base=baseFeatureStyle(L,f);
-  return window.GeoMineFeatureStyleBrush?.effective(L,f,base)||base;
+  const style=window.GeoMineFeatureStyleBrush?.effective(L,f,base)||base;
+  if(window.GeoMineDimensions?.isFeature(L,f))style.arrowEnd='none';
+  if(polygonOpacityInSymbol(L))style.absoluteFillOpacity=true;
+  return style;
 }
 /* Rendering and picking must agree: transparent interiors never mask a
    feature below. Visible hatch patterns still count as painted interiors. */
 function polygonFillVisible(st){
-  return st.hatch!=='none'&&(+st.fill>0||!!(st.hatch&&st.hatch!=='solid'&&PATTERN_TPL[st.hatch]));
+  return st.hatch!=='none'&&(+st.fill>0||!!(!st.absoluteFillOpacity&&st.hatch&&st.hatch!=='solid'&&PATTERN_TPL[st.hatch]));
 }
 function baseFeatureStyle(L,f){
   const s=L.sym,weight=layerStrokeWeight(L);
@@ -248,7 +314,7 @@ function baseFeatureStyle(L,f){
     const c=classOf(L,f);
     if(c) return mix(c);
     if((s.mode==='grad'&&s.classes.length)||(s.mode==='cat'&&s.cats.length))
-      return {color:'#666',stroke:'#666',hatch:'none',weight,fill:s.fill,dash:s.dash,arrowEnd:s.arrowEnd??'none',arrowSize:s.arrowSize??3};
+      return {color:'#666',stroke:'#666',hatch:'none',weight,fill:s.fill,dash:s.dash,arrowEnd:s.arrowEnd??'none',arrowSize:s.arrowSize??3,...s.unclassifiedStyle};
   }
   return {color:s.color,stroke:s.stroke,hatch:s.hatch,hatchScale:s.hatchScale??1,hatchWeight:s.hatchWeight??1,hatchAngle:s.hatchAngle??0,weight,fill:s.fill,dash:s.dash,arrowEnd:s.arrowEnd??'none',arrowSize:s.arrowSize??3};
 }
@@ -569,9 +635,8 @@ function ptCfg(L){                       // configuração de ponto (com padrão
   s.pt.size=ptSizePx(s.pt.size,14);
   return s.pt;
 }
-function ptStyleOf(L,f,st){              // símbolo/tamanho/rotação efetivos de uma feição
-  const painted=window.GeoMineFeatureStyleBrush?.pointStyle(L,f);
-  if(painted)return {...painted,def:PT_SYMS[painted.shape]||PT_SYMS.circle};
+function ptStyleOf(L,f,st,inheritedOnly=false){              // símbolo/tamanho/rotação efetivos de uma feição
+  const painted=inheritedOnly?null:window.GeoMineFeatureStyleBrush?.pointStyle(L,f);
   const cfg=ptCfg(L);
   const c=(L.sym.mode!=='single')? classOf(L,f) : null;
   let shape=(c&&c.shape)||cfg.shape||'circle';
@@ -600,7 +665,8 @@ function ptStyleOf(L,f,st){              // símbolo/tamanho/rotação efetivos 
     }
   }
   if(standards)shape=standards.resolveShape(shape,dip);
-  return {shape, size, rot, dip, params, def:PT_SYMS[shape]||PT_SYMS.circle};
+  const resolved={shape,size,rot,dip,params,...painted};
+  return {...resolved,def:PT_SYMS[resolved.shape]||PT_SYMS.circle};
 }
 /* SVG completo do símbolo (tela). Box -12..12 com overflow visível. */
 function ptSVG(ps, fill, stroke, weight, extraCSS){
@@ -659,73 +725,6 @@ function ptSymOptionsHTML(cur){
 /* ============================================================================
    RÓTULOS — texto vindo de um atributo, com fonte/cor/halo/posição/formato
    ========================================================================== */
-/* ---------- Classificador de curvas de nível ----------
-   Mestra = cota múltipla do intervalo; recebe traço mais grosso/escuro e o
-   rótulo da cota (campo COTA_TXT: vazio nas secundárias => sem rótulo). */
-function cnRefresh(L){
-  const box=document.getElementById('cnBox'); if(!box) return;
-  const show=L && L.gtype==='line';
-  box.style.display=show?'':'none';
-  if(!show) return;
-  const fs=document.getElementById('cnField');
-  const nums=(L.fields||[]).filter(f=>f.type==='N'||f.type==='F').map(f=>f.name);
-  const tem3d=L.features.some(f=>f.zg);
-  fs.innerHTML=(tem3d?'<option value="__zg__">Z da geometria (3D)</option>':'')+
-    nums.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('');
-  const pref=nums.find(n=>/^(z|cota|elev|elevacao|elevation|altitude|contour|nivel|n[ií]vel)$/i.test(n));
-  if(!tem3d && pref) fs.value=pref;
-}
-function shadeHex(hex, f){   // f<1 escurece, f>1 clareia
-  const m=/^#?([0-9a-f]{6})$/i.exec(hex||'#8d6e63'); const v=m?parseInt(m[1],16):0x8d6e63;
-  const ch=s=>Math.max(0,Math.min(255,Math.round(s)));
-  const r=ch(((v>>16)&255)*f), g=ch(((v>>8)&255)*f), b=ch((v&255)*f);
-  return '#'+((1<<24)+(r<<16)+(g<<8)+b).toString(16).slice(1);
-}
-function cnApply(L){
-  const src=document.getElementById('cnField').value;
-  if(!src){ toast('Escolha a fonte da cota'); return; }
-  const intM=parseFloat(String(document.getElementById('cnIntM').value).replace(',','.'))||5;
-  const wM=parseFloat(document.getElementById('cnWM').value)||2.4;
-  const wS=parseFloat(document.getElementById('cnWS').value)||1;
-  const rotular=document.getElementById('cnLbl').checked;
-  const eps=Math.max(1e-6, intM*1e-4);
-  const zOf=f=>{
-    if(src==='__zg__'){
-      if(!f.zg) return NaN;
-      const flat=(Array.isArray(f.zg[0])? f.zg.flat() : f.zg).filter(v=>isFinite(v));
-      return flat.length? flat[0] : NaN;
-    }
-    return labelNumericValue(f.props[src])??NaN;
-  };
-  const dec=Math.min(8,contourPrecision(intM));
-  let nM=0,nS=0,nX=0;
-  L.features.forEach(f=>{
-    const z=zOf(f);
-    if(!isFinite(z)){ f.props.CLASSE='SECUND'; f.props.COTA_TXT=''; nX++; return; }
-    const m=Math.abs(z/intM-Math.round(z/intM))*intM<=eps;
-    f.props.CLASSE=m?'MESTRA':'SECUND';
-    f.props.COTA_TXT=m? z.toLocaleString('pt-BR',{minimumFractionDigits:dec,maximumFractionDigits:Math.max(8,dec)}) : '';
-    if(m)nM++; else nS++;
-  });
-  [['CLASSE','C',8],['COTA_TXT','C',12]].forEach(([nm,tp,ln])=>{
-    if(!(L.fields||[]).some(fd=>fd.name===nm)) L.fields.push({name:nm,type:tp,length:ln,decimal:0});
-  });
-  const base=L.sym.color||L.color;
-  L.sym={...L.sym, mode:'cat', field:'CLASSE', cats:[
-    {value:'MESTRA', color:shadeHex(base,0.72), weight:wM},
-    {value:'SECUND', color:shadeHex(base,1.35), weight:wS},
-  ]};
-  if(rotular){
-    const c=labelCfg(L);
-    if(!labelAtivo(L)&&!c.lineOrientationSet){c.place='curva';c.rot='1';c.lineOrientationSet=true;}
-    L.labelField='COTA_TXT'; L.labelFields=['COTA_TXT'];
-  } else if(L.labelField==='COTA_TXT'){
-    L.labelFields=labelCampos(L).filter(field=>field!=='COTA_TXT');
-    L.labelField=L.labelFields[0]||'';
-  }
-  drawLayer(L); refreshUI();
-  toast(`Curvas: ${nM} mestras (${intM} m) · ${nS} secundárias`+(nX?` · ${nX} sem cota`:''));
-}
 function defaultLabelCfg(){
   return {font:'Signika, sans-serif', style:'normal', size:8, color:'#111111',
           halo:'#ffffff', haloW:1.2, place:'center', anchor:'middle', dx:0, dy:0,
@@ -1137,8 +1136,13 @@ function labelNumericValue(value, grouped=false){
     return GeoMineNumberFormat.number(value.trim().replace(/\./g,'').replace(',','.'));
   return GeoMineNumberFormat.number(value);
 }
+function featureDisplayValue(L,f,field){
+  if(field==='TEXTO'&&window.GeoMineDimensions?.isFeature(L,f))
+    return GeoMineDimensions.measureText(L,f);
+  return f.props?.[field];
+}
 function labelValor(L, f, fld, c, pointIndex=0){
-  let v = fld.charAt(0)==='$' ? geomValor(L,f,fld,pointIndex) : (f.props ? f.props[fld] : null);
+  let v = fld.charAt(0)==='$' ? geomValor(L,f,fld,pointIndex) : featureDisplayValue(L,f,fld);
   if(fld==='PERFIL'&&f.profileDecor?.titulo)v=f.profileDecor.titulo;
   /* Shapefile/GeoJSON 3D pode trazer o Z na geometria, sem preencher COTA no
      DBF. Para um campo claramente altimétrico, usa esse Z apenas quando o
@@ -1392,12 +1396,18 @@ function curveLabelSVG(path,text,c,size,strokeWidth) {
 function curveMapMarker(L,f,sample,text,c,pane,px,offset) {
   const rotate=String(c.rot??'1')!=='0';
   const dimension=!!window.GeoMineDimensions?.isFeature(L,f);
+  if(dimension){
+    const marker=L2.marker(sample.ll,{interactive:true,keyboard:true,pane,
+      icon:L2.divIcon({className:'gc-label gm-dimension-label',iconSize:[0,0],
+        html:'<div class="gm-dimension-text" style="'+GeoMineDimensions.mapTextStyle(c,GeoMineDimensions.mapAngle(L.crs,sample),text,px)+'">'+labelHTML(text)+'</div>'})});
+    GeoMineDimensions.registerLabel(L,f,marker);return marker;
+  }
   const tangent=rotate?' rotate('+sample.ang.toFixed(1)+'deg)':'';
-  const flat='<div'+(dimension?' class="gm-dimension-text"':'')+' style="'+labelCSS(c,px)+
+  const flat='<div style="'+labelCSS(c,px)+
     ';transform:translate(-50%,-50%)'+offset+tangent+';white-space:nowrap;text-align:center;line-height:1.15">'+labelHTML(text)+'</div>';
-  const follow=rotate && c.place==='curva' && sample.ring && !dimension;
-  const marker=L2.marker(sample.ll,{interactive:dimension,keyboard:dimension,pane,
-    icon:L2.divIcon({className:'gc-label'+(dimension?' gm-dimension-label':''),iconSize:[0,0],html:follow?'':flat})});
+  const follow=rotate && c.place==='curva' && sample.ring;
+  const marker=L2.marker(sample.ll,{interactive:false,keyboard:false,pane,
+    icon:L2.divIcon({className:'gc-label',iconSize:[0,0],html:follow?'':flat})});
   if(follow){
     function paint(){
       const element=marker.getElement();
@@ -1419,7 +1429,6 @@ function curveMapMarker(L,f,sample,text,c,pane,px,offset) {
     })
           .on('remove',()=>map.off('zoomend',paint));
   }
-  if(dimension)GeoMineDimensions.registerLabel(L,f,marker);
   return marker;
 }
 
@@ -1442,7 +1451,7 @@ function largeLineLabels(L,pane) {
       const text=labelText(L,f,idx);
       if(text==null)continue;
       let samples;
-      if(along)samples=labelPontosCurva(L,f,+c.rep||0);
+      if(along||window.GeoMineDimensions?.isFeature(L,f))samples=labelPontosCurva(L,f,+c.rep||0);
       else{
         const p=labelAnchorPt(L,f);
         if(!p)continue;
@@ -1466,7 +1475,85 @@ function largeLineLabels(L,pane) {
 }
 
 /* Ponto de ancoragem do rótulo, no CRS da camada */
+
+window.GeoMineRotuloAgua = (() => {
+  const formula = "'Água represada\\nVolume ' || formatar(\"VOLAGUA_M3\", 2) || ' m³\\nÁrea ' || formatar(\"AREA_M2\", 2) || ' m²'";
+
+  function posicionar(poligonos, preferido) {
+    // O centro da célula indicada a montante permanece estável ao alterar o nível.
+    if (preferido && Number.isFinite(preferido[0]) && Number.isFinite(preferido[1])) {
+      for (const aneis of poligonos) {
+        if (aneis.length && measurePointInRing(preferido, aneis[0]) &&
+            !aneis.slice(1).some(ilha => measurePointInRing(preferido, ilha))) {
+          return preferido.slice(0, 2);
+        }
+      }
+    }
+
+    // Para geometria editada ou semente fora deste componente, intersecta a
+    // seção horizontal da margem com todas as ilhas e escolhe o vão mais largo.
+    let melhor = null, maiorLargura = 0;
+    for (const aneis of poligonos) {
+      if (!aneis[0]?.length) continue;
+      let minY = Infinity, maxY = -Infinity;
+      for (const p of aneis[0]) {
+        minY = Math.min(minY, p[1]);
+        maxY = Math.max(maxY, p[1]);
+      }
+      const meio = (minY + maxY) / 2;
+      let abaixo = minY, acima = maxY;
+      for (const anel of aneis) for (const p of anel) {
+        if (p[1] <= meio && p[1] > abaixo) abaixo = p[1];
+        if (p[1] > meio && p[1] < acima) acima = p[1];
+      }
+      if (!(acima > abaixo)) continue;
+      const y = (abaixo + acima) / 2, xs = [];
+      for (const anel of aneis) {
+        for (let i = 0, j = anel.length - 1; i < anel.length; j = i++) {
+          const a = anel[j], b = anel[i];
+          if ((a[1] > y) !== (b[1] > y)) {
+            xs.push(a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]));
+          }
+        }
+      }
+      xs.sort((a, b) => a - b);
+      for (let i = 1; i < xs.length; i += 2) {
+        const largura = xs[i] - xs[i - 1];
+        if (largura > maiorLargura) {
+          maiorLargura = largura;
+          melhor = [(xs[i] + xs[i - 1]) / 2, y];
+        }
+      }
+    }
+    return melhor;
+  }
+
+  function configurar(camada, ponto) {
+    const obra = camada.src?.barragem;
+    if (obra?.tipo !== 'agua' || camada.gtype !== 'polygon') return;
+    const poligonos = camada.features.map(f => f.multi ? f.geom : [f.geom]);
+    obra.rotuloAgua = { crs: camada.crs, ponto: posicionar(poligonos, ponto) };
+    Object.assign(labelCfg(camada), { expr: formula, onMap: true, unique: true });
+  }
+
+  function visivel(camada) {
+    if (!camada?.src?.barragem?.rotuloAgua || !treeNodeShown({o: camada})) return false;
+    const cfg = labelCfg(camada);
+    return cfg.onMap !== false && String(cfg.expr || '').trim() === formula &&
+      camada.features.some((f, i) => featureVisible(camada, f) && labelText(camada, f, i) != null);
+  }
+
+  return { configurar, posicionar, visivel };
+})();
+
 function labelAnchorPt(L, f){
+  const rotuloAgua = L.src?.barragem?.rotuloAgua;
+  if (rotuloAgua && L.gtype === 'polygon') {
+    const aneis = f.multi ? f.geom : [f.geom];
+    const preferido = rotuloAgua.crs === L.crs ? rotuloAgua.ponto : null;
+    const interno = GeoMineRotuloAgua.posicionar([aneis], preferido);
+    if (interno) return interno;
+  }
   const rings=(f.multi && Array.isArray(f.geom[0][0])) ? f.geom : [f.geom];
   if(L.gtype==='point') return f.geom[0];
   const pts=rings.flat();
@@ -1606,7 +1693,7 @@ function applyHatch(layer, st){
     defs.appendChild(pat);
   }
   p.setAttribute('fill',`url(#${pid})`);
-  p.setAttribute('fill-opacity','1');
+  p.setAttribute('fill-opacity',st.absoluteFillOpacity?String(st.fill):'1');
 }
 
 /* Converter geometria da camada (no CRS dela) p/ latlngs Leaflet */
@@ -1690,7 +1777,7 @@ function attachFactories(L){ /* compat: fábricas agora inline em drawLayer */ }
    SVG fill-pattern shortcut. Read only XY and split unreadable gaps instead
    of drawing a bridge across them; source XYZ/segments remain untouched. */
 function cadHatchRenderStyle(h,st={}){
-  const weight=Number(h?.weight??1),opacity=Number(h?.opacity??1),featureOpacity=Number(st.opacity??1);
+  const weight=Number(h?.weight??1),opacity=Number(st.absoluteFillOpacity?st.fill:h?.opacity??1),featureOpacity=Number(st.opacity??1);
   return {color:h?.color||st.stroke||st.color||'#111111',
     weight:Number.isFinite(weight)?Math.max(0,weight):1,
     opacity:(Number.isFinite(opacity)?Math.max(0,Math.min(1,opacity)):1)*
@@ -1794,7 +1881,7 @@ function desenhaNuvemCanvas(L){
     const c=reproj(L.crs,S.workCRS,pt[0],pt[1]);
     if(c[0]<x0)x0=c[0]; if(c[0]>x1)x1=c[0];
     if(c[1]<y0)y0=c[1]; if(c[1]>y1)y1=c[1];
-    P.push([c[0],c[1],f.props]);
+    P.push([c[0],c[1],f]);
   });
   if(!P.length||x1<=x0||y1<=y0)return null;
   const ladoMax=2600, w=x1-x0, hg=y1-y0;
@@ -1802,16 +1889,14 @@ function desenhaNuvemCanvas(L){
   const py=w>=hg?Math.max(64,Math.round(ladoMax*hg/w)):ladoMax;
   const cv=document.createElement('canvas'); cv.width=px; cv.height=py;
   const ctx=cv.getContext('2d');
-  const corBase=(L.sym&&(L.sym.color||L.sym.stroke))||'#e0af68';
   const pxPt=P.length>500000?1:2;
-  for(const [x,y,pr] of P){
-    ctx.fillStyle=(pr&&pr.R!=null&&pr.G!=null&&pr.B!=null)
-      ?`rgb(${pr.R|0},${pr.G|0},${pr.B|0})`:corBase;
+  for(const [x,y,f] of P){
+    ctx.fillStyle=rgbPointStyle(L,f,featureStyle(L,f)).color;
     ctx.fillRect((x-x0)/w*px, py-(y-y0)/hg*py, pxPt, pxPt);
   }
   const sw=toWGS(S.workCRS,x0,y0), ne=toWGS(S.workCRS,x1,y1);
   const ov=L2.imageOverlay(cv.toDataURL('image/png'),
-    [[sw[1],sw[0]],[ne[1],ne[0]]],{opacity:0.95, pane:panelDaCamada('L'+L.id)});
+    [[sw[1],sw[0]],[ne[1],ne[0]]],{opacity:L.sym.absoluteFeatureOpacity?1:.95, pane:panelDaCamada('L'+L.id)});
   const fg=L2.featureGroup([ov]);
   if(L.visible!==false&&!treeGroupHidden(L))fg.addTo(map);
   L.llayer=fg;
@@ -1899,6 +1984,7 @@ function finishVertexRender(L){
   if(S._view==='v3d'&&typeof v3Auto==='function')v3Auto();
 }
 function drawLayer(L,options){
+  restoreGraduationScope(L);
   window.GeoMinePerfilDinamico?.camada(L);
   window.GeoMineLayoutLive?.change();
   if(L&&(L._geomecSecao||Array.isArray(L.fields)&&L.fields.some(f=>(f?.name||f)==='GEOMEC')))window.GeoMineGeomec?.layersChanged?.();
@@ -1915,7 +2001,7 @@ function drawLayer(L,options){
   if(L){delete L._vertexRenderPending;delete L._vertexSnapCache;delete L._vertexEditedFeature;delete L._vertexLastFeature;if(!append||!L._vertexPaths)L._vertexPaths=new WeakMap();}
   if(L){
     delete L._projectDrawDeferred;
-    map.getPane(panelDaCamada('L'+L.id)).style.opacity=String(L.sym?.opacity??1);
+    map.getPane(panelDaCamada('L'+L.id)).style.opacity=String(polygonOpacityInSymbol(L)?1:L.sym?.opacity??1);
     map.getPane(panelDosRotulos('L'+L.id)).style.opacity=String(L.sym?.opacity??1);
   }
   /* Todo redesenho causado por edição atualiza primeiro os atributos de área.
@@ -1956,7 +2042,9 @@ function drawLayer(L,options){
   }
   /* VISIBILIDADE REAL (por cota): trecho abaixo do terreno some quando o
      raster é opaco e aparece esmaecido quando ele é translúcido. */
-  if(L.visReal && typeof desenhaVisRealCamada==='function' && desenhaVisRealCamada(L)) return;
+  if(L.visReal && typeof desenhaVisRealCamada==='function' && desenhaVisRealCamada(L)){
+    map.getPane(panelDaCamada('L'+L.id)).style.opacity=String(L.sym?.opacity??1);return;
+  }
   const layers=[]; const polyRefs=[];
   const big=L.features.length>BIG_LAYER;
   // PANE PRÓPRIO por camada: o bringToFront só ordena DENTRO de um pane, e os
@@ -1995,7 +2083,7 @@ function drawLayer(L,options){
     const style={color:st.stroke,weight:+st.weight,fillColor:st.color,
       fill: isPoly && !semFill,
       fillOpacity: (isPoly && !semFill) ? +st.fill : 0,
-      opacity:1, dashArray:st.dash||null, ...R};
+      opacity:polygonOpacityInSymbol(L)?L.sym.opacity:1, dashArray:st.dash||null, ...R};
     if(L.gtype==='point'){
       // A geometria pontual continua sendo a boca; a trajetória em planta
       // vem dos dados do furo e acompanha o mesmo pane, filtro e seleção.
@@ -2014,10 +2102,9 @@ function drawLayer(L,options){
         /* ponto com R/G/B nos atributos: pinta com a cor do próprio ponto —
            por AUTO-DETECÇÃO (a marca da importação não sobrevive ao projeto
            salvo; a presença dos campos sobrevive) */
-        const corRGB=(!window.GeoMineFeatureStyleBrush?.has(L,f)&&f.props&&f.props.R!=null&&f.props.G!=null&&f.props.B!=null&&L._pintaRGB!==false)
-          ?`rgb(${f.props.R|0},${f.props.G|0},${f.props.B|0})`:null;
-        if(big || ps.shape==='circle'){       // caminho rápido (milhares de pontos)
-          m=L2.circleMarker([w[1],w[0]],{radius:big?3:(ps.size*0.36),color:corRGB||st.stroke,weight:corRGB?0.4:(+st.weight||1.5),fillColor:corRGB||st.color,fillOpacity:.9,...R});
+        if(big || ps.shape==='circle'){
+          const markerStyle=rgbPointStyle(L,f,st);
+          m=L2.circleMarker([w[1],w[0]],{radius:big?3:(ps.size*0.36),color:markerStyle.stroke,weight:markerStyle.weight,fillColor:markerStyle.color,fillOpacity:L.sym.absoluteFeatureOpacity?1:.9,...R});
         } else {
           const S2=ps.size;
           m=L2.marker([w[1],w[0]],{zIndexOffset:500,pane:paneNome, icon:L2.divIcon({className:'gc-pt',
@@ -2029,6 +2116,7 @@ function drawLayer(L,options){
       /* A planta sempre mostra a geometria bruta completa. A interseção é
          apenas uma condição de profundidade na cena 3D; usá-la para cortar a
          polyline 2D fazia parecer que a cava/rampa nem haviam sido geradas. */
+      if(f.drenObra)layers.push(...drenProjeto.exibir2D(L,f,style));
       const lls=featToLatLngs(L,f); const lyr=L2.polyline(lls,style); lyr._fidx=idx; layers.push(lyr);L._vertexPaths.set(f,lyr);
       if(window.GeoMineDimensions?.isFeature(L,f))GeoMineDimensions.registerGeometry(L,f,lyr);
       if(window.GeoMineLineArrows)layers.push(...GeoMineLineArrows.leaflet(lls,st,R));
@@ -2051,6 +2139,7 @@ function drawLayer(L,options){
     if(!big && L.cotasSeg && L.gtype!=='point'){
       const cfg=labelCfg(L);
       const px=Math.max(7,(+cfg.size||8)*1.2);
+      const decimals=GeoMineNumberFormat.configuredLabelDecimals(L);
       const rings=(f.multi && Array.isArray(f.geom[0][0]))? f.geom : [f.geom];
       rings.forEach(r=>{
         const fecha = (L.gtype==='polygon' && r.length>2);
@@ -2067,8 +2156,8 @@ function drawLayer(L,options){
           const mx=(a[0]+b[0])/2, my=(a[1]+b[1])/2;
           const w=toWGS(L.crs,mx,my);
           if(!Array.isArray(w)||!Number.isFinite(w[0])||!Number.isFinite(w[1]))continue;
-          const rot=d>=1000 ? (d/1000).toFixed(2).replace('.',',')+' km'
-                            : d.toFixed(d<10?2:1).replace('.',',')+' m';
+          const km=d>=1000;
+          const rot=GeoMineNumberFormat.format(km?d/1000:d,decimals??(km||d<10?2:1))+(km?' km':' m');
           layers.push(L2.marker([w[1],w[0]],{interactive:false, keyboard:false, pane:paneRotulos,
             icon:L2.divIcon({className:'gc-label', iconSize:[0,0],
               html:`<div style="${labelCSS(cfg,px)};transform:translate(-50%,-50%)">${esc(rot)}</div>`})}));
@@ -2083,7 +2172,7 @@ function drawLayer(L,options){
          linhas independe da posição visual: acima, abaixo e deslocado também
          usam a régua da linha e preservam o afastamento escolhido. */
       const repeteLinha=L.gtype==='line'&&(+cfg.rep||0)>0;
-      const aoLongo=L.gtype!=='point'&&(cfg.place==='curva'||repeteLinha);
+      const aoLongo=L.gtype!=='point'&&(cfg.place==='curva'||repeteLinha||window.GeoMineDimensions?.isFeature(L,f));
       if(txt!=null && cfg.onMap!==false && aoLongo){
         const px=Math.max(7,(+cfg.size||8)*1.35);
         const [ddx,ddy]=cfg.place==='curva'?[0,0]:labelShift(cfg);
@@ -2147,6 +2236,7 @@ function drawLayer(L,options){
     // O ponto real do cursor consulta a hierarquia inteira antes de selecionar.
     if(['select','del','pan','vertex'].includes(S.tool)){
       const ll=(e.originalEvent&&map.mouseEventToLatLng)?map.mouseEventToLatLng(e.originalEvent):e.latlng;
+      if(window.GeoMineBoxSelection?.guiaNoMapa(ll,e.originalEvent)){L2.DomEvent.stop(e);return;}
       const hit=profDonoDaMarca(e)||window.GeoMineDimensions?.componentOwner?.(e)||feicaoSobPonto(ll,S.touch?Math.round(SNAP_PX*1.6):SNAP_PX);
       if(hit)pickFeature(hit.L,hit.idx,ll,{partIdx:hit.ringIndex,originalEvent:e.originalEvent});
       L2.DomEvent.stop(e);return;

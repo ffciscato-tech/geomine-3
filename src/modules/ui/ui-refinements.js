@@ -30,80 +30,120 @@ window.GeoMineEditorIcons={version:1,keys:Object.keys(icons)};
 if(typeof ribbonBuild==='function')ribbonBuild();
 })();
 (function(root){
-'use strict';
-let state=null,positionPending=false;
-const hex=value=>{
- const s=String(value||'').trim().replace(/^#/,'');
- if(/^[\da-f]{3}$/i.test(s))return '#'+[...s].map(c=>c+c).join('').toLowerCase();
- return /^[\da-f]{6}$/i.test(s)?'#'+s.toLowerCase():null;
-};
-const nativeColor=target=>{
- const input=target?.closest?.('input[type=color]');
- return input&&!input.disabled&&!input.readOnly?input:null;
-};
-function close(focus=false){
- const s=state;if(!s)return;state=null;s.pop.remove();
- if(focus&&s.input.isConnected)s.input.focus({preventScroll:true});
-}
-function position(){
- positionPending=false;const s=state;if(!s)return;
- if(!s.input.isConnected||!s.input.getClientRects().length){close();return;}
- const p=s.pop,r=s.input.getBoundingClientRect(),margin=8,w=Math.min(256,innerWidth-margin*2);
- p.style.width=w+'px';const h=p.offsetHeight;
- let x=r.right+8;if(x+w>innerWidth-margin)x=r.left-w-8;
- if(x<margin)x=Math.max(margin,Math.min(r.left,innerWidth-w-margin));
- p.style.left=Math.round(x)+'px';p.style.top=Math.round(Math.max(margin,Math.min(r.top,innerHeight-h-margin)))+'px';
-}
-function requestPosition(){if(!positionPending&&state){positionPending=true;requestAnimationFrame(position);}}
-function labelOf(input){
- const l=input.closest('label')||(input.id&&document.querySelector('label[for="'+CSS.escape(input.id)+'"]'));
- return (l?.textContent||input.getAttribute('aria-label')||input.title||'Cor').replace(/\s+/g,' ').trim().slice(0,70)||'Cor';
-}
-function useColor(value){
- const s=state,c=hex(value);if(!s)return;
- if(!c){s.error.textContent='Use um valor válido, como #328AD6.';s.hex.setAttribute('aria-invalid','true');return;}
- if(!s.input.isConnected||s.project!==S.projectId){close();return;}
- const input=s.input;input.value=c;
- input.dispatchEvent(new Event('input',{bubbles:true}));
- if(input.isConnected)input.dispatchEvent(new Event('change',{bubbles:true}));
- close();
-}
-function open(input){
- if(state?.input===input){close();return;}
- close();const current=hex(input.value)||'#000000',pop=document.createElement('div');
- pop.id='gmCompactColorPicker';pop.className='a3-float-menu gm-color-pop';pop.setAttribute('role','dialog');pop.setAttribute('aria-label',labelOf(input));
- const head=document.createElement('div');head.className='gm-color-head';const title=document.createElement('strong');title.textContent=labelOf(input);const x=document.createElement('button');x.type='button';x.textContent='×';x.setAttribute('aria-label','Fechar paleta de cores');head.append(title,x);
- const grid=document.createElement('div');grid.className='ce-pal';grid.setAttribute('aria-label','Paleta de cores');
- const colors=typeof PAL_CORES!=='undefined'?PAL_CORES:['#000000','#ffffff','#f5a524','#328ad6','#2a9a72','#c53a43'];
- for(const value of colors){const c=hex(value);if(!c)continue;const b=document.createElement('button');b.type='button';b.className='ce-sw';b.dataset.cor=c;b.style.background=c;b.title=c;b.setAttribute('aria-label','Cor '+c);b.setAttribute('aria-pressed',String(c===current));b.tabIndex=c===current?0:-1;grid.append(b);}
- if(!grid.querySelector('[tabindex="0"]'))grid.firstElementChild.tabIndex=0;
- const custom=document.createElement('div');custom.className='gm-color-custom';const preview=document.createElement('span');preview.className='gm-color-preview';preview.style.background=current;preview.setAttribute('aria-hidden','true');
- const field=document.createElement('input');field.type='text';field.value=current;field.maxLength=7;field.autocomplete='off';field.spellcheck=false;field.setAttribute('aria-label','Cor hexadecimal');
- const use=document.createElement('button');use.type='button';use.className='gm-color-use';use.textContent='Usar cor';custom.append(preview,field,use);
- const error=document.createElement('div');error.className='gm-color-error';error.setAttribute('role','alert');pop.append(head,grid,custom,error);document.body.append(pop);
- state={input,pop,hex:field,error,project:S.projectId};x.onclick=e=>close(e.detail===0);use.onclick=()=>useColor(field.value);
- grid.onclick=e=>{const b=e.target.closest('.ce-sw');if(b)useColor(b.dataset.cor);};
- field.oninput=()=>{const c=hex(field.value);error.textContent='';field.removeAttribute('aria-invalid');if(c)preview.style.background=c;};
- field.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();useColor(field.value);}};
- grid.onkeydown=e=>{
-  const b=e.target.closest('.ce-sw');if(!b||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key))return;
-  e.preventDefault();e.stopPropagation();const buttons=[...grid.children],i=buttons.indexOf(b),cols=getComputedStyle(grid).gridTemplateColumns.split(' ').length;
-  const next=e.key==='Home'?0:e.key==='End'?buttons.length-1:Math.max(0,Math.min(buttons.length-1,i+({ArrowLeft:-1,ArrowRight:1,ArrowUp:-cols,ArrowDown:cols})[e.key]));
-  b.tabIndex=-1;buttons[next].tabIndex=0;buttons[next].focus({preventScroll:true});buttons[next].scrollIntoView({block:'nearest'});
+ 'use strict';
+ let state=null,proximoId=0;
+ const normalizar=v=>{
+   const s=String(v||'').trim().replace(/^#/,'');
+   if(/^[\da-f]{3}$/i.test(s))return '#'+[...s].map(c=>c+c).join('').toLowerCase();
+   return /^[\da-f]{6}$/i.test(s)?'#'+s.toLowerCase():null;
  };
- position();x.focus({preventScroll:true});
-}
-// Impede a janela nativa grande; os eventos de valor permanecem os originais.
-document.addEventListener('click',event=>{
- const input=nativeColor(event.target);if(!input)return;
- event.preventDefault();event.stopPropagation();open(input);
-},true);
-document.addEventListener('contextmenu',event=>{if(nativeColor(event.target))event.preventDefault();},true);
-document.addEventListener('pointerdown',event=>{if(state&&!state.pop.contains(event.target)&&event.target!==state.input)close();},true);
-root.addEventListener('keydown',event=>{if(state&&event.key==='Escape'){event.preventDefault();event.stopPropagation();close(true);}},true);
-document.addEventListener('scroll',event=>{if(state&&!state.pop.contains(event.target))requestPosition();},true);
-root.addEventListener('resize',requestPosition);
-root.GeoMineCompactColors={open,close,version:1};
+ function nome(input){
+   return (input.getAttribute('aria-label')||input.title||input.closest('label')?.textContent||input.labels?.[0]?.textContent||'Cor').trim();
+ }
+ function fechar(foco=false){
+   if(!state)return;
+   const {pop,ancora}=state;state=null;pop.remove();ancora.setAttribute('aria-expanded','false');
+   if(foco&&ancora.isConnected)ancora.focus({preventScroll:true});
+ }
+ function posicionar(){
+   if(!state)return;
+   const {pop,ancora,input,project}=state;
+   if(!input.isConnected||!ancora.getClientRects().length||S.projectId!==project){fechar();return;}
+   root.GeoMineTiffLists.posicionar(pop,ancora,320);
+ }
+ function atualizarCor(valor){
+   const s=state;if(!s)return;
+   const cor=normalizar(valor);
+   if(!cor){s.error.textContent='Informe 3 ou 6 dígitos hexadecimais.';s.field.setAttribute('aria-invalid','true');s.field.focus();return;}
+   if(!s.input.isConnected||S.projectId!==s.project){fechar();return;}
+   s.input.value=cor;s.input.dispatchEvent(new Event('input',{bubbles:true}));
+   if(s.input.isConnected)s.input.dispatchEvent(new Event('change',{bubbles:true}));
+   fechar(true);
+ }
+ function familia(c){
+   const [r,g,b]=[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)),max=Math.max(r,g,b),delta=max-Math.min(r,g,b);
+   if(delta<12)return 'Neutros';
+   const h=(360+60*(max===r?(g-b)/delta:max===g?2+(b-r)/delta:4+(r-g)/delta))%360;
+   if(h<18||h>=345)return 'Vermelhos';
+   if(h<68)return 'Laranjas e amarelos';
+   if(h<165)return 'Verdes';
+   if(h<252)return 'Azuis';
+   return 'Violetas e rosas';
+ }
+ function abrir(input,ancora=input){
+   if(!input||input.disabled||input.readOnly)return;
+   if(state?.input===input){fechar(true);return;}
+   fechar();const cor=normalizar(input.value)||'#000000',pop=document.createElement('div');
+   pop.id='gmCompactColorPicker';pop.className='a3-float-menu gm-color-pop';pop.setAttribute('role','dialog');pop.setAttribute('aria-labelledby','gmColorTitle');
+   pop.innerHTML='<header class="gm-tiff-title"><h2 id="gmColorTitle"></h2><button type="button" class="tbtn gm-tiff-x" aria-label="Fechar paleta de cores">×</button></header>'+
+     '<div class="gm-color-modes" role="group" aria-label="Conjunto de cores"><button type="button" data-pal="base">Essenciais</button><button type="button" data-pal="tons">Tonalidades</button></div>'+
+     '<div class="gm-color-grades"></div><div class="gm-color-foot"><label for="gmColorHex">Hexadecimal</label><div class="gm-color-custom"><span class="gm-color-preview" aria-hidden="true"></span>'+
+     '<input id="gmColorHex" aria-label="Cor hexadecimal" type="text" maxlength="7" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="gm-color-use">Usar cor</button></div>'+
+     '<div class="gm-color-error" role="alert"></div></div>';
+   const $=s=>pop.querySelector(s),field=$('input'),preview=$('.gm-color-preview'),grades=$('.gm-color-grades'),error=$('.gm-color-error');
+   const base=(typeof PAL_CORES!=='undefined'&&PAL_CORES.length?PAL_CORES:['#000000','#ffffff','#2196f3','#f5a524','#287949','#b83232']).map(normalizar).filter(Boolean);
+   const essenciais=base.slice(0,30);
+   function amostras(lista,titulo){
+     if(titulo){const h=document.createElement('h3');h.className='gm-tiff-heading';h.textContent=titulo;grades.append(h);}
+     const grid=document.createElement('div');grid.className='ce-pal';grid.setAttribute('role','group');grid.setAttribute('aria-label',titulo||'Cores essenciais');
+     for(const c of lista){
+       const b=document.createElement('button');b.type='button';b.className='ce-sw';b.dataset.cor=c;b.style.background=c;
+       b.title=c.toUpperCase();b.setAttribute('aria-label','Cor '+b.title);b.setAttribute('aria-pressed',String(c===cor));
+       if(c===cor){const [r,g,v]=[1,3,5].map(i=>parseInt(c.slice(i,i+2),16));b.style.color=.299*r+.587*g+.114*v>145?'#182129':'#fff';}
+       b.tabIndex=-1;grid.append(b);
+     }
+     grades.append(grid);
+   }
+   function mostrar(modo){
+     grades.replaceChildren();
+     for(const b of pop.querySelectorAll('[data-pal]'))b.setAttribute('aria-pressed',String(b.dataset.pal===modo));
+     if(modo==='base')amostras(essenciais,'');
+     else{
+       for(const f of ['Neutros','Vermelhos','Laranjas e amarelos','Verdes','Azuis','Violetas e rosas']){
+         const cores=base.filter(c=>familia(c)===f);if(cores.length)amostras(cores,f);
+       }
+     }
+     const atual=grades.querySelector('[aria-pressed=true]');(atual||grades.querySelector('button')).tabIndex=0;
+     grades.scrollTop=0;
+     posicionar();
+     if(atual)grades.scrollTop=Math.max(0,atual.getBoundingClientRect().bottom-grades.getBoundingClientRect().bottom+6);
+   }
+   $('h2').textContent=nome(input);field.value=cor.toUpperCase();preview.style.background=cor;
+   $('.gm-tiff-x').onclick=()=>fechar(true);$('.gm-color-use').onclick=()=>atualizarCor(field.value);
+   $('.gm-color-modes').onclick=e=>{const b=e.target.closest('[data-pal]');if(b)mostrar(b.dataset.pal);};
+   grades.onclick=e=>{const b=e.target.closest('[data-cor]');if(b)atualizarCor(b.dataset.cor);};
+   field.oninput=()=>{field.removeAttribute('aria-invalid');error.textContent='';const v=normalizar(field.value);if(v)preview.style.background=v;};
+   field.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();atualizarCor(field.value);}};
+   grades.onkeydown=e=>{
+     const b=e.target.closest('[data-cor]');if(!b||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key))return;
+     e.preventDefault();e.stopPropagation();const opcoes=[...grades.querySelectorAll('button')],i=opcoes.indexOf(b),cols=getComputedStyle(b.parentElement).gridTemplateColumns.split(' ').length;
+     const alvo=e.key==='Home'?0:e.key==='End'?opcoes.length-1:i+({ArrowLeft:-1,ArrowRight:1,ArrowUp:-cols,ArrowDown:cols})[e.key];
+     const proxima=opcoes[Math.min(opcoes.length-1,Math.max(0,alvo))];opcoes.forEach(el=>el.tabIndex=el===proxima?0:-1);proxima.focus();
+   };
+   document.body.append(pop);state={input,ancora,pop,field,error,project:S.projectId};ancora.setAttribute('aria-expanded','true');
+   mostrar(!essenciais.includes(cor)&&base.includes(cor)?'tons':'base');
+   $('.gm-tiff-x').focus({preventScroll:true});
+ }
+ function botaoDeCor(input){
+   if(!input||input.hidden)return;
+   const b=document.createElement('button'),titulo=nome(input);b.type='button';b.className='gm-color-field';
+   b.setAttribute('aria-haspopup','dialog');b.setAttribute('aria-expanded','false');b.title=titulo;b.setAttribute('aria-label',titulo);
+   const atualizar=()=>{b.style.setProperty('--gm-cor',input.value);b.setAttribute('aria-label',titulo+' · '+input.value.toUpperCase());};
+   const label=input.closest('label');
+   if(label){b.id='gm-campo-cor-'+(++proximoId);label.htmlFor=b.id;}
+   input.hidden=true;input.classList.add('gm-color-source');input.after(b);atualizar();
+   input.addEventListener('input',atualizar);input.addEventListener('change',atualizar);
+   b.onclick=e=>{e.preventDefault();abrir(input,b);};
+ }
+ const nativo=el=>el?.closest?.('input[type=color]:not([hidden]):not(:disabled):not([readonly])');
+ document.addEventListener('click',e=>{const input=nativo(e.target);if(input){e.preventDefault();e.stopPropagation();abrir(input);}},true);
+ document.addEventListener('contextmenu',e=>{if(nativo(e.target))e.preventDefault();},true);
+ document.addEventListener('pointerdown',e=>{if(state&&!state.pop.contains(e.target)&&!state.ancora.contains(e.target))fechar();},true);
+ document.addEventListener('focusin',e=>{if(state&&e.target!==state.ancora&&!state.pop.contains(e.target))fechar();});
+ root.addEventListener('keydown',e=>{if(state&&e.key==='Escape'){e.preventDefault();e.stopPropagation();fechar(true);}},true);
+ document.addEventListener('scroll',e=>{if(state&&!state.pop.contains(e.target))posicionar();},true);
+ root.addEventListener('resize',posicionar);root.visualViewport?.addEventListener('resize',posicionar);
+ root.GeoMineCompactColors={open:abrir,close:fechar,enhance:botaoDeCor,version:2};
 })(window);
 (function(root){
 'use strict';
@@ -118,6 +158,9 @@ function sync(force=false){
  if(busy)return false;
  const panel=document.getElementById('secBacia'),pop=document.getElementById('ribbonPop');
  if(!force&&(!panel||!pop?.classList.contains('on')||!pop.contains(panel)))return false;
+ if(panel?.dataset.workMode==='extravasores')return boxWorks.sincronizarEixo();
+ if(panel?.dataset.workMode==='rampa')return boxWorks.sincronizarGuiaRampa();
+ baciaPreencheMDT();
  const q=selected();
  if(!q){last=null;return false;}
  if(!force&&last?.project===q.project&&last.L===q.L&&last.f===q.f&&last.selection===q.selection)return false;
@@ -130,7 +173,7 @@ function sync(force=false){
   list.value=value;last=q;return true;
  }finally{busy=false;}
 }
-root.GeoMineBoxSelection={sync,open:()=>{baciaPreencheFeic();return sync(true);},selected,version:1};
+root.GeoMineBoxSelection={sync,guiaNoMapa:boxWorks.guiaNoMapa,open:()=>{baciaPreencheFeic();return sync(true);},selected,version:1};
 })(window);
 (function(root){
 'use strict';
@@ -294,7 +337,7 @@ function snapshot(){
  if(S.img?.url)out['I:0']={name:S.img.name,groupId:S.img.groupId??null,
   opacity:typeof orthoOpacidade==='function'?orthoOpacidade():S.img.overlay?.options?.opacity??1};
  (S.wms||[]).forEach(w=>{out['W:'+w.id]={id:w.id,name:w.name,url:w.url,layers:w.layers,
-  version:w.version,protocol:w.protocol,opacity:w.opacity,visible:w.visible,
+  version:w.version,protocol:w.protocol,groupId:w.groupId??null,opacity:w.opacity,visible:w.visible,
   clipLayerId:w.clipLayerId,provider:w.provider,attribution:w.attribution};});
  (S.groups||[]).forEach(g=>{out['G:'+g.id]={id:g.id,name:g.name,parentId:groupParentValue(g)};});
  return out;
@@ -360,11 +403,13 @@ function model(){
  }
  const savedGroups=Object.entries(conv).filter(([k])=>k.startsWith('G:')).map(([,g])=>clone(g));
  const groups=state&&savedGroups.length?savedGroups:clone(S.groups||[]);
+ const wms=state?Object.entries(conv).filter(([k])=>k.startsWith('W:')).map(([,w])=>w):S.wms||[];
+ for(const w of wms)nodes.push({t:'W',id:w.id,o:w});
  const tree=buildLayerTree(nodes,state?.stack||S.stack||[],groups);
  return {nodes:tree.filter(it=>it.n).map(it=>it.n),tree,groups,
   layers:nodes.filter(n=>n.t==='L').map(n=>n.o),rasters:nodes.filter(n=>n.t==='R').map(n=>n.o),
   img:nodes.find(n=>n.t==='I')?.o||null,
-  wms:state?Object.entries(conv).filter(([k])=>k.startsWith('W:')).map(([,w])=>w):S.wms||[]};
+  wms};
 }
 function sync(){
  const locked=!!S.loFrozen;
@@ -411,6 +456,7 @@ function toggle(){
 }
 function rendered(){
  if(!S.loFrozen&&S.loMode==='a4'&&visible())plateCapture();
+ if(S.loMode==='fig'&&visible())renderPlateTabs();
  sync();
 }
 function reset(){
@@ -447,7 +493,11 @@ function driveState(){
  }catch(_){return {ready:false,message:'Entre na sua conta do GeoMine para acessar o Drive.'};}
 }
 function open(options={}){
- if(pending)return pending.promise;
+ const imagem=options.imagem||null;
+ if(pending){
+   if(imagem||pending.imagem)return pending.promise.catch(()=>{}).then(()=>open(options));
+   return pending.promise;
+ }
  const importing=!!options.importing,original=options.original||null;
  let resolve;
  const promise=new Promise(done=>{resolve=done;});
@@ -455,18 +505,46 @@ function open(options={}){
  if(origin?.matches('input,textarea,[contenteditable="true"]'))origin.blur();
  const bg=document.createElement('div');bg.id='gmProjectOpenSource';bg.className='modal-bg on';
  bg.innerHTML='<div class="modal" role="dialog" aria-modal="true" aria-labelledby="gmProjectOpenTitle">'+
-  '<div class="modal-h"><b id="gmProjectOpenTitle">'+(original?'Selecionar GeoTIFF original':importing?'Importar arquivos':'Abrir projeto')+'</b><div style="flex:1"></div><button type="button" class="tbtn" data-open-cancel aria-label="Fechar">✕</button></div>'+
+  '<div class="modal-h"><b id="gmProjectOpenTitle">'+(imagem?'Salvar imagem':original?'Selecionar GeoTIFF original':importing?'Importar arquivos':'Abrir projeto')+'</b><div style="flex:1"></div><button type="button" class="tbtn" data-open-cancel aria-label="Fechar">✕</button></div>'+
   '<div class="modal-b"><button type="button" class="gm-open-source" data-open-source="drive">'+icons.drive+
    '<span><b>Google Drive</b><small id="gmProjectDriveStatus"></small></span><span aria-hidden="true" class="gm-open-arrow">›</span></button>'+
   '<button type="button" class="gm-open-source" data-open-source="device">'+icons.device+
    '<span><b>Neste aparelho</b><small>Escolher um arquivo</small></span><span aria-hidden="true" class="gm-open-arrow">›</span></button></div></div>';
  const drive=bg.querySelector('[data-open-source="drive"]');
+ let alternativaDrive=null;
+ if(!imagem&&!importing&&!original&&root.GeoMineProjectTabSession?.androidDriveBrowser()){
+   if(location.origin==='https://geomine-3.web.app'){
+     alternativaDrive=document.createElement('a');
+     alternativaDrive.href='https://geomine-3.firebaseapp.com/';
+     alternativaDrive.target='_blank';alternativaDrive.rel='noopener noreferrer';
+     alternativaDrive.hidden=true;
+     alternativaDrive.textContent='Abrir o GeoMine no endereço de login do Google Drive (nova aba)';
+     alternativaDrive.title='Use este endereço se a janela de autorização ficar em branco.';
+     bg.querySelector('.modal-b').append(alternativaDrive);
+   }
+   bg.querySelector('[data-open-source="device"] small').textContent='Escolher um arquivo, inclusive um .ccmgis baixado pelo app do Drive.';
+ }
+ if(imagem){
+   const corpo=bg.querySelector('.modal-b'),nome=document.createElement('strong');
+   nome.className='gm-image-name';nome.textContent=imagem.nome;corpo.prepend(nome);
+   bg.querySelector('[data-open-source="device"] small').textContent='Salvar o arquivo no aparelho';
+   if(imagem.erro){
+     const erro=document.createElement('p');erro.className='gm-image-error';erro.setAttribute('role','alert');
+     erro.textContent=imagem.erro;nome.after(erro);
+   }
+ }
  const sync=()=>{
-  const state=driveState();drive.disabled=!state.ready;
+  const state=driveState();drive.disabled=imagem?!root.GeoMineDriveSave?.available():!state.ready;
+  if(alternativaDrive)alternativaDrive.hidden=!(state.ready&&root.GeoMineProjectTabSession.allowDriveRedirect()&&
+    root.GeoMineCloudProvider?.hasDriveReadAccess?.()===false);
   drive.setAttribute('aria-describedby','gmProjectDriveStatus');
+  if(imagem){
+    bg.querySelector('#gmProjectDriveStatus').textContent=drive.disabled?'Entre no GeoMine com sua conta do Google.':'Escolher a pasta no Google Drive';
+    return;
+  }
   bg.querySelector('#gmProjectDriveStatus').textContent=original&&state.ready?'Escolher o GeoTIFF original no Drive':importing&&state.ready?'Escolher arquivos no Drive':state.message;
  };
- const events=['geomine:cloud-ready','geomine:cloud-disconnected','geomine:project-tab-ready'];
+ const events=['geomine:cloud-ready','geomine:cloud-disconnected','geomine:project-tab-ready','geomine:drive-authorized'];
  let closed=false;
  const close=restoreFocus=>{
   if(closed)return;closed=true;
@@ -474,11 +552,11 @@ function open(options={}){
   document.removeEventListener('keydown',keys,true);bg.remove();pending=null;
   if(restoreFocus&&origin?.isConnected&&!origin.matches('input,textarea,[contenteditable="true"]'))origin.focus?.({preventScroll:true});
  };
- const cancel=()=>{close(true);resolve(false);};
+ const cancel=()=>{close(true);resolve(imagem?imagem.cancelar():false);};
  const keys=e=>{
   if(e.key==='Escape'){e.preventDefault();e.stopPropagation();cancel();return;}
   if(e.key!=='Tab')return;
-  const buttons=[...bg.querySelectorAll('button:not(:disabled)')],first=buttons[0],last=buttons.at(-1);
+  const buttons=[...bg.querySelectorAll('button:not(:disabled),a[href]:not([hidden])')],first=buttons[0],last=buttons.at(-1);
   if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}
   else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}
  };
@@ -487,15 +565,19 @@ function open(options={}){
  bg.querySelectorAll('[data-open-source]').forEach(button=>button.onclick=()=>{
   const cloud=button.dataset.openSource==='drive';
   if(original&&!original.current()){cancel();return;}
-  if(cloud&&!driveState().ready){sync();return;}
+  if(cloud&&(imagem?!root.GeoMineDriveSave?.available():!driveState().ready)){sync();return;}
   close(false);
   // Invoke the chosen path in the click itself. Safari requires this user
   // activation for both the local picker and Google's authorization popup.
+  if(imagem){
+    resolve((async()=>cloud?imagem.drive():imagem.device())());
+    return;
+  }
   try{resolve(original?(cloud?original.drive():original.device()):importing?(cloud?root.GeoMineImportSource.fromDrive():root.GeoMineImportSource.local()):
     (cloud?root.GeoMineProjectTabSession.openDrive():openLocal.call(root)));}
   catch(error){root.toast?.('Não foi possível abrir o projeto: '+(error.message||error));resolve(false);}
  });
- pending={promise,cancel};document.body.append(bg);sync();
+ pending={promise,cancel,imagem};document.body.append(bg);sync();
  events.forEach(name=>root.addEventListener(name,sync));
  document.addEventListener('keydown',keys,true);
  Promise.resolve(root.GeoMineProjectTabSession?.ready).then(()=>{if(!closed)sync();});

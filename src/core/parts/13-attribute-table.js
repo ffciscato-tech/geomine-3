@@ -127,7 +127,7 @@ function openAttr(selIdx,options={}){
     if(bR) bR.style.display = mostra ? '' : 'none';
     if(selM){
       if(mostra && typeof drenMDTsDisponiveis==='function'){
-        const mdts=drenMDTsDisponiveis();
+        const mdts=drenProjeto.fontes().map(r=>({id:r.id,nome:r.name}));
         if(mdts.length){
           selM.style.display='';
           selM.innerHTML='<option value="">MDT: automático</option>'+
@@ -206,7 +206,7 @@ function renderAttrLayer(body,L,rows,selIdx){
     const tipo=attrFieldTypeLabel(f),tam=f.length?' · '+f.length:'';
     return `<th>${esc(f.name)}<br><span title="Tipo DBF: ${esc(String(f.type||'C'))}" style="color:var(--ink-dim);font-weight:400">${esc(tipo)}${tam}</span></th>`;
   }).join('')+'</tr></thead><tbody>';
-  const display=(f,fl)=>GeoMineNumberFormat.field(L,fl.name,f.props?.[fl.name]);
+  const display=(f,fl)=>GeoMineNumberFormat.field(L,fl.name,featureDisplayValue(L,f,fl.name));
   const renderedFeatures=new Map();
   (rows||L.features.map((f,i)=>[f,i])).forEach(([f,i])=>{
     if(!f||(!featureOnly&&!attrFilterMatch(L,f)))return;
@@ -245,7 +245,7 @@ function renderAttrLayer(body,L,rows,selIdx){
   });
   body.querySelectorAll('tr[data-i]').forEach(tr=>tr.addEventListener('click',e=>{
     if(e.target.isContentEditable) return; const i=L.features.indexOf(renderedFeatures.get(+tr.dataset.i));if(i<0)return;
-    S.selFeat={layer:L, layerId:L.id, idx:i}; S.activeId=L.id;
+    S.selFeat={layer:L, layerId:L.id, idx:i}; S.activeId=L.id;S._grupoDeDestino=null;S._camadaDeDestino=L;
     window.GeoMineBoxSelection?.sync();
     highlightSel(); zoomToSel();
     attrDestacaSelecao();
@@ -274,7 +274,7 @@ document.getElementById('attrClose').onclick=()=>document.getElementById('attrPa
 /* recalcula os atributos geométricos (cotas, comprimentos, declividade, zg) de
    TODAS as feições da camada ativa a partir do MDT — corrige, por exemplo,
    linhas quebradas que ficaram sem cota. */
-function attrRecalcMDT(){
+async function attrRecalcMDT(){
   const L=S.layers.find(l=>String(l.id)===document.getElementById('attrBody').dataset.lid);
   const ehDren=(typeof edEhDrenagem==='function' && edEhDrenagem(L));
   const temCampos = L && L.gtype==='line' && (L.fields||[]).some(f=>/^(COTA_INI|COMP_2D|DECL_PCT|DESNIVEL_M)$/.test(f.name));
@@ -282,13 +282,15 @@ function attrRecalcMDT(){
   const d=(typeof drenGrade==='function')?drenGrade():null;
   if(!d){ toast('Nenhum MDT disponível — carregue um raster/MDE ou rode o Hidro'); return; }
   let n=0, falhas=0, semCota=0;
-  L.features.forEach(f=>{
-    if(!f.geom){ return; }
-    try{ const G=drenAplicaGeom(L, f);
+  const escolhido=S.drenMDT;
+  for(const f of L.features){
+    if(!f.geom)continue;
+    try{ const G=escolhido!=null&&f.drenObra?
+      await drenRecalcularProjeto(L,f,{...f.drenObra,mdt:String(escolhido),comprimento:null,revest:f.props.REVEST}):await drenAplicaGeom(L,f);
       if(G){ n++; if(G.COTA_INI==null && G.COTA_FIM==null) semCota++; }
       else falhas++; }
     catch(e){ falhas++; }
-  });
+  }
   // TODAS sem cota → os pontos estão fora do MDT escolhido: avisa e não engana
   if(n>0 && semCota===n){
     toast('⚠ Os pontos não caem sobre o MDT selecionado — cotas ficaram vazias. '+

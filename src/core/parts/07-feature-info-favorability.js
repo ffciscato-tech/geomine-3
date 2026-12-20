@@ -71,6 +71,7 @@ function favorNotaCel(c, dentro, dist){
   /* restritivo */             return {bloqueio:false, nota: dentro?0 : (perto?1:2)};
 }
 async function favorCalcula(){
+  const treeDestination=destinoNaArvore();
   const Larea=(S.layers||[]).find(l=>l.id===+document.getElementById('fvArea').value);
   if(!Larea || Larea.gtype!=='polygon'){ toast('Escolha a área de estudo (camada de polígono)'); return; }
   const crits=FAVOR.crits.filter(c=>c.layerId && c.on!==false);
@@ -162,7 +163,7 @@ async function favorCalcula(){
     style:{mode:'classes', opacity:0.75, classes:[
       {min:-0.5,max:0.5,color:'#c92a2a'},{min:0.5,max:1.5,color:'#f2b705'},{min:1.5,max:2.5,color:'#2f9e44'}]},
     d};
-  S.rasters.push(R);placeProductAbove(R,Larea);
+  addProjectRaster(R,Larea,treeDestination);
   try{ renderRaster(R); }catch(e){}
   FAVOR.ultimo={cont, areaCel, resumo, porMotivo, t1, t2, cs, nBloqTot, nNotaBaixa,
     subst:document.getElementById('fvSubst').value||'', area:Larea.name, rasterId:R.id};
@@ -498,6 +499,7 @@ function infoAmostradorNativo(r){
 }
 /* cota da célula nativa sob (x,y) no CRS de trabalho — Z do cursor (parte 06) */
 async function rasterZNativo(r,x,y){
+  if(topoMultirres(r)){const z=topoCotaImediata(r,x,y,false);return Number.isFinite(z)?z:(await topoInfoPonto(r,x,y)).z;}
   for(let k=0;;k++){
     try{
       const s=await infoAmostradorNativo(r),cel=s.locate([x,y]);
@@ -507,6 +509,7 @@ async function rasterZNativo(r,x,y){
   }
 }
 async function rasterPontoNativo(r,x,y,I){
+  if(topoMultirres(r)){try{return await topoInfoPonto(r,x,y);}catch(e){return {ok:false,msg:e.message};}}
   const d=r.d;
   /* superfície triangulada: o TIN é o próprio dado (I.zi amostra o triângulo);
      grade já nativa em memória: a célula sob o toque é a do arquivo */
@@ -642,6 +645,38 @@ async function wmsInfoHtml(latlng,camadas){
   }
   return blocos.join('');
 }
+function infoCotaDaLinha(L,f,latlng){
+  if(L.gtype!=='line')return '';
+  const p=fromWGS(L.crs,latlng.lng,latlng.lat),partes=snapRingPartsOf(L,f);
+  let distancia=Infinity,cotas=[];
+  for(const {ring,sourceRingIndex} of partes){
+    if(!Array.isArray(ring))continue;
+    for(let i=0;i<ring.length-1;i++){
+      const a=ring[i],b=ring[i+1];
+      if(!a||!b)continue;
+      const d=distPtSeg(p,a,b);
+      if(d>distancia+1e-10)continue;
+      if(d<distancia-1e-10)cotas=[];
+      distancia=Math.min(d,distancia);
+      const hit={L,f,sourceRing:ring,sourceRingIndex,segIndex:i,latlng};
+      const z=window.GeoMineRuler.hitZ(hit);
+      if(Number.isFinite(z))cotas.push(z);
+      if(a[0]===b[0]&&a[1]===b[1]){
+        const outro=window.GeoMineRuler.hitZ({...hit,vertexIndex:i+1});
+        if(Number.isFinite(outro))cotas.push(outro);
+      }
+    }
+  }
+  const deAtributo=!cotas.length?v3AtributoZ(f):null;
+  if(Number.isFinite(deAtributo))cotas.push(deAtributo);
+  const fmt=z=>z.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const min=cotas.length?cotas.reduce((a,b)=>Math.min(a,b)):NaN;
+  const max=cotas.length?cotas.reduce((a,b)=>Math.max(a,b)):NaN;
+  const valor=!cotas.length?'Sem cota própria':(fmt(min)===fmt(max)?fmt(min):fmt(min)+' a '+fmt(max))+' m';
+  return '<tr data-info-cota-linha><td style="padding:1px 8px 1px 0;color:var(--amber)">Cota da linha</td>'+
+    '<td style="padding:1px 0"><b>'+valor+'</b>'+(Number.isFinite(deAtributo)?' (atributo)':'')+'</td></tr>';
+}
+
 async function infoClick(latlng){
   const linhasPt=[];
   const li=(k,v,cor)=>linhasPt.push(
@@ -698,6 +733,7 @@ async function infoClick(latlng){
         if(I.faixa&&Number.isFinite(N.z))
           li('Na faixa do MDT', n(I.faixa.zmin,1)+' – '+n(I.faixa.zmax,1)+' m  ('+
             n((N.z-I.faixa.zmin)/(I.faixa.zmax-I.faixa.zmin)*100,0)+'%)');
+        if(N.name)li('Superfície de origem',esc(N.name));
         li('Célula', 'lin '+N.lin+' · col '+N.col);
         li('Resolução', n(N.csx,3)+(Math.abs(N.csx-N.csy)>1e-6? ' × '+n(N.csy,3):'')+' m/célula <span style="color:#666">(nativa)</span>');
         li('Grade', N.nc+' × '+N.nr);
@@ -742,20 +778,8 @@ async function infoClick(latlng){
   let blocoFeic='';
   if(b){
     const {L,f,idx}=b;
-    let dm=null;
-    try{
-      const rings=(f.multi && Array.isArray(f.geom[0][0]))? f.geom : [f.geom];
-      let dd=Infinity;
-      rings.forEach(r=>{
-        const pts=r.map(p=>{ if(L.crs===S.workCRS) return [p[0],p[1]];
-          const w=toWGS(L.crs,p[0],p[1]); const t=fromWGS(S.workCRS,w[0],w[1]); return [t[0],t[1]]; });
-        if(L.gtype==='point'){ pts.forEach(p=>{ dd=Math.min(dd, Math.hypot(q[0]-p[0],q[1]-p[1])); }); return; }
-        for(let i=0;i<pts.length-1;i++) dd=Math.min(dd, distPtSeg([q[0],q[1]],pts[i],pts[i+1]));
-        if(L.gtype==='polygon' && pts.length>2) dd=Math.min(dd, distPtSeg([q[0],q[1]],pts[pts.length-1],pts[0]));
-      });
-      if(isFinite(dd)) dm=dd;
-    }catch(e){}
     const linhas=[];
+    if(L.gtype==='line')linhas.push(infoCotaDaLinha(L,f,latlng));
     (L.fields||[]).forEach(fd=>{
       const v=f.props? f.props[fd.name] : null;
       if(v===null || v===undefined || v==='') return;
@@ -791,7 +815,7 @@ async function infoClick(latlng){
   if(!linhasPt.length && !blocoFeic && !wmsAtivas.length){ toast('Nada sob o toque'); return; }
   const baseHtml=`<div style="font:12px Signika,sans-serif;max-width:300px">`+
     (linhasPt.length? `<table style="border-collapse:collapse;width:100%">${linhasPt.join('')}</table>`:'')+
-    (cotas.length? '' : '<div style="color:#666;margin-top:4px"><i>nenhuma superfície visível sob o ponto</i></div>')+
+    (cotas.length||b?.L.gtype==='line'? '' : '<div style="color:#666;margin-top:4px"><i>nenhuma superfície visível sob o ponto</i></div>')+
     (blocoFeic||'<div style="color:#666;margin-top:2px"><i>nenhuma feição sob o ponto</i></div>');
   const html=baseHtml+(wmsAtivas.length?
     `<div id="alagisWmsInfoLoad" style="border-top:1px solid #ddd;margin-top:6px;padding-top:5px;color:#666">`+

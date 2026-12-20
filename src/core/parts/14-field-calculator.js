@@ -244,7 +244,7 @@ function fvAplicaRaster(res){
   const antigo=(S.rasters||[]).find(r=>r.name===nome);
   const R = antigo || {id:rid++, name:nome, visible:true, overlay:null,
     style:{mode:'classes', opacity:0.75, classes:[]}};
-  R.d=res.d; R.style=R.style||{}; R.style.mode='classes'; R.style.opacity=0.75;
+  R.d=res.d; R._st=null; R._stFull=null;
   /* O mesmo contorno analítico que aparece como vetor recorta o canvas. A
      classificação continua celular, mas a apresentação termina exatamente
      na linha, sem dentes, recuos ou triângulos brancos nos vértices. */
@@ -255,7 +255,7 @@ function fvAplicaRaster(res){
   R.style.classes=[{min:-0.5,max:0.5,color:'#c92a2a'},   // 0 desfavorável
                    {min:0.5, max:1.5,color:'#f2b705'},   // 1 favorável
                    {min:1.5, max:2.5,color:'#2e9e4f'}];  // 2 muito favorável
-  if(!antigo){S.rasters.push(R);placeProductAbove(R,'L:'+res.areaLayerId);}
+  if(!antigo){addProjectRaster(R,'L:'+res.areaLayerId);}
   try{ renderRaster(R); }catch(e){}
   refreshUI();
   return R;

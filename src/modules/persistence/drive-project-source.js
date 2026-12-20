@@ -28,13 +28,15 @@ const FOLDER_KEY='geomine.drive.pasta.v1';
 function lastFolder(){try{const id=localStorage.getItem(FOLDER_KEY)||'';return /^[\w-]{1,200}$/.test(id)?id:'';}catch(_){return '';}}
 function rememberFolder(id){if(id&&/^[\w-]{1,200}$/.test(id))try{localStorage.setItem(FOLDER_KEY,id);}catch(_){}}
 async function pick(options={}){
-  const provider=drive(),token=await provider.driveAccess(true);
+  const provider=drive(),opening=options.openProject===true;
+  const token=await provider.driveAccess(true,opening?{openProject:true}:undefined);
   /* iPad e celular: a janela Abrir do próprio GeoMine (drive-folder-browser.js),
      organizada e que volta na última pasta. O seletor do Google fica para o
      computador (pedido do usuário em 22/11/2026: "para PC não precisa") e
      para quando a pessoa o pede no rodapé da janela. */
   const own=root.GeoMineDriveFolderBrowser;
-  if(own&&typeof own.pick==='function'&&typeof root.fsApiOK==='function'&&(!root.fsApiOK()||options.files==='import')){
+  if(own&&typeof own.pick==='function'&&((typeof root.fsApiOK==='function'&&!root.fsApiOK())||
+    options.files==='import'||(opening&&root.GeoMineProjectTabSession?.androidDriveBrowser()))){
     try{
       const chosen=await own.pick({title:options.title||'Abrir projeto',parent:options.parent||lastFolder(),files:options.files,memoryKey:options.memoryKey,multiple:options.multiple});
       const list=(Array.isArray(chosen)?chosen:[chosen]).map(f=>({kind:'drive',id:f?.id,resourceKey:f?.resourceKey||''}));
@@ -94,8 +96,13 @@ async function read(source,signal){
     const response=await request(source,{alt:'media'},signal);
     const content=await response.blob();
     const checked=await metadata(source,signal);
-    if(checked.version===source.version && checked.size===content.size)
-      return {source:checked,file:new File([content],checked.name,{lastModified:checked.lastModified})};
+    if(checked.version===source.version && checked.size===content.size){
+      let blob=content;
+      if(PROJECT_NAME.test(checked.name)&&((await content.slice(0,48).text()).startsWith(root.GeoMineDriveParts.prefix))){
+        blob=await root.GeoMineDriveParts.loadBlob(JSON.parse(await content.text()),signal);
+      }
+      return {source:checked,file:new File([blob],checked.name,{lastModified:checked.lastModified})};
+    }
     source=checked;
   }
   throw Error('O projeto mudou durante a leitura. Atualize novamente para abrir a versão completa.');
@@ -138,7 +145,13 @@ async function readText(source,signal,onProgress){
       const checked=await metadata(source,control.signal);
       if(checked.version===source.version&&checked.size===loaded&&loaded>0){
         finished=true;
-        return {source:checked,name:checked.name,text:parts.join(''),stats:{bytes:loaded,elapsedMs,attempts:attempt}};
+        let text=parts.join('');parts.length=0;
+        if(text.startsWith(root.GeoMineDriveParts.prefix)){
+          clearTimeout(timer);
+          const blob=await root.GeoMineDriveParts.loadBlob(JSON.parse(text),signal,onProgress);
+          text=await blob.text();loaded=blob.size;
+        }
+        return {source:checked,name:checked.name,text,stats:{bytes:loaded,elapsedMs:performance.now()-started,attempts:attempt}};
       }
       /* A changed revision needs a fresh, complete stream. Never concatenate
          bytes from different versions or mount an incomplete project. */

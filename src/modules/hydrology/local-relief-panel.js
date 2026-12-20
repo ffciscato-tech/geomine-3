@@ -24,15 +24,53 @@ function legend(){ $('tpiRampLegend').style.background=$('tpiRamp').value==='ref
 function load(){selected=select();if(!selected)return;const p=GeoMineLocalRelief.parameters(selected);$('tpiFactor').value=p.factor;$('tpiRadius').value=p.radius;$('tpiAmplitude').value=p.amplitude;$('tpiRamp').value=p.ramp;legend();$('tpiOpacity').value=selected.style?.opacity??.9;describe(selected);}
 function refresh(){const key=String(S.projectId)+'|'+String(root.GeoMineSessionAutosave?.state?.generation);if(key!==context){exporting?.abort();context=key;selected=null}const previous=$('tpiRaster').value,list=(S.rasters||[]).filter(r=>infoEhCota(r));$('tpiRaster').replaceChildren(new Option('— selecione o MDT —',''),...list.map(r=>new Option(r.name,r.id)));const chosen=list.find(r=>String(r.id)===previous)||list.find(r=>r.id===S.hidro?.sourceRasterId)||list.find(r=>r===rasCur)|| (list.length===1?list[0]:null);$('tpiRaster').value=chosen?.id??'';load();}
 async function apply(){const r=select(),p=values(r);if(!r)throw Error('Selecione o MDT.');if(!(p.radius>=3&&p.radius<=15&&p.amplitude>0))throw Error('Use raio entre 3 e 15 m e amplitude maior que zero.');r.style={...r.style,mode:'relevo_local',localRelief:p,opacity:+$('tpiOpacity').value};r.demHD=true;GeoMineLocalRelief.invalidate(r);await GeoMineLocalRelief.state(r);renderRaster(r);demTilesRefresh(r);syncDemTiles(r);refreshUI();describe(r);status('TPI ativo. Tiles calculados em segundo plano · '+GeoMineLocalRelief.failures(r)+' áreas sem leitura.');return r;}
-function memorySink(name,maxBytes){const chunks=[],patches=[];let cursor=0;return {async write(b){if(cursor+b.length>maxBytes)throw Error('Exportação grande: abra no Chrome e selecione uma pasta para gravar por blocos.');chunks.push({offset:cursor,bytes:b.slice()});cursor+=b.length;},async writeAt(position,b){patches.push({position,bytes:b.slice()});},async close(){for(const p of patches){const c=chunks.find(c=>c.offset<=p.position&&c.offset+c.bytes.length>=p.position+p.bytes.length);if(!c)throw Error('Posição inválida na gravação TIFF');c.bytes.set(p.bytes,p.position-c.offset)}const url=URL.createObjectURL(new Blob(chunks.map(c=>c.bytes),{type:'image/tiff'})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);},async abort(){chunks.length=0;patches.length=0;}};}
+function memorySink(name,maxBytes,gravar){const chunks=[],patches=[];let cursor=0;return {async write(b){if(cursor+b.length>maxBytes)throw Error('Exportação grande: abra no Chrome e selecione uma pasta para gravar por blocos.');chunks.push({offset:cursor,bytes:b.slice()});cursor+=b.length;},async writeAt(position,b){patches.push({position,bytes:b.slice()});},async close(){for(const p of patches){const c=chunks.find(c=>c.offset<=p.position&&c.offset+c.bytes.length>=p.position+p.bytes.length);if(!c)throw Error('Posição inválida na gravação TIFF');c.bytes.set(p.bytes,p.position-c.offset)}const blob=new Blob(chunks.map(c=>c.bytes),{type:'image/tiff'});if(gravar){await gravar(blob,name);return;}const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);},async abort(){chunks.length=0;patches.length=0;}};}
 async function fileSink(handle){const stream=await handle.createWritable();let position=0;return {async write(data){await stream.write({type:'write',position,data});position+=data.length;},writeAt:(position,data)=>stream.write({type:'write',position,data}),close:()=>stream.close(),abort:()=>stream.abort()};}
 function duration(ms){return Math.ceil(ms/1000)+' s';}
-async function exportAll(){if(exporting)return;const r=select();if(!r)throw Error('Selecione o MDT.');const p=values(r);if(!(p.radius>=3&&p.radius<=15&&p.amplitude>0))throw Error('Parâmetros TPI inválidos.');await apply();const s=await GeoMineLocalRelief.state(r),resolution=(s.g.cs*p.factor).toFixed(3).replace(/0+$/,'').replace(/\.$/,''),base=(r.name||'MDT').replace(/[<>:"/\\|?*]/g,'_')+'_TPI_',name=base+(p.ramp==='reference'?'azul_laranja_':'azul_')+resolution+'m.tif',floatName=base+'valores_'+resolution+'m.tif',also=$('tpiFloat').checked,sinks=[];
- // Resolve the user-selected destination before starting a cancellable job.
- try{if(also&&root.showDirectoryPicker){const folder=await showDirectoryPicker({mode:'readwrite'});sinks.push({float:false,sink:await fileSink(await folder.getFileHandle(name,{create:true}))},{float:true,sink:await fileSink(await folder.getFileHandle(floatName,{create:true}))});}
+async function tpiSinkDrive(name,estimate,gravar){
+  const limite=512*1024*1024;
+  let directory,handle,writer;
+  const key='gm-tpi-'+crypto.randomUUID()+'.tmp';
+  const limpar=async()=>{if(handle)await directory.removeEntry(key).catch(()=>{});};
+  try{
+    directory=await navigator.storage.getDirectory();
+    handle=await directory.getFileHandle(key,{create:true});
+    writer=await fileSink(handle);
+  }catch{
+    await limpar();
+    if(estimate>limite)throw Error('Sem espaço temporário para este GeoTIFF. Escolha uma pasta no dispositivo.');
+    return memorySink(name,limite,gravar);
+  }
+  return {write:writer.write,writeAt:writer.writeAt,
+    async close(){try{await writer.close();await gravar(await handle.getFile(),name);}finally{await limpar();}},
+    async abort(){try{await writer.abort();}finally{await limpar();}}
+  };
+}
+
+let preparandoTPI=false;
+async function exportAll(){
+ if(preparandoTPI||exporting)return;
+ preparandoTPI=true;try{return await exportarTPI();}finally{preparandoTPI=false;}
+}
+async function exportarTPI(){const r=select();if(!r)throw Error('Selecione o MDT.');const p=values(r);if(!(p.radius>=3&&p.radius<=15&&p.amplitude>0))throw Error('Parâmetros TPI inválidos.');await apply();const s=await GeoMineLocalRelief.state(r),resolution=(s.g.cs*p.factor).toFixed(3).replace(/0+$/,'').replace(/\.$/,''),base=(r.name||'MDT').replace(/[<>:"/\\|?*]/g,'_')+'_TPI_',name=base+(p.ramp==='reference'?'azul_laranja_':'azul_')+resolution+'m.tif',floatName=base+'valores_'+resolution+'m.tif',also=$('tpiFloat').checked,sinks=[];
+ const projeto=S.projectId||null;
+ const preparou=await escolherDestinoImagem(also?name+' e '+floatName:name,async()=>{
+   try{if(also&&root.showDirectoryPicker){const folder=await showDirectoryPicker({mode:'readwrite'});sinks.push({float:false,sink:await fileSink(await folder.getFileHandle(name,{create:true}))},{float:true,sink:await fileSink(await folder.getFileHandle(floatName,{create:true}))});}
  else if(root.showSaveFilePicker&&!also){const h=await showSaveFilePicker({suggestedName:name,types:[{description:'GeoTIFF TPI',accept:{'image/tiff':['.tif']}}]});sinks.push({float:false,sink:await fileSink(h)});}
  else{const estimate=Math.ceil(s.g.nc/p.factor)*Math.ceil(s.g.nr/p.factor)*4*(also?2:1)*1.4;if(estimate>512*1024*1024)throw Error('Para exportar este MDT grande, use o Chrome com gravação direta em arquivo/pasta.');sinks.push({float:false,sink:memorySink(name,512*1024*1024)});if(also)sinks.push({float:true,sink:memorySink(floatName,512*1024*1024)});}
- }catch(e){await Promise.allSettled(sinks.map(s=>s.sink.abort?.()));throw e;}
+   }catch(e){await Promise.allSettled(sinks.splice(0).map(v=>v.sink.abort()));if(e.name==='AbortError')return false;throw e;}
+   return true;
+ },async()=>{
+   const destino=await destinoDriveImagem(projeto,also?null:name);
+   const estimate=Math.ceil(s.g.nc/p.factor)*Math.ceil(s.g.nr/p.factor)*4*(also?2:1)*1.4;
+   async function gravar(blob,nome){await gravarImagemDrive(blob,destino.name||nome,destino,controller.signal);}
+   try{
+     sinks.push({float:false,sink:await tpiSinkDrive(name,estimate,gravar)});
+     if(also)sinks.push({float:true,sink:await tpiSinkDrive(floatName,estimate,gravar)});
+   }catch(e){await Promise.allSettled(sinks.splice(0).map(v=>v.sink.abort()));throw e;}
+   return true;
+ });
+ if(!preparou)return;
  const controller=exporting=new AbortController(),valid=()=>!controller.signal.aborted&&GeoMineLocalRelief.currentState(s)&&JSON.stringify(GeoMineLocalRelief.parameters(r))===s.params;
  $('tpiProgress').style.display='block';$('tpiCancel').style.display='block';$('tpiExport').disabled=$('tpiApply').disabled=true;
  try{const result=await GeoMineTPIExport.exportGrid({state:s,block:GeoMineLocalRelief.block,sinks,engine:GeoMineLocalReliefEngine,isCurrent:valid,onProgress:q=>{$('tpiProgress').max=q.total;$('tpiProgress').value=q.done;status(`Exportando TPI: ${q.done}/${q.total} blocos · ${duration(q.elapsed)} · restante estimado ${duration(q.eta)} · ${q.failures} áreas sem leitura`);}});status('TPI exportado com pirâmides 2×, 4× e 8× · EPSG:'+result.crs+' · '+result.failures+' áreas sem leitura.');cmdLog('TPI exportado: '+name+'; '+result.tiles+' tiles/overviews; '+result.failures+' áreas sem leitura.','ok');}

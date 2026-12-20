@@ -53,7 +53,7 @@ function buildLayerTree(nodes,stack,groups=S.groups||[]){
   for(const n of nodes){
     const parent=n.o.groupId==null?null:byGroup.get(String(n.o.groupId));
     if(n.o.groupId!=null)n.o.groupId=parent?parent.id:null;
-    const kind=n.t==='L'?'layer':n.t==='R'?'raster':n.t==='S'?'solid':'img';
+    const kind=n.t==='L'?'layer':n.t==='R'?'raster':n.t==='S'?'solid':n.t==='W'?'wms':'img';
     entries.set(nodeKey(n.t,n.id),{kind,n,L:n.t==='L'?n.o:undefined,r:n.t==='R'?n.o:undefined,
       img:n.t==='I'?n.o:undefined,parentId:parent?parent.id:null});
   }
@@ -83,7 +83,7 @@ function buildLayerTree(nodes,stack,groups=S.groups||[]){
   };
   emit(null,[]);return out;
 }
-function displayList(incluirSolidos=true){const nodes=stackSync(incluirSolidos);return buildLayerTree(nodes,S.stack);}
+function displayList(incluirSolidos=true){const nodes=stackSync(incluirSolidos,true);return buildLayerTree(nodes,S.stack);}
 /* A lista usa apenas nomes. A numeração continua disponível somente como
    opção explícita de plotagem, sem alterar nomes ou IDs do projeto. */
 function groupNumbering(items=displayList()){
@@ -185,14 +185,6 @@ function treeDropAllowed(kind,id,target){
   return !groupPath(parentId).some(g=>g.id===id);
 }
 function reorderModel(kind,id,target){
-  if(kind==='wms'){
-    const from=S.wms.findIndex(w=>String(w.id)===id);
-    const dest=S.wms.find(w=>String(w.id)===target?.key);
-    if(from<0||!dest||dest===S.wms[from])return false;
-    const [w]=S.wms.splice(from,1);
-    S.wms.splice(S.wms.indexOf(dest)+(target.mode==='after'?1:0),0,w);
-    wmsApplyOrder();refreshUI();layoutSeVisivel();return true;
-  }
   const items=displayList(),key=kind==='group'?'G:'+id:id;
   const from=items.findIndex(it=>treeItemKey(it)===key);if(from<0)return false;
   if(typeof target==='number')target=target>=items.length?{mode:'root-end'}:{mode:'before',key:treeItemKey(items[Math.max(0,target)])};
@@ -228,7 +220,7 @@ function addGroup(){
 function deleteGroup(g){
   const items=displayList(),parentId=g.parentId??null;
   const moved=groupMembers(g.id).map(n=>[n,treeNodeWanted(n)]);
-  allNodes(true).forEach(n=>{if(n.o.groupId===g.id)n.o.groupId=parentId;});
+  treeSelectableNodes().forEach(n=>{if(n.o.groupId===g.id)n.o.groupId=parentId;});
   S.groups.forEach(child=>{if(child.parentId===g.id)child.parentId=parentId;});
   S.groups=S.groups.filter(x=>x!==g);S.stack=items.filter(it=>it.g!==g).map(treeItemKey);
   for(const [n,wanted] of moved){treeRememberVisibility(n,wanted);nodeSetVis(n,wanted);}
@@ -245,6 +237,7 @@ function treeVisibleItems(items,query){
   const q=query.toLocaleLowerCase('pt-BR'),matches=new Set(),byId=new Map(S.groups.map(g=>[g.id,g]));
   for(const it of items){
     const names=[it.kind==='group'?it.g.name:it.kind==='solid'?it.n.o.nome:it.n.o.name,...it.ancestors.map(id=>byId.get(id)?.name)];
+    if(it.kind==='wms')names.push(it.n.o.provider,it.n.o.layers);
     if(names.some(name=>String(name||'').toLocaleLowerCase('pt-BR').includes(q))){
       matches.add(treeItemKey(it));it.ancestors.forEach(id=>matches.add('G:'+id));
     }
@@ -258,16 +251,6 @@ function clearDropInd(){document.querySelectorAll('.drop-before,.drop-after,.dro
 function dragOverY(y,x,kind,id){
   const list=document.getElementById('layerList');clearDropInd();
   const bounds=list.getBoundingClientRect();if(y<bounds.top||y>bounds.bottom||x!=null&&(x<bounds.left||x>bounds.right))return null;
-  if(kind==='wms'){
-    for(const row of list.querySelectorAll('[data-wms-id]')){
-      const r=row.getBoundingClientRect();
-      if(y<r.top||y>r.bottom)continue;
-      if(row.dataset.wmsId===id)return null;
-      const mode=y<(r.top+r.bottom)/2?'before':'after';
-      row.classList.add('drop-'+mode);return {key:row.dataset.wmsId,mode};
-    }
-    return null;
-  }
   const root=list.querySelector('.tree-root-drop');
   if(root){const r=root.getBoundingClientRect();if(y>=r.top&&y<=r.bottom){root.classList.add('drop-inside');return {mode:'root-end'};}}
   const rows=[...list.children].filter(row=>row.dataset?.treeKey);
@@ -287,7 +270,7 @@ function dragOverY(y,x,kind,id){
 }
 function bindDrag(el,kind,id){
   const h=el.querySelector('.drag');if(!h)return;
-  h.title=kind==='wms'?'Arrastar para reordenar os serviços de mapa':'Arrastar: centro do grupo para colocar dentro; bordas para reordenar';
+  h.title='Arrastar: centro do grupo para colocar dentro; bordas para reordenar';
   el.addEventListener('pointerdown',e=>{
     if(e.isPrimary===false||e.button!==0)return;
     const grip=h.contains(e.target);
@@ -312,7 +295,7 @@ function bindDrag(el,kind,id){
       if(!moved){
         if(Math.hypot(ev.clientX-e.clientX,ev.clientY-e.clientY)<TREE_DRAG_DISTANCE)return;
         moved=true;treeResetClicks();el.classList.add('dragging');
-        if(kind!=='wms')list.classList.add('tree-drag-active');
+        list.classList.add('tree-drag-active');
       }
       ev.preventDefault();x=ev.clientX;y=ev.clientY;dropIdx=dragOverY(y,x,kind,id);
       if(!frame)frame=requestAnimationFrame(rola);
@@ -538,6 +521,7 @@ const rasTransferirEstilo=(()=>{
     if(!r||!S.rasters.includes(r))return false;
     if(!copiado){toast('Copie primeiro o estilo de um raster.');return false;}
     const novo=clone(copiado.estilo),antes=ler(r),modo=novo.mode;
+    if(modo==='ortofoto'&&!r.src?.ortofotoSuperficie){toast('Esta superfície não possui ortofoto recortada.');return false;}
     const isC=window.GeoMineCZonal?.isC(r),isCN=r._cnOrto||r.quantity==='curveNumber';
     if(modo==='c'||modo==='cn'){
       if((modo==='c'&&!isC)||(modo==='cn'&&!isCN)){
@@ -628,7 +612,7 @@ function layerMultiGrupos(){
 }
 function layerMultiAlvos(){
   const grupos=layerMultiGrupos();
-  return {grupos,nos:treeSelectableNodes().filter(n=>S._layerMulti.has(nodeKey(n.t,n.id))||n.t!=='W'&&n.o.groupId!=null&&grupos.has(n.o.groupId))};
+  return {grupos,nos:treeSelectableNodes().filter(n=>S._layerMulti.has(nodeKey(n.t,n.id))||n.o.groupId!=null&&grupos.has(n.o.groupId))};
 }
 function layerMultiSync(){
   const validas=layerMultiKeysValidas();
@@ -746,7 +730,19 @@ function containerCountLegendSync(){
     (niveis?'<div style="margin-top:2px;color:#587087">'+esc(niveis)+'</div>':'');
 }
 function refreshUI(){
+  window.GeoMineHydraulicStairs?.sincronizarAbas();
   profSincronizaTituloAberto();
+  if(document.getElementById('lpModal')?.classList.contains('on')&&lpLayer){
+    const editor=document.getElementById('lpClasses'),filter=classFilterKey(lpLayer);
+    const changed=editor.dataset.classFilter!==filter;
+    const rows=filter?filteredClassRows(lpLayer):null;
+    if(changed||(rows&&editor.dataset.classRows!==classEditorState(lpLayer,rows)))renderLpClasses(rows);
+    if(changed){
+      lpFillFilter(lpLayer);lpInfoRender(lpLayer);
+      const total=lpLayer.features.length,count=filter?attrFilterCount(lpLayer)+' de '+total:total;
+      document.getElementById('lpMeta').textContent=lpLayer.gtype+' · '+count+' feições';
+    }
+  }
   window.GeoMineLayoutLive?.change();
   window.GeoMineGeomec?.layersChanged?.();
   try{if(typeof profSyncSources==='function')profSyncSources();}catch(e){console.warn('fontes do perfil:',e);}
@@ -795,6 +791,7 @@ function refreshUI(){
   try{containerCountLegendSync();}catch(e){console.warn('legenda de contêineres',e);}
 }
 let layerTreePress=null;
+let camadaParaRevelarNaArvore=null;
 const TREE_DRAG_DISTANCE=5;
 const TREE_ROW_CONTROL='button,input,select,a,[role="button"],.eye,.drag,.gset,.gdel,.lcfg,.lmsel,.cchev,.gchev,.lfreeze';
 (function bindLayerTreePress(){
@@ -910,6 +907,7 @@ function treeSelectNode(n,row){
   S._camadaDeDestino=n.o;
   document.querySelector('#layerList .grp[aria-current]')?.removeAttribute('aria-current');
   const layer=n.t==='L'?n.o:null;
+  if(S._vtxCtx&&S._vtxCtx.L!==layer)clearVertices();
   S.activeId=layer?.id??null;
   S.selRaster=n.t==='R'||n.t==='I'?n.o:null;
   S._solSel=n.t==='S'?n.id:null;
@@ -921,6 +919,7 @@ function treeSelectNode(n,row){
   for(const marked of document.querySelectorAll('#layerList .layer.active'))if(marked!==row)marked.classList.remove('active');
   row.classList.add('active');
   try{propRefresh();}catch(_){}
+  if(S.tool==='vertex'&&!S._vtxCtx)ativarVerticesDaCamada(layer);
   return true;
 }
 function refreshLayerRows(){
@@ -939,6 +938,7 @@ function refreshLayerRows(){
     if(it.kind==='solid')solSincroniza2D(it.n.o);
     if(!visibleItems.has(treeItemKey(it)))return;
     if(it.kind==='solid'){solLinhaNaArvore(rows,it,di);return;}
+    if(it.kind==='wms'){wmsRenderRow(rows,it,di);return;}
     if(it.kind==='group'){
       const g=it.g; const members=groupMembers(g.id);
       const allVis=!g.visibilityOff&&members.some(n=>n.o.visible!==false);
@@ -1004,7 +1004,7 @@ function refreshLayerRows(){
       const sw = isRas ? 'linear-gradient(135deg,#1a6b3c,#e8e07a,#8d6e63)'
                        : 'linear-gradient(135deg,#4c7a34,#9ab87a,#cfcfc4)';
       const nativeReady=isRas?!!(o.d?._img0&&o.d._W0&&o.d._H0):!!(o._img0&&o._W0&&o._H0),
-        previewSize=isRas?`${o.d.nc}×${o.d.nr}`:(o._w?`${o._w}×${o._h}`:'imagem'),
+        previewSize=isRas?(o.d?`${o.d.nc}×${o.d.nr}`:'Aguardando grade'):(o._w?`${o._w}×${o._h}`:'imagem'),
         nativeSize=nativeReady?(isRas?`${o.d._W0}×${o.d._H0}`:`${o._W0}×${o._H0}`):null,
         sizeTitle=isTIN?'Triângulos da superfície':nativeReady?`Original nativo: ${nativeSize} · prévia: ${previewSize}`:isRas&&projectRasterReady(o)?'Grade nativa':!isRas&&window.GeoMineOriginalSources?.needsOrtho?.(o)===false?`Imagem completa: ${previewSize}`:`Prévia salva: ${previewSize} · TIFF nativo ainda não disponível`,
         cnt = isTIN ? (nTri?`▲ ${nTri.toLocaleString('pt-BR')}`:'TIN'):(nativeSize||previewSize);
@@ -1102,8 +1102,7 @@ function refreshLayerRows(){
     rows.appendChild(el);
     // classes expandidas sob a camada (olho por classe)
     if(classed && L.clsOpen){
-      const arr=s.mode==='grad'?s.classes:s.cats;
-      arr.forEach((c,ci)=>{
+      filteredClassRows(L).forEach(({c,i:ci,count})=>{
         const on=c.vis!==false,shown=on&&L.visible!==false&&!treeGroupHidden(L);
         const label=GeoMineNumberFormat.category(L,c);
         const row=document.createElement('div');
@@ -1111,12 +1110,12 @@ function refreshLayerRows(){
         if(on&&!shown)row.dataset.eyeInherited='true';
         row.innerHTML=`<button type="button" class="eye ${shown?'on':''}" title="${shown?'Ocultar classe':'Mostrar classe'}">${shown?'◉':'○'}</button>
           ${swatchHTML(L,c,featureStyles)}
-          <span class="nm" title="Um clique: selecionar · Dois cliques: propriedades · Três cliques: zoom nas feições da classe" style="cursor:pointer">${esc(label)}</span><span class="cnt">${c.count??''}</span>`;
+          <span class="nm" title="Um clique: selecionar · Dois cliques: propriedades · Três cliques: zoom nas feições da classe" style="cursor:pointer">${esc(label)}</span><span class="cnt">${count??''}</span>`;
         const keyC=keyL+':classe:'+ci;
         const acoesC={
           props:()=>{ if(S.activeId===L.id&&S.layers.includes(L)&&typeof openClassProps==='function')openClassProps(L,ci); },
           zoom:()=>{
-            const features=L.features.filter(f=>classOf(L,f)===c);
+            const features=L.features.filter(f=>f?.geom&&attrFilterMatch(L,f)&&classOf(L,f)===c);
             const bounds=layerBounds({...L,features});
             if(S._view==='cava2')zoomArvoreNaCava(bounds);
             else if(bounds.isValid())safeFit(bounds.pad(0.1));
@@ -1144,13 +1143,31 @@ function refreshLayerRows(){
       });
     }
   });
-  if(S.wms?.length)wmsRenderRows(rows);
+
   const rootDrop=document.createElement('div');rootDrop.className='tree-root-drop';
   rootDrop.textContent='Solte aqui para mover à raiz';rows.appendChild(rootDrop);
   const top=list.scrollTop,left=list.scrollLeft;
   list.replaceChildren(rows);
   if(list.scrollTop!==top)list.scrollTop=top;
   if(list.scrollLeft!==left)list.scrollLeft=left;
+  if(camadaParaRevelarNaArvore){
+    const camada=camadaParaRevelarNaArvore;
+    camadaParaRevelarNaArvore=null;
+    const key=nodeKey('L',camada.id);
+    const selector='[data-tree-key="'+CSS.escape(key)+'"]',row=list.querySelector(selector);
+    if(row&&treeSelectNode({t:'L',id:camada.id,o:camada},row)){
+      // Ao abrir o painel no iPad, o rodapé ajusta a altura útil no próximo quadro.
+      window.GeoMineCompactWorkspace?.sync();
+      requestAnimationFrame(()=>{
+        if(activeLayer()!==camada)return;
+        const linha=list.querySelector(selector)?.getBoundingClientRect(),area=list.getBoundingClientRect();
+        if(linha&&area.height>0&&(linha.top<area.top||linha.bottom>area.bottom)){
+          const deslocamento=(linha.top+linha.bottom-area.top-area.bottom)/2;
+          list.scrollTop+=deslocamento*list.offsetHeight/area.height;
+        }
+      });
+    }
+  }
 }
 function syncSymPanel(){
   const L=activeLayer(); const box=document.getElementById('symBox');
@@ -1170,18 +1187,18 @@ function syncSymPanel(){
   document.getElementById('stWeight').value=layerStrokeWeight(L);
   document.getElementById('stFill').value=s.fill;
   document.getElementById('stDash').value=s.dash;
+  box._styleValues=quickStyleControls();
   /* o valor mudou por fora: a galeria precisa remarcar e repintar com a cor e
      a espessura da camada recém-selecionada */
   const _dg=document.querySelector('#stDashGal .dsgal');
   if(_dg){ if(_dg._marca) _dg._marca(); if(_dg._repinta) setTimeout(_dg._repinta,0); }
-  document.getElementById('symRamp').value=s.ramp;
+  syncClassRamp('symRamp',s);
   // hachura só faz sentido em polígono
   document.getElementById('stHatch').parentElement.style.display=L.gtype==='polygon'?'block':'none';
   // campos
-  const numFields=L.fields.filter(f=>f.type==='N'||f.type==='F');
   const allFields=L.fields;
   const fieldSel=document.getElementById('symFieldSel');
-  const opts=(s.mode==='grad'?numFields:allFields).map(f=>`<option value="${f.name}" ${f.name===s.field?'selected':''}>${f.name}</option>`).join('');
+  const opts=classificationFields(L,s.mode).map(k=>`<option value="${esc(k)}" ${k===s.field?'selected':''}>${esc(k)}</option>`).join('');
   fieldSel.innerHTML=opts||'<option value="">(sem campos)</option>';
   document.getElementById('stLabel').innerHTML='<option value="">— nenhum —</option>'+
     (String(labelCfg(L).expr||'').trim()?'<option value="__formula__" selected>ƒx Fórmula</option>':'')+
@@ -1196,63 +1213,98 @@ function syncSymPanel(){
 function renderClassList(){
   const L=activeLayer(); const box=document.getElementById('classList'); if(!L){box.innerHTML='';return;}
   const s=L.sym; let html='';
-  if(s.mode==='grad'){ s.classes.forEach((c,i)=>{
+  filteredClassRows(L).forEach(({c,i,count})=>{
     html+=`<div class="classrow"><input type="color" value="${c.color}" data-ci="${i}">
-      <span class="rng">${esc(GeoMineNumberFormat.category(L,c))}</span><span class="n">${c.count??''}</span></div>`; }); }
-  else if(s.mode==='cat'){ s.cats.forEach((c,i)=>{
-    html+=`<div class="classrow"><input type="color" value="${c.color}" data-ci="${i}">
-      <span class="rng">${esc(GeoMineNumberFormat.category(L,c))}</span><span class="n">${c.count??''}</span></div>`; }); }
+      <span class="rng">${esc(GeoMineNumberFormat.category(L,c))}</span><span class="n">${count??''}</span></div>`;
+  });
   box.innerHTML=html;
   box.querySelectorAll('input[type=color]').forEach(inp=>inp.onchange=()=>{
-    const i=+inp.dataset.ci,c=(s.mode==='grad'?s.classes:s.cats)[i],before=layerStyleAppearanceStamp(L,c);
+    const c=(s.mode==='grad'?s.classes:s.cats)[Number(inp.dataset.ci)];
+    if(c.color===inp.value)return;
+    if(!c.stroke)c.stroke=c.color;
     c.color=inp.value;
-    if(layerStyleAppearanceStamp(L,c)!==before)window.GeoMineFeatureStyleBrush?.resetLayer(L,{predicate:f=>classOf(L,f)===c});
+    window.GeoMineFeatureStyleBrush?.resetLayer(L,{keys:['color'],predicate:f=>classOf(L,f)===c});
     drawLayer(L); refreshUI(); });
 }
 function fmt(v){ return (Math.abs(v)>=1000||Number.isInteger(v))?Math.round(v).toLocaleString('pt-BR'):(+v).toFixed(2); }
 
-function classifyCore(L, mode, field, n, method, ramp){
-  const s=L.sym, oldField=s.field;
-  const oldCats=new Map((s.cats||[]).map(c=>[String(c.value),c]));
-  s.mode=mode; s.field=field; s.ramp=ramp;
-  if(!field){toast('Escolha um campo');return false;}
-  if(mode==='grad'){
-    n=Math.max(2,Math.min(9,n||5));
-    const vals=L.features.map(f=>+f.props[field]).filter(v=>!isNaN(v)).sort((a,b)=>a-b);
-    if(!vals.length){toast('Campo sem valores numéricos');return false;}
-    const breaks=[];
-    if(method==='quantile'){ for(let i=0;i<=n;i++){ const p=i/n*(vals.length-1); breaks.push(vals[Math.round(p)]); } }
-    else { const mn=vals[0],mx=vals[vals.length-1]; for(let i=0;i<=n;i++) breaks.push(mn+(mx-mn)*i/n); }
-    const cols=rampColors(ramp,n);
-    s.classes=[]; for(let i=0;i<n;i++){ const min=breaks[i],max=breaks[i+1];
-      const count=vals.filter(v=>v>=min&&v<=max).length;
-      s.classes.push({min,max,color:cols[i],count}); }
-  } else if(mode==='cat'){
-    const map={}; L.features.forEach(f=>{const v=String(f.props[field]); map[v]=(map[v]||0)+1;});
-    const keys=Object.keys(map); const cols=rampColors(ramp,keys.length);
-    /* Regerar não pode apagar os símbolos escolhidos categoria por categoria.
-       O vínculo é reaproveitado quando o campo e o valor continuam iguais,
-       mas a NOVA cor precisa prevalecer — principalmente na rampa Aleatória,
-       em que cada clique deve produzir outra paleta. */
-    s.cats=keys.map((v,i)=>{
-      const base={value:v,color:cols[i],count:map[v]}, ant=oldField===field?oldCats.get(v):null;
-      if(!ant)return base;
-      const corAntiga=ant.color,contornoAntigo=ant.stroke;
-      const nova=Object.assign({},ant,base); // símbolo/tamanho ficam; a cor nova vence
-      /* Contorno que apenas acompanhava o preenchimento continua acompanhando.
-         Um contorno realmente personalizado permanece intocado. */
-      if(contornoAntigo&&contornoAntigo===corAntiga)nova.stroke=base.color;
-      return nova;
-    });
-    if(L.gtype==='point'&&window.GeoMinePointSymbols)
-      window.GeoMinePointSymbols.applyToLayer(L);
+function graduatedRanges(features,field,n,method,ramp){
+  const values=features.map(f=>Number(f.props?.[field])).filter(Number.isFinite).sort((a,b)=>a-b);
+  if(!values.length)return [];
+  const min=values[0],max=values[values.length-1],colors=rampColors(ramp,n),ranges=[];
+  let lower=min,position=0;
+  for(let i=1;i<=n;i++){
+    const upper=i===n?max:method==='quantile'?values[Math.round(i/n*(values.length-1))]:min+(max-min)*i/n;
+    const start=position;
+    while(position<values.length&&values[position]<=upper)position++;
+    ranges.push({min:lower,max:upper,color:colors[i-1],count:position-start});
+    lower=upper;
   }
-  window.GeoMineFeatureStyleBrush?.resetLayer(L);
-  drawLayer(L); refreshUI(); renderClassList();
-  try{if(typeof layoutSeVisivel==='function')layoutSeVisivel();}catch(e){}
-  toast('Classificação aplicada: '+(mode==='grad'?s.classes.length:s.cats.length)+' classes');
+  return ranges;
+}
+
+function classifyCore(L,mode,field,n,method,ramp){
+  if(!field){toast('Escolha um campo');return false;}
+  const s=L.sym,all=(L.features||[]).filter(f=>f?.geom),scope=classFilterKey(L);
+  const features=scope?all.filter(f=>attrFilterMatch(L,f)):all;
+  if(!features.length){
+    toast(scope?'Nenhuma feição atende ao filtro':'A camada está sem feições');
+    return false;
+  }
+  const done=trackInheritedStyle(L,classBrushScope(L)?.predicate);
+  let activeValues;
+  if(mode==='grad'){
+    n=Math.max(2,Math.min(9,Math.round(Number(n))||5));
+    if(ramp==='layer')ramp='amber';
+    const ranges=graduatedRanges(features,field,n,method,ramp);
+    if(!ranges.length){toast('Campo sem valores numéricos');return false;}
+    if(scope){
+      const prior=(s.graduatedField||s.field)===field&&(s.filteredGraduation?.all||s.classes);
+      s.filteredGraduation={filter:scope,field,all:prior?.length?prior:graduatedRanges(all,field,n,method,ramp)};
+    }else delete s.filteredGraduation;
+    s.classes=ranges;s.graduatedField=field;
+  }else if(mode==='cat'){
+    const counts=new Map();
+    for(const f of all){
+      const key=String(f.props?.[field]);
+      counts.set(key,(counts.get(key)||0)+1);
+    }
+    const order=new Intl.Collator('pt-BR',{numeric:true}).compare;
+    const keys=[...counts.keys()].sort(order);
+    activeValues=scope?new Set(features.map(f=>String(f.props?.[field]))):new Set(keys);
+    const activeKeys=keys.filter(key=>activeValues.has(key));
+    const palette=size=>ramp==='layer'?Array(size).fill(s.color):rampColors(ramp,size);
+    const colors=palette(activeKeys.length),selectedColors=new Map(activeKeys.map((key,i)=>[key,colors[i]]));
+    const previous=s.field===field?new Map((s.cats||[]).map(c=>[String(c.value),c])):new Map();
+    let fullColors;
+    s.cats=keys.map((value,i)=>{
+      const old=previous.get(value),count=counts.get(value);
+      if(!activeValues.has(value)&&old)return {...old,count};
+      let color=selectedColors.get(value);
+      if(color===undefined){
+        if(!fullColors)fullColors=palette(keys.length);
+        color=fullColors[i];
+      }
+      const item={...old,value,color,count};
+      if(old?.stroke&&old.stroke===old.color)item.stroke=color;
+      return item;
+    });
+    if(s.filteredGraduation)s.classes=s.filteredGraduation.all;
+    delete s.filteredGraduation;
+  }else return false;
+  s.mode=mode;s.field=field;s.ramp=ramp;
+  if(mode==='cat'&&L.gtype==='point'&&window.GeoMinePointSymbols){
+    const values=new Map(s.cats.map(c=>[c.value,c.count]));
+    window.GeoMinePointSymbols.applyToLayer(L,{values,scope:scope?activeValues:null});
+  }
+  done();
+  drawLayer(L);refreshUI();
+  if(typeof layoutSeVisivel==='function')layoutSeVisivel();
+  const count=mode==='cat'?activeValues.size:filteredClassRows(L).length;
+  toast(mode==='cat'?count+(count===1?' valor único':' valores únicos')+' em '+field:'Classificação aplicada: '+count+' classes');
   return true;
 }
+
 function classifyLayer(){
   const L=activeLayer(); if(!L)return;
   classifyCore(L, L.sym.mode,
@@ -1261,22 +1313,21 @@ function classifyLayer(){
     document.getElementById('symMethod').value,
     document.getElementById('symRamp').value);
 }
+function quickStyleControls(){
+  const value=id=>document.getElementById(id).value;
+  return {color:value('stColor'),stroke:value('stStroke'),hatch:value('stHatch'),
+    hatchScale:Math.max(.25,Math.min(8,Number(value('stHatchScale'))||1)),
+    hatchWeight:hatchWeightOf(value('stHatchWeight')),hatchAngle:hatchAngleOf(value('stHatchAngle')),
+    weight:Number(value('stWeight')),fill:Number(value('stFill')),dash:value('stDash')};
+}
 function applySym(event){
   const L=activeLayer(); if(!L)return; const s=L.sym;
   if(typeof canEditLayer==='function'&&!canEditLayer(L,false)){canEditLayer(L,true);return;}
-  const before=layerStyleAppearanceStamp(L);
-  s.mode=document.getElementById('symMode').value;
-  s.color=document.getElementById('stColor').value;
-  s.stroke=document.getElementById('stStroke').value;
-  s.hatch=document.getElementById('stHatch').value;
-  s.hatchScale=Math.max(.25,Math.min(8,+document.getElementById('stHatchScale').value||1));
-  { const hw=document.getElementById('stHatchWeight'),ha=document.getElementById('stHatchAngle');
-    if(hw)s.hatchWeight=hatchWeightOf(hw.value); if(ha)s.hatchAngle=hatchAngleOf(ha.value); }
-  s.weight=+document.getElementById('stWeight').value;
-  s.fill=+document.getElementById('stFill').value;
-  s.dash=document.getElementById('stDash').value;
-  s.ramp=document.getElementById('symRamp').value;
-  L.color=s.color; L.weight=s.weight; L.fill=s.fill;
+  const host=document.getElementById('symBox'),next=quickStyleControls();
+  const keys=changedStyleKeys(host._styleValues||next,next);
+  for(const key of keys)s[key]=next[key];
+  host._styleValues=next;
+  layerStyleChanged(L,keys);
   const novoRot=document.getElementById('stLabel').value;
   if(event?.currentTarget?.id==='stLabel' && novoRot!=='__formula__'){
     const config=labelCfg(L);
@@ -1285,15 +1336,16 @@ function applySym(event){
     L.labelField=novoRot;L.labelFields=novoRot?[novoRot]:[];
     if(lpLayer===L && document.getElementById('lpModal').classList.contains('on'))lpFillLabels(L);
   }
-  if(event?.currentTarget?.id==='btnApplySym'||layerStyleAppearanceStamp(L)!==before)window.GeoMineFeatureStyleBrush?.resetLayer(L);
   drawLayer(L); refreshUI();
 }
 document.getElementById('symMode').addEventListener('change',()=>{
   const L=activeLayer();if(!L)return;
   if(typeof canEditLayer==='function'&&!canEditLayer(L,false)){canEditLayer(L,true);syncSymPanel();return;}
   const mode=document.getElementById('symMode').value,changed=L.sym.mode!==mode;
+  const done=changed?trackInheritedStyle(L):null;
+  if(changed&&L.sym.mode==='grad')L.sym.graduatedField=L.sym.field;
   L.sym.mode=mode;
-  if(changed){window.GeoMineFeatureStyleBrush?.resetLayer(L);drawLayer(L);refreshUI();}
+  if(changed){done();drawLayer(L);refreshUI();}
   syncSymPanel();
 });
 document.getElementById('btnApplySym').onclick=applySym;
@@ -1309,7 +1361,7 @@ document.getElementById('btnClassify').onclick=classifyLayer;
     const L=(typeof activeLayer==='function')?activeLayer():null;
     const n=L?(L.features||[]).length:0;
     clearTimeout(t);
-    t=setTimeout(()=>{ try{ applySym(); }catch(e){} }, n>20000?400:n>4000?200:90);
+    t=setTimeout(()=>{ try{ if(activeLayer()===L)applySym(); }catch(e){} }, n>20000?400:n>4000?200:90);
   };
   ['stColor','stStroke','stHatchScale','stWeight','stFill'].forEach(id=>{
     const el=document.getElementById(id); if(el) el.addEventListener('input',vivo); });

@@ -1,3 +1,310 @@
+/* Índice .ccmgis no Drive. Os pacotes confirmados são imutáveis para que
+   leitores, gravações concorrentes e revisões anteriores possam coexistir. */
+(function(root){
+'use strict';
+const prefix='{"geoMineDrive":1,',ID=/^[\w-]{1,200}$/,HASH=/^[0-9a-f]{64}$/;
+const FILES='https://www.googleapis.com/drive/v3/files',UPLOAD='https://www.googleapis.com/upload/drive/v3/files';
+const FOLDER='application/vnd.google-apps.folder',MiB=1048576,enc=new TextEncoder();
+const arrays=new Set(['layers','rasters','solidos','plates','figures']);
+const size=n=>Number.isSafeInteger(n)&&n>=0;
+const refOk=p=>p&&ID.test(p.id||'')&&(!p.resourceKey||ID.test(p.resourceKey));
+const fail=()=>Error('O índice incremental do projeto está incompleto ou inválido.');
+const conflict=()=>Error('O projeto mudou no Google Drive durante a gravação. Reabra a versão atual antes de salvar novamente.');
+const ref=p=>({id:p.id,...(p.resourceKey?{resourceKey:p.resourceKey}:{})});
+function capture(d){
+  const parts=[];let literal='',first=true,stampPart=-1;
+  function flush(){if(literal){parts.push(literal);literal='';}}
+  function bytes(text){flush();parts.push(new Blob([text]));}
+  function body(value,inArray=false){
+    const text=JSON.stringify(value)??(inArray?'null':undefined);
+    if(text===undefined)throw Error('Não foi possível serializar um item do projeto.');
+    if((value===null||typeof value!=='object')&&text.length<=128){literal+=text;return;}
+    bytes(text);
+  }
+  // Style and labels have their own bytes. An opacity edit cannot send any
+  // feature coordinates, raster cells or triangulations from the same layer.
+  function item(value,key){
+    if(!value||typeof value!=='object'||Array.isArray(value)){body(value,true);return;}
+    const heavy=key==='layers'?['features','tinSurface','cavaDesign']:key==='rasters'?['d','tin']:['mesh'];
+    const metadata=Object.fromEntries(Object.entries(value).filter(([k])=>!heavy.includes(k)));
+    const head=JSON.stringify(metadata).slice(1,-1);literal+='{';
+    if(head)bytes(head);
+    let comma=!!head;
+    for(const field of heavy)if(value[field]!==undefined){
+      literal+=(comma?',':'')+JSON.stringify(field)+':';body(value[field]);comma=true;
+    }
+    literal+='}';
+  }
+  literal='{';
+  for(const [key,value] of Object.entries(d)){
+    if(value===undefined||typeof value==='function'||typeof value==='symbol')continue;
+    literal+=(first?'':',')+JSON.stringify(key)+':';first=false;
+    if(arrays.has(key)&&Array.isArray(value)){
+      literal+='[';
+      for(let i=0;i<value.length;i++){if(i)literal+=',';item(value[i],key);}
+      literal+=']';
+    }else if(key==='savedAt'&&typeof value==='string'){
+      flush();stampPart=parts.length;parts.push(JSON.stringify(value));
+    }else body(value);
+  }
+  parts.push(literal+'}');
+  return {parts,stampPart,projectId:d.projectId??null,blob:new Blob(parts,{type:'application/octet-stream'})};
+}
+// Content-defined boundaries re-synchronize after insertions in large vector
+// layers or encoded rasters. SHA-256 identifies and verifies the actual bytes.
+const gear=new Uint32Array(256);
+let seed=0x45d9f3b;
+for(let i=0;i<256;i++){seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;gear[i]=seed>>>0;}
+const minBlock=64*1024,maxBlock=512*1024;
+const hex=bytes=>Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+async function digest(blob){return hex(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()));}
+async function* blocks(blob){
+  if(blob.size<=maxBlock){yield blob;return;}
+  let start=0,h=0;
+  for(let base=0;base<blob.size;base+=2*MiB){
+    const buf=new Uint8Array(await blob.slice(base,base+2*MiB).arrayBuffer());
+    for(let i=0;i<buf.length;i++){
+      const end=base+i+1,len=end-start;
+      h=((h<<1)+gear[buf[i]])>>>0;
+      if(len>=minBlock&&((h&0x1ffff)===0||len>=maxBlock)){yield blob.slice(start,end);start=end;h=0;}
+    }
+  }
+  if(start<blob.size)yield blob.slice(start);
+}
+async function inspect(snapshot,check){
+  const order=[],unique=new Map();let count=0,stamp=-1;
+  for(const [i,part] of snapshot.parts.entries()){
+    if(i===snapshot.stampPart)stamp=order.length;
+    check();
+    if(typeof part==='string'){order.push(part);continue;}
+    for await(const blob of blocks(part)){
+      const hash=await digest(blob);
+      if(!unique.has(hash))unique.set(hash,{blob,index:unique.size,hash});
+      order.push(unique.get(hash).index);
+      if((++count%32)===0){await new Promise(resolve=>setTimeout(resolve,0));check();}
+    }
+  }
+  return {order,unique,stamp};
+}
+function validate(m){
+  if(m?.geoMineDrive!==1||(m.projectId!==null&&typeof m.projectId!=='string')||!refOk(m.folder)||!size(m.bytes)||
+     !Array.isArray(m.packs)||!Array.isArray(m.blocks)||!Array.isArray(m.order))throw fail();
+  for(const p of m.packs)if(!refOk(p)||!size(p.bytes)||p.bytes===0)throw fail();
+  for(const v of m.blocks){
+    if(!Array.isArray(v)||v.length!==4)throw fail();
+    const [hash,p,at,n]=v;
+    if(!HASH.test(hash)||!size(p)||!m.packs[p]||!size(at)||!size(n)||!n||n>maxBlock||at+n>m.packs[p].bytes)throw fail();
+  }
+  let total=0;const used=new Set();
+  for(const code of m.order){
+    if(typeof code==='string')total+=enc.encode(code).length;
+    else if(size(code)&&m.blocks[code]){total+=m.blocks[code][3];used.add(code);}
+    else throw fail();
+    if(total>m.bytes)throw fail();
+  }
+  if(total!==m.bytes||used.size!==m.blocks.length)throw fail();
+  return m;
+}
+function headers(token,p,extra={}){
+  const h={Authorization:'Bearer '+token,...extra};
+  if(p?.resourceKey&&refOk(p))h['X-Goog-Drive-Resource-Keys']=p.id+'/'+p.resourceKey;
+  return h;
+}
+async function req(token,p,params,options={}){
+  const url=FILES+(p?'/'+encodeURIComponent(p.id):'')+'?'+new URLSearchParams({supportsAllDrives:'true',...params});
+  return fetch(url,{...options,headers:headers(token,p,options.headers),cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
+}
+async function must(r){
+  if(r.status===412||r.status===409)throw conflict();
+  if(!r.ok)throw Error('O Drive não confirmou a operação (HTTP '+r.status+'). Confira a conexão e o acesso à pasta de dados.');
+  return r;
+}
+const fields='id,name,size,modifiedTime,version,resourceKey,parents,trashed,appProperties,shared,permissionIds,driveId,hasAugmentedPermissions,inheritedPermissionsDisabled,capabilities(canAddChildren)';
+async function info(token,p,signal){
+  const r=await req(token,p,{fields},{signal});
+  if(r.status===404)return null;
+  await must(r);
+  const f=await r.json();
+  if(f.trashed)return null;
+  if(f.id!==p.id&&p.id!=='root')throw fail();
+  return {...f,resourceKey:f.resourceKey||p.resourceKey||'',tag:r.headers.get('ETag')||''};
+}
+async function previous(token,target,signal){
+  // A large legacy project needs only a tiny prefix to recognize its format.
+  const range=await req(token,target,{alt:'media'},{signal,headers:{Range:'bytes=0-63'}});
+  await must(range);
+  const stream=range.body?.getReader();let head='';
+  if(stream){
+    const decoder=new TextDecoder();
+    try{while(head.length<prefix.length){const x=await stream.read();if(x.done)break;head+=decoder.decode(x.value.subarray(0,64),{stream:true});}}
+    finally{await stream.cancel().catch(()=>{});}
+  }else head=await range.text();
+  if(!head.startsWith(prefix))return null;
+  return validate(await (await must(await req(token,target,{alt:'media'},{signal}))).json());
+}
+async function newFolder(token,plan,parent,signal){
+  const r=await must(await req(token,null,{fields:'id,resourceKey'},{method:'POST',signal,
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Dados — '+plan.name,mimeType:FOLDER,
+      parents:[parent.id],appProperties:{geoMineParts:'1'}})}));
+  const f=await r.json();if(!refOk(f))throw fail();return ref(f);
+}
+function sameAccess(a,b,parent){
+  if(a.driveId||b.driveId){
+    if(a.driveId!==b.driveId)return false;
+    // shared is absent in Shared Drives. Only reuse sibling packages when
+    // both inherit the common folder, or Drive explicitly lists equal access.
+    const inherited=f=>f.hasAugmentedPermissions===false&&f.inheritedPermissionsDisabled!==true;
+    if(inherited(a)&&(b.id===parent.id||inherited(b)))return true;
+    if(a.hasAugmentedPermissions||a.inheritedPermissionsDisabled||
+       b.id!==parent.id&&(b.hasAugmentedPermissions||b.inheritedPermissionsDisabled))return false;
+  }else if(!a.shared&&!b.shared&&!a.inheritedPermissionsDisabled&&!b.inheritedPermissionsDisabled)return true;
+  const ids=f=>[...(f.permissionIds||[])].sort().join(',');
+  return !!ids(a)&&ids(a)===ids(b);
+}
+async function loadBlob(m,signal,onProgress){
+  validate(m);
+  const provider=root.GeoMineCloudProvider,owner=provider?.user?.uid;
+  if(!provider?.driveAccess)throw Error('Conecte a conta do Google Drive que tem acesso à pasta de dados deste projeto.');
+  const token=await provider.driveAccess(false);
+  const check=()=>{if(signal?.aborted||provider.user?.uid!==owner)throw new DOMException('Abertura cancelada','AbortError');};
+  const started=performance.now(),values=new Array(m.blocks.length),groups=m.packs.map(()=>[]);
+  m.blocks.forEach(([hash,p,at,n],i)=>groups[p].push({hash,at,n,i}));
+  let loaded=0;
+  const total=m.blocks.reduce((n,b)=>n+b[3],0);
+  for(let p=0;p<groups.length;p++){
+    const group=groups[p].sort((a,b)=>a.at-b.at);if(!group.length)continue;
+    check();
+    const pack=m.packs[p],meta=await info(token,pack,signal);
+    if(meta?.appProperties?.geoMinePack!=='1'||!meta.parents?.includes(m.folder.id)||Number(meta.size)!==pack.bytes)
+      throw Error('Falta um pacote na pasta de dados do projeto. Restaure o pacote no Drive ou abra uma cópia completa.');
+    let entire=null;
+    for(let j=0;j<group.length;){
+      const start=group[j].at;let end=start,k=j;
+      while(k<group.length&&group[k].at===end&&end-start<8*MiB){end+=group[k].n;k++;}
+      let blob=entire;
+      if(!blob){
+        const response=await must(await req(token,pack,{alt:'media'},{signal,headers:{Range:'bytes='+start+'-'+(end-1)}}));
+        blob=await response.blob();
+        if(response.status===200&&blob.size===pack.bytes)entire=blob;
+        else if(response.status!==206||blob.size!==end-start)throw fail();
+      }
+      for(;j<k;j++){
+        check();
+        const v=group[j],a=entire?v.at:v.at-start,part=blob.slice(a,a+v.n);
+        if(await digest(part)!==v.hash)throw Error('Um bloco no Drive tem conteúdo diferente do que foi salvo. Confira a pasta de dados ou restaure uma versão anterior.');
+        values[v.i]=part;loaded+=part.size;
+      }
+      onProgress?.({loaded,total,elapsedMs:performance.now()-started,phase:'download'});
+    }
+  }
+  check();return new Blob(m.order.map(x=>typeof x==='string'?x:values[x]),{type:'application/octet-stream'});
+}
+async function commit(plan,snapshot,send,onProgress,check,phase){
+  const provider=root.GeoMineCloudProvider,owner=provider.user?.uid;
+  const token=await provider.driveAccess(false,{write:true});
+  const guard=()=>{check();if(provider.user?.uid!==owner)throw Error('A conta do Drive mudou durante a gravação.');};
+  guard();
+  const target=plan.mode==='update'?await info(token,plan.target):null;
+  if(plan.mode==='update'&&(!target||String(target.version)!==String(plan.target.version)))throw conflict();
+  const old=target?await previous(token,target):null;
+  const parentId=target?.parents?.[0]||plan.folder?.id;
+  const parent=parentId?await info(token,{id:parentId}):null;
+  const sameProject=!!old&&old.projectId===snapshot.projectId;
+  let dir=sameProject?await info(token,old.folder):null;
+  if(dir&&(!dir.parents?.includes(parent?.id)||dir.appProperties?.geoMineParts!=='1'))dir=null;
+  // An individually shared file can have different readers from its parent.
+  // Preserve its existing access with a self-contained file. Never copy ACLs.
+  if(!parent||parent.capabilities?.canAddChildren===false&&!dir||target&&!sameAccess(target,dir||parent,parent)){
+    guard();const saved=await send(token,plan,snapshot.blob,onProgress,undefined,'Tente salvar novamente.');
+    return {...saved,stats:{...saved.stats,uploaded:snapshot.blob.size,full:true}};
+  }
+  phase?.('Comparando as alterações do projeto…');
+  const {order,unique,stamp:time}=await inspect(snapshot,guard);
+  const entries=[...unique.values()],packs=[],packIds=new Map(),records=new Array(entries.length);
+  const prior=new Map(),used=new Set();
+  if(dir&&sameProject){
+    for(const [hash,p,at,n] of old.blocks)if(unique.get(hash)?.blob.size===n){prior.set(hash,[p,at,n]);used.add(p);}
+  }
+  const available=new Set();
+  for(const p of used){
+    guard();const pack=old.packs[p],f=await info(token,pack);
+    if(f?.parents?.includes(dir.id)&&f.appProperties?.geoMinePack==='1'&&Number(f.size)===pack.bytes&&String(f.version)===pack.version)available.add(p);
+  }
+  const fresh=[];let payload=0;
+  for(const node of entries){
+    const oldRef=prior.get(node.hash);
+    if(oldRef&&available.has(oldRef[0])){
+      const [p,at,n]=oldRef;
+      if(!packIds.has(p)){packIds.set(p,packs.length);packs.push(old.packs[p]);}
+      records[node.index]=[node.hash,packIds.get(p),at,n];
+    }else{fresh.push(node);payload+=node.blob.size;}
+  }
+  guard();
+  if(!fresh.length&&dir&&sameProject&&old.order.length===order.length&&order.every((item,i)=>{
+    const prev=old.order[i];
+    if(typeof item==='number')return typeof prev==='number'&&old.blocks[prev][0]===entries[item].hash;
+    return item===prev||i===time&&i===old.time&&typeof prev==='string';
+  })){
+    const now=await info(token,target);guard();
+    if(!now||String(now.version)!==String(target.version))throw conflict();
+    return {...plan.target,kind:'drive',stats:{uploaded:0,reused:entries.length,changed:0,indexBytes:0}};
+  }
+  const folder=dir?ref(dir):await newFolder(token,plan,parent);
+  let staged=null,headAttempted=false;
+  try{
+  const newIndex=packs.length,stamp=crypto.randomUUID();
+  let network=0,stats={partes:0,retomadas:0};
+  if(fresh.length){
+    let at=0;
+    const packet=new Blob(fresh.map(node=>{
+      records[node.index]=[node.hash,newIndex,at,node.blob.size];at+=node.blob.size;return node.blob;
+    }));
+    phase?.('Enviando blocos alterados ao Google Drive…');
+    const pack=await send(token,{mode:'create',name:stamp+'.gmpart',folder,appProperties:{geoMinePack:'1'}},packet,onProgress,undefined,'Tente salvar novamente.');
+    staged=pack;
+    if(pack.size!==payload||!refOk(pack)||!pack.version)throw fail();
+    packs.push({...ref(pack),bytes:pack.size,version:pack.version});network=payload;stats=pack.stats;
+  }
+  guard();
+  const manifest={geoMineDrive:1,projectId:snapshot.projectId,folder,bytes:snapshot.blob.size,packs,blocks:records,order,time,commit:stamp};
+  validate(manifest);
+  const index=new Blob([JSON.stringify(manifest)],{type:'application/octet-stream'});
+  phase?.('Confirmando o índice do projeto no Google Drive…');
+  let saved;
+  if(target){
+    const now=await info(token,target);guard();
+    if(!now||String(now.version)!==String(target.version))throw conflict();
+    const url=UPLOAD+'/'+encodeURIComponent(target.id)+'?'+new URLSearchParams({uploadType:'media',supportsAllDrives:'true',fields});
+    let f;headAttempted=true;
+    try{
+      const res=await fetch(url,{method:'PATCH',headers:headers(token,target,{'Content-Type':'application/octet-stream',...(now.tag?{'If-Match':now.tag}:{})}),
+        body:index,credentials:'omit',referrerPolicy:'no-referrer'});
+      if([400,401,403,404,409,412].includes(res.status))headAttempted=false;
+      await must(res);f=await res.json();
+    }catch(error){
+      if(!headAttempted)throw error;
+      // A lost acknowledgement can follow a successful atomic replacement.
+      const probe=await info(token,target),head=probe&&await previous(token,probe);
+      if(head?.commit!==stamp)throw error;
+      f=probe;
+    }
+    saved={...ref(f),version:String(f.version),size:Number(f.size),name:f.name,parent:f.parents?.[0],lastModified:Date.parse(f.modifiedTime)||0};
+  }else{
+    headAttempted=true;saved=await send(token,plan,index,null,undefined,'Tente salvar novamente.');
+  }
+  if(!refOk(saved)||saved.size!==index.size)throw Error('O Drive não confirmou o índice completo do projeto.');
+  return {...saved,kind:'drive',stats:{...stats,uploaded:network+index.size,changed:fresh.length,reused:entries.length-fresh.length,indexBytes:index.size}};
+  }catch(error){
+    // Never remove a package that an acknowledged or ambiguous commit may use.
+    const orphan=!dir?folder:staged;
+    if(!headAttempted&&refOk(orphan))await req(token,orphan,{fields:'id'},{method:'PATCH',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({trashed:true})}).catch(()=>{});
+    throw error;
+  }
+}
+root.GeoMineDriveParts={prefix,capture,commit,loadBlob,validate};
+})(window);
+
 /* SALVAR O PROJETO DIRETO NO GOOGLE DRIVE
    No iPad (e em qualquer navegador sem seletor de arquivos para escrita) o
    site não consegue regravar um arquivo escolhido pelo seletor do aparelho.
@@ -204,7 +511,7 @@ async function prepare(options){
   }
   if(!target.editable)throw Error('Sua conta não tem permissão para alterar “'+target.name+'” no Google Drive. Use Salvar Como para gravar em outra pasta.');
   // Alguém regravou o arquivo depois da versão que está aberta aqui.
-  if(base>0&&target.lastModified>base+2000&&
+  if((base>0&&target.lastModified>base+2000||drive.isSource(record?.source)&&record.source.id===target.id&&record.source.version&&record.source.version!==target.version)&&
     !confirm('“'+target.name+'” foi alterado no Google Drive em '+when(target.lastModified)+', depois da versão aberta aqui. Gravar por cima mesmo assim?\n\n(O Drive guarda a versão anterior em “Gerenciar versões”.)'))throw abort();
   return {mode:'update',target,name:target.name};
 }
@@ -313,6 +620,30 @@ function askExportAccess(name){
     document.body.append(bg);
   });
 }
+async function imageDestination(projectId,name){
+  const p=provider(),uid=p?.user?.uid;
+  if(!available())throw Error('Entre no GeoMine com sua conta do Google para salvar no Drive.');
+  function conferir(){
+    if((S.projectId||null)!==projectId||provider()?.user?.uid!==uid)throw Error('O projeto ou a conta mudou. Exporte a imagem novamente para salvar no Drive.');
+  }
+  conferir();
+  const token=await p.driveAccess(true,{write:true});
+  conferir();
+  const source=linkedProject(projectId);
+  const pastaDeTrabalho=S.projectMeta?.driveFolder?.id;
+  const localizar=async()=>{
+    if(source){
+      const folder=await projectFolder(token,source);
+      if(folder?.id)return folder.id;
+    }
+    return pastaDeTrabalho;
+  };
+  const escolhida=await root.GeoMineDriveFolderBrowser.open({folderOnly:!name,imageName:name,title:'Salvar imagem no Google Drive',
+    okLabel:'Salvar nesta pasta',locate:localizar,fallbackFolder:root.GeoMineDriveProject.lastFolder?.()||''});
+  conferir();
+  return {folder:escolhida.folder,name:escolhida.name,projectId,uid};
+}
+
 async function exportAccess(name){
   const p=provider();
   try{return await p.driveAccess(false,{write:true});}
@@ -336,7 +667,7 @@ async function exportPlan(token,folder,name,project,mimeType,signal){
   for(let n=1;n<=40;n++){
     const candidate=n===1?name:base+' ('+n+')'+ext;
     const same=await list(token,"name = '"+quote(candidate)+"' and '"+folder.id+"' in parents and trashed = false",signal,10,FIELDS+',appProperties');
-    const own=same.find(f=>f.exported&&f.exportedProject===project&&f.editable);
+    const own=project&&same.find(f=>f.exported&&f.exportedProject===project&&f.editable);
     if(own)return {mode:'update',target:own,name:candidate};
     if(!same.length)return fresh(candidate);
   }
@@ -345,16 +676,23 @@ async function exportPlan(token,folder,name,project,mimeType,signal){
 /* Devolve null quando a exportação não é para o Drive (navegador com seletor,
    projeto sem vínculo com o Drive): quem chama segue pelo caminho de sempre. */
 async function saveExport(blob,name,options={}){
-  const signal=options.signal,source=exportAvailable()?linkedProject(options.projectId||null):null;
-  if(!source)return null;
+  const signal=options.signal,destino=options.destinoImagem;
+  const source=!destino&&exportAvailable()?linkedProject(options.projectId||null):null;
+  if(!destino&&!source)return null;
+  function conferirDestino(){
+    if(destino&&((S.projectId||null)!==destino.projectId||provider()?.user?.uid!==destino.uid))throw abort();
+  }
+  conferirDestino();
   if(!(blob instanceof Blob)||!blob.size)throw Error('O arquivo exportado ficou vazio; nada foi gravado.');
   name=String(name||'').replace(/[\\/\u0000-\u001f]/g,'_').trim()||'exportado';
   const token=await exportAccess(name);
-  const folder=await projectFolder(token,source,signal);
+  const folder=destino?destino.folder:await projectFolder(token,source,signal);
   if(!folder)return null;
+  conferirDestino();
   const ext=(name.split('.').pop()||'').toLowerCase();
   const mimeType=blob.type&&blob.type!=='application/octet-stream'?blob.type.split(';')[0]:EXPORT_TYPES[ext]||'application/octet-stream';
   const plan=await exportPlan(token,folder,name,String(options.projectId||'').slice(0,100),mimeType,signal);
+  conferirDestino();
   const saved=await send(token,plan,blob,options.onProgress,signal,'Exporte de novo.');
   return {id:saved.id,name:saved.name,folder,replaced:plan.mode==='update',size:saved.size};
 }
@@ -387,5 +725,6 @@ async function readProfileExport(projectId,name,interactive=false){
   return arquivo?(await root.GeoMineDriveProject.read(arquivo)).file:null;
 }
 
-root.GeoMineDriveSave={available,prepare,commit,exportAvailable,prepareExport,saveExport,readProfileExport};
+const commitProject=(plan,snapshot,progress,check,phase)=>root.GeoMineDriveParts.commit(plan,snapshot,send,progress,check,phase);
+root.GeoMineDriveSave={available,prepare,commit,commitProject,exportAvailable,prepareExport,imageDestination,saveExport,readProfileExport};
 })(window);

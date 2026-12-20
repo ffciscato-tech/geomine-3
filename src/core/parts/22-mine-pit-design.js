@@ -1384,7 +1384,7 @@ function cavaReparaCamadaLegada(L){
   if(C){C.features=features;C.fields=(L.fields||[]).map(x=>({...x}));C.visible=true;}
   else C=addLayer({sourceLayer:L,name:'Cava cortada pela interseção',gtype:'line',crs:L.crs||S.workCRS,
     features,fields:(L.fields||[]).map(x=>({...x})),color:L.color||'#111111'});
-  C._cavaLegacyCutOf=L.id;C._cavaCutMode='daylight';C.groupId=L.groupId||null;
+  C._cavaLegacyCutOf=L.id;C._cavaCutMode='daylight';
   C.sym=JSON.parse(JSON.stringify(L.sym||defSym(L.color||'#111111')));
   /* Evita duas representações visíveis sobrepostas. A bruta permanece no
      painel e pode ser religada para inspeção ou edição. */
@@ -1439,7 +1439,7 @@ function cavaRecalculaCamadaPeloMdt(L,R,opt={}){
       features:q.feats,fields:(L.fields||[]).map(x=>({...x})),color:L.color||'#111111'});
     C._cavaMdtCutOf=L.id;
   }
-  C._cavaCutMode='mdt-ring';C._cavaMdtRasterId=R.id;C._cavaMdtCutUp=up;C.groupId=L.groupId??null;
+  C._cavaCutMode='mdt-ring';C._cavaMdtRasterId=R.id;C._cavaMdtCutUp=up;
   C.sym=JSON.parse(JSON.stringify(L.sym||defSym(L.color||'#111111')));
   /* A bruta continua armazenada e editável, mas só a derivada cortada fica
      visível. No 3D, isso impede que dois conjuntos ocupem a cena.
@@ -3027,7 +3027,7 @@ function cavaRampaAtualizaPoligono(cavaL,rampaPlano){
       features:feats,fields:[{name:'TIPO',type:'C',length:30},{name:'TRECHO',type:'N',length:6},
         {name:'ORIGEM',type:'C',length:80}],
       color:'#7b3fd4'});
-    RP._cavaRampOf=cavaL.id;RP.groupId=cavaL.groupId||null;
+    RP._cavaRampOf=cavaL.id;
     S.activeId=ativa;
   }else{
     RP.features=feats;RP.visible=true;RP._cavaRampOf=cavaL.id;
@@ -3489,11 +3489,15 @@ function cavaEditarLimite(){
   toast('Toque na linha que será o limite dinâmico');
   /* toque EM CIMA da feição: entrega direta (o clique era engolido);
      toque perto (fora da linha): varredura por distância ≤20 m */
-  const hMapa=ev=>{S._pickLimite=null;acheiPorPonto(ev.latlng);};
-  S._pickLimite=(L,idx)=>{try{map.off('click',hMapa);}catch(e){}
-    if(L&&L.features&&L.features[idx])cavaEditarLimiteItem({L,f:L.features[idx],i:idx});
+  const soltar=()=>{
+    map.off('click',hMapa);
+    if(S._pickCancel===soltar)S._pickCancel=null;
+    if(S._pickLimite===escolher)S._pickLimite=null;
   };
-  map.once('click',hMapa);
+  const hMapa=ev=>{soltar();acheiPorPonto(ev.latlng);};
+  const escolher=(L,idx)=>{soltar();if(L?.features?.[idx])cavaEditarLimiteItem({L,f:L.features[idx],i:idx});};
+  const armar=()=>{S._pickLimite=escolher;S._pickCancel=soltar;map.once('click',hMapa);};
+  armar();
   function acheiPorPonto(ll){
     const c=fromWGS(S.workCRS,ll.lng,ll.lat);
     let ach=null,bd=20*20; /* raio de 20 m */
@@ -3522,10 +3526,7 @@ function cavaEditarLimite(){
     if(!ach){
       /* o comando NÃO morre num toque perdido: continua armado */
       toast('Nenhuma linha a até 20 m do toque — toque de novo, mais perto da linha');
-      S._pickLimite=(L2x,idx2)=>{try{map.off('click',hMapa);}catch(e){}
-        if(L2x&&L2x.features&&L2x.features[idx2])
-          cavaEditarLimiteItem({L:L2x,f:L2x.features[idx2],i:idx2});};
-      map.once('click',hMapa);
+      armar();
       return;
     }
     cavaEditarLimiteItem(ach);
@@ -9559,6 +9560,7 @@ async function cavaGravaParRasters(original,recortado,baseNome,ds){
   return {ds,nome0,nomeC,saved:true};
 }
 async function cavaCortarMDT(){
+  const treeDestination=destinoNaArvore();
   const bt=document.getElementById('btnCavaCortar'),out=document.getElementById('cavaOut');
   const L=cavaProjetoAtual();
   if(!L||!L.cavaDesign){
@@ -9623,12 +9625,12 @@ async function cavaCortarMDT(){
     const dTela=cavaGridDisplay(full);
     if(rc){
       if(rc.overlay){try{map.removeLayer(rc.overlay);}catch(e){}}
-      rc.name=nome;rc.d=dTela;rc.style={...(R.style||{mode:'hipso_hs',opacity:.8})};
+      rc.name=nome;rc.d=dTela;
       rc.visible=true;rc._st=null;rc._url=null;
     }else{
       rc={id:rid++,name,d:dTela,style:{...(R.style||{mode:'hipso_hs',opacity:.8})},
         visible:true,overlay:null,_cavaCutSource:R.id,_cavaCutLayer:L.id};
-      S.rasters.push(rc);placeProductAbove(rc,R);
+      addProjectRaster(rc,R,treeDestination);
     }
     if(salvo.saved){
       R.projectFile=projectRasterPath(salvo.nome0);R.projectSavedAt=new Date().toISOString();
@@ -9638,7 +9640,7 @@ async function cavaCortarMDT(){
     }
     rc.src={file:salvo.nomeC,size:full.z.byteLength,at:new Date().toISOString(),
       generated:'cava-cut',original:R.name};
-    rc._v3={papel:'projeto',cor:(L.sym&&L.sym.color)||L.color||'#4f8b3a'};
+    rc._v3={...rc._v3,papel:'projeto',cor:(L.sym&&L.sym.color)||L.color||'#4f8b3a'};
     R.visible=false;if(R.overlay){try{map.removeLayer(R.overlay);}catch(e){}}
     renderRaster(rc);S.selRaster=rc;S.activeId=null;
     if(salvo.ds)await projectWriteCatalog(salvo.ds);
@@ -9713,10 +9715,9 @@ function cavaCortarLinhas(alvo){
     const ativa=S.activeId;
     C=addLayer({sourceLayer:L,name:'Cava cortada pela interseção',gtype:'line',crs:L.crs||S.workCRS,
       features:feats,fields:(L.fields||[]).map(x=>({...x})),color:'#111111'});
-    C._cavaCutVectorOf=L.id;C.groupId=L.groupId||null;S.activeId=ativa;
+    C._cavaCutVectorOf=L.id;S.activeId=ativa;
   }
   C._cavaCutVectorOf=L.id;C._cavaSource=L.id;C._cavaCutMode='daylight';
-  C.groupId=L.groupId||C.groupId||null;
   cavaV02AplicaLinhas(C,'TIPO',!!D.up);
   const ci=S.layers.indexOf(C);if(ci>=0)S.layers.splice(ci,1);
   const li=S.layers.indexOf(L);S.layers.splice(Math.max(0,li),0,C);
@@ -9739,7 +9740,7 @@ function cavaCortarLinhas(alvo){
         RC=addLayer({sourceLayer:RP,name:'Rampa cortada pela interseção',gtype:'polygon',
           crs:RP.crs||L.crs||S.workCRS,features:rampRec,
           fields:(RP.fields||[]).map(x=>({...x})),color:'#7b3fd4'});
-        RC._cavaCutRampOf=L.id;RC.groupId=L.groupId||RP.groupId||null;S.activeId=ativa;
+        RC._cavaCutRampOf=L.id;S.activeId=ativa;
       }
       RC._cavaCutRampOf=L.id;RC._cavaSource=L.id;
       cavaV02AplicaPoligono(RC);

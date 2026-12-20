@@ -227,11 +227,11 @@
     if(meta.template)return meta.template.replace(/\{(\w+)\}/g,(_,k)=>encodeURIComponent(values[k]??''));
     return url(meta.endpoint,{SERVICE:'WMTS',VERSION:'1.0.0',REQUEST:'GetTile',LAYER:meta.layer,STYLE:meta.style,FORMAT:meta.format,TILEMATRIXSET:meta.matrixSet,TILEMATRIX:m.id,TILEROW:row,TILECOL:col});
   }
-  function createWMTS(meta,refresh=true){
+  function createWMTS(meta,refresh=true,restore=false){
     const wmts={...meta.wmts,layer:meta.layers,endpoint:meta.wmts.endpoint||meta.url};if(!wmts.set)throw Error('Grade WMTS ausente');
     const o={...meta,id:meta.id||'T'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),protocol:'WMTS',wmts,visible:meta.visible!==false,opacity:meta.opacity??.85};
-    const Tile=L2.TileLayer.extend({getTileUrl(coords){return tileUrl(wmts,coords);}});o.llayer=new Tile('',{opacity:o.opacity,attribution:o.provider,maxZoom:24});
-    o.llayer.on('tileerror',()=>{if(!o._warned){o._warned=true;status('O servidor WMTS não entregou algumas imagens de '+o.name+'.');}});if(o.visible)o.llayer.addTo(map);S.wms.push(o);wmsApplyOrder();if(refresh)refreshUI();return o;
+    const Tile=L2.TileLayer.extend({getTileUrl(coords){return tileUrl(wmts,coords);}});o.llayer=new Tile('',{opacity:o.opacity,attribution:o.provider,maxZoom:24,pane:panelDaCamada('W'+o.id)});
+    o.llayer.on('tileerror',()=>{if(!o._warned){o._warned=true;status('O servidor WMTS não entregou algumas imagens de '+o.name+'.');}});if(o.visible)o.llayer.addTo(map);S.wms.push(o);if(!restore){placeNewTreeProduct(o);wmsApplyOrder();}if(refresh)refreshUI();return o;
   }
   window.GeoMineLatinOGC={catalog,layerThemes,parse,featureUrl,downloadFeatures,downloadRest,downloadSnapshot,matched,geojson,gml,tileUrl,createWMTS};
   const panel=document.createElement('div');panel.className='hsec';panel.id='secLatinOGC';

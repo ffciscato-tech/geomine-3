@@ -23,6 +23,8 @@ function open(L,idx){
   B.cancel();close();closeFeatMenu();
   B.activate(L,idx,f);
   const initial=B.getStyle(L,idx),draft=clone(initial),project=S.projectId,generation=window.GeoMineSessionAutosave?.state.generation;
+  const cad=window.GeoMineDimensions?.isFeature(L,f)?GeoMineDimensions:null;
+  const cadInitial=cad?{arrow:f.props.SETA,arrowSize:cad.arrowSizeOf(f.props)}:null;
   const initialStamp=JSON.stringify(initial),point=L.gtype==='point',poly=L.gtype==='polygon',line=L.gtype==='line';
   const bg=document.createElement('div');bg.id='featureStyleModal';bg.className='modal-bg on';dialog=bg;
   const dashField='<label class="field fs-field">Estilo da linha<select data-dash></select></label>';
@@ -58,7 +60,7 @@ function open(L,idx){
       </div>`:''}
       ${line?`<div class="fs-pair">
         <label class="field fs-field">Seta<select data-arrow><option value="none">Sem seta</option><option value="open">Aberta</option><option value="filled">Preenchida</option></select></label>
-        <label class="field fs-field">Tamanho da seta (mm)<input data-arrow-size type="number" min="0.5" max="20" step="0.5" required></label>
+        <label class="field fs-field">Tamanho da seta (${cad?'m':'mm'})<input data-arrow-size ${cad?'type="text" inputmode="decimal"':'type="number" min="0.5" max="20" step="0.5"'} required></label>
       </div>`:''}
       ${point?`<div class="fs-pair">
         <label class="field fs-field">Símbolo<select data-shape></select></label>
@@ -81,6 +83,9 @@ function open(L,idx){
   $('[data-name]').textContent=L.name+' · feição '+(idx+1);
   const s=draft.style;
   set('[data-color]',hex(line?s.stroke:s.color));set('[data-stroke]',hex(s.stroke));
+  $('[data-color]').setAttribute('aria-label',line?'Cor da linha':poly?'Cor do preenchimento':'Cor do símbolo');
+  $('[data-stroke]')?.setAttribute('aria-label','Cor do contorno');
+  for(const el of bg.querySelectorAll('input[type=color]'))window.GeoMineCompactColors?.enhance(el);
   set('[data-weight]',s.weight??layerStrokeWeight(L));set('[data-fill]',Math.round((s.fill??0.35)*100));
   GeoMineStyleSliders.enhance(bg);
   if(poly)$('[data-fill]').parentElement.querySelector('input[type=range]').id='featureStyleOpacity';
@@ -94,7 +99,10 @@ function open(L,idx){
   }
   if(line){
    const arrows=window.GeoMineLineArrows?.style(s)||{arrowEnd:'none',arrowSize:3};
-   set('[data-arrow]',arrows.arrowEnd);set('[data-arrow-size]',arrows.arrowSize);
+   if(cad){
+     $('[data-arrow]').replaceChildren(...Object.entries(cad.arrowNames).map(([v,label])=>new Option(label,v)));
+   }
+   set('[data-arrow]',cad?cadInitial.arrow:arrows.arrowEnd);set('[data-arrow-size]',cad?String(cadInitial.arrowSize).replace('.',','):arrows.arrowSize);
   }
   if(point){
    $('[data-shape]').innerHTML=ptSymOptionsHTML(draft.point.shape);
@@ -107,7 +115,7 @@ function open(L,idx){
    s.weight=num('[data-weight]');
    if(poly){s.fill=num('[data-fill]')/100;s.hatch=value('[data-hatch]');s.hatchScale=num('[data-hatch-scale]');s.hatchWeight=hatchWeightOf(value('[data-hatch-weight]'));s.hatchAngle=hatchAngleOf(value('[data-hatch-angle]'));$('[data-spacing]').style.display=['solid','none',''].includes(s.hatch)?'none':'';}
    if(!point)s.dash=value('[data-dash]');
-   if(line){s.arrowEnd=value('[data-arrow]');s.arrowSize=num('[data-arrow-size]');}
+   if(line&&!cad){s.arrowEnd=value('[data-arrow]');s.arrowSize=num('[data-arrow-size]');}
    if(point){
     const p=draft.point,shape=value('[data-shape]');if(p.shape!==shape)p.params=null;
     p.shape=shape;p.size=num('[data-size]');p.rot=num('[data-rot]');p.dip=value('[data-dip]')===''?null:value('[data-dip]');
@@ -124,6 +132,15 @@ function open(L,idx){
     const hs=Math.max(.25,Math.min(8,+s.hatchScale||1));
     const pattern=tpl?'<defs><pattern id="gmFeatureStyleHatch" width="'+tpl.w*hs+'" height="'+tpl.h*hs+'" patternUnits="userSpaceOnUse"'+hatchRotateAttr(s.hatchAngle)+'><g transform="scale('+hs+')">'+hatchBodyAtSpacing(tpl,s.color,hs,s.hatchWeight)+'</g></pattern></defs>':'';
     drawing=pattern+'<rect x="68" y="12" width="104" height="48" fill="'+(s.hatch==='none'?'none':tpl?'url(#gmFeatureStyleHatch)':s.color)+'" fill-opacity="'+s.fill+'" stroke="'+s.stroke+'" stroke-width="'+safeWeight+'" stroke-dasharray="'+dash+'"/>';
+   }else if(cad){
+    const size=cad.decimalInput(value('[data-arrow-size]')),span=Math.max(f.props.DIST_M,3*cadInitial.arrowSize,.001);
+    if(size>0&&Number.isFinite(size)){
+      const g=GeoMineDimensionGeometry.build([0,0],[span,0],[0,0],{height:size/.8,arrow:value('[data-arrow]')});
+      for(const part of g.geom){
+        const d=part.map(([x,y],i)=>(i?'L':'M')+(42+x*154/span)+' '+(37-y*154/span)).join(' ');
+        drawing+='<path d="'+d+'" fill="none" stroke="'+s.stroke+'" stroke-width="'+safeWeight+'"/>';
+      }
+    }
    }else{
     drawing='<path d="M24 37H216" stroke="'+s.stroke+'" stroke-width="'+safeWeight+'" stroke-dasharray="'+dash+'"/>';
     if(s.arrowEnd!=='none')drawing+='<path d="m200 26 16 11-16 11" fill="'+(s.arrowEnd==='filled'?s.stroke:'none')+'" stroke="'+s.stroke+'" stroke-width="'+Math.max(1,safeWeight)+'"/>';
@@ -139,10 +156,21 @@ function open(L,idx){
     if(S.projectId!==project||window.GeoMineSessionAutosave?.state.generation!==generation||!S.layers.includes(L)||L.features[idx]!==f)throw Error('O projeto ou a feição mudou. Abra o estilo novamente.');
     if(JSON.stringify(B.getStyle(L,idx))!==initialStamp)throw Error('O estilo mudou durante a edição. Abra a janela novamente.');
     if(!bg.querySelector('form').reportValidity())return;
-    B.edit(L,idx,collect());close();toast('Estilo aplicado somente à feição. Ctrl+Z desfaz.');
+    const edited=collect(),next=clone(initial);
+    for(const part of ['style','point']){
+      if(!edited[part])continue;
+      for(const key of changedStyleKeys(formBaseline[part],edited[part]))next[part][key]=edited[part][key];
+    }
+    let geometry=null;
+    if(cad){
+      const arrow=value('[data-arrow]'),arrowSize=cad.decimalInput(value('[data-arrow-size]'));
+      if(cadInitial.arrow!==f.props.SETA||cadInitial.arrowSize!==cad.arrowSizeOf(f.props))throw Error('As setas desta cota mudaram. Abra o estilo novamente.');
+      if(arrow!==cadInitial.arrow||arrowSize!==cadInitial.arrowSize)geometry=cad.resizedDimension(L,f,{arrow,arrowSize});
+    }
+    B.edit(L,idx,next,geometry);close();toast('Estilo aplicado somente à feição. Ctrl+Z desfaz.');
    }catch(error){$('[data-error]').textContent=error.message||String(error);}
   };
-  preview();return true;
+  preview();const formBaseline=clone(draft);return true;
  }catch(error){toast(error.message||String(error));return false;}
 }
 window.GeoMineFeatureStyleEditor={open,close,icon};

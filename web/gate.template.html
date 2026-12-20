@@ -113,7 +113,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult,
          signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail,
-         onAuthStateChanged, signOut, reauthenticateWithPopup }
+         onAuthStateChanged, signOut, reauthenticateWithPopup, reauthenticateWithRedirect }
   from 'https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection, onSnapshot, writeBatch, serverTimestamp }
   from 'https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js';
@@ -142,6 +142,43 @@ function criaErro(codigo, mensagem, detalhes){
   erro.code = codigo;
   if(detalhes !== undefined) erro.details = detalhes;
   return erro;
+}
+
+const DRIVE_ABRIR='geomine.drive.abrir.redirect.v1';
+const DRIVE_GRAVACAO='geomine.drive.gravacao.v1',DRIVE_RECUSAS='geomine.drive.leitura.recusas.v1';
+const conclusoesDrive=new WeakMap();
+let saindoParaDrive=null;
+
+function abaGoogleAndroid(){
+  return location.origin==='https://'+firebaseConfig.authDomain&&
+    window.GeoMineProjectTabSession?.androidDriveBrowser?.()===true;
+}
+function consumirAberturaDrive(){
+  try{
+    const raw=sessionStorage.getItem(DRIVE_ABRIR);
+    if(!raw)return null;
+    sessionStorage.removeItem(DRIVE_ABRIR);
+    const q=JSON.parse(raw),idade=Date.now()-q.at;
+    if(abaGoogleAndroid()&&typeof q.owner==='string'&&q.owner&&typeof q.tabId==='string'&&q.tabId&&
+        Number.isFinite(q.at)&&idade>=0&&idade<30*60000&&typeof q.write==='boolean'&&typeof q.readOnly==='boolean')
+      return q;
+  }catch(_){}
+  return null;
+}
+function falhaPermissaoDrive(error,readOnly,escrita,pediuGravacao){
+  const codigo=String(error?.code||'');
+  if(!codigo||/network-request-failed|popup-blocked|popup-closed-by-user|cancelled-popup-request|redirect-cancelled-by-user|user-cancelled|web-storage-unsupported|missing-initial-state/.test(codigo))return;
+  try{
+    if(readOnly){
+      const recusa=JSON.parse(localStorage.getItem(DRIVE_RECUSAS)||'null')||{n:0,at:0};
+      localStorage.setItem(DRIVE_RECUSAS,JSON.stringify({n:(Date.now()-recusa.at<600000?recusa.n:0)+1,at:Date.now()}));
+    }
+    if(!escrita&&pediuGravacao)localStorage.removeItem(DRIVE_GRAVACAO);
+  }catch(_){}
+}
+function informarRetornoDrive(texto){
+  if(typeof window.toast==='function')window.toast(texto);
+  else aviso(texto,'erro');
 }
 
 function criaGeoMineCloudProvider(firebaseApp, auth){
@@ -210,13 +247,24 @@ function criaGeoMineCloudProvider(firebaseApp, auth){
     }catch(_){}
   }
   setTimeout(aqueceJanelaGoogle,2500);
+  function guardarResultadoDrive(result,owner,write,readOnly){
+    if(usuario().uid!==owner||result?.user?.uid!==owner)throw Error('A conta do projeto mudou.');
+    const token=GoogleAuthProvider.credentialFromResult(result)?.accessToken;
+    if(!token)throw Error(write?'A conta Google não autorizou a gravação no Drive.':'A conta Google não autorizou a leitura do arquivo.');
+    guardaDrive({owner,until:Date.now()+55*60000,token,write});
+    try{
+      if(write)localStorage.setItem(DRIVE_GRAVACAO,owner);
+      if(readOnly)localStorage.removeItem(DRIVE_RECUSAS);
+    }catch(_){}
+    return token;
+  }
   function erroDrive(error){
     const code=String(error?.code||'');
-    const texto=code==='auth/network-request-failed'?'A autorização do Google Drive não respondeu a tempo. Toque de novo no ícone; se repetir, use o ícone do aparelho (tablet) e escolha o arquivo pelo seletor do iPad.'
+    const texto=code==='auth/network-request-failed'?'A autorização do Google Drive não respondeu a tempo. Tente novamente. Para abrir um arquivo já baixado, escolha Abrir → Neste aparelho.'
       :code==='auth/popup-blocked'?'O navegador bloqueou a janela de autorização do Google. Permita pop-ups para o GeoMine e toque de novo.'
       :code==='auth/popup-closed-by-user'||code==='auth/cancelled-popup-request'||code==='auth/user-cancelled'?'A autorização do Google Drive não foi concluída.'
       :code==='auth/user-mismatch'?'A conta Google escolhida não é a conta desta sessão do GeoMine. Escolha a mesma conta do login.'
-      :code==='auth/web-storage-unsupported'?'Este navegador bloqueou o armazenamento que a autorização do Google usa. Use o ícone do aparelho (tablet) e escolha o arquivo pelo seletor do iPad.'
+      :code==='auth/web-storage-unsupported'?'Este navegador bloqueou o armazenamento que a autorização do Google usa. Para abrir um arquivo já baixado, escolha Abrir → Neste aparelho.'
       :'';
     if(!texto)return error;
     const amigavel=new Error(texto);amigavel.code=code;amigavel.cause=error;return amigavel;
@@ -226,6 +274,7 @@ function criaGeoMineCloudProvider(firebaseApp, auth){
     capabilities:{drive:true,projectUpdates:true,claudeControl:true},
     get user(){ return perfil(); },
     get drivePickerConfig(){return {appId:firebaseConfig.messagingSenderId,key:firebaseConfig.pickerBrowserKey};},
+    hasDriveReadAccess(){return !!driveGuardado(usuario().uid,false);},
     clearDriveAccess(rejected){
       if(!rejected||driveSession?.token===rejected)driveSession=null;
       for(const store of driveStores)try{
@@ -251,9 +300,9 @@ function criaGeoMineCloudProvider(firebaseApp, auth){
        hora o acesso serve a todas as abas do aparelho (driveGuardado). */
     async driveAccess(interactive, options){
       const escrita=!!(options&&options.write);
-      const user=usuario(),gravaKey='geomine.drive.gravacao.v1';
+      const user=usuario();
       let jaGrava=false;
-      try{jaGrava=localStorage.getItem(gravaKey)===user.uid;}catch(_){}
+      try{jaGrava=localStorage.getItem(DRIVE_GRAVACAO)===user.uid;}catch(_){}
       const pedeGravacao=escrita||jaGrava;
       const saved=driveGuardado(user.uid,escrita);
       if(saved)return saved.token;
@@ -267,31 +316,38 @@ function criaGeoMineCloudProvider(firebaseApp, auth){
          Se o Google recusar o pedido duas vezes seguidas, as tentativas dos
          sete dias seguintes pedem só o acesso por arquivo, para que Abrir do
          Drive continue funcionando. */
-      const recusaKey='geomine.drive.leitura.recusas.v1';
       let recusa={n:0,at:0};
-      try{recusa=JSON.parse(localStorage.getItem(recusaKey)||'null')||recusa;}catch(_){}
+      try{recusa=JSON.parse(localStorage.getItem(DRIVE_RECUSAS)||'null')||recusa;}catch(_){}
       const soArquivo=pedeGravacao||(recusa.n>=2&&Date.now()-recusa.at<7*86400000);
       if(!soArquivo)provider.addScope('https://www.googleapis.com/auth/drive.readonly');
       provider.setCustomParameters({login_hint:user.email});
+      const aba=window.GeoMineProjectTabSession;
+      if(options?.openProject===true&&!escrita&&abaGoogleAndroid()&&aba?.allowDriveRedirect?.()){
+        if(saindoParaDrive)throw new DOMException('A autorização já foi iniciada.','AbortError');
+        const q={owner:user.uid,tabId:aba.state().tabId,at:Date.now(),write:pedeGravacao,readOnly:!soArquivo};
+        try{sessionStorage.setItem(DRIVE_ABRIR,JSON.stringify(q));}
+        catch(_){throw Error('O navegador não conseguiu guardar o retorno do Google. Para abrir um projeto baixado, escolha Abrir → Neste aparelho.');}
+        saindoParaDrive=q;
+        try{
+          informarRetornoDrive('Abrindo a autorização do Google Drive nesta aba…');
+          await reauthenticateWithRedirect(user,provider);
+        }catch(error){
+          if(saindoParaDrive===q){
+            saindoParaDrive=null;consumirAberturaDrive();
+            falhaPermissaoDrive(error,q.readOnly,false,q.write);
+          }
+          throw erroDrive(error);
+        }
+        throw new DOMException('Continuando no Google Drive.','AbortError');
+      }
       let result;
       try{result=await reauthenticateWithPopup(user,provider);}
       catch(error){
-        // Falha de rede ou janela fechada não é recusa da permissão de leitura.
-        const recusou=!/network-request-failed|popup-blocked|popup-closed-by-user|cancelled-popup-request|web-storage-unsupported/.test(String(error?.code||''));
-        if(!soArquivo&&recusou)
-          try{localStorage.setItem(recusaKey,JSON.stringify({n:(Date.now()-recusa.at<600000?recusa.n:0)+1,at:Date.now()}));}catch(_){}
-        // A gravação foi pedida junto, sem a pessoa estar salvando, e o Google recusou: a próxima tentativa pede só a leitura.
-        if(!escrita&&jaGrava&&recusou)try{localStorage.removeItem(gravaKey);}catch(_){}
+        falhaPermissaoDrive(error,!soArquivo,escrita,pedeGravacao);
         aqueceJanelaGoogle();
         throw erroDrive(error);
       }
-      if(!soArquivo)try{localStorage.removeItem(recusaKey);}catch(_){}
-      if(auth.currentUser?.uid!==user.uid||result.user.uid!==user.uid)throw Error('A conta do projeto mudou.');
-      const token=GoogleAuthProvider.credentialFromResult(result)?.accessToken;
-      if(!token)throw Error(escrita?'A conta Google não autorizou a gravação no Drive.':'A conta Google não autorizou a leitura do arquivo.');
-      guardaDrive({owner:user.uid,until:Date.now()+55*60000,token,write:pedeGravacao});
-      if(pedeGravacao)try{localStorage.setItem(gravaKey,user.uid);}catch(_){}
-      return token;
+      return guardarResultadoDrive(result,user.uid,pedeGravacao,!soArquivo);
     },
 
     /* ATUALIZAÇÕES DE PROJETO ENTREGUES AO DONO (coleção projectUpdates)
@@ -381,8 +437,9 @@ function criaGeoMineCloudProvider(firebaseApp, auth){
       await deleteDoc(doc(db, 'claudeSessions', id));
     },
 
-    dispose(){ api.clearDriveAccess(); }
+    dispose(){ conclusoesDrive.delete(api);api.clearDriveAccess(); }
   };
+  conclusoesDrive.set(api,guardarResultadoDrive);
   return Object.freeze(api);
 }
 
@@ -485,6 +542,23 @@ try{
     }catch(_){return false;}
   }
   const voltandoDoGoogle=consumirTentativaGoogle();
+  const aberturaDrive=consumirAberturaDrive();
+  async function concluirAberturaDrive(result,q){
+    if(!result||result.operationType!=='reauthenticate'||result.providerId!=='google.com'||
+       !dominioOk(result.user?.email)||!result.user?.emailVerified||result.user.uid!==q.owner||
+       auth.currentUser?.uid!==q.owner){
+      informarRetornoDrive('O Google Drive não confirmou a autorização desta conta. Toque em Abrir para tentar novamente.');
+      return;
+    }
+    const aba=window.GeoMineProjectTabSession;
+    if(!aba)return;
+    await aba.ready;
+    const estado=aba.state(),provedor=window.GeoMineCloudProvider,concluir=conclusoesDrive.get(provedor);
+    if(!estado.ready||estado.tabId!==q.tabId||estado.ownerUid!==q.owner||auth.currentUser?.uid!==q.owner||!concluir||
+       Date.now()-q.at>=30*60000)return;
+    concluir(result,q.owner,q.write,q.readOnly);
+    if(aba.allowDriveRedirect())await aba.openDrive();
+  }
   let abrindoGoogle=false;
   function respostaGoogleIncompleta(texto){
     el('gmCarregando').style.display='none';
@@ -525,7 +599,7 @@ try{
   // Nos aparelhos Apple e desktops Windows que já usavam a janela do Google, mantenha a sessão na origem do projeto.
   const plataforma=navigator.userAgentData?.platform||navigator.platform||'';
   const janelaHabitual=origemPrincipal&&!/Android|SamsungBrowser/i.test(navigator.userAgent)&&
-    (/Mac|iPad|iPhone|iPod|iOS/i.test(plataforma)||(/Win/i.test(plataforma)&&!navigator.maxTouchPoints));
+    (/Mac|iPad|iPhone|iPod|iOS/i.test(plataforma)||/Win/i.test(plataforma));
   el('gmBtGoogle').onclick=janelaHabitual?()=>tenta(async()=>{
     try{await signInWithPopup(auth,provider);}
     catch(erro){
@@ -535,6 +609,10 @@ try{
   }):abrirGoogle;
   window.addEventListener('pageshow',evento=>{
     // Voltar pelo histórico pode restaurar este documento, inclusive seus botões desabilitados.
+    if(evento.persisted&&saindoParaDrive){
+      saindoParaDrive=null;consumirAberturaDrive();
+      informarRetornoDrive('A autorização do Google Drive foi interrompida. Toque em Abrir para tentar novamente.');
+    }
     if(evento.persisted&&abrindoGoogle){
       consumirTentativaGoogle();abrindoGoogle=false;trava(false);
       if(!auth.currentUser)aviso('A entrada com o Google foi interrompida. Você pode tentar novamente.');
@@ -550,6 +628,7 @@ try{
   }
   getRedirectResult(auth).then(resultado=>{
     clearTimeout(esperaPeloRetorno);
+    if(aberturaDrive&&!voltandoDoGoogle)return concluirAberturaDrive(resultado,aberturaDrive);
     if(resultado?.user||auth.currentUser||abrindoGoogle)return;
     if(voltandoDoGoogle){
       respostaGoogleIncompleta('A entrada voltou sem uma sessão confirmada. Você pode tentar novamente.');
@@ -558,7 +637,10 @@ try{
     }
   }).catch(erro=>{
     clearTimeout(esperaPeloRetorno);
-    if(!abrindoGoogle)erroDeEntradaGoogle(erro);
+    if(aberturaDrive&&!voltandoDoGoogle){
+      if(auth.currentUser?.uid===aberturaDrive.owner)falhaPermissaoDrive(erro,aberturaDrive.readOnly,false,aberturaDrive.write);
+      informarRetornoDrive('A autorização do Google Drive não foi concluída. Toque em Abrir para tentar novamente ou escolha Neste aparelho.');
+    }else if(!abrindoGoogle)erroDeEntradaGoogle(erro);
   });
 
   let saindo = false;

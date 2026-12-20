@@ -6,6 +6,8 @@
    ========================================================================== */
 let plid = 1;
 S.plates = [];
+S.figures=[]; S.figureId=null;
+S.plateTotals = {};
 S.plateId = null;
 
 /* ===========================================================================
@@ -216,6 +218,7 @@ function malhaParseSTL(buf){
 }
 /* Cria a Superfície TIN a partir da malha importada. */
 async function malhaCriaSuperficieTIN(M,nome){
+  const treeDestination=destinoNaArvore();
   if(!M.xs.length||M.tri.length<3)throw new Error('malha sem triângulos válidos');
   let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
   for(let i=0;i<M.xs.length;i++){
@@ -233,7 +236,7 @@ async function malhaCriaSuperficieTIN(M,nome){
   const pos=new Float32Array(M.xs.length*3);
   for(let i=0;i<M.xs.length;i++){pos[3*i]=M.xs[i];pos[3*i+1]=M.ys[i];pos[3*i+2]=M.zs[i];}
   r._tinMesh={positions:pos,indices:M.tri};
-  S.rasters.push(r);renderRaster(r);
+  addProjectRaster(r,null,treeDestination);renderRaster(r);
   try{refreshUI();}catch(e){}
   try{if(typeof zoomToRaster==='function')zoomToRaster(r);}catch(e){}
   return r;
@@ -665,7 +668,9 @@ function solRegistra(grupo, info){
   if(!sol){
     const id=solNovoId(), base=recorte?.nome||info.nome||('Sólido '+id.slice(3));
     const nome=solNomeDisponivel(base,new Set(S.solidos.map(s=>s.nome)));
-    sol={id,nome,criado:new Date().toISOString()}; S.solidos.push(sol);
+    const destino=Object.hasOwn(info,'treeDestination')?info.treeDestination:destinoNaArvore();
+    sol={id,nome,criado:new Date().toISOString()};S.solidos.push(sol);
+    placeNewTreeProduct(sol,null,destino);
   }else{try{solRemoveDaCena(sol);}catch(e){}}
   Object.assign(sol,{
     recorteCava2:recorte?.chave,nomeDoRecorte:recorte?.nome,
@@ -1891,6 +1896,7 @@ function listaOrtofotosCarregadas(){
   };
   (Array.isArray(S.ortofotos)?S.ortofotos:[]).forEach((o,i)=>add(o.id!=null?o.id:'arquivo:'+i,o));
   if(S.img)add('principal',S.img);
+  for(const r of S.rasters||[]){const foto=r.src?.ortofotoSuperficie;if(foto)add(foto.id,foto);}
   return out;
 }
 function registraOrtoParaDrape(I){
@@ -2618,7 +2624,7 @@ function propPagina1(tot){
 }
 
 /* ---- PÁGINA 2: metodologia + mapa --------------------------------------- */
-function propPagina2(tot){
+function propPagina2(tot, mapPages){
   const P=PROP_A4, D=propGet();
   let s=propMoldura(2,tot,'Metodologia e localização');
   let y=P.MT+8;
@@ -2639,6 +2645,7 @@ function propPagina2(tot){
   s+=`<rect x="${mx}" y="${y}" width="${mw}" height="${mh}" fill="#fff" `+
      `stroke="${PROP_COR.linha}" stroke-width="0.3"/>`;
   if(D.mapa){
+    if(mapPages)mapPages[1]=pdfFigureInBox(D.mapaReferencia,mx,y,mw,mh);
     /* o mapa vem do modo Figura do próprio Layout, encaixado sem distorcer */
     s+=`<image x="${mx}" y="${y}" width="${mw}" height="${mh}" `+
        `preserveAspectRatio="xMidYMid meet" href="${D.mapa}" xlink:href="${D.mapa}"/>`;
@@ -2787,9 +2794,9 @@ function propPagina4(tot){
 }
 
 /* ---- montagem das páginas ------------------------------------------------ */
-function propPaginasSVG(){
+function propPaginasSVG(mapPages){
   const P=PROP_A4, tot=4;
-  const corpos=[propPagina1(tot),propPagina2(tot),propPagina3(tot),propPagina4(tot)];
+  const corpos=[propPagina1(tot),propPagina2(tot,mapPages),propPagina3(tot),propPagina4(tot)];
   return corpos.map(c=>
     `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" `+
     `viewBox="0 0 ${P.W} ${P.H}" width="${P.W}mm" height="${P.H}mm">`+
@@ -2815,23 +2822,28 @@ function propBuild(){
 /* ---- captura do mapa: usa o MODO FIGURA do próprio Layout ---------------- */
 async function propCapturaMapa(){
   const modo=S.loMode;
+  let origin;
   try{
     if(typeof showLoad==='function') showLoad('Gerando o mapa de localização…');
-    S.loMode='fig';
-    await buildLayout();                     // render do modo Figura
-    if(!S._lastSVG) throw new Error('nada visível para plotar');
-    /* embutido como data-URI: o PDF rasteriza a página inteira e o mapa
-       acompanha na mesma resolução, sem depender de arquivo externo */
-    const b64=btoa(unescape(encodeURIComponent(S._lastSVG)));
-    propGet().mapa='data:image/svg+xml;base64,'+b64;
+    if(modo==='a4')plateCapture();
+    S.loMode='fig';figureEnsure();figureApply(figureCurrent());
+    origin=layoutExportOrigin();
+    const frame=await layoutExportFrame(300,origin);
+    origin.check();
+    const b64=btoa(unescape(encodeURIComponent(frame.svg)));
+    Object.assign(propGet(),{mapa:'data:image/svg+xml;base64,'+b64,
+      mapaReferencia:{map:frame.geo,PW:frame.paper.PW,PH:frame.paper.PH}});
     if(typeof toast==='function') toast('Mapa inserido na proposta');
   }catch(e){
     if(typeof toast==='function') toast('Não foi possível gerar o mapa: '+e.message);
   }finally{
     if(typeof hideLoad==='function') hideLoad();
-    S.loMode=modo||'prop';
-    if(S.loMode==='prop') propBuild(); else await buildLayout();
-    if(typeof syncLoBtns==='function') syncLoBtns();
+    if(origin?.active()){
+      S.loMode=modo||'prop';
+      if(modo==='a4'){const pl=S.plates.find(p=>p.id===S.plateId);if(pl)plateApply(pl);}
+      if(S.loMode==='prop') propBuild(); else await buildLayout();
+      if(typeof syncLoBtns==='function') syncLoBtns();
+    }
   }
 }
 
@@ -2854,26 +2866,30 @@ function propRasteriza(svg, dpi){
     img.src=url;
   });
 }
+async function propPDFFile(origin){
+  origin.check();
+  const P=PROP_A4, mapPages=[], pgs=propPaginasSVG(mapPages), pages=[], D=propGet();
+  const nome='Proposta_'+(D.numero||'CCM').replace(/[^\w\-]+/g,'_')+
+    (D.cliente?'_'+D.cliente.replace(/[^\w\-]+/g,'_'):'')+'.pdf';
+  for(let i=0;i<pgs.length;i++){
+    if(typeof showLoad==='function')showLoad(`Gerando página ${i+1}/${pgs.length}…`);
+    const cv=await propRasteriza(pgs[i],300);
+    origin.check();
+    pages.push({jpeg:b64ToBytes(cv.toDataURL('image/jpeg',0.92).split(',')[1]),
+      PW:P.W,PH:P.H,pxW:cv.width,pxH:cv.height,geo:mapPages[i]});
+  }
+  const mapa=mapPages.some(Boolean)?' · mapa georreferenciado':'';
+  return {blob:buildPDFmulti(pages),nome,descricao:`Proposta em PDF · ${pages.length} páginas A4 · 300 dpi${mapa}`};
+}
 async function propExportPDF(){
   try{
-    if(typeof showLoad==='function') showLoad('Gerando a proposta em PDF…');
-    const P=PROP_A4, pgs=propPaginasSVG(), pages=[];
-    for(let i=0;i<pgs.length;i++){
-      if(typeof showLoad==='function') showLoad(`Gerando página ${i+1}/${pgs.length}…`);
-      const cv=await propRasteriza(pgs[i],300);
-      pages.push({jpeg:b64ToBytes(cv.toDataURL('image/jpeg',0.92).split(',')[1]),
-        PW:P.W, PH:P.H, pxW:cv.width, pxH:cv.height});
-    }
-    const blob=buildPDFmulti(pages);
-    if(typeof hideLoad==='function') hideLoad();
-    const D=propGet();
-    const nome='Proposta_'+(D.numero||'CCM').replace(/[^\w\-]+/g,'_')+
-      (D.cliente?'_'+D.cliente.replace(/[^\w\-]+/g,'_'):'');
-    download(blob, nome+'.pdf');
-    if(typeof toast==='function') toast(`Proposta em PDF · ${pages.length} páginas A4 · 300 dpi`);
+    const file=await propPDFFile(layoutExportOrigin());
+    if(typeof hideLoad==='function')hideLoad();
+    download(file.blob,file.nome);
+    if(typeof toast==='function')toast(file.descricao);
   }catch(e){
-    if(typeof hideLoad==='function') hideLoad();
-    if(typeof toast==='function') toast('Falha ao gerar o PDF: '+e.message);
+    if(typeof hideLoad==='function')hideLoad();
+    if(typeof toast==='function')toast('Falha ao gerar o PDF: '+e.message);
   }
 }
 
@@ -2930,7 +2946,7 @@ function propPainelSync(){
   const b2=document.getElementById('btnPropPDF'); if(b2) b2.onclick=propExportPDF;
   const b3=document.getElementById('btnPropReset'); if(b3) b3.onclick=()=>{
     if(!confirm('Restaurar todos os campos da proposta para o padrão?')) return;
-    const mapa=propGet().mapa; S.prop=propDefault(); S.prop.mapa=mapa;
+    const {mapa,mapaReferencia}=propGet(); S.prop={...propDefault(),mapa,mapaReferencia};
     propPainelSync(); propBuild();
   };
 }
@@ -2938,10 +2954,174 @@ function propPainelSync(){
 /* campos do selo/planta que pertencem a cada prancha */
 const PLATE_FIELDS = ['loBasemap','loTitle','loSub','loScale','loGrid','loPaper','loSeloPaper',
   'loArea','loCli','loLoc','loRT','loDes','loExec','loNum','loCont','loRevN','loFolha','loFS',
-  'loLegSc','loLegFS','loCoordFS','loBarFS','loBarSc','loSym','loLegColGap','loMapSym','loDash','loDashGap','loTxt','loCartFS','loTitFS','loLegPos','loBarPasso'];
+  'loLegSc','loLegFS','loCoordFS','loBarFS','loBarSc','loSym','loLegColGap','loLegRowSpacing','loMapSym','loDash','loDashGap','loTxt','loCartFS','loTitFS','loLegPos','loBarPasso'];
 const PLATE_CHECKS = ['loScaleAuto','loGridAuto','loFitW','loCoords',
   'loCoordTop','loCoordBottom','loCoordLeft','loCoordRight',
   'loCart','loSat','loLegend','loGroupNumbers','loLegOut','loBarAuto'];
+
+/* As figuras guardam suas próprias composições. A faixa de abas também atende às pranchas. */
+const FIGURE_FIELDS = PLATE_FIELDS.filter(id => !['loSeloPaper','loArea','loCli','loLoc','loRT',
+  'loDes','loExec','loNum','loCont','loRevN','loFolha','loFS'].includes(id)).concat(['loFigW','loFigH','loMar','loPad']).filter(id=>document.getElementById(id));
+const figureControl = id => document.getElementById(id);
+function figureCurrent() { return S.figures.find(fig => fig.id === S.figureId); }
+function figureName(fig, index) {
+  if (fig.autoName!==true && fig.name) return fig.name;
+  return 'Figura '+((index ?? S.figures.indexOf(fig))+1);
+}
+function figureRead() {
+  return {f:Object.fromEntries(FIGURE_FIELDS.map(id => [id,figureControl(id).value])),
+    c:Object.fromEntries(PLATE_CHECKS.map(id => [id,figureControl(id).checked])),
+    center:S.loCenter?.slice() || null, mapSymbols:layoutSymbolConfig(S.layoutMapSymbols),
+    legendVis:S._figLegendVis || {}, frozenState:S._figFrozenState || null};
+}
+function figureCapture() {
+  const fig=figureCurrent();
+  if (S.loMode==='fig' && fig) Object.assign(fig,figureRead());
+}
+function figureCopy(fig) {
+  return {f:{...fig.f},c:{...fig.c},center:fig.center?.slice() || null,
+    mapSymbols:layoutSymbolConfig(fig.mapSymbols),legendVis:{...fig.legendVis},
+    frozenState:window.GeoMineLayoutLive?.serializeState(fig.frozenState) || null};
+}
+function figureEnsure() {
+  if (!S.figures.length) {
+    const fig={id:crypto.randomUUID(),autoName:true,...figureRead()};
+    S.figures.push(fig); S.figureId=fig.id;
+  }
+  if (!figureCurrent()) S.figureId=S.figures[0].id;
+}
+function figureApply(fig) {
+  for (const id of FIGURE_FIELDS) if (fig.f[id]!=null) figureControl(id).value=fig.f[id];
+  if(fig.f.loLegRowSpacing==null)figureControl('loLegRowSpacing').value=figureControl('loLegRowSpacing').defaultValue;
+  for (const id of PLATE_CHECKS) if (fig.c[id]!=null) figureControl(id).checked=fig.c[id];
+  S.loCenter=fig.center?.slice() || null;
+  S.layoutMapSymbols=layoutSymbolConfig(fig.mapSymbols);
+  S._figLegendVis=fig.legendVis || (fig.legendVis={});
+  S._figFrozenState=fig.frozenState || null; S._figFrozenVis=S._figFrozenState?.vis || null;
+  figureControl('layoutQuickPanel').classList.remove('open');
+  const fit=figureControl('loFitW'), auto=figureControl('loScaleAuto');
+  figureControl('loScale').readOnly=fit.checked||auto.checked;
+  figureControl('loScale').style.opacity=fit.checked||auto.checked ? '.55' : '1';
+  figureControl('loBarPasso').disabled=figureControl('loBarAuto').checked;
+  window.loCoordUISync?.();
+  layoutCoordFontRestore({coordFS:fig.f.loCoordFS,coordV:LAYOUT_COORD_VERSAO});
+  for (const id of ['loFigW','loFigH','loLegSc','loLegFS','loBarFS','loBarSc','loSym',
+      'loLegColGap','loLegRowSpacing','loMapSym','loDash','loDashGap','loTxt','loCartFS','loTitFS'])
+    figureControl(id)?.dispatchEvent(new Event('input'));
+  layoutViewControlsSync();
+}
+function figureActivate(id) {
+  const fig=S.figures.find(item => item.id===id); if (!fig) return;
+  const changed=S.figureId!==id||S.loMode!=='fig';
+  S.figureId=id; S.loMode='fig'; S._loPick=false;
+  figureApply(fig); syncLoBtns(); buildLayout();
+  if(changed)window.GeoMineSessionAutosave?.markDirty?.('figura ativa');
+}
+function figureEnter() {
+  if (S.loMode==='a4') plateCapture();
+  else figureCapture();
+  figureEnsure();
+  figureActivate(S.figureId);
+}
+function figureAdd() {
+  figureEnsure(); figureCapture();
+  const fig={id:crypto.randomUUID(),autoName:true,...figureCopy(figureCurrent())};
+  S.figures.push(fig);
+  figureActivate(fig.id);
+  document.querySelector('#plateTabs .ptab.on')?.focus({preventScroll:true});
+}
+function figureSize(fields) {
+  const preset=PAPER[fields?.loPaper];
+  return preset ? preset : [Number(fields?.loFigW)||160,Number(fields?.loFigH)||0];
+}
+function figureDimensionsLabel(fig) {
+  const fields=fig.id===S.figureId && S.loMode==='fig' ? {
+    loPaper:figureControl('loPaper').value,loFigW:figureControl('loFigW').value,loFigH:figureControl('loFigH').value
+  } : fig.f;
+  const [w,h]=figureSize(fields), n=v=>v.toLocaleString('pt-BR');
+  return h ? n(w)+' × '+n(h)+' mm' : n(w)+' mm · alt. auto';
+}
+function figureForm(action,source) {
+  figureCapture();
+  const dialog=figureControl('loFigureDialog'),form=dialog.querySelector('form');
+  const name=form.elements.figureName,width=form.elements.figureWidth,height=form.elements.figureHeight;
+  const [w,h]=figureSize(source.f),project=S.projectId;
+  const automaticName='Figura '+(S.figures.indexOf(source)+(action==='copy'?2:1));
+  const op={copy:['Duplicar figura','Duplicar'],edit:['Editar figura','Aplicar']}[action];
+  figureControl('loFigureDialogTitle').textContent=op[0];form.querySelector('[type=submit]').textContent=op[1];
+  name.value=action==='copy' ? automaticName : figureName(source);
+  width.value=String(w);height.value=h?String(h):'';
+  form.onsubmit=event=>{
+    event.preventDefault();const title=name.value.trim();
+    if (!title) {name.focus();return;} if (!form.reportValidity()) return;
+    dialog.classList.remove('on');
+    if (S.projectId!==project || S.loMode!=='fig' || !S.figures.includes(source)) return;
+    figureCapture();
+    const target=action==='edit' ? source : {id:crypto.randomUUID(),...figureCopy(source)};
+    target.autoName=title===automaticName;
+    if(target.autoName)delete target.name;else target.name=title;
+    const newH=height.valueAsNumber || 0;
+    if (width.valueAsNumber!==w || newH!==h || !PAPER[target.f.loPaper]) {
+      target.f.loPaper='auto';target.f.loFigW=String(width.valueAsNumber);target.f.loFigH=String(newH);
+    }
+    if (action==='copy') S.figures.splice(S.figures.indexOf(source)+1,0,target);
+    figureActivate(target.id);window.GeoMineSessionAutosave?.markDirty?.('figuras do layout');
+    document.querySelector('#plateTabs .ptab.on')?.focus({preventScroll:true});
+  };
+  dialog.classList.add('on'); name.focus(); name.select();
+}
+function figureRemove(fig) {
+  if (S.figures.length<=1) {toast('Mantenha pelo menos uma figura no projeto.');return;}
+  if (!confirm('Remover a figura “'+figureName(fig)+'”?')) return;
+  const index=S.figures.indexOf(fig);if (index<0) return;
+  S.figures.splice(index,1);
+  if (S.figureId===fig.id) figureActivate(S.figures[Math.min(index,S.figures.length-1)].id);
+  else renderPlateTabs();
+  window.GeoMineSessionAutosave?.markDirty?.('figura removida');
+}
+// Na versão anterior, abrir o modo Figura criava cópias das pranchas, e apenas
+// visitá-las já materializava os controles. Recupere como figuras independentes
+// as configurações distintas; uma cópia que só espelhava a prancha é dispensável.
+function figureMatchesLegacyPaper(fig, paper, bases) {
+  if (!paper || fig.name || fig.frozenState) return false;
+  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  if (!same(fig.center||null,paper.center||null) || !same(fig.legendVis||{},paper.legendVis||{}) ||
+      !same(layoutSymbolConfig(fig.mapSymbols),layoutSymbolConfig(paper.mapSymbols))) return false;
+  return bases.some(base=>{
+    const expected=id=>id==='loPaper' ? base.f[id] : (paper.f?.[id] ?? base.f[id]);
+    const check=id=>paper.c?.[id] ?? base.c[id];
+    const checksMatch=PLATE_CHECKS.every(id=>fig.c[id]===check(id==='loFitW'?'loScaleAuto':id));
+    return checksMatch && FIGURE_FIELDS.every(id=>{
+      if (id==='loScale' && fig.c.loScaleAuto || id==='loGrid' && fig.c.loGridAuto) return true;
+      return String(fig.f[id]??'')===String(expected(id)??'');
+    });
+  });
+}
+function figureRestoreProject(d) {
+  const saved=(Array.isArray(d.figures)?d.figures:[]).filter(fig=>fig && typeof fig.id==='string' && fig.f && fig.c && !fig.fromPaper);
+  const bases=saved.filter(fig=>fig.sourceId==null);
+  const sheets=new Map(S.plates.map(pl=>[pl.id,pl]));
+  S.figures=[];
+  for (const old of saved) {
+    const {sourceId,fromPaper,...fig}=old;
+    if (sourceId!=null) {
+      const paper=sheets.get(sourceId);
+      if (figureMatchesLegacyPaper(fig,paper,bases)) continue;
+      // O nome explícito identifica uma edição. Os nomes herdados da planta
+      // dão lugar à numeração do modo Figura, inclusive nas exportações.
+      if (!fig.name || fig.name===paper?.name) fig.autoName=true;
+    }
+    if (fig.autoName==null) fig.autoName=!fig.name || /^Figura [1-9]\d*$/.test(fig.name);
+    if (fig.autoName) delete fig.name;
+    S.figures.push(fig);
+  }
+  S.figureId=d.figureId; S.loCenter=null;
+  figureEnsure();
+  const mode=d.screen?.layout?.mode;
+  const paper=mode==='a4' && S.plates.find(pl=>pl.id===S.plateId);
+  S.loMode=paper?'a4':mode==='prop'?'prop':'fig';
+  if (paper) plateApply(paper,true,true); else figureApply(figureCurrent());
+}
 
 /* ===========================================================================
    CAIXA DE TEXTO DA LEGENDA (prancha A3)
@@ -3108,7 +3288,8 @@ function layoutPlateStateClone(base){
     legendVis:base&&base.legendVis?{...base.legendVis}:{}};
 }
 
-function plateCapture(op){                     // UI -> prancha ativa
+function plateCapture(op){                     // UI -> composição ativa
+  if(S.loMode!=='a4'){ if(S.loMode==='fig') figureCapture(); return; }
   const pl = S.plates.find(p=>p.id===S.plateId);
   if(!pl) return;
   pl.f = {};
@@ -3121,11 +3302,13 @@ function plateCapture(op){                     // UI -> prancha ativa
 }
 function plateApply(pl, semState, deferRefresh){ // prancha -> UI
   layoutPresentationDefaults({basemap:pl.f?.loBasemap,sat:pl.c?.loSat});
+  plateUpdateNumbers();
   PLATE_FIELDS.forEach(id=>{
     const e=document.getElementById(id);
-    if(e && id==='loFolha') e.value=pl.f?.loFolha??'';
-    else if(e && pl.f && pl.f[id]!=null) e.value=pl.f[id];
+    if(e && pl.f && pl.f[id]!=null) e.value=pl.f[id];
+    else if(id==='loLegRowSpacing')e.value=e.defaultValue;
   });
+  document.getElementById('loLegRowSpacingv').textContent=(+document.getElementById('loLegRowSpacing').value).toFixed(1).replace('.',',')+'×';
   layoutCoordFontRestore({coordFS:pl.f?.loCoordFS,legFS:pl.f?.loLegFS,legSc:pl.f?.loLegSc,coordV:pl.f?.loCoordV});
   PLATE_CHECKS.forEach(id=>{
     const e=document.getElementById(id);
@@ -3156,7 +3339,7 @@ function plateApply(pl, semState, deferRefresh){ // prancha -> UI
 }
 function plateNew(name, copyFrom){
   const base = copyFrom || S.plates.find(p=>p.id===S.plateId);
-  if(base) plateCapture();
+  if(base && S.loMode==='a4') plateCapture();
   const frozen=layoutPlateStateClone(base);
   const pl = {
     id: plid++,
@@ -3175,9 +3358,9 @@ function plateNew(name, copyFrom){
     pl.vis = {}; allNodes().forEach(n=>{ pl.vis[nodeKey(n.t,n.id)]=n.o.visible!==false; });
     pl.conv=layoutConventionSnapshot();pl.stack=(S.stack||[]).slice();
   }
-  if(!copyFrom) pl.f.loFolha='';
   if(name) pl.f.loArea = name.toUpperCase();
   S.plates.push(pl);
+  plateUpdateNumbers();
   return pl;
 }
 /* Duplica a prancha indicada, mesmo que não seja a ativa: fotografa a ativa
@@ -3191,6 +3374,7 @@ function plateDuplicar(pl){
   S.plates.splice(S.plates.indexOf(pl)+1,0,novo);   // entra logo depois da original
   renderPlateTabs();
   plateGo(novo.id);
+  window.GeoMineSessionAutosave?.markDirty?.('prancha duplicada');
   toast('Prancha duplicada');
 }
 function plateGo(id){
@@ -3214,8 +3398,10 @@ function plateDel(pl){
   if(S.plateId===pl.id){
     const prox=S.plates.find(p=>plateFormato(p)===fmt);
     S.plateId=null;if(prox)plateGo(prox.id);
+  }else{
+    renderPlateTabs();buildLayout();
   }
-  renderPlateTabs();
+  window.GeoMineSessionAutosave?.markDirty?.('prancha removida');
 }
 function plateFormato(pl){
   const papel=pl&&pl.f&&pl.f.loSeloPaper;
@@ -3226,34 +3412,348 @@ function plateDefineFormato(pl,fmt){
   pl.f=pl.f||{};
   pl.f.loSeloPaper=fmt==='a3'?'a3l':'a4p';
 }
-function renderPlateTabs(){
-  const box=document.getElementById('plateTabs'); if(!box) return;
-  box.innerHTML='';
-  const fmt=(S.loMode==='a4')?(S.loPranchaFormato||'a4'):null,
-    lista=fmt?S.plates.filter(pl=>plateFormato(pl)===fmt):S.plates;
-  const lab=document.getElementById('loPlateFormat');
-  if(lab)lab.textContent=(fmt||'A4').toUpperCase();
-  lista.forEach(pl=>{
-    const el=document.createElement('div');
-    el.className='ptab'+(pl.id===S.plateId?' on':'');
-    el.setAttribute('role','tab');el.setAttribute('aria-selected',pl.id===S.plateId?'true':'false');
-    el.innerHTML=`<span class="pn">${esc(pl.name)}</span>`+
-      `<span class="pd" title="Duplicar esta prancha" style="opacity:.6;padding:0 4px">⧉</span>`+
-      `<span class="px" title="Remover">✕</span>`;
-    el.onclick=e=>{ if(e.target.classList.contains('px')||e.target.classList.contains('pd')) return;
-      plateGo(pl.id); };
-    el.querySelector('.pd').onclick=e=>{ e.stopPropagation(); plateDuplicar(pl); };
-    el.querySelector('.px').onclick=e=>{ e.stopPropagation(); plateDel(pl); };
-    el.ondblclick=e=>{
-      e.preventDefault(); e.stopPropagation();
-      const n=prompt('Nome da prancha:', pl.name);
-      if(n && n.trim()){ pl.name=n.trim(); renderPlateTabs();
-        if(pl.id===S.plateId){ plateCapture(); buildLayout(); } }
-    };
-    el.title='Duplo toque para renomear';
-    box.appendChild(el);
-  });
+function platePlannedCount(value) {
+  const total = Number(value);
+  return Number.isSafeInteger(total) && total > 0 ? total : 0;
 }
+
+function plateRestoreTotals(saved, plates) {
+  const totals = {};
+  if (saved && typeof saved === 'object') {
+    for (const format of ['a4', 'a3']) {
+      const n = platePlannedCount(saved[format]);
+      if (n) totals[format] = n;
+    }
+    return totals;
+  }
+  // Um selo antigo podia identificar a primeira folha de um conjunto ainda incompleto.
+  for (const format of ['a4', 'a3']) {
+    const group = plates.filter(p => plateFormato(p) === format);
+    for (const plate of group) {
+      const match = /^\s*\d+\s*(?:\/|de)\s*(\d+)\s*$/i.exec(plate.f?.loFolha || '');
+      const n = platePlannedCount(match?.[1]);
+      if (n > group.length) totals[format] = Math.max(n, totals[format] || 0);
+    }
+  }
+  return totals;
+}
+
+function plateUpdateNumbers() {
+  const groups = {a4:[], a3:[]};
+  for (const sheet of S.plates || []) groups[plateFormato(sheet)].push(sheet);
+  const pad = n => String(n).padStart(2, '0');
+  for (const [format, sheets] of Object.entries(groups)) {
+    const total = Math.max(sheets.length, S.plateTotals?.[format] || 0);
+    sheets.forEach((sheet, index) => {
+      sheet.f ||= {};
+      sheet.f.loFolha = pad(index + 1) + '/' + pad(total);
+    });
+  }
+  const current = (S.plates || []).find(sheet => sheet.id === S.plateId);
+  const field = document.getElementById('loFolha');
+  field.value = current?.f.loFolha || '';
+  const preview = document.querySelector('#sheetWrap [data-layout-role="sheet-number"]');
+  if (current && preview?.dataset.sheetId === encodeURIComponent(current.id)) {
+    const value = preview.querySelector('text');
+    if (value && value.textContent !== field.value) value.textContent = field.value;
+  }
+  const format = plateFormato(current);
+  const expected = document.getElementById('loFolhaPrevista');
+  if (document.activeElement !== expected) expected.value = S.plateTotals?.[format] || '';
+  expected.placeholder = 'Automático (' + groups[format].length + ')';
+  expected.labels[0].textContent = 'Total previsto (' + format.toUpperCase() + ')';
+}
+
+document.getElementById('loFolhaPrevista').addEventListener('input', event => {
+  const input = event.currentTarget;
+  if (!input.validity.valid) return;
+  const current = (S.plates || []).find(sheet => sheet.id === S.plateId);
+  if (!current) return;
+  const format = plateFormato(current);
+  const total = platePlannedCount(input.value);
+  if (input.value && !total) return;
+  S.plateTotals ||= {};
+  if (total) S.plateTotals[format] = total;
+  else delete S.plateTotals[format];
+  renderPlateTabs();
+  if (S.loMode === 'a4') buildLayout();
+  window.GeoMineSessionAutosave?.markDirty?.('total de folhas previsto');
+});
+
+function plateRevealTab(box, tab) {
+  if (!tab || !box.clientWidth) return;
+  const r = tab.getBoundingClientRect(), visible = box.getBoundingClientRect();
+  if (r.left < visible.left) box.scrollLeft += r.left - visible.left;
+  else if (r.right > visible.right) box.scrollLeft += r.right - visible.right;
+}
+
+function plateCreateTab(pl) {
+  const figure=S.loMode==='fig';
+  const el = document.createElement('div');
+  el.className = figure ? 'ptab ptab-figure' : 'ptab';
+  el._plate = pl;
+  el.dataset.plateId = String(pl.id);
+  el.setAttribute('role', 'tab');
+  el.setAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight');
+  el.innerHTML = '<span class="ptab-number"></span><span class="pn"></span>' +
+    (figure?'<span class="ptab-size"></span>':'')+
+    '<span class="pd" title="'+(figure?'Duplicar esta figura':'Duplicar esta prancha')+'" style="opacity:.6;padding:0 4px">⧉</span>' +
+    '<span class="px" title="Remover">✕</span>';
+  el.onclick = e => {
+    const action = e.target.closest('.pd,.px');
+    if (!action) { if(figure){if(S.figureId!==pl.id){figureCapture();figureActivate(pl.id);}}else plateGo(pl.id);return; }
+    e.stopPropagation();
+    if (figure) {if(action.classList.contains('pd'))figureForm('copy',pl);else figureRemove(pl);return;}
+    if (action.classList.contains('pd')) plateDuplicar(pl);
+    else plateDel(pl);
+  };
+  el.ondblclick = e => {
+    if (e.target.closest('.pd,.px') || (figure && figureControl('loFigureDialog').classList.contains('on'))) return;
+    e.preventDefault(); e.stopPropagation();
+    if(figure){figureForm('edit',pl);return;}
+    const name = prompt('Nome da prancha:', pl.name);
+    if (!name?.trim()) return;
+    pl.name = name.trim();
+    renderPlateTabs();
+    if (pl.id === S.plateId) { plateCapture(); buildLayout(); }
+  };
+  return el;
+}
+
+function renderPlateTabs() {
+  plateUpdateNumbers();
+  const box = document.getElementById('plateTabs');
+  if (!box) return;
+  const format = S.loMode === 'a4' ? (S.loPranchaFormato || 'a4') : null;
+  const figure=S.loMode==='fig';
+  const sheets = figure ? S.figures : format ? S.plates.filter(pl => plateFormato(pl) === format) : [];
+  document.getElementById('loPlateFormat').textContent = figure?'Figura':(format || 'a4').toUpperCase();
+  box.setAttribute('aria-label',figure?'Figuras':'Pranchas');
+  document.getElementById('loPlateStrip').setAttribute('aria-label',figure?'Figuras do projeto':'Pranchas do formato ativo');
+  for (const [id,verb] of [['btnPlateAdd','Nova'],['btnPlateDup','Duplicar'],['btnPlateDupTop','Duplicar']]) {
+    const b=document.getElementById(id);if(!b)continue;
+    const label=verb+' '+(figure?'figura':'prancha');b.title=label;b.setAttribute('aria-label',label);
+  }
+  // A atualização da prévia pode acontecer durante o toque. Conserve o alvo
+  // do ponteiro e o foco se a prancha continua na faixa.
+  const wanted = new Set(sheets);
+  const existing = new Map();
+  for (const tab of [...box.children]) {
+    if (wanted.has(tab._plate)) existing.set(tab._plate, tab);
+    else tab.remove();
+  }
+  let selected = null;
+  sheets.forEach((pl, i) => {
+    const el = existing.get(pl) || plateCreateTab(pl);
+    if (box.children[i] !== el) box.insertBefore(el, box.children[i] || null);
+    const active = pl.id === (figure ? S.figureId : S.plateId);
+    if (active) selected = el;
+    el.classList.toggle('on', active);
+    el.tabIndex = active ? 0 : -1;
+    el.setAttribute('aria-selected', String(active));
+    const title=figure?figureName(pl,i):pl.name;
+    const numberText=figure ? String(i+1).padStart(2,'0')+'/'+String(sheets.length).padStart(2,'0') : pl.f.loFolha;
+    const size=figure?figureDimensionsLabel(pl):'';
+    el.setAttribute('aria-label',(figure?'Figura ':'Folha ')+numberText+' · '+title+(size?' · '+size:''));
+    el.title=title+' · Arraste o número para reordenar. '+(figure?'Duplo toque no nome para editar a figura.':'Duplo toque no nome para renomear.');
+    const number = el.querySelector('.ptab-number'), name = el.querySelector('.pn');
+    if(number.textContent!==numberText)number.textContent=numberText;
+    if(name.textContent!==title)name.textContent=title;
+    if(figure){const tag=el.querySelector('.ptab-size');if(tag.textContent!==size)tag.textContent=size;}
+  });
+  if (box.clientWidth && box._selectedTab !== selected) plateRevealTab(box, selected);
+  box._selectedTab = box.clientWidth ? selected : null;
+}
+
+/* As posições na faixa pertencem ao formato exibido. As demais folhas
+   mantêm suas posições no conjunto salvo e na exportação de todas as pranchas. */
+function plateMoveTo(plate, to) {
+  const collection=S.loMode==='fig'?S.figures:S.plates;
+  const format = plateFormato(plate);
+  const slots = [];
+  const sheets = [];
+  collection.forEach((sheet, index) => {
+    if (collection===S.figures || plateFormato(sheet) === format) {
+      slots.push(index);
+      sheets.push(sheet);
+    }
+  });
+  const from = sheets.indexOf(plate);
+  if (from < 0 || to === from || to < 0 || to >= sheets.length) return false;
+  sheets.splice(from, 1);
+  sheets.splice(to, 0, plate);
+  slots.forEach((slot, index) => { collection[slot] = sheets[index]; });
+  renderPlateTabs();
+  buildLayout();
+  window.GeoMineSessionAutosave?.markDirty?.('ordem das pranchas');
+  return true;
+}
+
+(function installPlateReorder() {
+  const strip = document.getElementById('plateTabs');
+  let gesture = null, frame = 0, suppressClick = false;
+
+  // Chrome pode omitir o click seguinte a um arrasto. Use o próprio toque
+  // para selecionar; o segundo toque no nome ou nas medidas abre a edição.
+  let touchStart=null,lastTouch=null;
+  strip.addEventListener('pointerdown',event=>{
+    const tab=event.target.closest('.ptab-figure');
+    if(event.pointerType!=='touch'||!event.isPrimary||!tab||event.target.closest('.pd,.px')){
+      touchStart=null;lastTouch=null;return;
+    }
+    touchStart={tab,id:event.pointerId,x:event.clientX,y:event.clientY,time:performance.now(),
+      label:!!event.target.closest('.pn,.ptab-size')};
+  },true);
+  strip.addEventListener('pointermove',event=>{
+    if(touchStart?.id===event.pointerId&&Math.hypot(event.clientX-touchStart.x,event.clientY-touchStart.y)>6){touchStart=null;lastTouch=null;}
+  },true);
+  strip.addEventListener('pointercancel',()=>{touchStart=null;lastTouch=null;},true);
+  strip.addEventListener('pointerup',event=>{
+    const start=touchStart;touchStart=null;
+    if(!start||event.pointerId!==start.id)return;
+    const now=performance.now();
+    if(S.loMode!=='fig'||!start.tab.isConnected||now-start.time>450||gesture&&gesture.mode!=='pending'){
+      lastTouch=null;return;
+    }
+    const fig=start.tab._plate;
+    const double=start.label&&lastTouch?.tab===start.tab&&now-lastTouch.time<=450&&
+      Math.hypot(event.clientX-lastTouch.x,event.clientY-lastTouch.y)<=20;
+    if(S.figureId!==fig.id){figureCapture();figureActivate(fig.id);}
+    if(double){
+      lastTouch=null;event.preventDefault();
+      if(!figureControl('loFigureDialog').classList.contains('on'))figureForm('edit',fig);
+    }else lastTouch=start.label?{tab:start.tab,x:event.clientX,y:event.clientY,time:now}:null;
+  },true);
+
+  function tabFor(sheet) {
+    return [...strip.children].find(tab => tab.dataset.plateId === String(sheet.id));
+  }
+  function sheetFor(tab) {
+    return tab._plate;
+  }
+  function reset() {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    const old = gesture;
+    gesture = null;
+    if (!old) return;
+    old.tab.classList.remove('ptab-dragging');
+    old.marker?.classList.remove('ptab-before', 'ptab-after');
+    if (strip.hasPointerCapture(old.pointer)) strip.releasePointerCapture(old.pointer);
+  }
+  function updateMarker() {
+    const g = gesture;
+    if (!g.tab.isConnected || g.project !== S.projectId) { reset(); return; }
+    const others = [...strip.querySelectorAll('.ptab')].filter(tab => tab !== g.tab);
+    if (!others.length) { reset(); return; }
+    const rect = strip.getBoundingClientRect();
+    const inside = g.y >= rect.top - 20 && g.y <= rect.bottom + 20;
+    const index = others.findIndex(tab => {
+      const r = tab.getBoundingClientRect();
+      const dx = g.x - (r.left + r.width / 2);
+      return Math.abs(dx) < 2 ? g.x < g.startX : dx < 0;
+    });
+    g.to = inside ? (index < 0 ? others.length : index) : -1;
+    const marker = inside ? (others[index] || others[others.length - 1]) : null;
+    g.marker?.classList.remove('ptab-before', 'ptab-after');
+    g.marker = marker;
+    if (marker) marker.classList.add(index < 0 ? 'ptab-after' : 'ptab-before');
+  }
+  function autoScroll() {
+    frame = 0;
+    const g = gesture;
+    if (!g || g.mode !== 'drag' || g.to < 0) return;
+    const r = strip.getBoundingClientRect(), edge = Math.min(32, r.width / 4);
+    const left = r.left + edge - g.x, right = g.x - (r.right - edge);
+    const amount = right > 0 ? right : left > 0 ? -left : 0;
+    if (!amount) return;
+    const before = strip.scrollLeft;
+    strip.scrollLeft += Math.sign(amount) * Math.min(12, Math.ceil(Math.abs(amount) / 3));
+    if (before !== strip.scrollLeft) {
+      updateMarker();
+      if (gesture) frame = requestAnimationFrame(autoScroll);
+    }
+  }
+
+  strip.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || !event.isPrimary) { reset(); return; }
+    suppressClick = false;
+    const tab = event.target.closest('.ptab');
+    if (!tab || event.target.closest('.pd,.px') || strip.children.length < 2) return;
+    reset();
+    gesture = {pointer:event.pointerId, sheet:sheetFor(tab), tab, project:S.projectId,
+      startX:event.clientX, startY:event.clientY, x:event.clientX, y:event.clientY,
+      left:strip.scrollLeft, time:performance.now(), grip:!!event.target.closest('.ptab-number'),
+      mode:'pending', marker:null, to:-1};
+  });
+  document.addEventListener('pointermove', event => {
+    const g = gesture;
+    if (!g || g.pointer !== event.pointerId) return;
+    g.x = event.clientX; g.y = event.clientY;
+    const dx = g.x - g.startX, dy = g.y - g.startY;
+    if (g.mode === 'pending') {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 6) return;
+      if (Math.abs(dx) < Math.abs(dy) || !g.sheet) { reset(); return; }
+      // A faixa cheia também pode ser percorrida com um gesto curto sobre o nome.
+      // O número inicia o arrasto de imediato, mesmo quando há abas fora da tela.
+      const swipe = event.pointerType === 'touch' && !g.grip && strip.scrollWidth > strip.clientWidth + 2
+        && performance.now() - g.time < 250;
+      g.mode = swipe ? 'scroll' : 'drag';
+      if (g.mode === 'drag') g.tab.classList.add('ptab-dragging');
+      strip.setPointerCapture(event.pointerId);
+    }
+    event.preventDefault();
+    if (g.mode === 'scroll') { strip.scrollLeft = g.left - dx; return; }
+    updateMarker();
+    if (gesture && !frame) frame = requestAnimationFrame(autoScroll);
+  }, {passive:false});
+
+  document.addEventListener('pointerup', event => {
+    const g = gesture;
+    if (!g || g.pointer !== event.pointerId) return;
+    if (g.mode === 'drag') {
+      g.x = event.clientX; g.y = event.clientY; updateMarker();
+    }
+    if (!gesture) return;
+    const move = g.mode === 'drag' && g.to >= 0;
+    suppressClick = g.mode !== 'pending';
+    reset();
+    if (move) plateMoveTo(g.sheet, g.to);
+  });
+  function cancelPointer(event) {
+    if (gesture?.pointer === event.pointerId) reset();
+  }
+  document.addEventListener('pointercancel', cancelPointer);
+  strip.addEventListener('lostpointercapture', event => {
+    if (event.target === strip) cancelPointer(event);
+  });
+  window.addEventListener('blur', reset);
+  strip.addEventListener('click', event => {
+    if (!suppressClick || event.detail === 0) return;
+    suppressClick = false;
+    event.preventDefault(); event.stopImmediatePropagation();
+  }, true);
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && gesture) { suppressClick = true; reset(); }
+  }, true);
+  strip.addEventListener('keydown', event => {
+    const tab = event.target.closest('.ptab');
+    if (!tab || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    const tabs = [...strip.querySelectorAll('.ptab')], index = tabs.indexOf(tab);
+    const to = index + (event.key === 'ArrowLeft' ? -1 : 1);
+    event.preventDefault(); event.stopPropagation();
+    if (to < 0 || to >= tabs.length) return;
+    const sheet = sheetFor(event.altKey ? tab : tabs[to]);
+    if (!sheet) return;
+    if (event.altKey) plateMoveTo(sheet, to);
+    else if(S.loMode==='fig'){figureCapture();figureActivate(sheet.id);}
+    else plateGo(sheet.id);
+    const target = tabFor(sheet);
+    target?.focus({preventScroll:true});
+    plateRevealTab(strip, target);
+  });
+})();
+
 function platesInit(){
   if(!S.plates.length){
     const p1=plateNew('Localização');
@@ -3321,6 +3821,7 @@ function layoutSideMenuSync(){
     cart:'<svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 14h16M8 17h8"/></svg>',
     title:'<svg viewBox="0 0 24 24"><path d="M5 6h14M12 6v12M8 18h8"/><path d="M8 10h8"/></svg>',
     legend:'<svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><rect x="4" y="4" width="2" height="2"/><rect x="4" y="10" width="2" height="2"/><rect x="4" y="16" width="2" height="2"/></svg>',
+    rows:'<svg viewBox="0 0 24 24"><path d="M11 5h10M11 12h10M11 19h10M5 5v14M2.5 7.5 5 5l2.5 2.5M2.5 16.5 5 19l2.5-2.5"/></svg>',
     columns:'<svg viewBox="0 0 24 24"><path d="M4 5v14M20 5v14M8 7h3M8 12h3M8 17h3M13 7h3M13 12h3M13 17h3"/><path d="M10.5 3v18M13.5 3v18" stroke-dasharray="1.5 2"/></svg>',
     font:'<svg viewBox="0 0 24 24"><path d="M5 19L11 5h2l6 14M8 13h8"/></svg>',
     symbol:'<svg viewBox="0 0 24 24"><circle cx="8" cy="12" r="4"/><rect x="14" y="8" width="7" height="8"/></svg>',
@@ -3412,6 +3913,7 @@ function layoutSideMenuSync(){
       ['loBarSc','scale','Comprimento da escala gráfica',v=>(+v).toFixed(2).replace(/0$/,'').replace('.',',')+'×','Comprimento da escala'],
       ['loSym','symbol','Símbolos da legenda',v=>(+v).toFixed(1).replace('.',',')+'×','Símbolos da legenda'],
       ['loLegColGap','columns','Espaçamento entre colunas da legenda',v=>(+v).toFixed(1).replace(/\.0$/,'').replace('.',',')+' mm','Colunas da legenda'],
+      ['loLegRowSpacing','rows','Espaçamento entre linhas da legenda',v=>(+v).toFixed(1).replace('.',',')+'×','Espaço entre linhas'],
       ['loMapSym','line','Linhas e pontos do mapa',v=>(+v).toFixed(1).replace('.',',')+'×','Linhas e pontos do mapa'],
       ['loDash','dash','Densidade do tracejado',v=>(+v).toFixed(2).replace('.',',')+'×','Tracejado: densidade'],
       ['loDashGap','dashgap','Espaçamento entre os traços',v=>(+v).toFixed(2).replace('.',',')+'×','Tracejado: espaço']
@@ -3540,7 +4042,8 @@ function layoutSideMenuSync(){
   if(fr)fr.onclick=()=>window.GeoMineLayoutLive?.toggle();
   const dup=document.getElementById('btnPlateDupTop');
   if(dup)dup.onclick=()=>{
-    if(S.loMode!=='a4'){ativaPrancha('a4');toast('Abra uma prancha A4/A3 para duplicá-la');return;}
+    if(S.loMode==='fig'){figureForm('copy',figureCurrent());return;}
+    if(S.loMode!=='a4')return;
     const pl=S.plates.find(p=>p.id===S.plateId);if(pl)plateDuplicar(pl);
   };
   const ex=document.getElementById('btnLoExport'), menu=document.getElementById('loExportMenu');
@@ -3563,7 +4066,15 @@ function layoutSideMenuSync(){
 /* ---- modo Figura/A4 e centro (paperspace) ---- */
 S.loMode='fig'; S.loPranchaFormato=null; S.loCenter=null; S._loPick=false;
 setTimeout(()=>{ if(typeof syncLoBtns==='function') syncLoBtns(); },0);
+const figureDialog=document.getElementById('loFigureDialog');
+figureDialog.addEventListener('click',event=>{
+  if(event.target===figureDialog || event.target.closest('[data-figure-close]'))figureDialog.classList.remove('on');
+});
+figureDialog.addEventListener('keydown',event=>{
+  if(event.key==='Escape'){event.preventDefault();event.stopPropagation();figureDialog.classList.remove('on');document.querySelector('#plateTabs .on')?.focus();}
+});
 document.getElementById('btnPlateAdd').onclick=()=>{
+  if(S.loMode==='fig'){figureAdd();return;}
   const fmt=S.loPranchaFormato==='a3'?'a3':'a4',qtd=S.plates.filter(p=>plateFormato(p)===fmt).length,
     n=prompt('Nome da nova prancha '+fmt.toUpperCase()+':','Prancha '+fmt.toUpperCase()+' '+(qtd+1));
   if(!n||!n.trim()) return;
@@ -3571,23 +4082,16 @@ document.getElementById('btnPlateAdd').onclick=()=>{
   const pl=plateNew(n.trim());
   plateDefineFormato(pl,fmt);
   pl.f={...pl.f}; S.plateId=pl.id; plateApply(pl); renderPlateTabs(); buildLayout();
+  window.GeoMineSessionAutosave?.markDirty?.('prancha criada');
   toast('Prancha "'+pl.name+'" criada');
 };
-document.getElementById('btnPlateDup').onclick=()=>{
-  const cur=S.plates.find(p=>p.id===S.plateId); if(!cur) return;
-  plateCapture();
-  const pl=plateNew(cur.name+' (cópia)', cur);
-  S.plateId=pl.id; plateApply(pl); renderPlateTabs(); buildLayout();
-  toast('Prancha duplicada');
-};
-
 function syncLoBtns(){
   layoutViewControlsSync();
   const fig = S.loMode!=='a4';
   const dupTop=document.getElementById('btnPlateDupTop');
   if(dupTop)dupTop.style.display=fig?'none':'inline-flex';
   const strip=document.getElementById('loPlateStrip');
-  if(strip)strip.style.display=fig?'none':'flex';
+  if(strip)strip.style.display=S.loMode==='prop'?'none':'flex';
   layoutFrozenDirty(!!S._loFrozenDirty);
   const sp=document.getElementById('loSeloPaper');
   const pi=document.getElementById('loPranchaInfo');
@@ -3600,6 +4104,7 @@ function syncLoBtns(){
   try{ loNotaSyncBotao(); }catch(e){}
   document.getElementById('layout').classList.toggle('a4mode', !fig && !ehProp);
   if(!fig && !ehProp) platesInit();
+  if(S.loMode==='fig' && S._view==='layout'){figureEnsure();renderPlateTabs();}
   const bp=document.getElementById('btnModeProp');
   if(bp) bp.classList.toggle('on', ehProp);
   /* no modo Proposta o painel do layout dá lugar ao painel da proposta */
@@ -3648,7 +4153,10 @@ function seloProjSync(){
     if(c&&c.value!==t.value)c.value=t.value;
   });
 })();
-function openSeloCfg(){ seloProjSync(); document.getElementById('seloModal').classList.add('on'); }
+function openSeloCfg(){
+  if(S.loMode!=='a4')ativaPrancha(S.loPranchaFormato||'a4');
+  plateUpdateNumbers();seloProjSync();document.getElementById('seloModal').classList.add('on');
+}
 document.getElementById('btnSeloCfg').onclick=openSeloCfg;
 document.getElementById('btnSeloCfg2').onclick=openSeloCfg;
 /* Menu "◱ Elementos" — liga/desliga cada elemento da figura sem abrir o painel.
@@ -3718,13 +4226,14 @@ document.querySelectorAll('[data-lo-basemap]').forEach(b=>b.addEventListener('cl
   layoutPresentationChange();
 }));
 document.getElementById('loSat')?.addEventListener('change',layoutViewControlsSync);
-document.getElementById('btnModeFig').onclick=()=>{S.loMode='fig';syncLoBtns();buildLayout();};
+document.getElementById('btnModeFig').onclick=figureEnter;
 { const b=document.getElementById('btnModeProp');
-  if(b) b.onclick=()=>{ S.loMode='prop'; syncLoBtns(); buildLayout(); }; }
+  if(b) b.onclick=()=>{ plateCapture(); S.loMode='prop'; syncLoBtns(); buildLayout(); }; }
 function ativaPrancha(tamanho){
+  if(S.loMode==='fig'){figureEnsure();figureCapture();}
   platesInit();
   const atual=S.plates.find(p=>p.id===S.plateId)||null;
-  if(atual)plateCapture();
+  if(atual && S.loMode==='a4')plateCapture();
   let alvo=atual&&plateFormato(atual)===tamanho?atual:
     S.plates.find(p=>plateFormato(p)===tamanho);
   /* O primeiro acesso a um formato cria uma prancha própria a partir da
@@ -3735,11 +4244,11 @@ function ativaPrancha(tamanho){
     plateDefineFormato(alvo,tamanho);
   }
   S.plateId=alvo.id;
+  S.loMode='a4';
   plateApply(alvo);
   const papel=document.getElementById('loSeloPaper');
   S.loPranchaFormato=tamanho;
   if(papel)papel.value=alvo.f.loSeloPaper;
-  S.loMode='a4';
   syncLoBtns();
   renderPlateTabs();
   buildLayout();
@@ -3940,10 +4449,13 @@ document.getElementById('sheetWrap').addEventListener('click',e=>{
 document.getElementById('btnLoPNG').onclick=exportLayoutPNG;
 document.getElementById('btnLoPDF').onclick=exportLayoutPDF;
 (function(){ const b=document.getElementById('btnPlateDup');
-  if(b) b.onclick=()=>{ const pl=S.plates.find(p=>p.id===S.plateId); if(pl) plateDuplicar(pl); }; })();
+  if(b) b.onclick=()=>{ if(S.loMode==='fig'){figureForm('copy',figureCurrent());return;} const pl=S.plates.find(p=>p.id===S.plateId); if(pl) plateDuplicar(pl); }; })();
 document.getElementById('btnPlatesPDF').onclick=exportLayoutPDF;
 document.getElementById('btnLoCopy').onclick=copyLayoutIMG;
 document.getElementById('btnLoCopyTop').onclick=copyLayoutIMG;
+document.getElementById('btnLoMapElements').onclick=()=>{
+  setLayoutMapSymbol('hideLegendScaleNorth',!layoutCurrentSymbols().hideLegendScaleNorth);
+};
 document.getElementById('btnLoSVG').onclick=exportLayoutSVG;
 /* Compartilhar: só aparece onde o navegador compartilha arquivos (iPad, iPhone, Android, Chrome/Edge de mesa). */
 (function(){ const b=document.getElementById('btnLoShare'); if(!b) return;

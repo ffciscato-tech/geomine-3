@@ -373,6 +373,7 @@ function qsAplicaBase(sym,st){
   if(st.dash!==undefined&&st.dash!==null){ sym.dash=st.dash; }
 }
 function qsAplicaVetor(L,p,opts,relato){
+  const done=trackInheritedStyle(L);
   const o=opts||{}, s=L.sym;
   if(o.simbologia!==false && p.rend){
     if(p.gtype && p.gtype!==L.gtype)
@@ -447,9 +448,15 @@ function qsAplicaVetor(L,p,opts,relato){
     }
   }
   if(o.opacidade!==false && p.opac!=null){
-    L.sym.opacity=p.opac;
+    if(o.simbologia!==false&&p.rend){
+      // Em QML, as transparências dos símbolos e da camada compõem juntas.
+      delete L.sym.absoluteFeatureOpacity;L.sym.opacity=p.opac;
+    }else{
+      L.sym.opacity=p.opac;layerStyleChanged(L,['opacity']);
+    }
     relato.linhas.push('Opacidade da camada: '+Math.round(p.opac*100)+'%.');
   }
+  done();
   try{ drawLayer(L); }catch(e){}
   try{ refreshUI(); }catch(e){}
 }

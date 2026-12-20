@@ -165,7 +165,8 @@ function lembraResolucao(projectId,cell){
 window.saveProject=async function(salvarComo,opcoes){
   /* opcoes.copiaLocal: comando explícito "Baixar cópia do projeto" — a única
      forma de o projeto sair por download onde o Salvar grava no Google Drive. */
-  const copiaLocal=!!(opcoes&&opcoes.copiaLocal===true);
+  const copiaLocal=!!(opcoes&&opcoes.copiaLocal===true),driveExplicito=opcoes?.drive===true;
+  if(driveExplicito&&!window.GeoMineDriveSave?.available()){toast('Entre com sua conta Google para salvar o projeto no Drive.');return false;}
   if(copiaLocal)salvarComo=true;
   /* TEMPO DE CADA ETAPA NO PAINEL COMANDOS (29/11/2026: "mais de 10 minutos para um arquivo de
      200 MB"). Só mede e escreve; não muda o arquivo nem a ordem do Salvar. */
@@ -182,11 +183,14 @@ window.saveProject=async function(salvarComo,opcoes){
      não há como vincular o arquivo escolhido pelo seletor do aparelho. O Salvar
      grava direto no Google Drive (abaixo); o aviso de vínculo só vale onde o
      navegador tem seletor de arquivos para escrita. */
-  if(salvarComo!==true&&window.GeoMineProjectFile?.needsReconnect()&&typeof window.showOpenFilePicker==='function'){
+  // A reabertura do original usa o seletor de leitura do desktop. Ao abrir
+  // pelo Android, Salvar segue para o destino de escrita suportado pelo aparelho.
+  if(!driveExplicito&&!copiaLocal&&salvarComo!==true&&window.GeoMineProjectFile?.needsReconnect()&&
+      fsApiOK()&&fsHandlesOK()&&typeof window.showOpenFilePicker==='function'){
     try{await GeoMineProjectFile.reconnect();}
     catch(error){toast(error.name==='AbortError'?'Vinculação cancelada; alterações mantidas em tela.':error.message);return false;}
   }
-  const handleAtual=window.GeoMineProjectFile?.currentHandle()||(S.auto&&S.auto.handle);
+  const handleAtual=driveExplicito||copiaLocal?null:(window.GeoMineProjectFile?.currentHandle()||(S.auto&&S.auto.handle));
   const pediuSalvarComo=salvarComo===true;
   salvarComo = (salvarComo===true)||!handleAtual;
   const projectIdAtual=S.projectId||null,
@@ -218,10 +222,10 @@ window.saveProject=async function(salvarComo,opcoes){
   const seletorDeGravacao=saveTarget?saveTarget.available():!!(window.showSaveFilePicker&&(typeof fsApiOK!=='function'||fsApiOK()));
   let planoDrive=null,vinculoDrive=false;
   try{vinculoDrive=!!window.GeoMineDriveProject?.isSource(window.GeoMineProjectTabSession?.bindingFor?.(projectIdAtual)?.source);}catch(_){}
-  if(!copiaLocal&&!handleAtual&&window.GeoMineDriveSave?.available()&&(!seletorDeGravacao||(vinculoDrive&&!pediuSalvarComo))){
+  if(!copiaLocal&&!handleAtual&&window.GeoMineDriveSave?.available()&&(driveExplicito||!seletorDeGravacao||(!pediuSalvarComo&&(vinculoDrive||S.projectMeta?.driveFolder?.id)))){
     try{
       /* No Drive o nome não precisa ser "limpo": vale o nome do projeto como a pessoa o vê. */
-      planoDrive=await GeoMineDriveSave.prepare({saveAs:pediuSalvarComo,name:String(base).replace(/\.(ccmgis|geocampo|alagis)$/i,'')+'.ccmgis',projectId:projectIdAtual,newProjectFolder:(S.projectMeta&&S.projectMeta.driveFolder)||null});
+      planoDrive=await GeoMineDriveSave.prepare({saveAs:pediuSalvarComo||(driveExplicito&&!vinculoDrive),name:String(base).replace(/\.(ccmgis|geocampo|alagis)$/i,'')+'.ccmgis',projectId:projectIdAtual,newProjectFolder:(S.projectMeta&&S.projectMeta.driveFolder)||null});
       fname=planoDrive.name||fname;
     }catch(error){
       if(error&&error.name==='AbortError'){toast('Salvamento cancelado');return false;}
@@ -296,7 +300,7 @@ window.saveProject=async function(salvarComo,opcoes){
   showLoad('Gravando projeto por partes…');
   await new Promise(r=>setTimeout(r,30));
 
-  let d,snapshotContext,snapshotBlob=null;
+  let d,snapshotContext,snapshotBlob=null,driveSnapshot=null;
   try{
     /* As escolhas de raster e de destino podem ceder a execução. Se nesse
        intervalo outro projeto foi aberto, nunca serializamos o novo conteúdo
@@ -309,7 +313,7 @@ window.saveProject=async function(salvarComo,opcoes){
       // Capture AND serialize in the same synchronous turn. No event/await
       // can edit borrowed geometry before it becomes an immutable Blob.
       // The uploader/recovery use only this Blob, never those live features.
-      snapshotBlob=projectBlob(d);
+      driveSnapshot=GeoMineDriveParts.capture(d);snapshotBlob=driveSnapshot.blob;
       d={projectId:d.projectId,workCRS:d.workCRS,rasters:d.rasters.map(q=>({
         rid:q.rid,d:{nc:q.d?.nc,nr:q.d?.nr,cs:q.d?.cs,csy:q.d?.csy,xll:q.d?.xll,yll:q.d?.yll}
       }))};
@@ -335,10 +339,12 @@ window.saveProject=async function(salvarComo,opcoes){
       toast('Projeto atualizado em '+(handleAtual.name||fname)+' ('+(bytes/1048576).toFixed(1)+' MB)');
     } else if(planoDrive){
       bytes=snapshotBlob.size;
-      const origem=await GeoMineDriveSave.commit(planoDrive,snapshotBlob,
-        (feito,total)=>showLoad('Gravando no Google Drive… '+Math.round(100*feito/Math.max(1,total))+'% de '+(total/1048576).toFixed(1)+' MB'));
-      { const ms=performance.now()-marcaT,st=origem.stats||{};
-        etapa('enviar ao Google Drive',(bytes/1048576).toFixed(0)+' MB a '+(bytes*8/1e6/Math.max(ms/1000,0.001)).toFixed(1).replace('.',',')+' Mbps'+
+      const origem=await GeoMineDriveSave.commitProject(planoDrive,driveSnapshot,
+        (feito,total)=>showLoad('Gravando no Google Drive… '+Math.round(100*feito/Math.max(1,total))+'% de '+(total/1048576).toFixed(1)+' MB'),
+        ()=>{if(!mesmoProjeto())throw Error('O projeto mudou durante a gravação.');},titulo=>showLoad(titulo));
+      { const ms=performance.now()-marcaT,st=origem.stats||{},enviados=st.uploaded??bytes;
+        etapa('enviar ao Google Drive',(enviados/1048576).toFixed(2)+' MB de '+(bytes/1048576).toFixed(1)+' MB do projeto'+
+          (st.full?' · arquivo completo para preservar o acesso':(' · '+st.reused+' blocos reutilizados'))+' a '+(enviados*8/1e6/Math.max(ms/1000,0.001)).toFixed(1).replace('.',',')+' Mbps'+
           (st.partes?', '+st.partes+' partes':'')+(st.retomadas?', '+st.retomadas+' retomada(s) por falha de rede':'')+(st.maisLenta?', parte mais lenta '+seg(st.maisLenta):''));
         delete origem.stats; }
       if(mesmoProjeto())startAutosave(origem.name||fname,null,origem);

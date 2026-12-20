@@ -416,18 +416,20 @@ function wmsBaseUrl(url){
     .forEach(k=>{u.searchParams.delete(k);u.searchParams.delete(k.toUpperCase());});
   return u.href;
 }
-function wmsCreateLayer(meta,doRefresh=true){
-  if(meta.protocol==='WMTS')return window.GeoMineLatinOGC.createWMTS(meta,doRefresh);
+function wmsCreateLayer(meta,doRefresh=true,restore=false){
+  if(meta.protocol==='WMTS')return window.GeoMineLatinOGC.createWMTS(meta,doRefresh,restore);
   const o={id:meta.id||('W'+Date.now().toString(36)+Math.random().toString(36).slice(2,5)),
     name:meta.name||meta.layers||'Camada WMS',provider:meta.provider||'',url:wmsBaseUrl(meta.url),
     layers:meta.layers,version:meta.version||'1.3.0',opacity:Number(meta.opacity??0.85),
     visible:meta.visible!==false,attribution:meta.attribution||meta.provider||'WMS',llayer:null};
   o.extent=wmsValidExtent(meta.extent)?meta.extent:(WMS_CAP_SOURCE===o.url?wmsCombinedExtent(WMS_CAP_LAYERS,o.layers):null);
   o.llayer=L2.tileLayer.wms(o.url,{layers:o.layers,styles:'',format:'image/png',transparent:true,
-    version:o.version,opacity:o.opacity,attribution:o.attribution,maxZoom:24,uppercase:true});
+    version:o.version,opacity:o.opacity,attribution:o.attribution,maxZoom:24,uppercase:true,pane:panelDaCamada('W'+o.id)});
   o.llayer.on('tileerror',()=>{if(!o._warned){o._warned=true;wmsStatus(`O servidor não entregou algumas imagens de “${o.name}”. Verifique camada, CRS e disponibilidade.`,'err');}});
   if(o.visible)o.llayer.addTo(map);
-  S.wms.push(o);wmsApplyOrder();
+  o.groupId=meta.groupId??null;
+  S.wms.push(o);
+  if(!restore){placeNewTreeProduct(o);wmsApplyOrder();}
   if(doRefresh){refreshUI();toast(`WMS adicionado: ${o.name}`);}
   return o;
 }
@@ -445,12 +447,12 @@ function wmsAddSelected(){
   toast(`${chosen.length} camada(s) WMS adicionada(s)`);
 }
 function wmsApplyOrder(){
-  (S.wms||[]).forEach((w,i)=>{if(w.llayer&&w.llayer.setZIndex)w.llayer.setZIndex(120+i);});
+  zApply();
 }
 function wmsDelete(w,doRefresh=true){
   const idx=(S.wms||[]).indexOf(w);if(idx<0)return;
   if(w.llayer)map.removeLayer(w.llayer);
-  undoPush({t:'wms',w,idx,project:S.projectId});
+  undoPush({t:'wms',w,idx,stackIdx:S.stack.indexOf('W:'+w.id),project:S.projectId});
   S.wms.splice(idx,1);
   if(S.selWms===w)S.selWms=null;
   S._layerMulti.delete(nodeKey('W',w.id));
@@ -482,18 +484,16 @@ function wmsRenderProperties(d,w){
   d.querySelector('[data-wms-edit]').onclick=()=>wmsEdit(w);
   d.querySelector('[data-wms-remove]').onclick=()=>wmsDelete(w);
 }
-function wmsRenderRows(rows){
-  const q=wmsNorm(S._layerQuery||'');
-  for(const w of S.wms){
-    if(q&&!wmsNorm(w.name+' '+w.provider+' '+w.layers).includes(q))continue;
-    const node={t:'W',id:w.id,o:w},key=nodeKey(node.t,node.id);
+function wmsRenderRow(rows,it,di){
+    const node=it.n,w=node.o,key=nodeKey(node.t,node.id),herdado=layerMultiHerdado(it);
     const el=document.createElement('div');
     el.className='layer tree-column-row'+(treeNodeActive(node)?' active':'')+
-      (S._layerMulti.has(key)?' multi-selected':'');
+      (it.depth?' ingrp':'')+(herdado||S._layerMulti.has(key)?' multi-selected':'');
+    treeRowData(el,it,di);
     el.dataset.wmsId=w.id;
     el.title='Um clique: selecionar · Dois cliques: propriedades · Três cliques: zoom';
     el.style.touchAction='manipulation';
-    el.innerHTML=`<span class="tree-label"><span class="drag">⠿</span>${layerMultiHTML(key,false)}
+    el.innerHTML=`<span class="tree-label"><span class="drag">⠿</span>${layerMultiHTML(key,herdado)}
       <button type="button" class="eye ${w.visible?'on':''}" title="${w.visible?'Ocultar camada':'Mostrar camada'}">${w.visible?'◉':'○'}</button>
       <span class="wmsGlobe">◎</span><span class="nm">${esc(w.name)}</span></span>
       <span class="cnt">${w.protocol==='WMTS'?'WMTS':'WMS'}</span>
@@ -501,8 +501,7 @@ function wmsRenderRows(rows){
       <span class="gdel wdel" title="Excluir camada">✕</span></span>`;
     el.querySelector('.eye').onclick=e=>{
       e.stopPropagation();if(!S.wms.includes(w))return;
-      w.visible=!w.visible;
-      if(w.visible)w.llayer.addTo(map);else map.removeLayer(w.llayer);
+      treeSetDisplayVisibility(node,!treeNodeShown(node));
       wmsApplyOrder();refreshUI();
     };
     el.querySelector('.wdel').onclick=e=>{e.stopPropagation();wmsDelete(w);};
@@ -526,9 +525,8 @@ function wmsRenderRows(rows){
     };
     bindTreeSecondary(el,key,node,(anchor,e)=>treeMenuRowActions(el,anchor,e,'camada',
       ()=>S.wms.includes(w),acoes.zoom));
-    bindDrag(el,'wms',String(w.id));
+    bindDrag(el,'node',key);
     rows.appendChild(el);
-  }
 }
 
 /* ============================================================================

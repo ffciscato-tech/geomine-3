@@ -62,7 +62,7 @@ function pesoRastersMB(alvoCell){
   let cels=0;
   (S.rasters||[]).forEach(r=>{ const d=r.d; if(!d) return;
     let nc=d.nc, nr=d.nr;
-    if(!['cava2-clipped','cava2-clipped-terrain','cava2-terrain-reference','geostatistics'].includes(r.src?.kind)&&alvoCell && d.cs && alvoCell>d.cs*1.01){ const f=Math.max(1,Math.round(alvoCell/d.cs));
+    if(!['final-topography','cava2-clipped','cava2-clipped-terrain','cava2-terrain-reference','geostatistics'].includes(r.src?.kind)&&alvoCell && d.cs && alvoCell>d.cs*1.01){ const f=Math.max(1,Math.round(alvoCell/d.cs));
       nc=Math.floor(nc/f); nr=Math.floor(nr/f); }
     cels+=nc*nr; });
   return cels*4*4/3/1048576;
