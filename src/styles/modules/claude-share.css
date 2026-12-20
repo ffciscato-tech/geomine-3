@@ -13,6 +13,17 @@
 #gmClaudeCompartilhar .gm-claude-codigo{font-size:13px;margin:8px 0 6px}
 #gmClaudeCompartilhar .gm-claude-codigo b{font-size:19px;letter-spacing:.14em;font-variant-numeric:tabular-nums;margin-left:4px;user-select:all;-webkit-user-select:all}
 #gmClaudeCompartilhar .gm-claude-nota{font-size:12px;color:var(--ink-dim,#5b7083)}
+/* Chave "Permitir comandos por código" (a regra geral de input do painel é para o campo do aviso). */
+#gmClaudeCompartilhar .gm-claude-liga{display:flex;align-items:center;gap:8px;min-height:34px;margin-top:8px;padding-top:6px;border-top:1px solid var(--line,#cdd8df);font-size:13px;color:inherit;cursor:pointer}
+#gmClaudeCompartilhar .gm-claude-liga input{display:inline-block;flex:none;width:20px;height:20px;margin:0;padding:0}
+/* Pergunta do primeiro comando por código: no alto e no meio, acima do painel. */
+#gmClaudePermissao{position:fixed;z-index:9100;top:clamp(70px,16vh,170px);left:50%;transform:translateX(-50%);width:min(430px,calc(100vw - 24px));max-height:74vh;overflow:auto;box-sizing:border-box;background:var(--panel,#fff);color:var(--ink,#19313f);border:2px solid #c96f1e;border-radius:10px;padding:14px;box-shadow:0 8px 30px #172e4055;font-size:14px}
+#gmClaudePermissao strong{font-size:16px}
+#gmClaudePermissao p{margin:8px 0;line-height:1.4}
+#gmClaudePermissao .gm-claude-acoes{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
+#gmClaudePermissao .tbtn{display:inline-flex;align-items:center;min-height:40px;padding:6px 16px}
+#gmClaudePermissao .tbtn[data-claude=sim]{background:var(--amber,#f0a030);color:#1a1206;border-color:var(--amber,#f0a030);font-weight:600}
+#gmClaudePermissao .gm-claude-nota{font-size:12px;color:var(--ink-dim,#5b7083)}
 body.gm-claude-ativo{--gm-claude-cor-icone:#65d9a6}
 body.light.gm-claude-ativo{--gm-claude-cor-icone:#08734b}
 body.gm-claude-operando{--gm-claude-cor-icone:#ffc05e}

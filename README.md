@@ -1797,6 +1797,62 @@ Ações: `interface`, `comandos`, `comando`, `acionar`, `preencher`, `tecla`,
 um elemento), `esperar`, `encerrar` e `lote` (até 12 passos em um pedido). A
 ajuda do script (`--help`) descreve cada uma. `limpar` apaga sessões paradas.
 
+**Comandos por código** (20/12/2026 — "não seria melhor e mais rápido mexer
+pelos comandos, já que você tem o código?"; "vamos focar no MCP para operar o
+GeoMine"). Operar toque a toque é lento: cada passo é um pedido, e o Claude só
+vê o resultado por fotos da tela. A ação `executar` manda o corpo de uma função
+assíncrona, que roda na página do GeoMine da pessoa e devolve o resultado em um
+pedido só:
+
+    python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json executar tools/receitas/inventario.js
+    python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json executar meu_comando.js --dados '{"grupo":"CAIXA 01 SW"}' --limite 300
+    python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json funcao camadas.definir_visibilidade '{"camada":"L:205","visivel":false}'
+
+- O script recebe `gm` e `dados` (o JSON de `--dados`) e enxerga o que a página
+  enxerga: `S`, as funções do GeoMine, o DOM. `gm.pausa(ms)`, `gm.livre(ms)`
+  (espera o GeoMine terminar o que está carregando), `gm.conferir()` (lança se a
+  sessão acabou ou o tempo venceu — para laços longos), `gm.log(...)`,
+  `gm.estado()` e `gm.resumo()`. O que ele devolve com `return` precisa ser JSON.
+- A resposta traz `resultado` e, quando houver, `dialogos`, `registro` (as
+  linhas novas da caixa de comandos — os avisos do GeoMine passam por lá),
+  `notas` (`gm.log`), `erros` da página e `ms`. Se o script falha, a ferramenta
+  sai com código 2 e mostra o motivo, o que ele juntou até ali e a pilha.
+- **Permissão da pessoa, por aparelho.** O código alcança tudo o que a página
+  alcança (as proteções do operador não valem para ele); por isso só roda
+  depois que a pessoa permite: no primeiro pedido o GeoMine mostra a pergunta
+  "Claude: comandos por código", com a descrição do comando e os botões "Agora
+  não" e "Permitir", e a ferramenta espera o toque (`--aguarda-permissao`, 120 s)
+  e repete o pedido. A mesma permissão é a chave "Permitir comandos por código"
+  do painel. Fica guardada no aparelho (`localStorage`); a pergunta e o painel
+  têm `data-gm-mcp-local`, então nenhum assistente consegue permitir a si mesmo.
+  "Agora não" vale até o fim da sessão. `estado` devolve `comandosPorCodigo`.
+- **Rastro.** Todo comando leva uma descrição (o primeiro comentário do script
+  ou `--descricao`), que aparece na pergunta, no painel ("Último pedido…") e na
+  caixa de comandos: "Claude: comando por código — <descrição>".
+- **Janelas do navegador.** Durante o comando, `alert`, `confirm` e `prompt`
+  (também os dos quadros de mesma origem, como o da Cava) não abrem — travariam
+  a página à espera de um toque. São respondidas, na ordem, pelo que veio em
+  `--dialogos` (`true`/`false` para confirm, texto para prompt; sem resposta,
+  confirm dá `false` e prompt dá `null`) e relatadas em `dialogos`.
+- **Limites.** 60 s por comando (`--limite`, até 600). Vencido o tempo, a
+  resposta volta como falha, mas o que o script já disparou pode continuar
+  rodando na página: confira o estado antes de repetir. Pedido de até 200 KB e
+  resposta de até 950 KB (um documento do Firestore). Em `lote`, `executar` é um
+  passo como os outros, mas a ferramenta não espera a permissão.
+- **Ensaio.** `tools/ensaiar_comando.cjs SCRIPT.js --projeto COPIA.ccmgis` roda o
+  mesmo executor (`GeoMineClaude.ensaiar`) numa cópia local do GeoMine, sem
+  login, banco nem Drive: o comando é ensaiado numa cópia do projeto antes de ir
+  para o aparelho da pessoa. `--depois OUTRO.js` confere o que o primeiro deixou;
+  `--foto` grava a janela. Receitas prontas ficam em `tools/receitas/`
+  (`inventario.js`: camadas por grupo, tipos, contagens e volumes dos sólidos).
+- **Funções nativas.** As do conector MCP (`funcoesGeoMine`, no operador — hoje
+  `camadas.listar_feicoes`, `camadas.definir_visibilidade`,
+  `mapa.enquadrar_camada` e `topografia.gerar_perfil`) também chegam por aqui:
+  `funcao NOME '{…}'`. A lista vem no fim de `comandos`. Não pedem a permissão
+  dos comandos por código: têm parâmetros validados e fazem só aquilo.
+- O GeoMine aberto antes de a página ganhar o recurso responde "Ação
+  desconhecida." a `executar`; a ferramenta avisa que é preciso recarregar.
+
 **Como trafega**
 
     aparelho ── cria ───────────────▶ claudeSessions/{sessão}            uid, projeto, nome, aparelho, código
@@ -1833,15 +1889,20 @@ finos entre os ladrilhos do mapa são da captura, não do mapa. A resposta intei
 cabe em um documento do Firestore (1 MiB): a qualidade do JPEG cede antes.
 
 **Arquivos**: `src/modules/integration/claude-share.js` (sessão, pedidos,
-captura), `src/styles/modules/claude-share.css`, o ícone e o comando em
-`src/core/parts/10-ribbon-ui-preferences.js`, o acesso ao banco em
+captura, comandos por código), `src/styles/modules/claude-share.css`, o ícone e
+o comando em `src/core/parts/10-ribbon-ui-preferences.js`, o acesso ao banco em
 `web/gate.template.html` (`GeoMineCloudProvider.claudeSession*`),
-`firestore.rules` e `tools/operar_geomine.py`.
+`firestore.rules`, `tools/operar_geomine.py`, `tools/ensaiar_comando.cjs` e
+`tools/receitas/`.
 
 **Testes**: `src/modules/integration/claude-share.test.cjs` (peças ligadas,
 regras e a ferramenta contra um Firestore de mentira) e
 `claude-share.browser.test.cjs` (página montada, com o banco em memória: sessão,
-pedidos, proteções, captura, relógio adiantado, troca de projeto e de conta). As
+pedidos, proteções, captura, relógio adiantado, troca de projeto e de conta; e
+os comandos por código: permissão pela pergunta e pela chave do painel, pergunta
+fora do alcance do operador, execução com `dados` e `gm`, janelas do navegador
+da página e de um quadro, falhas de sintaxe, de execução, de tempo e de tamanho,
+lote, funções nativas e `ensaiar`). As
 regras de verdade são conferidas no emulador
 (`firebase emulators:start --only firestore,auth --project demo-geomine` e
 `node validation/regras-firestore-claude.emulador.cjs`, 48 casos). Em 14/12/2026

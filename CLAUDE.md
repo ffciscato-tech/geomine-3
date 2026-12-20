@@ -34,5 +34,13 @@ permanentes.
   Claude" no `README.md`). Olhe a tela (`capturar`) antes de agir e depois de
   cada passo que a muda, faça só o que ele pediu e avise o que foi feito. O
   GeoMine precisa estar visível no aparelho dele.
+- **Comandos por código:** para tarefas de vários passos prefira
+  `operar_geomine.py executar SCRIPT.js` (um pedido só, resultado em JSON, sem
+  toque a toque) ou `funcao NOME '{…}'` (funções nativas). O script roda na
+  página dele com tudo o que ela alcança: ensaie antes numa cópia local do
+  projeto com `tools/ensaiar_comando.cjs`, dê uma descrição clara (ele a vê no
+  aparelho e precisa permitir no primeiro comando), comece por leitura
+  (`tools/receitas/inventario.js`), não salve nem apague nada que ele não tenha
+  pedido e confira o resultado antes de avisar que ficou pronto.
 - **Segredos:** nunca grave chaves, tokens ou senhas no repositório, em
   relatórios ou em logs, nem peça que sejam colados no chat.

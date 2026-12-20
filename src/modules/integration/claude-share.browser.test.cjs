@@ -264,3 +264,199 @@ test('Compartilhar com Claude: ícone ao lado do ChatGPT, sessão, pedidos, prot
     await new Promise(ok=>servidor.close(ok));
   }
 });
+
+/* COMANDOS POR CÓDIGO (20/12/2026): a ação "executar" roda na página o corpo de
+   uma função e devolve o resultado em um pedido só. Só depois que a pessoa
+   permite — e a permissão não pode ser dada pelo próprio controle remoto. */
+test('Comandos por código: permissão da pessoa, execução, janelas do navegador, falhas e funções nativas',{skip:pular,timeout:300000},async()=>{
+  const servidor=http.createServer((req,res)=>{res.setHeader('content-type','text/html; charset=utf-8');fs.createReadStream(DIST).pipe(res);});
+  await new Promise(ok=>servidor.listen(0,'127.0.0.1',ok));
+  const url='http://127.0.0.1:'+servidor.address().port+'/';
+  const browser=await playwright.chromium.launch();
+  try{
+    const contexto=await browser.newContext({viewport:{width:1194,height:834},hasTouch:true}),page=await contexto.newPage(),erros=[],nativas=[];
+    page.on('pageerror',e=>erros.push(e.message));
+    page.on('dialog',d=>{nativas.push(d.type()+': '+d.message());d.dismiss().catch(()=>{});});   // nenhuma janela do navegador pode abrir durante um comando
+    await page.route(/^https?:\/\/(?!127\.0\.0\.1)/,r=>r.abort());
+    await page.goto(url);
+    await page.waitForFunction(()=>window.GeoMineSessionAutosave?.state?.booted,null,{timeout:120000});
+    await page.evaluate(()=>{GeoMineSessionAutosave.cancelRestore?.('teste');});
+    await page.evaluate(bancoFalso);
+    const compartilha=async()=>{await page.click('#gmClaudeComando');await page.waitForFunction(()=>GeoMineClaude.state.ativa,null,{timeout:15000});};
+    const pede=async(entrada,extra)=>{
+      const id=await page.evaluate(([e,x])=>__claude.pedir(e,x),[entrada,extra||{}]);
+      await page.waitForFunction(i=>__claude.resposta(i),id,{timeout:90000});
+      return page.evaluate(i=>__claude.resposta(i),id);
+    };
+    const roda=(codigo,extra)=>pede({acao:'executar',descricao:'Teste',codigo,...extra});
+    const pergunta=()=>page.evaluate(()=>{const d=document.getElementById('gmClaudePermissao');return d?{texto:d.innerText.replace(/\s+/g,' '),quantas:document.querySelectorAll('#gmClaudePermissao').length}:null;});
+    const registro=async()=>(await pede({acao:'registro',linhas:40})).resultado.linhas.map(l=>l.texto);
+    await compartilha();
+
+    /* ---- sem a permissão da pessoa nada roda: o GeoMine pergunta a ela ---- */
+    let r=await pede({acao:'estado'});
+    assert.equal(r.resultado.comandosPorCodigo,false,'desligado até a pessoa permitir');
+    r=await pede({acao:'executar',codigo:'window.__rodou=1;return 1'});
+    assert.equal(r.ok,false);assert.match(r.resultado.erro,/Informe a descrição/);
+    assert.equal(await pergunta(),null,'pedido sem descrição nem chega a perguntar');
+    r=await pede({acao:'executar',descricao:'Sólido entre o MDT e a Caixa 01 NE',codigo:'window.__rodou=1;return 1'});
+    assert.equal(r.ok,false);assert.equal(r.resultado.permissao,'pedida');assert.match(r.resultado.erro,/ainda não foram permitidos/);
+    assert.equal(await page.evaluate(()=>window.__rodou),undefined,'o código não rodou');
+    let q=await pergunta();
+    assert.match(q.texto,/O Claude pediu para executar um comando do GeoMine por código neste projeto: “Sólido entre o MDT e a Caixa 01 NE”/);
+    assert.match(q.texto,/Agora não/);assert.match(q.texto,/Permitir/);
+    r=await roda('return 2');
+    assert.equal(r.resultado.permissao,'pedida');assert.equal((await pergunta()).quantas,1,'uma pergunta só na tela');
+    // O controle remoto não responde à pergunta: nem como controle, nem por toque, nem por leitura.
+    r=await pede({acao:'interface',filtro:'permitir'});
+    assert.deepEqual(r.resultado.itens,[],'a pergunta não é oferecida como controle');
+    r=await pede({acao:'ler',id:'gmClaudePermissao'});
+    assert.equal(r.ok,false);assert.match(r.resultado.erro,/inacessível/);
+    const centro=await page.evaluate(()=>{const b=document.querySelector('#gmClaudePermissao [data-claude=sim]').getBoundingClientRect();return [b.left+b.width/2,b.top+b.height/2];});
+    r=await pede({acao:'gesto',x:centro[0],y:centro[1]});
+    assert.equal(r.ok,false,'o toque remoto em Permitir é recusado: '+JSON.stringify(r.resultado));
+    r=await pede({acao:'tecla',valor:'Enter'});
+    assert.equal((await pede({acao:'estado'})).resultado.comandosPorCodigo,false,'continua desligado');
+    assert.ok(await pergunta(),'a pergunta continua esperando a pessoa');
+
+    /* ---- "Agora não" vale para a sessão: não pergunta de novo ---- */
+    await page.click('#gmClaudePermissao [data-claude=nao]');
+    assert.equal(await pergunta(),null);
+    r=await roda('window.__rodou=1;return 3');
+    assert.equal(r.ok,false);assert.equal(r.resultado.permissao,'recusada');assert.match(r.resultado.erro,/não permitiu comandos por código nesta sessão/);
+    assert.equal(await pergunta(),null,'recusado, o GeoMine não insiste');
+    assert.equal(await page.evaluate(()=>window.__rodou),undefined);
+
+    /* ---- a pessoa liga no painel; a permissão fica no aparelho ---- */
+    await page.click('#gmClaudeComando');
+    const painel=await page.evaluate(()=>{const c=document.querySelector('#gmClaudeCompartilhar [data-claude=porcodigo]'),b=c.getBoundingClientRect();
+      return {visivel:b.width>=18&&b.height>=18,ligado:c.checked,rotulo:c.closest('label').innerText.trim(),nota:document.querySelector('#gmClaudeCompartilhar [data-claude=porcodigo-nota]').textContent};});
+    assert.deepEqual(painel,{visivel:true,ligado:false,rotulo:'Permitir comandos por código',nota:'Desligado: o Claude só opera a tela, toque a toque.'});
+    await page.click('#gmClaudeCompartilhar [data-claude=porcodigo]');
+    assert.match(await page.evaluate(()=>document.querySelector('#gmClaudeCompartilhar [data-claude=porcodigo-nota]').textContent),/^Ligado: o Claude executa funções do GeoMine direto/);
+    assert.equal(await page.evaluate(()=>localStorage.getItem('geomine.claude.comandos-por-codigo.v1')),'1');
+    r=await pede({acao:'estado'});
+    assert.equal(r.resultado.comandosPorCodigo,true);
+
+    /* ---- execução: um pedido, o resultado de volta ---- */
+    r=await pede({acao:'executar',descricao:'Soma de teste',dados:{a:2,b:40},
+      codigo:'gm.log("começou",{n:1});await gm.pausa(20);return {soma:dados.a+gm.dados.b,projeto:S.projectId,vista:gm.estado().vista,livre:await gm.livre(2000),resumo:gm.resumo().id,isto:this===window};'});
+    assert.equal(r.ok,true,JSON.stringify(r.resultado));
+    const projeto=await page.evaluate(()=>S.projectId);
+    assert.deepEqual(r.resultado.resultado,{soma:42,projeto,vista:'map',livre:true,resumo:projeto,isto:true});
+    assert.deepEqual(r.resultado.notas,['começou {"n":1}']);
+    assert.ok(Number.isInteger(r.resultado.ms)&&r.resultado.ms>=20,'tempo do comando');
+    assert.equal(await page.evaluate(()=>document.getElementById('gmClaudeCompartilhar').hidden),true);
+    let linhas=await registro();
+    assert.ok(linhas.some(l=>l==='Claude: comandos por código permitidos neste aparelho.'),'a permissão fica na caixa de comandos');
+    assert.ok(linhas.some(l=>l==='Claude: comando por código — Soma de teste'),'cada comando fica na caixa de comandos com a descrição: '+linhas.slice(-4).join(' | '));
+    // O aviso do GeoMine (toast) e o que ele escreve na caixa de comandos voltam em "registro".
+    r=await roda('toast("Sólido criado: 2.693,73 m³");cmdLog("⚠ atenção","avisa");return null;');
+    assert.equal(r.ok,true);assert.equal(r.resultado.resultado,null);
+    assert.deepEqual(r.resultado.registro,[{tipo:'info',texto:'Sólido criado: 2.693,73 m³'},{tipo:'avisa',texto:'⚠ atenção'}]);
+    r=await roda('return undefined');
+    assert.equal(r.resultado.resultado,null);assert.equal('registro' in r.resultado,false);
+
+    /* ---- janelas do navegador: respondidas pelo pedido, nunca abertas ---- */
+    r=await roda('const a=confirm("Apagar a camada?");const n=prompt("Nome do sólido","Sólido 1");alert("Pronto");return {a,n};',{dialogos:[true,'Sólido 9']});
+    assert.deepEqual(r.resultado.resultado,{a:true,n:'Sólido 9'});
+    assert.deepEqual(r.resultado.dialogos,[{tipo:'confirm',texto:'Apagar a camada?',resposta:true},{tipo:'prompt',texto:'Nome do sólido',resposta:'Sólido 9'},{tipo:'alert',texto:'Pronto'}]);
+    r=await roda('return {a:confirm("Apagar?"),n:prompt("Nome?","x"),p:prompt("Aceita o padrão?","padrão")};',{dialogos:[]});
+    assert.deepEqual(r.resultado.resultado,{a:false,n:null,p:null},'sem resposta no pedido, confirm recusa e prompt cancela');
+    r=await roda('return prompt("Aceita o padrão?","padrão")',{dialogos:[true]});
+    assert.equal(r.resultado.resultado,'padrão');
+    // A janela de um quadro da página (como o motor da aba Cava) também é respondida.
+    await page.evaluate(()=>{const f=document.createElement('iframe');f.id='qaQuadro';f.srcdoc='<p>quadro</p>';f.style.cssText='position:fixed;left:0;top:300px;width:60px;height:40px;z-index:8000';document.body.appendChild(f);return new Promise(ok=>{f.onload=ok;});});
+    r=await roda('return document.getElementById("qaQuadro").contentWindow.confirm("No quadro?")',{dialogos:[true]});
+    assert.equal(r.resultado.resultado,true);assert.equal(r.resultado.dialogos[0].texto,'No quadro?');
+    assert.deepEqual(await page.evaluate(()=>[window.alert,window.confirm,window.prompt,document.getElementById('qaQuadro').contentWindow.confirm].map(f=>/\[native code\]/.test(String(f)))),[true,true,true,true],'depois do comando as janelas voltam a ser as do navegador');
+    await page.evaluate(()=>document.getElementById('qaQuadro').remove());
+    assert.deepEqual(nativas,[],'nenhuma janela do navegador abriu');
+
+    /* ---- falhas: o motivo e o que foi juntado até ali ---- */
+    r=await roda('return (;');
+    assert.equal(r.ok,false);assert.match(r.resultado.erro,/^Código com erro de sintaxe: /);
+    r=await roda('gm.log("antes");toast("meio");confirm("Certo?");throw new Error("a camada MDT não existe");');
+    assert.equal(r.ok,false);assert.equal(r.resultado.erro,'O comando falhou: a camada MDT não existe');
+    assert.deepEqual(r.resultado.notas,['antes']);assert.deepEqual(r.resultado.registro,[{tipo:'info',texto:'meio'}]);
+    assert.deepEqual(r.resultado.dialogos,[{tipo:'confirm',texto:'Certo?',resposta:false}]);
+    assert.match(r.resultado.pilha,/a camada MDT não existe/);
+    linhas=await registro();
+    assert.ok(linhas.some(l=>l==='Claude: comando por código — Teste — recusado: O comando falhou: a camada MDT não existe'),linhas.slice(-3).join(' | '));
+    r=await roda('funcaoQueNaoExiste()');
+    assert.equal(r.ok,false);assert.match(r.resultado.erro,/funcaoQueNaoExiste is not defined/);
+    r=await roda('await gm.pausa(4000);window.__tarde=1;return 1',{limiteMs:1000});
+    assert.equal(r.ok,false);assert.match(r.resultado.erro,/O comando não terminou em 1 s\. Ele pode continuar rodando no GeoMine/);
+    r=await roda('for(let i=0;i<400;i++){gm.conferir();await gm.pausa(10);}return "inteiro"',{limiteMs:1000});
+    assert.equal(r.ok,false,'gm.conferir() interrompe o laço quando o tempo vence');
+    r=await roda('const a={};a.a=a;return a');
+    assert.equal(r.ok,false);assert.match(r.resultado.erro,/não pôde ser lido \(precisa ser JSON\)/);
+    r=await roda('return "x".repeat(1200000)');
+    assert.equal(r.ok,false);assert.match(r.resultado.erro,/Resposta grande demais/);
+    r=await roda('setTimeout(()=>{throw new Error("erro tardio")},0);await gm.pausa(120);return 1');
+    assert.equal(r.ok,true);assert.deepEqual(r.resultado.erros,['Uncaught Error: erro tardio']);
+    r=await roda('   ');
+    assert.equal(r.ok,false);assert.match(r.resultado.erro,/Informe o código/);
+    erros.length=0;                                  // o "erro tardio" foi provocado pelo teste
+
+    /* ---- em lote, com outras ações ---- */
+    r=await pede({passos:[{acao:'executar',descricao:'Conta as camadas',codigo:'window.__lote=(window.__lote||0)+1;return {vez:window.__lote,camadas:S.layers.length+S.rasters.length}'},{acao:'estado'}]});
+    assert.equal(r.ok,true,JSON.stringify(r.resultado));
+    assert.deepEqual(r.resultado.passos[0].resultado.resultado,{vez:1,camadas:r.resultado.passos[1].resultado.camadas});
+    r=await pede({passos:[{acao:'executar',descricao:'Falha',codigo:'throw Error("não deu")'},{acao:'estado'}]});
+    assert.equal(r.ok,false);assert.equal(r.resultado.passos.length,1);assert.equal(r.resultado.passos[0].resultado.erro,'O comando falhou: não deu');
+
+    /* ---- funções nativas do conector (funcoesGeoMine), pelo mesmo canal ---- */
+    r=await pede({acao:'comandos',filtro:'zoom total'});
+    assert.ok(r.resultado.funcoesNativas.includes('camadas.definir_visibilidade')&&r.resultado.funcoesNativas.includes('topografia.gerar_perfil'),JSON.stringify(r.resultado.funcoesNativas));
+    r=await pede({acao:'comando',alvo:'funcao:camadas.listar_feicoes',parametros:{camada:'L:999999'}});
+    assert.equal(r.ok,false);assert.match(r.resultado.erro,/Camada indisponível no projeto: L:999999/);
+    r=await pede({acao:'comando',alvo:'funcao:camadas.listar_feicoes',parametros:{}});
+    assert.equal(r.ok,false);assert.match(r.resultado.erro,/Informe o parâmetro camada/);
+    r=await pede({acao:'comando',alvo:'funcao:camadas.listar_feicoes',valor:'{"camada":"L:999999","filtro":"VA 08"}'});
+    assert.match(r.resultado.erro,/Camada indisponível/,'os parâmetros também chegam como texto JSON, como no conector');
+    r=await pede({acao:'comando',alvo:'funcao:apagar.tudo',parametros:{}});
+    assert.equal(r.ok,false);assert.match(r.resultado.erro,/Função nativa desconhecida/);
+
+    /* ---- a permissão é do aparelho: vale na próxima sessão; desligada, volta a perguntar ---- */
+    r=await pede({acao:'encerrar'});
+    await page.waitForFunction(()=>!GeoMineClaude.state.ativa,null,{timeout:10000});
+    await compartilha();
+    r=await roda('return "de novo"');
+    assert.equal(r.ok,true);assert.equal(r.resultado.resultado,'de novo');assert.equal(await pergunta(),null);
+    await page.click('#gmClaudeComando');
+    await page.click('#gmClaudeCompartilhar [data-claude=porcodigo]');
+    assert.equal(await page.evaluate(()=>localStorage.getItem('geomine.claude.comandos-por-codigo.v1')),null);
+    r=await roda('return "não roda"',{descricao:'Depois de desligar'});
+    assert.equal(r.resultado.permissao,'pedida');
+    await page.click('#gmClaudePermissao [data-claude=sim]');
+    assert.equal(await pergunta(),null);
+    assert.match(await page.evaluate(()=>document.getElementById('toast').textContent),/Comandos por código permitidos/);
+    r=await roda('return "permitido na pergunta"');
+    assert.equal(r.resultado.resultado,'permitido na pergunta');
+    // Sessão encerrada com a pergunta na tela: a pergunta sai junto.
+    await page.evaluate(()=>{localStorage.removeItem('geomine.claude.comandos-por-codigo.v1');});
+    await page.reload();
+    await page.waitForFunction(()=>window.GeoMineSessionAutosave?.state?.booted,null,{timeout:120000});
+    await page.evaluate(()=>{GeoMineSessionAutosave.cancelRestore?.('teste');});
+    await page.evaluate(bancoFalso);
+    await compartilha();
+    r=await roda('return 1');
+    assert.equal(r.resultado.permissao,'pedida');assert.ok(await pergunta());
+    await page.evaluate(()=>GeoMineClaude.encerrar());
+    assert.equal(await pergunta(),null,'encerrar o controle tira a pergunta da tela');
+
+    /* ---- ensaio local: o mesmo executor, sem sessão (tools/ensaiar_comando.cjs) ---- */
+    const ensaio=await page.evaluate(()=>GeoMineClaude.ensaiar({codigo:'return dados.x*2',dados:{x:21}}));
+    assert.equal(ensaio.ok,true);assert.equal(ensaio.resultado,42);
+    const falha=await page.evaluate(()=>GeoMineClaude.ensaiar({codigo:'throw Error("ensaio")'}));
+    assert.equal(falha.ok,false);assert.equal(falha.erro,'O comando falhou: ensaio');
+
+    assert.deepEqual(nativas,[],'nenhuma janela do navegador abriu');
+    assert.deepEqual(erros,[],'sem erros de página');
+    await contexto.close();
+  }finally{
+    await browser.close();
+    await new Promise(ok=>servidor.close(ok));
+  }
+});

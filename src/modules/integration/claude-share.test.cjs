@@ -30,6 +30,12 @@ test('o operador da interface não aciona nem mostra os próprios comandos de co
   assert.match(modelo,/compartilhar-com-\(chatgpt\|claude\)/,'o comando de compartilhar é recusado pelo id');
   const modulo=le('src/modules/integration/claude-share.js');
   assert.match(modulo,/box\.dataset\.gmMcpLocal='1'/,'o painel do Claude fica fora do alcance de qualquer assistente');
+  // A permissão dos comandos por código é da pessoa: a chave está no painel e a pergunta também é protegida.
+  assert.match(modulo,/d\.id='gmClaudePermissao';d\.dataset\.gmMcpLocal='1'/,'a pergunta dos comandos por código não pode ser respondida por um assistente');
+  assert.match(modulo,/data-claude="porcodigo"/);
+  // Só dois caminhos ligam a permissão, e os dois são toques da pessoa: a chave do painel e o botão Permitir.
+  assert.deepEqual(modulo.match(/permitirCodigo\([^)]*\)/g),['permitirCodigo(e.target.checked)','permitirCodigo(sim)','permitirCodigo(true)']);
+  assert.match(modulo,/d\.querySelector\('\[data-claude=sim\]'\)\.onclick=\(\)=>\{\s*permitirCodigo\(true\);/);
   assert.match(modulo,/ignoreElements:el=>el\.matches\?\.\(op\.protegido\)/,'a captura omite o que é protegido');
 });
 
@@ -180,5 +186,124 @@ test('ferramenta: lista as sessões, grava o pedido como o GeoMine espera e devo
     assert.equal(r.codigo,1);assert.match(r.avisos,/Não há sessão com o código ZZZZZZ/);
   }finally{
     await new Promise(ok=>b.servidor.close(ok));
+  }
+});
+
+test('ferramenta: comandos por código (executar) e funções nativas (funcao)',{skip:semPython,timeout:180000},async()=>{
+  const b=banco();await new Promise(ok=>b.servidor.listen(0,'127.0.0.1',ok));
+  const url='http://127.0.0.1:'+b.servidor.address().port;
+  const pasta=fs.mkdtempSync(path.join(os.tmpdir(),'geomine-claude-codigo-'));
+  const grava=(nome,conteudo)=>{const arquivo=path.join(pasta,nome);fs.writeFileSync(arquivo,conteudo);return arquivo;};
+  // Como roda(), com o script chegando pela entrada padrão.
+  const rodaCom=(entrada,...args)=>new Promise(pronto=>{
+    const filho=execFile('python3',['-I','-X','utf8',FERRAMENTA,'--emulador',url,...args],{timeout:60000,maxBuffer:20e6},
+      (erro,saida,avisos)=>pronto({codigo:erro?erro.code:0,saida,avisos}));
+    filho.stdin.end(entrada);
+  });
+  try{
+    b.sessao('11111111-1111-4111-8111-111111111111','ABC234',5);
+    const ultimo=()=>b.pedidos.at(-1),validade=()=>ultimo().escrita.update.fields.validadeMs.integerValue;
+
+    /* ---- o pedido: código, descrição, dados, respostas às janelas e tempo ---- */
+    b.aoPedido=p=>b.responder(p.pid,true,{resultado:{camadas:3},ms:41});
+    const conta=grava('conta_camadas.js','\n// Conta as camadas do projeto\nreturn {camadas:S.layers.length};\n');
+    let r=await roda(url,'executar',conta);
+    assert.equal(r.codigo,0,r.avisos);assert.deepEqual(JSON.parse(r.saida),{resultado:{camadas:3},ms:41});
+    assert.deepEqual(ultimo().entrada,{acao:'executar',codigo:fs.readFileSync(conta,'utf8'),descricao:'Conta as camadas do projeto',limiteMs:60000});
+    assert.equal(validade(),'75000','o pedido vale pelo tempo do comando e mais uma folga');
+
+    // comentário em bloco como descrição; sem comentário, vale o nome do arquivo
+    r=await roda(url,'executar',grava('bloco.js','/* Lista os sólidos */\nreturn 1'));
+    assert.equal(ultimo().entrada.descricao,'Lista os sólidos');
+    r=await roda(url,'executar',grava('sem_comentario.js','return 1 // fim'));
+    assert.equal(ultimo().entrada.descricao,'sem_comentario');
+
+    const dados=grava('dados.json','{"nomes":["Caixa 1","Caixa 2"]}');
+    r=await roda(url,'--espera','20','executar',conta,'--descricao','  Renomeia as caixas  ','--dados','@'+dados,'--dialogos','[true,"Novo nome",false]','--limite','300');
+    assert.equal(r.codigo,0,r.avisos);
+    assert.deepEqual(ultimo().entrada,{acao:'executar',codigo:fs.readFileSync(conta,'utf8'),descricao:'Renomeia as caixas',limiteMs:300000,
+      dados:{nomes:['Caixa 1','Caixa 2']},dialogos:[true,'Novo nome',false]});
+    assert.equal(validade(),'315000');
+    r=await roda(url,'executar',conta,'--dados','{"cota":812.5}','--limite','2.5');
+    assert.deepEqual(ultimo().entrada.dados,{cota:812.5});assert.equal(ultimo().entrada.limiteMs,2500);
+    assert.equal(validade(),'45000','um comando curto não encurta a espera normal');
+
+    // pela entrada padrão
+    r=await rodaCom('return gm.estado()','executar','-');
+    assert.equal(r.codigo,0,r.avisos);assert.deepEqual(ultimo().entrada,{acao:'executar',codigo:'return gm.estado()',descricao:'comando',limiteMs:60000});
+
+    // enganos na linha de comando não chegam ao GeoMine
+    const feitos=b.pedidos.length;
+    for(const [args,motivo] of [[[grava('vazio.js','  \n')],/O script está vazio/],[[conta,'--limite','0'],/--limite vai de 1 a 600 segundos/],[[conta,'--limite','601'],/--limite vai de 1 a 600 segundos/],
+      [[conta,'--dialogos','{"a":1}'],/--dialogos é uma lista JSON/],[[conta,'--dados','{cota'],/Não consegui ler --dados como JSON/],[[conta,'--dados','@'+path.join(pasta,'falta.json')],/Não consegui ler --dados como JSON/]]){
+      r=await roda(url,'executar',...args);
+      assert.equal(r.codigo,1,args.join(' '));assert.match(r.avisos,motivo);
+    }
+    assert.equal(b.pedidos.length,feitos);
+
+    /* ---- em lote: a espera soma os comandos por código e as esperas ---- */
+    r=await roda(url,'lote','[{"acao":"executar","descricao":"a","codigo":"return 1","limiteMs":120000},{"acao":"esperar","ms":5000},{"acao":"estado"}]');
+    assert.equal(validade(),'155000');
+
+    /* ---- a pessoa ainda não permitiu: a ferramenta espera o toque e repete o pedido ---- */
+    const pedida={erro:'Comandos por código ainda não foram permitidos neste aparelho. A pergunta está na tela do GeoMine: repita o pedido depois que a pessoa tocar em Permitir.',permissao:'pedida'};
+    let estados=0;const vistos=[];
+    b.aoPedido=p=>{
+      vistos.push(p.entrada.acao);
+      if(p.entrada.acao==='estado')return b.responder(p.pid,true,{projeto:'gm_teste',comandosPorCodigo:++estados>=2});
+      if(estados<2)return b.responder(p.pid,false,pedida);
+      b.responder(p.pid,true,{resultado:'feito',ms:7,registro:[{tipo:'ok',texto:'Camada criada.'}]});
+    };
+    r=await roda(url,'executar',conta);
+    assert.equal(r.codigo,0,r.avisos);
+    assert.match(r.avisos,/O GeoMine perguntou à pessoa se permite comandos por código\. Aguardando o toque em Permitir \(até 120 s\)/);
+    assert.deepEqual(vistos,['executar','estado','estado','executar']);
+    assert.deepEqual(JSON.parse(r.saida),{resultado:'feito',ms:7,registro:[{tipo:'ok',texto:'Camada criada.'}]});
+
+    // sem esperar (--aguarda-permissao 0): devolve a recusa na hora, com o motivo
+    vistos.length=0;b.aoPedido=p=>{vistos.push(p.entrada.acao);b.responder(p.pid,false,pedida);};
+    r=await roda(url,'executar',conta,'--aguarda-permissao','0');
+    assert.equal(r.codigo,2);assert.deepEqual(vistos,['executar']);
+    assert.match(r.saida,/RECUSADO pelo GeoMine: Comandos por código ainda não foram permitidos neste aparelho/);assert.match(r.saida,/"permissao": "pedida"/);
+
+    // a pessoa tocou em "Agora não": não adianta esperar
+    vistos.length=0;b.aoPedido=p=>{vistos.push(p.entrada.acao);b.responder(p.pid,false,{erro:'A pessoa não permitiu comandos por código nesta sessão.',permissao:'recusada'});};
+    r=await roda(url,'executar',conta);
+    assert.equal(r.codigo,2);assert.deepEqual(vistos,['executar']);assert.match(r.saida,/RECUSADO pelo GeoMine: A pessoa não permitiu/);assert.match(r.saida,/"permissao": "recusada"/);
+
+    /* ---- o comando falhou: sai o motivo e o que ele juntou até ali ---- */
+    b.aoPedido=p=>b.responder(p.pid,false,{erro:'O comando falhou: camada não encontrada',ms:12,dialogos:[{tipo:'confirm',texto:'Apagar a camada?',resposta:false}],
+      registro:[{tipo:'avisa',texto:'Nada selecionado.'}],pilha:'Error: camada não encontrada\n    at eval (eval at rodarCodigo)'});
+    r=await roda(url,'executar',conta);
+    assert.equal(r.codigo,2);assert.match(r.saida,/^RECUSADO pelo GeoMine: O comando falhou: camada não encontrada$/m);
+    const detalhes=JSON.parse(r.saida.slice(r.saida.indexOf('\n')+1));
+    assert.deepEqual(Object.keys(detalhes).sort(),['dialogos','ms','pilha','registro']);assert.equal(detalhes.dialogos[0].texto,'Apagar a camada?');
+
+    // o GeoMine aberto no aparelho é de antes dos comandos por código: a ferramenta diz o que fazer
+    b.aoPedido=p=>b.responder(p.pid,false,{erro:'Ação desconhecida.'});
+    r=await roda(url,'executar',conta);
+    assert.equal(r.codigo,2);assert.match(r.saida,/RECUSADO pelo GeoMine: Ação desconhecida\./);
+    assert.match(r.avisos,/é de antes dos comandos por código: peça para a pessoa recarregar a página e compartilhar de novo/);
+
+    /* ---- funções nativas do conector ---- */
+    b.aoPedido=p=>b.responder(p.pid,true,{ok:true});
+    r=await roda(url,'funcao','camadas.definir_visibilidade','{"camada":"L:205","visivel":false}');
+    assert.equal(r.codigo,0,r.avisos);
+    assert.deepEqual(ultimo().entrada,{acao:'comando',alvo:'funcao:camadas.definir_visibilidade',parametros:{camada:'L:205',visivel:false}});
+    r=await roda(url,'funcao','camadas.listar_feicoes');
+    assert.deepEqual(ultimo().entrada,{acao:'comando',alvo:'funcao:camadas.listar_feicoes',parametros:{}});
+    r=await roda(url,'funcao','topografia.gerar_perfil','@'+grava('perfil.json','{"mdt":"R:7","pontos":[[1,2],[3,4]]}'));
+    assert.deepEqual(ultimo().entrada.parametros,{mdt:'R:7',pontos:[[1,2],[3,4]]});
+    r=await roda(url,'funcao','camadas.listar_feicoes','[1,2]');
+    assert.equal(r.codigo,1);assert.match(r.avisos,/Os parâmetros da função são um objeto JSON/);
+
+    b.aoPedido=p=>b.responder(p.pid,true,{total:1,inicio:0,proximoInicio:null,itens:[{id:'inicio:zoom-total',nome:'Zoom total',aba:'INÍCIO',grupo:'Navegar'}],
+      funcoesNativas:['camadas.listar_feicoes','camadas.definir_visibilidade','mapa.enquadrar_camada','topografia.gerar_perfil']});
+    r=await roda(url,'comandos');
+    assert.match(r.saida,/inicio:zoom-total\s+Zoom total\s+INÍCIO › Navegar/);
+    assert.match(r.saida,/funções nativas \(use 'funcao NOME PARAMETROS'\): camadas\.listar_feicoes, camadas\.definir_visibilidade, mapa\.enquadrar_camada, topografia\.gerar_perfil/);
+  }finally{
+    await new Promise(ok=>b.servidor.close(ok));
+    fs.rmSync(pasta,{recursive:true,force:true});
   }
 });

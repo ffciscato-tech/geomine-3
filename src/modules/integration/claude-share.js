@@ -18,7 +18,22 @@
    (web/gate.template.html, GeoMineCloudProvider.claudeSession*).
 
    A sessão vale para a conta, o projeto e a carga do projeto em que foi
-   aberta: trocar de projeto ou de conta encerra o controle. */
+   aberta: trocar de projeto ou de conta encerra o controle.
+
+   COMANDOS POR CÓDIGO (20/12/2026 — "não seria melhor e mais rápido mexer pelos
+   comandos, já que você tem o código?"; "vamos focar no MCP para operar o
+   GeoMine"). Operar toque a toque é lento: cada passo é um pedido, e o Claude só
+   vê o resultado por fotos da tela. A ação "executar" recebe o corpo de uma
+   função assíncrona, roda na página e devolve o resultado num pedido só. Quem
+   manda continua sendo só a conta de serviço, numa sessão que a pessoa abriu.
+   Como o código alcança tudo o que a página alcança (as proteções do operador
+   não valem para ele), só roda depois que a pessoa permite neste aparelho — na
+   pergunta que aparece no primeiro pedido ou no painel — e cada comando fica na
+   caixa de comandos com a descrição que veio no pedido. Durante o comando as
+   janelas do navegador (alert, confirm, prompt) não abrem: são respondidas com
+   o que veio em "dialogos" e relatadas na resposta.
+   As funções nativas do conector MCP (funcoesGeoMine, no operador) também
+   chegam por aqui: "comando" com alvo "funcao:<nome>" e "parametros". */
 (function(root){
 'use strict';
 if(root.GeoMineClaude)return;
@@ -29,7 +44,10 @@ const CAPTURA_LADO=1568,CAPTURA_AMPLIA=3,CAPTURA_MAX=820000,CAPTURA_QUALIDADES=[
 const ALFABETO='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // sem I, O, 0 e 1: o código é ditado e digitado
 const ACOES_DO_OPERADOR=['interface','comandos','comando','acionar','preencher','tecla','gesto','mapa','rolar','atualizar'];
 const GESTOS=['toque','duplo','direito','arrastar'];
-let sessao=null,box=null;
+// Comando por código: tempo padrão e máximo de um comando, e onde fica a permissão dada neste aparelho.
+const CODIGO_PADRAO_MS=60000,CODIGO_MAX_MS=10*60000,CODIGO_CHAVE='geomine.claude.comandos-por-codigo.v1';
+const FuncaoAssincrona=Object.getPrototypeOf(async function(){}).constructor;
+let sessao=null,box=null,pergunta=null,codigoNaMemoria=false;
 
 const provedor=()=>{const p=root.GeoMineCloudProvider;return p&&typeof p.claudeSessionStart==='function'?p:null;};
 const conta=()=>{try{return root.GeoMineCloudProvider?.user?.uid||null;}catch(_){return null;}};
@@ -67,6 +85,8 @@ function painel(){
     '<button type="button" class="tbtn" data-claude="copiar">Copiar aviso</button> <button type="button" class="tbtn" data-claude="enviar">Compartilhar aviso</button>'+
     '<p class="gm-claude-nota">Deixe o GeoMine visível enquanto o Claude opera (no iPad, em tela dividida). Este painel se recolhe quando ele começa; o que ele faz aparece na caixa de comandos.</p></div>'+
     '<p class="gm-claude-nota" data-claude="ultima" hidden></p>'+
+    '<label class="gm-claude-liga"><input type="checkbox" data-claude="porcodigo"><span>Permitir comandos por código</span></label>'+
+    '<p class="gm-claude-nota" data-claude="porcodigo-nota"></p>'+
     '<div class="gm-claude-acoes"><button type="button" class="tbtn" data-claude="tentar">Compartilhar de novo</button> <button type="button" class="tbtn" data-claude="fim">Encerrar controle</button></div>';
   document.body.appendChild(box);
   elemento('fechar').onclick=()=>{box.hidden=true;};
@@ -79,6 +99,48 @@ function painel(){
   elemento('enviar').onclick=()=>navigator.share({title:'GeoMine',text:elemento('aviso').value}).catch(e=>{if(e.name!=='AbortError')toast('Use Copiar aviso.');});
   elemento('tentar').onclick=()=>abrir(true);
   elemento('fim').onclick=()=>encerrar('Controle encerrado neste aparelho.');
+  elemento('porcodigo').onchange=e=>permitirCodigo(e.target.checked);
+}
+/* ---------- permissão dos comandos por código ----------
+   Fica neste aparelho (localStorage): quem liga é a pessoa, no painel ou na
+   pergunta que o primeiro comando faz aparecer. Nenhum assistente alcança o
+   painel nem a pergunta (data-gm-mcp-local), então a permissão não pode ser
+   dada pelo próprio controle remoto. */
+function codigoPermitido(){
+  try{const v=root.localStorage.getItem(CODIGO_CHAVE);if(v!=null||!codigoNaMemoria)return v==='1';}catch(_){}
+  return codigoNaMemoria;
+}
+function permitirCodigo(sim){
+  sim=!!sim;codigoNaMemoria=sim;
+  try{if(sim)root.localStorage.setItem(CODIGO_CHAVE,'1');else root.localStorage.removeItem(CODIGO_CHAVE);}catch(_){}
+  // A pessoa abriu o painel para mexer na chave: ele sai da frente de novo no próximo pedido.
+  if(sessao){sessao.codigoRecusado=false;sessao.recolheu=false;}
+  if(sim)fecharPergunta();
+  try{cmdLog('Claude: comandos por código '+(sim?'permitidos':'desligados')+' neste aparelho.','info');}catch(_){}
+  marcas();
+}
+function fecharPergunta(){if(pergunta){pergunta.remove();pergunta=null;}}
+function perguntar(s,descricao){
+  if(pergunta)return;
+  const d=document.createElement('section');pergunta=d;
+  d.id='gmClaudePermissao';d.dataset.gmMcpLocal='1';      // nenhum assistente responde por ela
+  d.setAttribute('role','alertdialog');d.setAttribute('aria-label','Comandos por código do Claude');
+  d.innerHTML='<strong>Claude: comandos por código</strong>'+
+    '<p>O Claude pediu para executar um comando do GeoMine por código neste projeto<span data-claude="oque"></span>.</p>'+
+    '<p>É mais rápido que operar toque a toque: ele chama as funções do GeoMine direto e pode criar, alterar e apagar camadas.</p>'+
+    '<div class="gm-claude-acoes"><button type="button" class="tbtn" data-claude="nao">Agora não</button><button type="button" class="tbtn" data-claude="sim">Permitir</button></div>'+
+    '<p class="gm-claude-nota">A permissão vale neste aparelho. Para desligar, toque em Compartilhar com Claude.</p>';
+  if(descricao)d.querySelector('[data-claude=oque]').textContent=': “'+descricao+'”';
+  d.querySelector('[data-claude=sim]').onclick=()=>{
+    permitirCodigo(true);
+    try{toast('Comandos por código permitidos. O Claude já pode executar.');}catch(_){}
+  };
+  d.querySelector('[data-claude=nao]').onclick=()=>{
+    fecharPergunta();
+    if(sessao===s)s.codigoRecusado=true;
+    try{cmdLog('Claude: comandos por código recusados nesta sessão.','info');}catch(_){}
+  };
+  document.body.appendChild(d);
 }
 function estado(texto){
   if(!box)return;
@@ -100,6 +162,10 @@ function marcas(){
     if(dica)dica.textContent=descricao;
   }
   if(!box)return;
+  const porCodigo=codigoPermitido(),chave=elemento('porcodigo'),nota=elemento('porcodigo-nota');
+  if(chave.checked!==porCodigo)chave.checked=porCodigo;
+  const explica=porCodigo?'Ligado: o Claude executa funções do GeoMine direto neste projeto, sem toque a toque.':'Desligado: o Claude só opera a tela, toque a toque.';
+  if(nota.textContent!==explica)nota.textContent=explica;
   if(ativa)estado(operando?descricao:'Compartilhamento ativo. O Claude já pode operar este projeto.');
   elemento('partilha').hidden=!ativa;
   elemento('fim').hidden=!s;elemento('tentar').hidden=!!s;
@@ -130,7 +196,7 @@ function encerrar(motivo,opcoes){
   const s=sessao,apagar=!opcoes||opcoes.apagar!==false;
   let retirada=Promise.resolve();
   if(s){
-    sessao=null;
+    sessao=null;fecharPergunta();
     clearInterval(s.batida);clearInterval(s.verificacao);clearTimeout(s.timerIcone);clearTimeout(s.religar);
     try{s.parar&&s.parar();}catch(_){}
     try{s.trava&&s.trava.release().catch(()=>{});}catch(_){}
@@ -246,7 +312,13 @@ function finalizarAtividade(s){
 function nomeDaAcao(a){
   if(Array.isArray(a?.passos))return a.passos.length+' passos ('+a.passos.slice(0,4).map(p=>String(p?.acao||'?')).join(', ')+(a.passos.length>4?'…':'')+')';
   const acao=String(a?.acao||'?');
+  if(acao==='executar')return 'comando por código — '+(String(a.descricao==null?'':a.descricao).replace(/\s+/g,' ').trim().slice(0,120)||'sem descrição');
   return acao+(a?.alvo&&acao==='comando'?' '+String(a.alvo).slice(0,60):'');
+}
+/* O motivo de uma recusa, com o que o comando por código juntou até falhar. */
+function recusa(erro){
+  const extra=erro&&erro.detalhes&&typeof erro.detalhes==='object'?erro.detalhes:null;
+  return {erro:String(erro?.message||erro).slice(0,500),...extra};
 }
 async function atender(s,q){
   const inicio=performance.now();
@@ -257,7 +329,7 @@ async function atender(s,q){
     s.recolheu=true;
     if(box&&!box.hidden){
       box.hidden=true;
-      try{toast('Claude conectado. Toque em Compartilhar com Claude para ver o estado ou encerrar.');}catch(_){}
+      if(!s.avisou){s.avisou=true;try{toast('Claude conectado. Toque em Compartilhar com Claude para ver o estado ou encerrar.');}catch(_){}}
     }
   }
   iniciarAtividade(s);
@@ -284,7 +356,7 @@ async function atender(s,q){
     if(bytes>LIMITE_RESPOSTA)throw Error('Resposta grande demais ('+Math.round(bytes/1024)+' KB). Peça menos de cada vez.');
     resposta={ok,resultado:texto};
   }catch(erro){
-    resposta={ok:false,resultado:JSON.stringify({erro:String(erro?.message||erro).slice(0,500)})};
+    resposta={ok:false,resultado:JSON.stringify(recusa(erro))};
   }finally{
     finalizarAtividade(s);
   }
@@ -326,7 +398,7 @@ async function emLote(s,entrada,conferir){
     conferir();
     try{saida.push({ok:true,acao:String(passo?.acao||''),resultado:await umaAcao(s,passo,conferir,capturas)});}
     catch(erro){
-      saida.push({ok:false,acao:String(passo?.acao||''),resultado:{erro:String(erro?.message||erro).slice(0,500)}});
+      saida.push({ok:false,acao:String(passo?.acao||''),resultado:recusa(erro)});
       if(entrada.continuar!==true)break;
     }
     await pausa(60);
@@ -348,7 +420,11 @@ function paraOOperador(a){
   if(acao==='interface'||acao==='comandos'){
     e.filtro=String(a.filtro==null?'':a.filtro).slice(0,200);
     const inicio=Math.floor(Number(a.inicio));e.inicio=Number.isFinite(inicio)&&inicio>0?inicio:0;
-  }else if(acao==='comando'||acao==='acionar')e.alvo=texto(a.alvo,'o alvo');
+  }else if(acao==='comando'){
+    e.alvo=texto(a.alvo,'o alvo');
+    // Função nativa do conector (funcoesGeoMine): os parâmetros seguem em JSON, como o operador espera.
+    if(e.alvo.startsWith('funcao:'))e.valor=typeof a.valor==='string'?a.valor.slice(0,20000):JSON.stringify(a.parametros==null?{}:a.parametros).slice(0,20000);
+  }else if(acao==='acionar')e.alvo=texto(a.alvo,'o alvo');
   else if(acao==='preencher'){e.alvo=texto(a.alvo,'o alvo');e.valor=texto(a.valor,'o valor',20000);}
   else if(acao==='tecla'){e.valor=texto(a.valor,'a tecla',40);if(a.alvo!=null)e.alvo=texto(a.alvo,'o alvo');}
   else if(acao==='gesto'||acao==='mapa'){
@@ -364,7 +440,8 @@ function estadoDaTela(){
     largura:innerWidth,altura:innerHeight,visivel:!document.hidden,carregando:carregando(),
     textoDoCarregamento:carregando()?String(document.getElementById('loadTxt')?.textContent||'').slice(0,200):null,
     aviso:aviso&&aviso.classList.contains('show')?String(aviso.textContent||'').slice(0,400):null,
-    alteracoesNaoSalvas:!!root.GeoMineSessionAutosave?.state?.dirty,camadas:(S.layers?.length||0)+(S.rasters?.length||0)};
+    alteracoesNaoSalvas:!!root.GeoMineSessionAutosave?.state?.dirty,camadas:(S.layers?.length||0)+(S.rasters?.length||0),
+    comandosPorCodigo:codigoPermitido()};
 }
 function registro(a){
   const n=Math.max(1,Math.min(200,Math.floor(Number(a.linhas))||20));
@@ -414,6 +491,103 @@ async function esperar(a,conferir){
     while(performance.now()-inicio<ms){conferir();await pausa(Math.min(250,ms-(performance.now()-inicio)));}
   }
   return {esperou:Math.round(performance.now()-inicio),carregando:carregando()};
+}
+/* ---------- comandos por código ----------
+   O pedido traz o corpo de uma função assíncrona que recebe (gm, dados):
+     gm.dados      o mesmo valor de "dados"
+     gm.pausa(ms)  espera; gm.livre(ms) espera o GeoMine terminar o que está carregando
+     gm.conferir() lança se a sessão acabou ou o tempo do comando venceu (para laços longos)
+     gm.log(...)   anotação devolvida em "notas"
+     gm.estado()   o mesmo da ação "estado"; gm.resumo() o resumo do projeto
+   O que ela devolve volta em "resultado" (precisa ser JSON). Junto vão as
+   janelas do navegador respondidas, as linhas novas da caixa de comandos (os
+   avisos do GeoMine passam por lá) e os erros da página durante o comando. */
+function janelasDaPagina(){
+  const lista=[root];
+  for(const w of lista){
+    let quadros=[];
+    try{quadros=Array.from(w.document.querySelectorAll('iframe'));}catch(_){}
+    for(const f of quadros){try{const c=f.contentWindow;if(c&&c.document&&!lista.includes(c))lista.push(c);}catch(_){}}
+  }
+  return lista;
+}
+function textoSeguro(v){
+  if(typeof v==='string')return v;
+  try{const t=JSON.stringify(v);return t===undefined?String(v):t;}catch(_){return String(v);}
+}
+async function rodarCodigo(a,conferir){
+  const codigo=typeof a.codigo==='string'?a.codigo:'';
+  if(!codigo.trim())throw Error('Informe o código do comando.');
+  const limite=Math.max(1000,Math.min(CODIGO_MAX_MS,Math.floor(Number(a.limiteMs))||CODIGO_PADRAO_MS));
+  let funcao;
+  try{funcao=new FuncaoAssincrona('gm','dados',codigo);}
+  catch(erro){throw Error('Código com erro de sintaxe: '+String(erro?.message||erro).slice(0,300));}
+  const respostas=Array.isArray(a.dialogos)?a.dialogos.slice(0,40):[],dialogos=[],notas=[],erros=[];
+  const temRegistro=typeof CMD==='object'&&Array.isArray(CMD.linhas),marco=temRegistro?CMD.linhas.at(-1):null,inicio=performance.now();
+  let vencido=false,relogio=0;
+  const vivo=()=>{conferir();if(vencido)throw Error('Tempo do comando esgotado.');};
+  const anota=(tipo,mensagem,resposta)=>{
+    if(dialogos.length<60)dialogos.push({tipo,texto:String(mensagem==null?'':mensagem).slice(0,400),...(resposta===undefined?null:{resposta})});
+  };
+  // As janelas do navegador travariam a página à espera de um toque: respondem pelo que veio no pedido.
+  const trocas=janelasDaPagina().map(w=>{
+    const antes={w,alert:w.alert,confirm:w.confirm,prompt:w.prompt};
+    try{
+      w.alert=m=>{anota('alert',m);};
+      w.confirm=m=>{const r=respostas.length?respostas.shift()===true:false;anota('confirm',m,r);return r;};
+      w.prompt=(m,padrao)=>{
+        const v=respostas.length?respostas.shift():null,r=v==null||v===false?null:v===true?String(padrao==null?'':padrao):String(v);
+        anota('prompt',m,r);return r;
+      };
+    }catch(_){}
+    return antes;
+  });
+  const aoErro=e=>{if(erros.length<20)erros.push(String(e?.message||e?.reason?.message||e?.reason||'erro').slice(0,300));};
+  root.addEventListener('error',aoErro);root.addEventListener('unhandledrejection',aoErro);
+  const gm={dados:a.dados,pausa,conferir:vivo,
+    livre:async ms=>!(await esperar({ms:ms==null?30000:ms,livre:true},vivo)).carregando,
+    log:(...partes)=>{if(notas.length<200)notas.push(partes.map(textoSeguro).join(' ').slice(0,600));},
+    estado:estadoDaTela,resumo:()=>resumoProjetoMcp()};
+  let valor,falha=null;
+  try{
+    valor=await Promise.race([Promise.resolve().then(()=>funcao.call(root,gm,a.dados)),
+      new Promise((_,recusar)=>{relogio=setTimeout(()=>{
+        vencido=true;
+        recusar(Error('O comando não terminou em '+Math.round(limite/1000)+' s. Ele pode continuar rodando no GeoMine: confira o estado antes de repetir.'));
+      },limite);})]);
+  }catch(erro){falha=erro||Error('falha sem mensagem');}
+  finally{
+    clearTimeout(relogio);
+    root.removeEventListener('error',aoErro);root.removeEventListener('unhandledrejection',aoErro);
+    for(const t of trocas)for(const k of ['alert','confirm','prompt'])try{t.w[k]=t[k];}catch(_){}
+  }
+  const extras={ms:Math.round(performance.now()-inicio)};
+  if(dialogos.length)extras.dialogos=dialogos;
+  if(notas.length)extras.notas=notas;
+  if(temRegistro){
+    const novas=CMD.linhas.slice(marco?CMD.linhas.lastIndexOf(marco)+1:0).slice(-60);
+    if(novas.length)extras.registro=novas.map(l=>({tipo:l.tipo,texto:String(l.msg).slice(0,400)}));
+  }
+  if(erros.length)extras.erros=erros;
+  if(falha){
+    const pilha=String(falha.stack||'').split('\n').slice(0,6).join('\n').slice(0,900);
+    throw Object.assign(Error('O comando falhou: '+String(falha.message||falha).slice(0,400)),{detalhes:{...extras,...(pilha?{pilha}:null)}});
+  }
+  let limpo;
+  try{const t=JSON.stringify(valor);limpo=t===undefined?null:JSON.parse(t);}
+  catch(erro){throw Object.assign(Error('O resultado do comando não pôde ser lido (precisa ser JSON): '+String(erro?.message||erro).slice(0,200)),{detalhes:extras});}
+  return {resultado:limpo,...extras};
+}
+function executarCodigo(s,a,conferir){
+  const descricao=String(a.descricao==null?'':a.descricao).replace(/\s+/g,' ').trim().slice(0,160);
+  if(!descricao)throw Error('Informe a descrição do comando: é ela que a pessoa vê na caixa de comandos.');
+  if(typeof a.codigo!=='string'||!a.codigo.trim())throw Error('Informe o código do comando.');
+  if(!codigoPermitido()){
+    if(s.codigoRecusado)throw Object.assign(Error('A pessoa não permitiu comandos por código nesta sessão. Ela pode ligar em Compartilhar com Claude › Permitir comandos por código.'),{detalhes:{permissao:'recusada'}});
+    perguntar(s,descricao);
+    throw Object.assign(Error('Comandos por código ainda não foram permitidos neste aparelho. A pergunta está na tela do GeoMine: repita o pedido depois que a pessoa tocar em Permitir.'),{detalhes:{permissao:'pedida'}});
+  }
+  return rodarCodigo(a,conferir);
 }
 /* ---------- captura ----------
    A imagem é o que o Claude enxerga do GeoMine. Usa o mesmo html2canvas e as
@@ -565,6 +739,7 @@ async function umaAcao(s,a,conferir,capturasNoLote){
     case 'registro':return registro(a);
     case 'ler':return ler(s,a);
     case 'esperar':return esperar(a,conferir);
+    case 'executar':return executarCodigo(s,a,conferir);
     case 'encerrar':return {encerrado:true};
   }
   if(!ACOES_DO_OPERADOR.includes(a.acao))throw Error('Ação desconhecida.');
@@ -594,8 +769,14 @@ function boot(){
   root.addEventListener('online',()=>{const s=sessao;if(s){escutar(s);void bater(s);}});
   document.addEventListener('visibilitychange',()=>{const s=sessao;if(s&&!document.hidden){void manterTelaAcesa(s);void bater(s);}});
   root.addEventListener('pagehide',e=>{if(sessao&&!e.persisted)encerrar('Controle encerrado.',{calado:true});});
+  // A permissão dos comandos por código vale para o aparelho: outra aba pode ter ligado ou desligado.
+  root.addEventListener('storage',e=>{if(e.key===CODIGO_CHAVE){codigoNaMemoria=e.newValue==='1';if(codigoNaMemoria)fecharPergunta();marcas();}});
 }
+/* "ensaiar" roda um comando por código nesta página, sem sessão: é o mesmo
+   executor do canal, para os testes e para ensaiar um comando numa cópia local
+   (tools/ensaiar_comando.cjs) antes de mandá-lo ao aparelho da pessoa. */
 root.GeoMineClaude={abrir,encerrar:()=>encerrar('Controle encerrado neste aparelho.'),
-  get state(){const s=sessao;return s?{ativa:conectada(s),codigo:s.codigo,projeto:s.projeto,operando:s.emExecucao>0,fila:s.fila.length,pendentes:s.pendentes.size}:{ativa:false};}};
+  ensaiar:a=>rodarCodigo(a&&typeof a==='object'?a:{},()=>{}).then(r=>({ok:true,...r}),erro=>({ok:false,...recusa(erro)})),
+  get state(){const s=sessao;return s?{ativa:conectada(s),codigo:s.codigo,projeto:s.projeto,operando:s.emExecucao>0,fila:s.fila.length,pendentes:s.pendentes.size,comandosPorCodigo:codigoPermitido()}:{ativa:false,comandosPorCodigo:codigoPermitido()};}};
 if(document.body)boot();else document.addEventListener('DOMContentLoaded',boot,{once:true});
 })(window);

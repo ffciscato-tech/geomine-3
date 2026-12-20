@@ -19,6 +19,8 @@ navegador), e só o dono da sessão os lê. Não há e-mail nem segredo na sess�
     python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json acionar u12
     python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json preencher u7 "0,25"
     python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json lote '[{"acao":"comando","alvo":"inicio:zoom-total"},{"acao":"capturar"}]'
+    python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json executar tools/receitas/inventario.js
+    python3 -I -X utf8 tools/operar_geomine.py --credencial CHAVE.json funcao camadas.definir_visibilidade '{"camada":"L:205","visivel":false}'
 
 Ações (as mesmas do conector do ChatGPT, mais as marcadas com *):
   interface  controles visíveis: alvo (u1, u2…), rótulo, tipo, centro, valor, opções
@@ -42,6 +44,16 @@ Ações (as mesmas do conector do ChatGPT, mais as marcadas com *):
   esperar*   aguarda (ms) ou até o GeoMine terminar o que está carregando
   estado*    projeto, vista, aba, janela e se há algo carregando
   encerrar*  encerra a sessão no aparelho
+  executar*  COMANDO POR CÓDIGO: roda no GeoMine da pessoa o corpo de uma função assíncrona (arquivo .js) e
+             devolve o que ela retornar, em um pedido só — sem toque a toque nem fotos. O script recebe
+             "gm" (gm.dados, gm.pausa(ms), gm.livre(ms), gm.conferir(), gm.log(...), gm.estado(), gm.resumo())
+             e "dados" (--dados), e enxerga o que a página enxerga (S, as funções do GeoMine, o DOM). A resposta
+             traz "resultado" e, quando houver, "dialogos" (janelas alert/confirm/prompt, respondidas com
+             --dialogos; sem resposta, confirm dá false e prompt dá null), "registro" (linhas novas da caixa
+             de comandos, onde caem os avisos), "notas" (gm.log) e "erros" da página. Só roda depois que a
+             pessoa permite no aparelho: no primeiro pedido o GeoMine pergunta, e a ferramenta espera o toque.
+             Ensaie antes numa cópia local com tools/ensaiar_comando.cjs. Receitas prontas em tools/receitas/.
+  funcao*    função nativa do conector (a lista vem em "comandos"): NOME e os parâmetros em JSON
 
 O GeoMine precisa estar visível no aparelho (no iPad, em tela dividida com o
 Claude): em segundo plano o navegador suspende a página e o pedido vence.
@@ -70,6 +82,7 @@ PERFIL = "geomine-claude/1"
 VIVA_S = 100                # sessão sem sinal há mais tempo que isto é tratada como parada
 LIMITE_PEDIDO = 200_000     # bytes do JSON de um pedido
 LEITURAS = ("interface", "comandos", "capturar", "resumo", "registro", "ler", "estado", "esperar")
+LIMITE_CODIGO_S = 600       # o GeoMine não deixa um comando por código passar disto
 
 
 class Banco:
@@ -296,6 +309,8 @@ def mostrar_comandos(r: dict) -> None:
           + (f" · continue com --inicio {r['proximoInicio']}" if r.get("proximoInicio") is not None else ""))
     for c in r.get("itens", []):
         print(f"  {c.get('id'):48}  {curto(c.get('nome'), 40):40}  {c.get('aba')} › {c.get('grupo')}")
+    if r.get("funcoesNativas"):
+        print("funções nativas (use 'funcao NOME PARAMETROS'): " + ", ".join(r["funcoesNativas"]))
 
 
 def mostrar(entrada: dict, resposta: dict, cru: bool, saida: str | None) -> None:
@@ -313,8 +328,14 @@ def mostrar(entrada: dict, resposta: dict, cru: bool, saida: str | None) -> None
     if not resposta["ok"]:
         erro = resultado.get("erro") if isinstance(resultado, dict) else resultado
         print(f"RECUSADO pelo GeoMine: {erro}")
+        if isinstance(entrada, dict) and entrada.get("acao") == "executar" and str(erro).startswith("Ação desconhecida"):
+            print("O GeoMine aberto no aparelho é de antes dos comandos por código: peça para a pessoa recarregar a página "
+                  "e compartilhar de novo.", file=sys.stderr)
         if passos:
             print(json.dumps(passos, ensure_ascii=False, indent=1))
+        elif isinstance(resultado, dict) and len(resultado) > 1:
+            # um comando por código que falhou conta o que juntou até ali (janelas, registro, pilha)
+            print(json.dumps({k: v for k, v in resultado.items() if k != "erro"}, ensure_ascii=False, indent=1))
         raise SystemExit(2)
     acao = entrada.get("acao") if isinstance(entrada, dict) else None
     if not cru and acao == "interface" and isinstance(resultado, dict):
@@ -386,7 +407,82 @@ def montar(a: argparse.Namespace):
         e["ms"] = a.ms
         if a.livre:
             e["livre"] = True
+    elif c == "executar":
+        codigo = sys.stdin.read() if a.script == "-" else Path(a.script).read_text(encoding="utf-8")
+        if not codigo.strip():
+            raise SystemExit("O script está vazio.")
+        e["codigo"] = codigo
+        e["descricao"] = (a.descricao or descricao_do_script(codigo) or ("comando" if a.script == "-" else Path(a.script).stem)).strip()
+        if not 1 <= a.limite <= LIMITE_CODIGO_S:
+            raise SystemExit(f"--limite vai de 1 a {LIMITE_CODIGO_S} segundos.")
+        e["limiteMs"] = int(a.limite * 1000)
+        if a.dados is not None:
+            e["dados"] = json_ou_arquivo(a.dados, "--dados")
+        if a.dialogos is not None:
+            e["dialogos"] = json_ou_arquivo(a.dialogos, "--dialogos")
+            if not isinstance(e["dialogos"], list):
+                raise SystemExit("--dialogos é uma lista JSON, na ordem em que as janelas aparecem.")
+    elif c == "funcao":
+        parametros = json_ou_arquivo(a.parametros, "os parâmetros") if a.parametros is not None else {}
+        if not isinstance(parametros, dict):
+            raise SystemExit("Os parâmetros da função são um objeto JSON.")
+        return {"acao": "comando", "alvo": "funcao:" + a.nome, "parametros": parametros}
     return e
+
+
+def json_ou_arquivo(texto: str, nome: str):
+    try:
+        return json.loads(Path(texto[1:]).read_text(encoding="utf-8") if texto.startswith("@") else texto)
+    except (OSError, json.JSONDecodeError) as erro:
+        raise SystemExit(f"Não consegui ler {nome} como JSON: {erro}")
+
+
+def descricao_do_script(codigo: str) -> str:
+    """Primeiro comentário do script: é o que a pessoa lê na caixa de comandos do GeoMine."""
+    for linha in codigo.splitlines():
+        linha = linha.strip()
+        if not linha:
+            continue
+        if linha.startswith("//"):
+            return linha.lstrip("/ ").strip()[:160]
+        if linha.startswith("/*"):
+            return linha.lstrip("/* ").split("*/")[0].strip()[:160]
+        break
+    return ""
+
+
+def tempo_do_pedido(entrada, espera: float) -> float:
+    """Quanto esperar pela resposta: o pedido pode trazer esperas e comandos por código demorados."""
+    passos = entrada.get("passos") if isinstance(entrada, dict) and isinstance(entrada.get("passos"), list) else [entrada]
+    soma = 0.0
+    for q in passos:
+        if not isinstance(q, dict):
+            continue
+        if q.get("acao") == "esperar":
+            soma += float(q.get("ms", 0)) / 1000
+        elif q.get("acao") == "executar":
+            soma += min(LIMITE_CODIGO_S, float(q.get("limiteMs", 60000)) / 1000)
+    return max(espera, soma + (30 if len(passos) > 1 else 15)) if soma else espera
+
+
+def pedir_com_permissao(banco: Banco, sessao: dict, entrada, espera: float, aguarda: float) -> dict:
+    """Pedido; se o GeoMine perguntar à pessoa pelos comandos por código, espera o toque e repete."""
+    resposta = pedir(banco, sessao, entrada, espera)
+    resultado = resposta["resultado"]
+    if resposta["ok"] or not isinstance(resultado, dict) or resultado.get("permissao") != "pedida" or aguarda <= 0:
+        return resposta
+    print(f"O GeoMine perguntou à pessoa se permite comandos por código. Aguardando o toque em Permitir (até {aguarda:.0f} s)…",
+          file=sys.stderr, flush=True)
+    fim = time.time() + aguarda
+    while time.time() < fim:
+        time.sleep(3)
+        try:
+            estado = pedir(banco, sessao, {"acao": "estado"}, 20)
+        except SystemExit:
+            continue                      # GeoMine fora da frente por um instante: tenta de novo até o prazo
+        if estado["ok"] and isinstance(estado["resultado"], dict) and estado["resultado"].get("comandosPorCodigo"):
+            return pedir(banco, sessao, entrada, espera)
+    return resposta
 
 
 def main() -> None:
@@ -437,6 +533,17 @@ def main() -> None:
     q = sub.add_parser("esperar")
     q.add_argument("--ms", type=int, default=1000)
     q.add_argument("--livre", action="store_true", help="espera o GeoMine terminar o que está carregando (até --ms)")
+    q = sub.add_parser("executar", help="comando por código: roda um script no GeoMine da pessoa, em um pedido só")
+    q.add_argument("script", help="arquivo .js com o corpo de uma função assíncrona (recebe gm e dados); - lê da entrada padrão")
+    q.add_argument("--descricao", help="o que o comando faz (a pessoa vê na caixa de comandos); padrão: o primeiro comentário do script")
+    q.add_argument("--dados", help="JSON entregue ao script em 'dados', ou @arquivo.json")
+    q.add_argument("--dialogos", help="lista JSON com as respostas às janelas do navegador, na ordem (confirm: true/false; prompt: texto)")
+    q.add_argument("--limite", type=float, default=60, help="segundos que o script pode levar (padrão 60, máximo 600)")
+    q.add_argument("--aguarda-permissao", type=float, default=120, dest="aguarda_permissao",
+                   help="segundos de espera pelo toque em Permitir, quando o GeoMine pergunta (padrão 120; 0 não espera)")
+    q = sub.add_parser("funcao", help="função nativa do conector (veja 'comandos')")
+    q.add_argument("nome", help="ex.: camadas.listar_feicoes")
+    q.add_argument("parametros", nargs="?", help="objeto JSON, ou @arquivo.json")
     q = sub.add_parser("lote", help="várias ações em um pedido só")
     q.add_argument("passos", help="lista JSON de ações, ou @arquivo.json")
     q.add_argument("--saida", help="arquivo .jpg da captura do lote")
@@ -472,12 +579,8 @@ def main() -> None:
 
     entrada = montar(a)
     sessao = escolher(banco, a.sessao)
-    espera = max(5.0, a.espera)
-    if isinstance(entrada, dict) and entrada.get("acao") == "esperar":
-        espera = max(espera, float(entrada.get("ms", 0)) / 1000 + 15)
-    if isinstance(entrada, dict) and isinstance(entrada.get("passos"), list):
-        espera = max(espera, sum(float(q.get("ms", 0)) / 1000 for q in entrada["passos"] if isinstance(q, dict) and q.get("acao") == "esperar") + 30)
-    resposta = pedir(banco, sessao, entrada, espera)
+    espera = tempo_do_pedido(entrada, max(5.0, a.espera))
+    resposta = pedir_com_permissao(banco, sessao, entrada, espera, getattr(a, "aguarda_permissao", 0))
     mostrar(entrada, resposta, a.cru, getattr(a, "saida", None))
 
 
