@@ -663,6 +663,22 @@ function linhasDeBancadaValidas(d) {
 function bancadaContida(P, Q) {
   // Centimetric tolerance only for points coincident on the same ramp edge.
   const fora = q => !dentroDe(Q, q) && distAoAnel(Q, q) > 0.01;
+  /* SÓ CONTA CRUZAMENTO DE VERDADE (20/12/2026, print IMG_1054: "qualquer movimento que eu faça distorce o
+     ângulo de talude e a largura da berma, isso não pode ocorrer"). A linha de dentro quase sempre tem um
+     trecho EM CIMA de um lado da de fora: a concordância de uma partida termina num ponto desse lado e dali em
+     diante as duas linhas são a mesma. Dois segmentos assim são paralelos a menos do arredondamento, o
+     determinante de `segInt` é só ruído (1e-8, acima do corte de 1e-12) e os parâmetros saem 1 ± 2e-8: conforme
+     a posição dos vértices dava "cruza" ou "não cruza". Com "cruza", a concordância certa da linha de partida
+     era recusada e trocada por uma corda mais longa — só nessa linha; as de dentro ficavam com a concordância
+     exata, e o talude entre elas abria e fechava (medido no desenho do print: crista a 7,7 m do pé em vez de
+     15,4 m, berma de 1,9 m em vez de 5 m). Cruzamento é quando as pontas de cada segmento ficam de lados
+     opostos do outro por mais de um mícron; encostar ou coincidir não é cruzar. */
+  const lado = (a, b, q) => ((b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x)) / (Math.hypot(b.x - a.x, b.y - a.y) || 1);
+  const cruza = (a, b, c, e) => {
+    if (!segInt(a, b, c, e)) return false;
+    const c1 = lado(a, b, c), e1 = lado(a, b, e), a1 = lado(c, e, a), b1 = lado(c, e, b), eps = 1e-6;
+    return c1 * e1 < 0 && a1 * b1 < 0 && Math.min(Math.abs(c1), Math.abs(e1), Math.abs(a1), Math.abs(b1)) > eps;
+  };
   for (let i = 0; i < P.length; i++) {
     const a = P[i], b = P[(i + 1) % P.length];
     if (fora(a) || fora({x: (a.x + b.x) / 2, y: (a.y + b.y) / 2})) return false;
@@ -670,7 +686,7 @@ function bancadaContida(P, Q) {
       const c = Q[j], e = Q[(j + 1) % Q.length];
       if (Math.max(a.x,b.x) < Math.min(c.x,e.x) || Math.max(c.x,e.x) < Math.min(a.x,b.x) ||
           Math.max(a.y,b.y) < Math.min(c.y,e.y) || Math.max(c.y,e.y) < Math.min(a.y,b.y)) continue;
-      if (segInt(a,b,c,e)) return false;
+      if (cruza(a,b,c,e)) return false;
     }
   }
   return true;
@@ -4223,70 +4239,34 @@ function guiaDoCantoDaRampa(corredor, origem, t, dir, inclinacao){
   const m=avanco>0 && recuo>1e-6 ? recuo/avanco : inclinacao, l=Math.hypot(1,m);
   return {canto,origem,n,dir,v:{x:(t.x+m*n.x)/l,y:(t.y+m*n.y)/l}};
 }
-function concordanciaDaBancada(base,cum,recuada,cumR,dir,guia,recuo,largura,chegada,portal){
-  const {canto,origem,n,v}=guia, nx=-dir*v.y,ny=dir*v.x,
-    q={x:canto.x+nx*recuo,y:canto.y+ny*recuo},per=cum.at(-1),
-    arco=(a,b)=>((dir*(b-a))%per+per)%per;
-  // Interseção com o lado da bancada que enfrenta esta boca. O ponto de
-  // referência distingue esse lado da outra margem de um contorno côncavo.
-  const seno=v.x*n.x+v.y*n.y, normalQ=(q.x-origem.x)*n.x+(q.y-origem.y)*n.y;
-  if(!(seno>1e-8))return null;
-  const encontro=(P,C,afastamento)=>{
-    const previsto=(afastamento-normalQ)/seno;
-    let melhor=null;
-    for(let i=0;i<P.length;i++){
-      const a=P[i],b=P[(i+1)%P.length],dx=b.x-a.x,dy=b.y-a.y;
-      if(dir*(dx*v.x+dy*v.y)<=0)continue;
-      const f=(a.x-q.x)*nx+(a.y-q.y)*ny,delta=dx*nx+dy*ny;
-      if(Math.abs(delta)<1e-9)continue;
-      const t=-f/delta;if(t< -1e-8 || t>1+1e-8)continue;
-      const u=clamp(t,0,1),p={x:a.x+u*dx,y:a.y+u*dy},
-        s=(p.x-q.x)*v.x+(p.y-q.y)*v.y, erro=Math.abs(s-previsto);
-      if(!melhor || erro<melhor.erro)melhor={p,s,erro,arco:C[i]+u*(C[i+1]-C[i])};
-    }
-    return melhor;
-  };
-  const fecha=(a,b)=>{
-    if(!a || !b || Math.hypot(b.p.x-a.p.x,b.p.y-a.p.y)>per/2)return null;
-    // Na bissetriz de um canto há duas projeções igualmente próximas. Para
-    // ordenar os vértices vale a que vem depois da aproximação no contorno.
-    const proj=arcoMaisProximo(base,cum,b.p).s, projN=arcoMaisProximo(base,cum,
-      {x:b.p.x-largura*n.x,y:b.p.y-largura*n.y}).s;
-    for(const fim of [proj,projN]){
-      const comprimento=arco(a.arco,fim);
-      if(comprimento<.001 || comprimento>=per/2 || comprimento+arco(fim,chegada)>=per-1e-6)continue;
-      for(const P of [base,recuada])for(let i=0;i<P.length;i++)
-        if(segInt(a.p,b.p,P[i],P[(i+1)%P.length]))return null;
-      return {a:a.p,b:b.p,inicio:a.arco%per,fim,comprimento,w:b.arco};
-    }
-    return null;
-  };
-  const a=encontro(base,cum,recuo), b=encontro(recuada,cumR,recuo+largura);
-  if(a && b && b.s>a.s){const r=fecha(a,b);if(r)return r;}
-  // O lado paralelo pode acabar antes do R. A bancada chega então ao canto
-  // disponível da linha recuada. A primeira interseção para trás fornece o
-  // apoio, inclusive quando cai no lado anterior de uma curva do limite.
-  const w=arcoMaisProximo(recuada,cumR,q).s, fim={p:pontoNoArco(recuada,cumR,w),arco:w},
-    inicio=apoioAtrasDoCanto(base,cum,fim.p,v);
-  const direta=fecha(inicio,fim);
-  if(direta)return direta;
-  // Em uma reentrância o prolongamento da pista pode encontrar outra parede
-  // antes da boca. Encurtar apenas a aproximação até ela caber entre as duas
-  // linhas locais. O destino continua sendo o canto da paralela recuada.
-  const local=arcoMaisProximo(recuada,cumR,pontoNoArco(base,cum,portal)).s;
-  for(const estacao of [w,local]){
-    const b={arco:estacao,p:pontoNoArco(recuada,cumR,estacao)},sb=arcoMaisProximo(base,cum,b.p).s;
-    const livre=per-arco(sb,chegada);
-    let extensao=Math.min(largura/seno,per/4,livre/2);
-    while(extensao>=largura/4){
-      const sa=(sb-dir*extensao+per)%per;
-      const r=fecha({arco:sa,p:pontoNoArco(base,cum,sa)},b);
-      if(r)return r;
-      extensao/=2;
-    }
-  }
-  return null;
-
+/* A RETA DE CONCORDÂNCIA É UMA SÓ, REPETIDA EM CADA LINHA NA DISTÂNCIA EXATA (20/12/2026, print IMG_1054:
+   "qualquer movimento que eu faça distorce o ângulo de talude e a largura da berma, isso não pode ocorrer").
+   Atrás da saída de uma rampa que nasce numa bancada, a linha de partida abre numa reta (partidaDoNovoBloco)
+   e cada linha de dentro repete essa reta, afastada pela face ou pela berma. Antes cada linha procurava a
+   sua reta por conta própria e, quando o encontro não saía de primeira (a reta cruzava a paralela recuada
+   numa "barriga" do limite, ou o lado recuado começava depois de um canto), trocava-a por um atalho mais
+   curto ou por outra reta passando pelo canto: a linha de dentro deixava de ser a paralela da de fora — a
+   face chegava a 0,14 m num caso da simulação e a berma variava de 1,9 a 7,5 m no desenho DCE 13.
+   Agora a reta da linha de partida (ponto `origem`, direção `u`, de trás para a frente) é a única medida:
+   · a reta desta linha é a mesma, afastada de `boca.recuo` para dentro;
+   · ela termina (b) no encontro com a RETA da paralela recuada do lado de saída — a reta, e não só o lado:
+     depois de um canto o lado recuado começa mais à frente, e a linha segue pelo prolongamento dele, como
+     já faz o degrau reto (portalExato);
+   · ela começa (a) no primeiro encontro, para trás, com a linha nominal desta bancada.
+   Só encontro de retas: nada de ponto mais próximo, de atalho nem de reta inclinada de outro jeito. Quando
+   a reta não existe numa linha, quem a resolve é a paralela exata da linha de fora
+   (ajustaAfastamentosDasBancadas), nunca um arranjo local. */
+function concordanciaExata(boca,dir,origem,u){
+  const {base,recuo,saida,largura}=boca;
+  if(!base?.length || !saida?.t || !(largura>0) || !Number.isFinite(recuo))return null;
+  const nx=-dir*u.y, ny=dir*u.x, q={x:origem.x+nx*recuo, y:origem.y+ny*recuo},
+    t=saida.t, eI={x:-dir*t.y, y:dir*t.x},                    // para dentro, a partir do lado de saída
+    r0={x:saida.p.x+eI.x*largura, y:saida.p.y+eI.y*largura},   // um ponto da paralela recuada desse lado
+    den=u.x*t.y-u.y*t.x;
+  if(Math.abs(den)<1e-6)return null;                           // reta paralela ao lado de saída: não se encontram
+  const k=((r0.x-q.x)*t.y-(r0.y-q.y)*t.x)/den, b={x:q.x+u.x*k, y:q.y+u.y*k},
+    a=apoioAtrasDoCanto(base,cumulativo(base),b,u);
+  return a ? {a:a.p, b} : null;
 }
 
 // Substitui só a parte do anel que desemboca na seção real da pista. A seção
@@ -4342,7 +4322,7 @@ function apoioAtrasDoCanto(P,C,B,v){
   }
   return apoio;
 }
-function partidaDoNovoBloco(P,corredor,guia,interior){
+function partidaDoNovoBloco(P,corredor,guia,interior,aceita=null){
   if(!guia)return null;
   const {v,dir}=guia,A=corredor.borda1[0],C=cumulativo(P),per=C.at(-1),
     sA=arcoMaisProximo(P,C,A).s,w=Math.hypot(A.x-guia.canto.x,A.y-guia.canto.y);
@@ -4366,9 +4346,12 @@ function partidaDoNovoBloco(P,corredor,guia,interior){
   }
   const apoio=apoioAtrasDoCanto(P,C,B,v),
     noLimite=distAoAnel(P,B)<.001 ? arcoMaisProximo(P,C,B).s : null;
+  // `aceita` recebe o anel e a reta usada (do ponto em que ela começa até o canto de dentro da saída): quem
+  // chama monta com ela as linhas de dentro e só fica com uma reta que todas acompanham
   const tenta=s=>{
     const out=anelAteSecaoDaPista(P,dir,s,sA,B,A);
-    return out && bancadaContida(out,P) && (!interior || bancadaContida(interior,out)) ? out : null;
+    if(!out || !bancadaContida(out,P) || (interior && !bancadaContida(interior,out)))return null;
+    return !aceita || aceita(out,pontoNoArco(P,C,s),B) ? out : null;
   };
   if(noLimite!=null){const q=tenta(noLimite);if(q)return q;}
   if(apoio){const q=tenta(apoio.arco);if(q)return q;}
@@ -4382,19 +4365,48 @@ function partidaDoNovoBloco(P,corredor,guia,interior){
 // A costura é identificada enquanto se constrói o primeiro banco. Usa-se
 // apenas o arco em torno da boca, depois de concluída a geometria da pista.
 function abreBancadaNoInicio(P,boca,dir,W){
-  if(!boca)return null;
+  if(!boca?.a || !boca.b)return null;
   const {a,b,antes,depois,chegada}=boca, C=cumulativo(P),per=C.at(-1),
     proj=q=>arcoMaisProximo(P,C,q), A=proj(a), B=proj(b), inicio=proj(antes),fim=proj(depois),
     delta=s=>((dir*(s-inicio.s)+1.5*per)%per)-per/2;
   // Somente a costura gerada para esta boca pode ser trocada. Uma edição
   // manual, uma trava ou um portal que já saiu deste anel não constituem apoio.
-  if(Math.max(inicio.d,fim.d,B.d)>.05)return null;
-  const hi=Math.max(delta(B.s),delta(fim.s)),sChegada=delta(proj(chegada).s);
-  if(hi<0 || delta(fim.s)<-.01 || delta(fim.s)>3*W)return null;
+  if(Math.max(inicio.d,fim.d)>.05)return null;
+  /* O fim da reta (b) fica sobre o anel ou, quando o lado recuado começa depois de um canto, sobre o
+     prolongamento dele para trás: a linha vai de b ao começo desse lado (`depois`) pela mesma reta. Antes
+     só valia b a até 5 cm do anel — e, junto de um canto, o anel já segue por esse prolongamento (degrau
+     reto), a uns centímetros do lado recuado de verdade: a reta era recusada, a linha ficava com o degrau
+     e a berma caía de 5 para 1,9 m (estado do desenho DCE 13 em 20/12/2026). */
+  const sChegada=delta(proj(chegada).s), t=boca.saida?.t;
+  let fimDaReta=b, noAnel=B.d<=.05, sB=B.s;
+  if(!noAnel){
+    if(!t)return null;
+    const dx=depois.x-b.x, dy=depois.y-b.y;
+    if(dx*t.x+dy*t.y<-.01 || Math.abs(dx*t.y-dy*t.x)>.02){
+      /* …ou o lado recuado ACABA antes de a reta chegar a ele (um canto logo depois da saída): a reta
+         termina onde encontra o anel — o primeiro lado que ela cruza, depois do degrau e antes de chegar à
+         reta do lado recuado. Só no arranjo comum (a reta sai da linha, atrás do degrau): numa bancada
+         estreita, em que a paralela recuada se fecha, não há encontro que sirva e a linha fica como está. */
+      const l=Math.hypot(b.x-a.x,b.y-a.y), ux=(b.x-a.x)/l, uy=(b.y-a.y)/l;
+      if(!(l>1e-6) || A.d>.05 || delta(A.s)>.01)return null;
+      let melhor=null;
+      for(let i=0;i<P.length;i++){
+        const p=P[i],q=P[(i+1)%P.length],ex=q.x-p.x,ey=q.y-p.y,den=ux*ey-uy*ex;
+        if(Math.abs(den)<1e-9)continue;
+        const k=((p.x-a.x)*ey-(p.y-a.y)*ex)/den, w=((p.x-a.x)*uy-(p.y-a.y)*ux)/den;
+        if(k<=.01 || w<-1e-9 || w>1+1e-9 || (melhor && k>=melhor.k))continue;
+        melhor={k,s:C[i]+clamp(w,0,1)*(C[i+1]-C[i]),p:{x:a.x+ux*k,y:a.y+uy*k}};
+      }
+      if(!melhor || melhor.k>l+.05 || delta(melhor.s)<delta(fim.s)-.01 || delta(melhor.s)>=sChegada-.01)return null;
+      fimDaReta=melhor.p;sB=melhor.s;noAnel=true;
+    }
+  }
+  const hi=Math.max(noAnel?delta(sB):-Infinity,delta(fim.s));
+  if(hi<0 || delta(fim.s)<-.01 || delta(fim.s)>3*W || delta(A.s)>=hi)return null;
   function liga(origem,s){
     const lo=Math.min(delta(s),0);
     if(hi<=lo || hi-lo>=per/2 || (sChegada>=lo-.01 && sChegada<=hi+.01))return null;
-    return anelAteSecaoDaPista(P,dir,inicio.s+dir*lo,inicio.s+dir*hi,origem,b);
+    return anelAteSecaoDaPista(P,dir,inicio.s+dir*lo,inicio.s+dir*hi,origem,fimDaReta);
   }
   // Ao contornar um canto, a paralela da bancada superior intercepta o
   // prolongamento do lado de entrada. O encontro teórico pode ultrapassar o
@@ -4533,31 +4545,44 @@ function abreTracoNoR(d,ligada){
   }
 }
 
-function aplicaInicioInterno(aneis,corredores,guiaDoInicio,primeirasBocas,gPartida,p,bermas,travas){
+function aplicaInicioInterno(aneis,corredores,guiaDoInicio,primeirasBocas,gPartida,p,bermas,travas,relato=null){
   const pode=g=>!travas.some(t=>t?.g===g && t.P) && !aneis[g].ov && !bermas[g]?.length;
-  // Cada anel recebe a concordância somente na costura da entrada interna.
-  // A seção de chegada de cada lance continua definindo sua outra ponta.
-  const candidatas=new Map();
-  for(const [g,boca] of primeirasBocas){
-    if(!aneis[g] || !pode(g))continue;
-    const q=abreBancadaNoInicio(aneis[g].P,boca,p.dir,p.rampaL);
-    if(q)candidatas.set(g,q);
-  }
-  const cabe=(g,q,linhas)=>bancadaContida(q,linhas.get(g-1)||aneis[g-1].P) &&
-    (!aneis[g+1] || bancadaContida(linhas.get(g+1)||aneis[g+1].P,q));
-  if([...candidatas].every(([g,q])=>cabe(g,q,candidatas))){
-    for(const [g,q] of candidatas)aneis[g].P=q;
-  }else{
-    const aplicadas=new Map();
-    for(const [g,q] of [...candidatas].reverse())if(cabe(g,q,aplicadas)){
-      aneis[g].P=q;aplicadas.set(g,q);
+  const ordem=[...primeirasBocas.keys()].filter(g=>aneis[g]).sort((a,b)=>a-b);
+  /* As linhas de dentro com a reta que passa por `origem` na direção `u` (concordanciaExata), de fora para
+     dentro. Cada uma tem de caber na de fora, já com a reta dela; a primeira que não sair interrompe a
+     cadeia, e dali para dentro vale a paralela exata da linha de fora (ajustaAfastamentosDasBancadas). */
+  const cadeia=(origem,u,partida)=>{
+    const novas=new Map();
+    for(const g of ordem){
+      if(!pode(g))continue;
+      const boca=primeirasBocas.get(g), reta=concordanciaExata(boca,p.dir,origem,u),
+        q=reta && abreBancadaNoInicio(aneis[g].P,{...boca,...reta},p.dir,p.rampaL),
+        fora=g-1===gPartida && partida ? partida : novas.get(g-1)||aneis[g-1].P;
+      if(!q || !bancadaContida(q,fora))break;
+      novas.set(g,q);
     }
-  }
+    return novas;
+  };
+  let novas=null,base=null;
   if(pode(gPartida)){
-    const a=aneis[gPartida],q=partidaDoNovoBloco(a.P,corredores[0],guiaDoInicio,aneis[gPartida+1]?.P);
-    if(q){a.P=q;if(gPartida===0)return q;}
-  }
-  return null;
+    // a reta da linha de partida só vale se a linha seguinte a acompanhar (ou couber nela como está)
+    const a=aneis[gPartida], q=partidaDoNovoBloco(a.P,corredores[0],guiaDoInicio,null,(out,de,ate)=>{
+      // (sem reta — a saída cai sobre a própria linha, num canto —, as linhas de dentro ficam como estão)
+      const l=Math.hypot(ate.x-de.x,ate.y-de.y),
+        tentativa=l<1e-6 ? new Map() : cadeia(ate,{x:(ate.x-de.x)/l,y:(ate.y-de.y)/l},out),
+        seguinte=gPartida+1, dentro=tentativa.get(seguinte)||aneis[seguinte]?.P;
+      /* A linha seguinte que tem o começo da janela e pode mudar tem de receber a mesma reta: com a partida
+         aberta numa reta e ela no degrau, a face entre as duas deixa de ser constante. Junto de um canto a
+         reta exata pode ser curta demais para a linha seguinte acompanhar; vale então a tentativa seguinte
+         — a mesma extensão medida ao longo da linha, em torno do canto —, que todas acompanham. */
+      if(l>=1e-6 && primeirasBocas.has(seguinte) && aneis[seguinte] && pode(seguinte) && !tentativa.has(seguinte))return false;
+      if(dentro && !bancadaContida(dentro,out))return false;
+      novas=tentativa;return true;
+    });
+    if(q){a.P=q;if(gPartida===0)base=q;}
+  }else novas=cadeia(guiaDoInicio.canto,guiaDoInicio.v,null);
+  for(const [g,q] of novas||[]){aneis[g].P=q;relato?.aplicadas.add(g);}
+  return base;
 }
 
 function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFisica, portalReta, abertura){
@@ -5130,11 +5155,12 @@ function anelComRampaInt(Sk, W, anc, ancIni, voltas, dir, corte, LtA, entradaFis
     semBicos=semBico(semBicos, chegadaP.H, chegadaP.Lo, ladoChegada.n, {x:dir*ladoChegada.u.x, y:dir*ladoChegada.u.y}, dir);
   const candidato=semBicos,
     original=projecaoEntrada?anelComRampaInt(Sk,W,anc,ancIni,voltas,dir,corte,LtA).P:candidato;
+  /* o começo da janela desta linha, para a reta de concordância (aplicaInicioInterno): o pé e o topo do
+     degrau, a chegada, a linha nominal em que a reta se apoia e o lado de saída (ponto e sentido da viagem) */
   let boca=null;
-  if(reta && portalReta?.guia && wide1.length>=4){
-    const ligacao=concordanciaDaBancada(baseA,cum,wide1,cum1,dir,portalReta.guia,portalReta.recuo,W,sB,seP);
-    if(ligacao)boca={a:ligacao.a,b:ligacao.b,antes:Pp,depois:em1(w_seP),chegada:pontoNoArco(baseA,cum,sB)};
-  }
+  if(reta && portalReta?.guia && portalReta.p && portalReta.t && wide1.length>=4)
+    boca={antes:Pp,depois:em1(w_seP),chegada:pontoNoArco(baseA,cum,sB),recuo:portalReta.recuo,
+      base:baseA,saida:{p:portalReta.p,t:portalReta.t},largura:W};
   return {P:original, ent:entLo, jan:Rfis/perB, boca,
     projecaoEntrada:projecaoEntrada?{inicio:projecaoEntrada.P,fim:projecaoEntrada.Q,
       direcao:projecaoEntrada.V,base:projecaoEntrada.base,se:projecaoEntrada.se,seP,Lt:projecaoEntrada.Lt,
@@ -7169,8 +7195,11 @@ function geraDesign(base,p,tipo,anc,bermas,trava,retornos,externo=true,entrada=n
   const finaliza=d=>ligaPesEntreLances(d,p,tipo,trava,externo);
   if(!config)return finaliza(geraDesignUnitario(base,p,tipo,anc,bermas,trava,retornos,externo,entrada,antesDaSaida));
   const chave=JSON.stringify(config),livre=bermas._edicaoLivre;
-  const versaoPartidas=livre?.parametrico===false && config.itens.length ? 9 : trava || destinoDoFilho || config.itens.some(r=>r.chegadaCongelada) ? 8 :
-    config.itens.length+Number(!!config.principal)>1 ? 7 : 6;
+  /* A versão sobe quando o traçado das partidas muda: o desenho gravado com a versão antiga é refeito ao
+     abrir. 20/12/2026 (9/8/7/6 → 13/12/11/10): a reta de concordância atrás da saída passou a ser a
+     mesma em todas as linhas — os desenhos gravados tinham ali talude e berma fora da medida. */
+  const versaoPartidas=livre?.parametrico===false && config.itens.length ? 13 : trava || destinoDoFilho || config.itens.some(r=>r.chegadaCongelada) ? 12 :
+    config.itens.length+Number(!!config.principal)>1 ? 11 : 10;
   const prm={...p,...(config.opcoesPrincipal||{}),rampaOn:p.rampaOn && config.principal};
   const ajustes={...bermas};delete ajustes._rampas;
   const fixas=Array.isArray(trava)?trava:(trava?[trava]:[]);
@@ -8108,10 +8137,19 @@ function geraDesignCompleto(base0, p, tipo, anc0, bermas, trava, retornos, acess
   const pistasDaParede=p.pistasDeApoio ? [...corredores,...p.pistasDeApoio] : corredores;
   ajustaAfastamentosDasBancadas(aneis,pistasDaParede,p,bermas,travas);
   if(!acessoExterno && guiaDoInicio && corredores.length){
-    const antesDaBoca=aneis.map(a=>a.P);
-    const baseNova=aplicaInicioInterno(aneis,corredores,guiaDoInicio,primeirasBocas,gPartida,p,bermas,travas);
+    const antesDaBoca=aneis.map(a=>a.P), doInicio={aplicadas:new Set()};
+    let baseNova=aplicaInicioInterno(aneis,corredores,guiaDoInicio,primeirasBocas,gPartida,p,bermas,travas,doInicio);
+    /* Uma linha que não recebeu a reta (a reta não existe nela, a linha está congelada…) é refeita como a
+       paralela exata da linha de fora. Antes só as linhas a partir da terceira passavam por aqui: quando a
+       reta era recusada na primeira ou na segunda, ela ficava com o degrau ao lado de uma vizinha já com a
+       reta — a berma saía de 5 para 1,9 m. */
     ajustaAfastamentosDasBancadas(aneis,pistasDaParede,p,bermas,travas,false,
-      g=>g>gPartida+2,[],true,antesDaBoca);
+      g=>g>gPartida+2 || (g>gPartida && !doInicio.aplicadas.has(g)),[],true,antesDaBoca);
+    // Nenhuma linha pode sair de dentro da vizinha por causa da reta: se sair, volta tudo ao degrau reto,
+    // que é sempre a paralela exata (só sem a concordância).
+    if(aneis.some((a,g)=>g>0 && !bancadaContida(a.P,aneis[g-1].P) && bancadaContida(antesDaBoca[g],antesDaBoca[g-1]))){
+      aneis.forEach((a,g)=>{a.P=antesDaBoca[g];});baseNova=null;
+    }
     if(baseNova)baseDerivadaEntrada=baseNova;
     if(recebeInicio)recebeInicio(guiaDoInicio,primeirasBocas,gPartida,corredores[0]);
   }

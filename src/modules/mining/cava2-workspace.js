@@ -2973,15 +2973,20 @@ function cava2GrupoRaiz(d){
   return g;
 }
 function cava2NomeGrupo(d,variante){return variante==='recortada'?`${d.nome} — Recortada`:nomeCamada(d);}
-function cava2GrupoVariante(d,variante,treeDestination=null){
+/* O SUBGRUPO DO DESENHO NÃO SEGUE A SELEÇÃO DA ÁRVORE (20/12/2026, print IMG_1051: "a aba DCE 13
+   aparece nas camadas como DCE 1 C recortada"). Os resultados dos outros comandos entram acima da
+   camada ou do grupo selecionado; na aba Cava essa "seleção" é quase sempre a camada do desenho
+   anterior — a última criada —, e o desenho novo nascia DENTRO do grupo dele: a Bruta do segundo
+   desenho ia para o "— Recortada" do primeiro, e o grupo "— Recortada" nascia dentro do "— Bruta".
+   Aqui vale a regra de 22/11: os dois subgrupos de cada desenho nascem no grupo do tipo (PDE / Cava).
+   Quem quiser o desenho em outro lugar arrasta o grupo depois — ele não é puxado de volta. */
+function cava2GrupoVariante(d,variante){
   d.grupos=d.grupos||{};
   let g=cava2GrupoPorId(d.grupos[variante]);
   if(!g){
     g={id:gid++,name:cava2NomeGrupo(d,variante),parentId:null,collapsed:false};
     S.groups.push(g);d.grupos[variante]=g.id;
-    if(!treeDestination||!placeProductAbove(g,treeDestination)){
-      const raiz=cava2GrupoRaiz(d);d.grupos.raiz=raiz.id;g.parentId=raiz.id;
-    }
+    const raiz=cava2GrupoRaiz(d);d.grupos.raiz=raiz.id;g.parentId=raiz.id;
   }
   return g;
 }
@@ -3051,7 +3056,7 @@ function cava2CongelaCorte(d,R,C,treeDestination){
     comum={crs:d.crs||C.crs||S.workCRS,fields:clone(C.fields||[]),features:clone(C.features||[])
       .filter(f=>['Interseção','Crista','Pé','Rampa','Retorno'].includes(f.props?.ELEMENTO))
       .map((f,i)=>({...f,props:{...f.props,FID:i+1,ELEMENTO:f.props.ELEMENTO==='Retorno'?'Rampa':f.props.ELEMENTO}}))};
-  const grupo=anterior.line?null:cava2GrupoVariante(d,'recortada',treeDestination);
+  const grupo=anterior.line?null:cava2GrupoVariante(d,'recortada');           // (treeDestination não vale para o subgrupo: ver cava2GrupoVariante)
   const L=anterior.line||addLayer({treeDestination:'G:'+grupo.id,name:nome,gtype:'line',...comum,color:C.color||'#111111',
     src:'Área 2D · Cava2 · corte congelado'});
   Object.assign(L,comum,{name:nome});
@@ -3500,7 +3505,9 @@ function publicaDesenho(d,design,silencioso){
     return null;
   }
   if(!L){
-    L=addLayer({name:nomeCamada(d),gtype:'line',features:feats,
+    // treeDestination:null — a Bruta nasce no subgrupo do próprio desenho (cava2AgrupaCamadas), e não ao
+    // lado da camada ativa ou da última criada (20/12/2026, print IMG_1051; ver GRUPOS NA ÁRVORE)
+    L=addLayer({treeDestination:null,name:nomeCamada(d),gtype:'line',features:feats,
       fields:['FID','DESENHO','DESIGN_ID','PROJETO','ELEMENTO','COTA','ROTULO','ORDEM','BANCO','ORIGEM'],
       crs:d.crs||S.workCRS,color:'#111111',src:'Área 2D · Cava2'});
     L._cava2DesignId=d.id;L._cava2Role='line';cava2CamadaNova(d,'line');

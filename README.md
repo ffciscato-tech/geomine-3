@@ -401,7 +401,18 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   camadas de baixo. (4) A Recortada nova não herda mais o grupo da Bruta; a
   que já existe fica onde estiver a cada novo corte. (5) Excluir o desenho
   leva os subgrupos que ficaram vazios, e o Ctrl+Z os traz de volta com as
-  camadas no mesmo lugar; o grupo do tipo fica.
+  camadas no mesmo lugar; o grupo do tipo fica. (6) **O desenho novo não segue
+  a seleção da árvore** (20/12/2026, print IMG_1051: "a aba DCE 13 aparece nas
+  camadas como DCE 1 C recortada"). Os resultados dos outros comandos entram
+  acima da camada ou do grupo selecionado; na aba Cava a "seleção" é quase
+  sempre a camada do desenho anterior, e desde a publicação de 14/12 o desenho
+  novo nascia **dentro do grupo dele** — a Bruta do segundo desenho ia para o
+  "— Recortada" do primeiro. Agora os dois subgrupos nascem sempre direto no
+  grupo do tipo (`cava2GrupoVariante` não recebe mais `treeDestination`, e a
+  camada Bruta é criada com `treeDestination:null` em `publicaDesenho`); só a
+  camada **dentro** do subgrupo usa o destino da árvore. Quem quiser o desenho
+  em outro lugar arrasta o grupo depois (regra 1). Teste em
+  `mining/cava2-grupos-do-desenho.browser.test.cjs`.
 - **Na aba Cava, o MDT ligado na árvore aparece sobre o fundo, e a barra dos
   desenhos é baixa.** Pedido de 22/11/2026 (print IMG_0239: "DIMINUIR" sobre a
   barra "＋ Nova · abas · fundo" e a camada DEM, com o olho ligado, apontada com
@@ -1671,6 +1682,49 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   gancho por cima de uma rampa que segue no mesmo sentido, nem a tratar o raio
   do painel como raio do eixo no retorno. Teste em
   `mining/cava2/cava-retorno.test.cjs`.
+- **Na aba Cava, mover um vértice não muda o talude nem a berma: a reta de
+  concordância atrás da saída de uma rota é uma só.** Pedido de 20/12/2026,
+  prints IMG_1053 e IMG_1054 (DCE 13, 8 bancadas de 10 m a 33°, berma de 5 m,
+  rota R1 de 10 m a 10 % nascendo na primeira bancada): "qualquer movimento
+  que eu faça distorce o ângulo de talude e a largura da berma, isso não pode
+  ocorrer". Quando a rampa nasce numa bancada, a linha de partida recebe,
+  atrás da saída, uma **reta de concordância** (paralela à borda interna da
+  pista, terminando no canto de dentro da saída) no lugar do degrau reto. As
+  linhas de cima abriam cada uma a sua, achada por conta própria
+  (`concordanciaDaBancada`): com o limite um pouco diferente a reta de uma
+  linha caía de um jeito e a da seguinte de outro, e entre elas o talude
+  chegava a 7,7 m no lugar de 15,4 m e a berma a 1,9 m no lugar de 5 m — a
+  cada vértice movido o defeito mudava de lugar. Agora
+  (`aplicaInicioInterno`, `concordanciaExata`, `abreBancadaNoInicio`, em
+  `cava-pilha-v106.html`): (1) a reta é **uma só**: a que a linha de partida
+  recebe é repetida em cada linha de cima **na distância exata** (a face ou a
+  berma nominal), terminando onde encontra o lado recuado daquela linha; (2)
+  **ou todas, ou nenhuma**: se a linha seguinte tem começo de janela e não
+  consegue receber a mesma reta, a tentativa é recusada e a linha de partida
+  fica com a tentativa seguinte de `partidaDoNovoBloco` (corda em torno do
+  canto) ou com o degrau reto — nunca uma linha com a reta e a de cima sem
+  ela; (3) quando o lado recuado acaba antes de a reta chegar a ele, a reta
+  termina onde cruza o anel, só no arranjo comum (depois do degrau e antes da
+  chegada da rampa); (4) `bancadaContida` só conta **cruzamento de verdade**:
+  lados sobrepostos, que é o que o afastamento exato produz, deixaram de
+  reprovar a linha por arredondamento (em coordenadas UTM dava cruzamento
+  falso em metade dos arranjos); (5) a versão do traçado das partidas subiu
+  (`versaoPartidas`, em `geraDesign`: 9/8/7/6 → 13/12/11/10), então o desenho
+  gravado no projeto pelo motor anterior é **refeito ao abrir** — as bermas
+  editadas à mão e as linhas congeladas continuam valendo, só as partidas são
+  redesenhadas. Conferido com o desenho do pedido (4 instantâneos refeitos:
+  nenhuma face nem berma fora da medida) e na tela, com 88 arrastos de
+  vértice em iPad e computador, temas claro e escuro. **Sobras conhecidas**,
+  que já existiam e não vêm desta regra: (a) na emenda do pé entre um lance
+  da rampa e o seguinte (`ligaPesEntreLances`/`peNaPartidaSeguinte`) um ponto
+  pode ficar até 8 cm fora da paralela, e a crista do topo sai com até 19 cm
+  a menos numa ponta de um lado longo (3 dos 88 arrastos); (b) com retorno
+  marcado, quando dois vértices do limite ficam muito próximos num canto, uma
+  crista acima do retorno pode sair com um bico de uns 3 m (aresta que
+  inverte no afastamento e não é retirada; 1 arranjo nos 88 arrastos). Não
+  volte a deixar cada linha achar a sua reta, nem a aceitar a reta na linha
+  de partida sem a repetir na de cima. Teste em
+  `mining/cava2/cava-concordancia-da-partida.test.cjs`.
 - **Baixar satélite (GIS › Serviços e bases).** O satélite do mapa de fundo
   vira a camada de imagem do projeto **sem reamostrar**: os quadros do provedor
   são emendados pixel a pixel e os limites gravados são as bordas desses pixels.
