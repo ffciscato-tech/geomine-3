@@ -1282,7 +1282,7 @@ async function buildLayout(options){
   /* Mede exatamente a fonte usada no SVG. Contar caracteres superestimava
      letras estreitas e, pior, preservava a largura anterior mesmo depois de
      quebrar um rótulo em duas linhas — origem do grande vazio à direita. */
-  try{ if(exporting&&document.fonts&&document.fonts.ready) await document.fonts.ready; }catch(_e){}
+  try{ if(exporting) await fontesProntas(); }catch(_e){}
   if(!current())return false;
   const legMeasureCtx=(()=>{
     try{return document.createElement('canvas').getContext('2d');}
@@ -2699,7 +2699,7 @@ async function layoutExportFrame(dpi=300,origin=layoutExportOrigin()){
   layoutPendingFrame=pending;
   try{
     pending.promise=(async()=>{
-      if(document.fonts?.ready)await document.fonts.ready;
+      await fontesProntas();
       for(;;){
         origin.check();
         const frame=await buildLayout({exporting:true,dpi,output});

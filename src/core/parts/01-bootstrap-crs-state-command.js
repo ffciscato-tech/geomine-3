@@ -1,3 +1,11 @@
+/* O Safari pode manter document.fonts.ready pendente para sempre quando uma
+   fonte falha ao carregar; esperar sem limite travava o Salvar e as imagens
+   dos perfis. Aguarda as fontes no máximo `ms` milissegundos. */
+function fontesProntas(ms=2000){
+  const pronto=document.fonts?.ready;
+  if(!pronto)return Promise.resolve();
+  return Promise.race([pronto.catch(()=>{}),new Promise(r=>setTimeout(r,ms))]);
+}
 /* Presentation only: classification keys, attributes and calculations retain
    their original precision. One setting per vector layer, two decimals by default. */
 (function(){

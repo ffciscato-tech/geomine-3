@@ -9407,7 +9407,7 @@ function profArquivoParaEixo(nome,anterior){
 async function profPNG(prof,ve){
   const cv=document.createElement('canvas');
   try{
-    await document.fonts?.ready;
+    await fontesProntas();
     if(drawProfChart(prof,ve,cv)==null)throw new Error('Gráfico indisponível');
     return await layoutPNG300(cv);
   }finally{cv.width=1;cv.height=1;}
@@ -9505,7 +9505,7 @@ function profTituloNaMargem(ctx,w,h,texto){
 }
 async function profPNGArquivado(grafico,titulo,f){
   const img=new Image();img.src=grafico.originalPng||grafico.png;
-  await Promise.all([img.decode(),document.fonts?.ready]);
+  await Promise.all([img.decode(),fontesProntas()]);
   const w=img.naturalWidth,h=img.naturalHeight,k=w/860,faixa=Math.max(1,Math.round(profAlturaCabecalho*k));
   const cv=document.createElement('canvas');
   try{
