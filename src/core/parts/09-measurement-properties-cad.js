@@ -90,7 +90,7 @@ function measureFeature(L,f){
   if(L.gtype==='point'){
     const p=rings[0][0];return {tipo:'ponto',E:p&&p[0],N:p&&p[1],nverts:rings.reduce((n,r)=>n+r.length,0),partes:rings.length};
   }
-  let per=0,comp=0,nverts=0;
+  let per=0,comp=0,nverts=0,areaFechada=0,fechadas=0;
   const infos=[];
   rings.forEach(r=>{
     nverts+=r.length;let len=0;
@@ -100,9 +100,17 @@ function measureFeature(L,f){
       if(a[0]!==b[0]||a[1]!==b[1])len+=Math.hypot(a[0]-b[0],a[1]-b[1]);
       const abs=Math.abs(measureRingSignedArea(r));if(abs>1e-12)infos.push({ring:r,abs,depth:0});
       per+=len;
-    }else comp+=len;
+    }else{
+      comp+=len;
+      /* Linha fechada (primeiro vértice = último): além do comprimento, a
+         área que ela cerca aparece nas propriedades. */
+      if(r.length>=4){
+        const a=r[0],b=r[r.length-1],abs=Math.abs(measureRingSignedArea(r));
+        if(abs>1e-12&&Math.hypot(a[0]-b[0],a[1]-b[1])<=Math.max(1e-6,0.001*Math.sqrt(abs))){areaFechada+=abs;fechadas++;}
+      }
+    }
   });
-  if(L.gtype!=='polygon')return {tipo:'linha',comp,nverts,partes:rings.length};
+  if(L.gtype!=='polygon')return {tipo:'linha',comp,nverts,partes:rings.length,...(fechadas?{areaFechada,fechadas}:{})};
   /* A orientação do arquivo não é usada para decidir casca/furo. A
      profundidade de contenção trata igualmente anéis invertidos, furos,
      ilhas dentro de furos e partes desconectadas. */
@@ -122,12 +130,12 @@ function measureFeature(L,f){
     partes:infos.filter(x=>x.depth%2===0).length,furos:infos.filter(x=>x.depth%2===1).length};
 }
 function layerSummaryMetrics(L,predicate){
-  const R={features:0,vertices:0,partes:0,furos:0,area:0,per:0,comp:0,z:false,zmin:Infinity,zmax:-Infinity};
+  const R={features:0,vertices:0,partes:0,furos:0,area:0,per:0,comp:0,areaFechada:0,fechadas:0,z:false,zmin:Infinity,zmax:-Infinity};
   (L.features||[]).forEach((f,i)=>{
     if(predicate&&!predicate(f,i))return;R.features++;
     let m={};try{m=measureFeature(L,f)||{};}catch(e){if(!L._avisoMedidaResumo){L._avisoMedidaResumo=1;console.warn('medida ignorada em',L.name,e);}}
     R.vertices+=m.nverts||0;R.partes+=m.partes||0;R.furos+=m.furos||0;
-    R.area+=m.area||0;R.per+=m.per||0;R.comp+=m.comp||0;
+    R.area+=m.area||0;R.per+=m.per||0;R.comp+=m.comp||0;R.areaFechada+=m.areaFechada||0;R.fechadas+=m.fechadas||0;
     (function zWalk(v){if(Array.isArray(v))v.forEach(zWalk);else if(v!==null&&v!==''&&Number.isFinite(+v)){
       const z=+v;R.z=true;R.zmin=Math.min(R.zmin,z);R.zmax=Math.max(R.zmax,z);
     }})(f&&f.zg);
@@ -295,7 +303,14 @@ function ppMetricBlock(L,title,M){
     h+=ppMetricLine('Área',fmtNum(M.area,GeoMineNumberFormat.decimals(L))+' m²');
     h+=ppMetricLine('Área (ha)',fmtNum(M.area/10000,GeoMineNumberFormat.decimals(L))+' ha');
     h+=ppMetricLine('Perímetro',fmtNum(M.per,GeoMineNumberFormat.decimals(L))+' m');
-  }else if(L.gtype==='line')h+=ppMetricLine('Comprimento',fmtNum(M.comp,GeoMineNumberFormat.decimals(L))+' m');
+  }else if(L.gtype==='line'){
+    h+=ppMetricLine('Comprimento',fmtNum(M.comp,GeoMineNumberFormat.decimals(L))+' m');
+    if(M.fechadas){
+      const rotulo=M.fechadas===1&&M.features===1?'Área':'Área ('+M.fechadas.toLocaleString('pt-BR')+(M.fechadas===1?' fechada)':' fechadas)');
+      h+=ppMetricLine(rotulo,fmtNum(M.areaFechada,GeoMineNumberFormat.decimals(L))+' m²');
+      h+=ppMetricLine('Área (ha)',fmtNum(M.areaFechada/10000,GeoMineNumberFormat.decimals(L))+' ha');
+    }
+  }
   if(M.z){h+=ppMetricLine('Cota máx.',fmtNum(M.zmax,GeoMineNumberFormat.decimals(L))+' m');h+=ppMetricLine('Cota mín.',fmtNum(M.zmin,GeoMineNumberFormat.decimals(L))+' m');
     h+=ppMetricLine('Desnível',fmtNum(M.zmax-M.zmin,GeoMineNumberFormat.decimals(L))+' m');}
   return h+'</section>';
@@ -791,7 +806,8 @@ function showProps(){
   if(m.tipo==='polígono'){ html+=`Área: <b>${fmtArea(m.area)}</b> (${m.area.toLocaleString('pt-BR',{maximumFractionDigits:1})} m²)<br>Perímetro: <b>${fmtLen(m.per)}</b><br>`;
     const R=typeof geomValor==='function'?geomValor(L,f,'$RAIO'):null;   // só quando a geometria é um círculo
     if(R!=null) html+=`Raio: <b>${fmtLen(R)}</b> · Diâmetro: <b>${fmtLen(2*R)}</b><br>`; }
-  else if(m.tipo==='linha'){ html+=`Comprimento: <b>${fmtLen(m.comp)}</b><br>`; }
+  else if(m.tipo==='linha'){ html+=`Comprimento: <b>${fmtLen(m.comp)}</b><br>`;
+    if(m.fechadas) html+=`Área (linha fechada): <b>${fmtArea(m.areaFechada)}</b> (${m.areaFechada.toLocaleString('pt-BR',{maximumFractionDigits:1})} m²)<br>`; }
   else { html+=`E: <b>${m.E.toFixed(2)}</b> · N: <b>${m.N.toFixed(2)}</b><br>`; }
   html+=`Vértices: ${m.nverts} · CRS de medida: ${S.workCRS}</div>`;
   L.fields.forEach(fl=>{ const v=f.props[fl.name]; if(v!=null&&v!=='')

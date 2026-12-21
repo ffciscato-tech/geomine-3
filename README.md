@@ -1881,6 +1881,12 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   `cava2/cava-redesenha-da-linha-editada.test.cjs`,
   `cava2/cava-nota-do-retorno.test.cjs`.
 
+  **Área de linha fechada nas propriedades (21/12/2026).** Em camada de
+  linhas, a feição cujo primeiro vértice coincide com o último mostra, além do
+  comprimento, a área que cerca (m² e ha) no painel de propriedades e no quadro
+  de medida (`measureFeature`: `areaFechada`, `fechadas`). Linha aberta não
+  mostra área. Teste: `src/core/parts/area-linha-fechada.browser.test.cjs`.
+
 ## Organização
 
 | Caminho | Conteúdo |
