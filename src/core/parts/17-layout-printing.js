@@ -462,6 +462,12 @@ function layoutCadHatchSVG(L,f,st,project,mapSym=1){
   let svg='';
   for(const h of f.cadHatches){
     const style=cadHatchRenderStyle(h,st);if(style.weight<=0||style.opacity<=0)continue;
+    if(h?.pattern==='solid'){
+      const rings=cadHatchSolidRings(L,f,project);if(!rings.length)continue;
+      const dr=rings.map(r=>r.map((p,i)=>(i?'L':'M')+p[0].toFixed(2)+' '+p[1].toFixed(2)).join(' ')+' Z').join(' ');
+      svg+=`<path class="gm-cad-hatch gm-cad-hatch-solid" d="${dr}" fill="${esc(style.color)}" fill-opacity="${style.opacity}" fill-rule="evenodd" stroke="none"/>`;
+      continue;
+    }
     const paths=cadHatchProjectSegments(h,project);if(!paths.length)continue;
     const d=paths.map(path=>path.map((p,i)=>(i?'L':'M')+p[0].toFixed(2)+' '+p[1].toFixed(2)).join(' ')).join(' ');
     svg+=`<path class="gm-cad-hatch" d="${d}" fill="none" stroke="${esc(style.color)}" stroke-width="${Math.max(.04,style.weight*.3*mapSym)}" stroke-opacity="${style.opacity}"/>`;
@@ -480,6 +486,7 @@ function layoutFeaturePlotted(L,f,b){
   const mapSym=Number(document.getElementById('loMapSym')?.value)||1;
   const hatchVisible=['line','polygon'].includes(L.gtype)&&Array.isArray(f.cadHatches)&&f.cadHatches.some(h=>{
     const hs=cadHatchRenderStyle(h,st);if(hs.weight<=0||hs.opacity<=0)return false;
+    if(h?.pattern==='solid')return layoutPathsIntersect(cadHatchSolidRings(L,f,(x,y)=>reproj(L.crs,S.workCRS,x,y)),'polygon',b,true);
     const hm=S._loT?.mmPerM>0?Math.max(.04,hs.weight*.3*mapSym)/2/S._loT.mmPerM:0;
     const hp=cadHatchProjectSegments(h,(x,y)=>reproj(L.crs,S.workCRS,x,y));
     return layoutPathsIntersect(hp,'line',[b[0]-hm,b[1]-hm,b[2]+hm,b[3]+hm],false);

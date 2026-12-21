@@ -329,7 +329,7 @@ function ppSelectedFeature(L){
 function ppLayerGeomHTML(L){
   const indices=ppSelectedIndices(L),selected=new Set(indices),single=ppSelectedFeature(L);
   const note='<div class="hint" style="margin-top:5px"><button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Medições" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>Medições no CRS do projeto: '+esc(String(S.workCRS))+'; furos são descontados e partes desconectadas são somadas.</span></button></div>';
-  let h=single?featureDimensionsHTML(L,single.f):selectedDimensionsHTML(L);
+  let h=single?featureDimensionsHTML(L,single.f)+ppCadHatchHTML(L,single.f):selectedDimensionsHTML(L);
   if(indices.length){
     h+='<div data-prop-selection="geometry">'+ppMetricBlock(L,indices.length===1?
       'Geometria da feição selecionada (#'+indices[0]+')':'Geometria da seleção ('+indices.length+' feições desta camada)',
@@ -2940,7 +2940,7 @@ function cadHatchModal(){
         </select></div>
       </div>
       <div class="row2" style="margin-top:8px">
-        <div><label class="field">Padrão</label><select id="cadHatchPattern"><option value="parallel">Paralela (ANSI31)</option><option value="cross">Cruzada</option><option value="double">Dupla (ANSI32)</option></select></div>
+        <div><label class="field">Padrão</label><select id="cadHatchPattern"><option value="parallel">Paralela (ANSI31)</option><option value="cross">Cruzada</option><option value="double">Dupla (ANSI32)</option><option value="solid">Sólida</option></select></div>
         <div><label class="field">Tolerância de fechamento (m)</label><input id="cadHatchTolerance" type="number" value="0.001" min="0.000001" step="0.001"></div>
       </div>
       <div class="row3" style="margin-top:8px">
@@ -3083,26 +3083,33 @@ async function cadHatchCreate(L,idx,cfg,options={}){
   try{
     const rings=options.rings||cadHatchRingsWork(L,f,crs,options.partIdx,cfg.tolerance??.001);
     if(!rings.length){toast('Selecione um polígono ou uma polilinha realmente fechada.');return false;}
-    toast('Calculando a hachura… Esc cancela');
-    const segs=await GeoMineCadHatch.segments(rings,cfg);
+    const solida=cfg.pattern==='solid';
+    if(!solida)toast('Calculando a hachura… Esc cancela');
+    const segs=solida?[]:await GeoMineCadHatch.segments(rings,cfg);
     if(!current())return false;
-    if(!segs.length){toast('Nenhuma linha dentro do contorno; reduza o espaçamento.');return false;}
+    if(!solida&&!segs.length){toast('Nenhuma linha dentro do contorno; reduza o espaçamento.');return false;}
     if(linked&&!canEditLayer(L,false))return false;
     const outputCRS=real?L.crs:S.workCRS,convert=crs===outputCRS?p=>p.slice():proj4(crs,outputCRS).forward,
-      back=segs.map(s=>s.map(p=>convert(p.slice())));
+      back=segs.map(s=>s.map(p=>convert(p.slice()))),
+      /* contorno fechado no CRS da camada de saída: é o que a hachura sólida preenche e o que permite refazer o
+         padrão depois, pelas propriedades */
+      contorno=rings.map(r=>{const c=r.map(p=>convert(p.slice())),u=c[c.length-1];if(u[0]!==c[0][0]||u[1]!==c[0][1])c.push(c[0].slice());return c;}),
+      solido={segments:[],angle:cfg.angle,spacing:cfg.spacing,cross:false,pattern:'solid',color:cfg.color,weight:cfg.weight,opacity:cfg.opacity??.5};
     if(linked){
       const old=Array.isArray(f.cadHatches)?JSON.parse(JSON.stringify(f.cadHatches)):[];
       undoPush({t:'hatch',L,f,old});
-      const h={segments:back,angle:cfg.angle,spacing:cfg.spacing,cross:cfg.cross,pattern:cfg.pattern||'parallel',color:cfg.color,weight:cfg.weight,opacity:1};
+      const h=solida?solido:{segments:back,angle:cfg.angle,spacing:cfg.spacing,cross:cfg.cross,pattern:cfg.pattern||'parallel',color:cfg.color,weight:cfg.weight,opacity:1};
       f.cadHatches=cfg.replace?[h]:old.concat([h]);drawLayer(L);refreshUI();S.activeId=L.id;S.selFeat={layer:L,layerId:L.id,idx};highlightSel();
     }else{
       const props={TIPO:'Hachura CAD',ORIGEM:real?L.name:'Área fechada',ANGULO:cfg.angle,ESPACO_M:cfg.spacing,PADRAO:cfg.pattern||'parallel',CRUZADA:cfg.cross||cfg.pattern==='cross'?'Sim':'Não'},
-        out=addLayer({...(real?{sourceLayer:L}:{}),name:cfg.name,gtype:'line',crs:outputCRS,features:[{geom:back,multi:true,props}],color:cfg.color,
+        feicao=solida?{geom:contorno,multi:true,props,cadHatches:[solido]}:
+          {geom:back,multi:true,props,cadHatchDef:{rings:contorno,anchor:back[0][0].slice(0,2)}},
+        out=addLayer({...(real?{sourceLayer:L}:{}),name:cfg.name,gtype:'line',crs:outputCRS,features:[feicao],color:cfg.color,
           fields:[{name:'TIPO',type:'C',length:24},{name:'ORIGEM',type:'C',length:80},{name:'ANGULO',type:'N',length:12,decimal:3},{name:'ESPACO_M',type:'N',length:12,decimal:3},{name:'PADRAO',type:'C',length:20},{name:'CRUZADA',type:'C',length:5}]});
       out.weight=cfg.weight;out.sym.weight=cfg.weight;out.sym.stroke=cfg.color;out.sym.color=cfg.color;
       S.selFeat=null;if(S.msel?.items?.length)mselClear(true);highlightSel();drawLayer(out);refreshUI();undoPush({t:'layeradd',L:out});
     }
-    cadHatchDesarma();setTool('select');toast(`${segs.length.toLocaleString('pt-BR')} segmento(s) de hachura criados — Ctrl+Z desfaz`);return true;
+    cadHatchDesarma();setTool('select');toast(solida?'Hachura sólida criada — Ctrl+Z desfaz':`${segs.length.toLocaleString('pt-BR')} segmento(s) de hachura criados — Ctrl+Z desfaz`);return true;
   }catch(e){if(e.name!=='AbortError'&&current())toast(e.message||String(e));return false;}
 }
 function cadHatchBoundaryData(latlng,crs){
@@ -3166,6 +3173,80 @@ function cadHatchStart(){
   setTool('cad-hatch');const sequence=cadHatchSequence;
   S._cadHatchPending=cadHatchCreate(sf.layer,sf.idx,cfg,{partIdx:sf.partIdx}).finally(()=>{if(cadHatchSequence===sequence&&S.tool==='cad-hatch'&&!S._pickCadHatch)setTool('select');});return S._cadHatchPending;
 }
+/* PROPRIEDADES DA HACHURA: com uma hachura selecionada (a feição da camada "Hachura CAD" ou a feição que tem
+   hachura vinculada), o painel mostra padrão, ângulo, espaçamento, espessura, cor e opacidade, e "Aplicar" refaz
+   a hachura no mesmo contorno. */
+function ppCadHatchAlvo(L,f){
+  if(!L||!f||L.gtype!=='line'&&L.gtype!=='polygon')return null;
+  const propria=f.props?.TIPO==='Hachura CAD',h=Array.isArray(f.cadHatches)&&f.cadHatches.length?f.cadHatches[f.cadHatches.length-1]:null;
+  if(!propria&&!h)return null;
+  const padrao=h?.pattern||(propria?String(f.props.PADRAO||'parallel'):'parallel');
+  return {propria,h,padrao:['parallel','cross','double','solid'].includes(padrao)?padrao:'parallel',
+    angulo:Number(h?.angle??f.props?.ANGULO??45),espaco:Number(h?.spacing??f.props?.ESPACO_M??5),
+    espessura:Number(h?.weight??(propria?L.sym?.weight??L.weight:1)??1),
+    cor:h?.color||(propria?L.sym?.stroke||L.sym?.color:null)||'#f5a524',opacidade:Number(h?.opacity??(padrao==='solid'?.5:1)),
+    refaz:!propria||padrao==='solid'||!!f.cadHatchDef?.rings?.length};
+}
+function ppCadHatchHTML(L,f){
+  const a=ppCadHatchAlvo(L,f);if(!a)return '';
+  const op=(v,r)=>'<option value="'+v+'"'+(a.padrao===v?' selected':'')+'>'+r+'</option>',num=v=>Number.isFinite(v)?v:'';
+  let b='<div data-cad-hatch-props>';
+  if(!a.refaz)b+='<div class="hint">Esta hachura foi criada numa versão anterior e não guarda o contorno: para mudar o padrão, crie a hachura de novo.</div>';
+  else b+='<div class="row2"><div><label class="field">Padrão</label><select data-ch="padrao">'+op('parallel','Paralela (ANSI31)')+op('cross','Cruzada')+op('double','Dupla (ANSI32)')+op('solid','Sólida')+'</select></div>'+
+    '<div><label class="field">Cor</label><input type="color" data-ch="cor" value="'+esc(/^#[0-9a-f]{6}$/i.test(a.cor)?a.cor:'#f5a524')+'"></div></div>'+
+    '<div class="row3" style="margin-top:6px"><div><label class="field">Ângulo°</label><input type="number" data-ch="angulo" step="1" value="'+num(a.angulo)+'"></div>'+
+    '<div><label class="field">Espaço (m)</label><input type="number" data-ch="espaco" min="0.001" step="0.5" value="'+num(a.espaco)+'"></div>'+
+    '<div><label class="field">Traço</label><input type="number" data-ch="espessura" min="0.25" max="12" step="0.25" value="'+num(a.espessura)+'"></div></div>'+
+    '<div style="margin-top:6px"><label class="field">Opacidade (%)</label><input type="number" data-ch="opacidade" min="5" max="100" step="5" value="'+Math.round(a.opacidade*100)+'"></div>'+
+    '<button type="button" class="tbtn" data-ch="aplicar" onclick="ppCadHatchApply(this)" style="width:100%;justify-content:center;margin-top:8px;background:var(--amber);color:#1a1206;font-weight:700">Aplicar à hachura</button>'+
+    '<div class="hint" style="margin-top:5px">Sólida preenche o contorno; ângulo e espaçamento valem para os padrões de traços.</div>';
+  return ppCardHTML('Hachura',b+'</div>','data-prop-selection="cad-hatch"');
+}
+async function ppCadHatchApply(botao){
+  const caixa=botao?.closest?.('[data-cad-hatch-props]')||document.querySelector('[data-cad-hatch-props]');if(!caixa)return false;
+  const L=S.layers.find(x=>x.id===S.activeId)&&ppSelectedFeature(S.layers.find(x=>x.id===S.activeId))?S.layers.find(x=>x.id===S.activeId):S.selFeat?.layer,
+    sel=L&&ppSelectedFeature(L);if(!sel)return false;
+  const f=sel.f,idx=sel.idx,a=ppCadHatchAlvo(L,f);if(!a||!a.refaz)return false;
+  const v=k=>caixa.querySelector('[data-ch="'+k+'"]')?.value,n=k=>parseFloat(String(v(k)).replace(',','.'));
+  const cfg={pattern:v('padrao'),angle:n('angulo'),spacing:n('espaco'),weight:n('espessura'),color:v('cor')||a.cor,
+    opacity:Math.max(.05,Math.min(1,(n('opacidade')||100)/100)),cross:v('padrao')==='cross',tolerance:.001,replace:true,dest:'same'};
+  if(!Number.isFinite(cfg.angle)||!(cfg.spacing>0)||!(cfg.weight>0)){toast('Revise ângulo, espaçamento e espessura');return false;}
+  if(!a.propria){                                  // hachura vinculada: o contorno é a própria feição
+    const ok=await cadHatchCreate(L,idx,cfg);
+    if(ok&&cfg.pattern!=='solid'){const h=f.cadHatches?.[f.cadHatches.length-1];if(h){h.opacity=cfg.opacity;drawLayer(L);}}
+    return ok;
+  }
+  if(!canEditLayer(L,true))return false;
+  /* hachura em camada própria: o contorno é a geometria (sólida) ou o guardado na criação, levado junto se a
+     hachura foi movida */
+  let contorno;
+  if(a.padrao==='solid')contorno=(Array.isArray(f.geom?.[0]?.[0])?f.geom:[f.geom]).map(r=>r.map(p=>[p[0],p[1]]));
+  else{
+    const d=f.cadHatchDef,p0=(Array.isArray(f.geom?.[0]?.[0])?f.geom[0][0]:f.geom?.[0])||d.anchor,dx=p0[0]-d.anchor[0],dy=p0[1]-d.anchor[1];
+    contorno=d.rings.map(r=>r.map(p=>[p[0]+dx,p[1]+dy]));
+  }
+  const props={...f.props,ANGULO:cfg.angle,ESPACO_M:cfg.spacing,PADRAO:cfg.pattern,CRUZADA:cfg.pattern==='cross'?'Sim':'Não'};
+  let nova;
+  if(cfg.pattern==='solid'){
+    nova={...f,geom:contorno,multi:true,props,cadHatches:[{segments:[],angle:cfg.angle,spacing:cfg.spacing,cross:false,pattern:'solid',color:cfg.color,weight:cfg.weight,opacity:cfg.opacity}]};
+    delete nova.cadHatchDef;delete nova.zg;
+  }else{
+    const crs=cadHatchMetricCRS(),ida=L.crs===crs?p=>p.slice():proj4(L.crs,crs).forward,volta=L.crs===crs?p=>p.slice():proj4(crs,L.crs).forward,
+      aneis=contorno.map(r=>{const w=r.map(p=>ida([p[0],p[1]]));if(w.length>3&&Math.hypot(w[0][0]-w.at(-1)[0],w[0][1]-w.at(-1)[1])<1e-7)w.pop();return w;}).filter(r=>r.length>=3);
+    toast('Calculando a hachura… Esc cancela');
+    let segs;try{segs=await GeoMineCadHatch.segments(aneis,cfg);}catch(e){if(e.name!=='AbortError')toast(e.message||String(e));return false;}
+    if(L.features[idx]!==f)return false;
+    if(!segs.length){toast('Nenhuma linha dentro do contorno; reduza o espaçamento.');return false;}
+    const back=segs.map(s=>s.map(p=>volta(p.slice())));
+    nova={...f,geom:back,multi:true,props,cadHatchDef:{rings:contorno,anchor:back[0][0].slice(0,2)}};
+    delete nova.cadHatches;delete nova.zg;
+  }
+  if(!canEditLayer(L,false))return false;
+  undoPush({t:'featpart',L,idx,before:f});
+  L.features[idx]=nova;L.weight=cfg.weight;L.sym.weight=cfg.weight;L.sym.stroke=cfg.color;L.sym.color=cfg.color;
+  S.selFeat={layer:L,layerId:L.id,idx};drawLayer(L);highlightSel();refreshUI();toast('Hachura atualizada — Ctrl+Z desfaz');return true;
+}
+window.ppCadHatchApply=ppCadHatchApply;
 window.GeoMineCadHatch={inferAt:(paths,point,tolerance)=>cadHatchWorker('infer',{paths,point,tolerance}),segments:(rings,cfg)=>cadHatchWorker('scan',{rings,cfg}),cancel:cadHatchCancel};
 document.addEventListener('keydown',e=>{
   if(e.key!=='Escape'||!cadHatchWorkerJob&&!S._pickCadHatch&&S.tool!=='cad-hatch')return;

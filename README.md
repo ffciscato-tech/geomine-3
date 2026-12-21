@@ -1887,6 +1887,21 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   de medida (`measureFeature`: `areaFechada`, `fechadas`). Linha aberta não
   mostra área. Teste: `src/core/parts/area-linha-fechada.browser.test.cjs`.
 
+  **Hachura sólida e hachura editável nas propriedades (21/12/2026).** O
+  comando Hachura CAD ganhou o padrão "Sólida": preenche o contorno em vez de
+  traçar (`pattern:'solid'` em `f.cadHatches`, sem `segments`; o mapa e o
+  Layout preenchem os anéis fechados da própria feição com
+  `cadHatchSolidRings`, então mover ou editar o contorno leva o preenchimento).
+  Em camada nova, a sólida é uma feição de linha com o contorno e a hachura
+  vinculada; a de traços guarda o contorno em `f.cadHatchDef` (`rings`,
+  `anchor`). Com uma hachura selecionada, o painel de propriedades mostra o
+  cartão "Hachura" (padrão, cor, ângulo, espaço, traço, opacidade) e "Aplicar à
+  hachura" a refaz no mesmo contorno (`ppCadHatchApply`; Ctrl+Z desfaz).
+  Hachura de traços criada antes desta versão em camada própria não guarda o
+  contorno e precisa ser criada de novo; hachura de traços girada depois de
+  criada é refeita no contorno sem o giro. Teste:
+  `src/modules/cad/hachura-solida-e-propriedades.browser.test.cjs`.
+
 ## Organização
 
 | Caminho | Conteúdo |

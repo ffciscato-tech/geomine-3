@@ -1801,11 +1801,38 @@ function cadHatchProjectSegments(h,project){
   }
   return paths;
 }
+/* Hachura SÓLIDA: não guarda traços; preenche os anéis fechados da própria
+   feição (assim mover, girar ou editar o contorno leva o preenchimento junto). */
+function cadHatchSolidRings(L,f,project){
+  const raw=Array.isArray(f?.geom?.[0]?.[0])?f.geom:[f?.geom],rings=[];
+  for(const r of raw){
+    if(!Array.isArray(r)||r.length<3)continue;
+    const a=r[0],b=r[r.length-1];
+    if(L.gtype==='line'){
+      if(r.length<4||!Array.isArray(a)||!Array.isArray(b))continue;
+      let d=0;for(let i=1;i<r.length;i++)d+=Math.hypot(r[i][0]-r[i-1][0],r[i][1]-r[i-1][1]);
+      if(!(Math.hypot(a[0]-b[0],a[1]-b[1])<=Math.max(1e-9,d*1e-6)))continue;
+    }
+    const ring=[];
+    for(const q of r){
+      let p=null;
+      if(Array.isArray(q)&&Number.isFinite(q[0])&&Number.isFinite(q[1]))try{p=project(q[0],q[1]);}catch(_){}
+      if(Array.isArray(p)&&Number.isFinite(p[0])&&Number.isFinite(p[1]))ring.push([p[0],p[1]]);
+    }
+    if(ring.length>=3)rings.push(ring);
+  }
+  return rings;
+}
 function cadHatchMapLayers(L,f,st,renderer){
   if(!['line','polygon'].includes(L.gtype)||!Array.isArray(f.cadHatches))return [];
   const layers=[];
   for(const h of f.cadHatches){
     const style=cadHatchRenderStyle(h,st);if(style.weight<=0||style.opacity<=0)continue;
+    if(h?.pattern==='solid'){
+      const rings=cadHatchSolidRings(L,f,(x,y)=>{const w=toWGS(L.crs,x,y);return w?[w[1],w[0]]:null;});
+      if(rings.length)layers.push(L2.polygon(rings,{stroke:false,fill:true,fillColor:style.color,fillOpacity:style.opacity,fillRule:'evenodd',interactive:false,...renderer}));
+      continue;
+    }
     const paths=cadHatchProjectSegments(h,(x,y)=>{
       const w=toWGS(L.crs,x,y);return w?[w[1],w[0]]:null;
     });
