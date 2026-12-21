@@ -527,6 +527,11 @@ function recalculaEdicaoLivre(d){
   d.avisos=(d.avisos||[]).filter(s=>!String(s).includes('curva fechada demais')&&!String(s).startsWith('nos cantos a borda'));
   return d;
 }
+/* Versão do traçado das partidas num desenho editado à mão (ver geraDesign). O arrasto de um vértice
+   grava o desenho com esta versão: ele já levou as partidas junto e conferiu talude e linhas; refazê-las
+   no regen seguinte partia das linhas "antes das partidas", que o arrasto só transporta, e devolvia as
+   linhas sem o encaixe da rampa e fora da medida (20/12/2026). */
+const VERSAO_PARTIDAS_MANUAL=13;
 function gravaEdicaoLivre(k,validada=false,parametrico=false){
   const o=objs[k],d=JSON.parse(JSON.stringify(o.design));
   deslocaCotaEdicaoLivre(d,-(+o.z0||0));
@@ -1145,7 +1150,11 @@ function camposDoArraste(o){
 function guardaFormaDoArraste(k,campos){
   const {base,anc,retornos,design}=campos,bermas={...campos.bermas};
   const cache=bermas._edicaoLivre;
-  if(cache?.chave===chaveEdicaoLivre(base,parametrosDe(k),tipoDe(k),anc,retornos)){
+  // O cache só vale como "forma de antes do arrasto" quando é o desenho que está na tela. Um cache com
+  // o traçado das partidas de outra versão é refeito a cada regen: a tela mostra o refeito, e voltar ao
+  // cache num segundo arrasto do mesmo vértice trocava as linhas congeladas pelas do traçado antigo.
+  if(cache?.chave===chaveEdicaoLivre(base,parametrosDe(k),tipoDe(k),anc,retornos) &&
+     cache.design?.concordanciasDePartida===design?.concordanciasDePartida){
     return {base,anc,retornos,bermas}; // o cache já contém toda a geometria, em cota local
   }
   delete bermas._edicaoLivre;
@@ -1476,6 +1485,8 @@ function aplicaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=n
   if(!planos) return {ok:false,motivo:arrastoDeBancada?'não há espaço para manter o ângulo e a continuidade das bancadas neste destino':'este destino cruzaria uma crista ou um pé da bancada',andou:0};
   for(const [a,x] of planos){
     const original=objs[a];
+    if(!parametrico && x.bermas._rampas?.itens?.length && x.design.partidasRampa)
+      x.design.concordanciasDePartida=VERSAO_PARTIDAS_MANUAL;
     Object.assign(original,{design:x.design,base:x.base,anc:x.anc,retornos:x.retornos,bermas:x.bermas});
     gravaEdicaoLivre(a,true,parametrico);
     if(direta && a===k && travaSk?.alvo===k && travaSk.g===g)fixaTrava();
@@ -7237,7 +7248,7 @@ function geraDesign(base,p,tipo,anc,bermas,trava,retornos,externo=true,entrada=n
   /* A versão sobe quando o traçado das partidas muda: o desenho gravado com a versão antiga é refeito ao
      abrir. 20/12/2026 (9/8/7/6 → 13/12/11/10): a reta de concordância atrás da saída passou a ser a
      mesma em todas as linhas — os desenhos gravados tinham ali talude e berma fora da medida. */
-  const versaoPartidas=livre?.parametrico===false && config.itens.length ? 13 : trava || destinoDoFilho || config.itens.some(r=>r.chegadaCongelada) ? 12 :
+  const versaoPartidas=livre?.parametrico===false && config.itens.length ? VERSAO_PARTIDAS_MANUAL : trava || destinoDoFilho || config.itens.some(r=>r.chegadaCongelada) ? 12 :
     config.itens.length+Number(!!config.principal)>1 ? 11 : 10;
   const prm={...p,...(config.opcoesPrincipal||{}),rampaOn:p.rampaOn && config.principal};
   const ajustes={...bermas};delete ajustes._rampas;

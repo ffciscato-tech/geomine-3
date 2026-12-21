@@ -1807,6 +1807,24 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   continua começando um desenho novo com os parâmetros do painel. Teste:
   `src/modules/mining/cava2-copia-tal-e-qual.browser.test.cjs`.
 
+  **O desenho que o arrasto deixou é o que fica (20/12/2026, pedido "sempre tenho
+  que poder mexer os vértices").** Num desenho com rampa que parte de uma
+  bancada (`_rampas.itens`), o arrasto aceito de um vértice de bancada gravava
+  o desenho certo, mas o `regen()` seguinte o descartava: `geraDesign` esperava
+  a versão do traçado manual (13) e o desenho gravado trazia a da tela
+  (10/11/12), então as partidas eram refeitas a partir das linhas "antes das
+  partidas" — que o arrasto só transporta, sem projetar — e as linhas voltavam
+  sem o encaixe da rampa e fora da medida (no DCE 13: 12 de 12 arrastos com lado
+  congelado, lado congelado mudando até 25 m, e 8 de 8 sem; já era assim antes
+  de 20/12). Agora o arrasto grava com `VERSAO_PARTIDAS_MANUAL` e o desenho
+  volta como está; `guardaFormaDoArraste` só usa o cache como forma de antes
+  quando ele é o desenho da tela (o segundo arrasto do mesmo vértice trocava
+  linhas congeladas pelas do traçado antigo, 34 cm). Conhecido, não resolvido:
+  a pista do lado que anda é levada pelo campo do arrasto e, com o vértice
+  junto da rampa, pode sair da largura (medido 7,3–12 m onde são 10 m); e parte
+  dos arrastos aceitos ainda deixa talude fora da medida perto do vértice.
+  Teste: `src/modules/mining/cava2-arrasto-nao-refaz-partidas.browser.test.cjs`.
+
 ## Organização
 
 | Caminho | Conteúdo |
