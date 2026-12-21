@@ -2567,7 +2567,18 @@ function snapshot(){
     for(const d of estado.projetoPendente?.designs||[])cava2ReconciliaContatosDoDesenho(d);
     return clone(estado.projetoPendente);
   }
-  salvaAtual(true);cava2ReconciliaInativos();for(const d of estado.desenhos)cava2ReconciliaContatosDoDesenho(d);
+  /* FOTOGRAFAR NÃO É EDITAR (21/12/2026, "O comando abrir no iPad nao esta abrindo nada"). A fotografia do
+     projeto republica o desenho atual, e o redesenho da camada contava como edição: a cópia de retomada, que
+     fotografa o projeto, via o projeto "mudar", recomeçava e fotografava de novo, sem parar; e o Abrir do
+     Google Drive, que desiste quando o projeto muda durante a escolha do arquivo, nunca abria nada. Aqui a
+     republicação só conta como edição se a camada publicada saiu diferente da que estava. */
+  const sessao=window.GeoMineSessionAutosave?.state,d0=desenhoAtual(),
+    assina=()=>{try{const L=d0&&camadaDoDesenho(d0.id);return L?L.id+'|'+JSON.stringify(L.features):'';}catch(_){return null;}};
+  const antes=sessao?assina():null;
+  if(sessao)sessao.suspend++;
+  try{salvaAtual(true);cava2ReconciliaInativos();for(const d of estado.desenhos)cava2ReconciliaContatosDoDesenho(d);}
+  finally{if(sessao)sessao.suspend=Math.max(0,sessao.suspend-1);}
+  if(sessao&&antes!==null){const depois=assina();if(depois!==null&&depois!==antes)window.GeoMineSessionAutosave.markDirty('desenho da cava publicado');}
   return dadosRegistro();
 }
 function migraEstado(st){

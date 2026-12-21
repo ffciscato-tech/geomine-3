@@ -1838,6 +1838,15 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   de 96, lado congelado sem mudança em todos. Conhecido: parte dos arrastos
   aceitos (antigos e novos) deixa alguns metros de talude fora da medida junto
   do vértice. Teste: `cava2/cava-vertice-ao-lado-da-congelada.test.cjs`.
+  **Fotografar o projeto não é editar (21/12/2026, "O comando abrir no iPad
+  nao esta abrindo nada").** Com um desenho na aba Cava, `snapshot()` republica
+  o desenho a cada `projectData()` e o redesenho da camada contava como edição:
+  a cópia de retomada fotografava, via o projeto "mudar" e recomeçava sem parar
+  (≈2 "edições" por segundo com o GeoMine parado), e o Abrir do Google Drive,
+  que desiste em silêncio quando o projeto muda durante a escolha do arquivo,
+  não abria nada. A republicação da fotografia só conta como edição quando a
+  camada publicada sai diferente. Teste:
+  `cava2-fotografia-nao-edita.browser.test.cjs`.
 
 ## Organização
 
