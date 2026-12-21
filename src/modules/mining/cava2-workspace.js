@@ -633,6 +633,18 @@ function atualizaOpcoesFundoCava(){
  if(value.startsWith(ORTO_FUNDO_CAVA)&&!opts.some(q=>q[0]===value))opts.push([value,'Ortofoto indisponível']);
  menuFundoCava.sync(opts,value);
 }
+function opacidadeOrtoCava(source){
+ return source===S.img?orthoOpacidade():Math.max(0,Math.min(1,n(source?.opacity??1,1)));
+}
+function sincronizaOpacidadeOrtoCava(valor){
+ if(S._view!=='cava2'||!S.img?.url||S.img.visible===false)return;
+ const nome=fundoCava();
+ if(nome===ORTO_FUNDO_CAVA+S.img._ortoId){
+   estado.frame?.contentWindow?.GeoMineCavaBasemap?.setOrthoOpacity(nome,valor);
+ }else if(!estado.fundoMapa&&!nome.startsWith(ORTO_FUNDO_CAVA)){
+   agendaContexto();
+ }
+}
 function planoOrtoFundoCava(source,crs){
  const info=typeof v3OrthoTextureInfo==='function'?v3OrthoTextureInfo(source,crs):null;if(!info)return [];
  const b=info.b,cols=8,rows=8,points=[];
@@ -641,7 +653,7 @@ function planoOrtoFundoCava(source,crs){
    q=info.crs===crs?[x,y]:reproj(info.crs,crs,x,y);
   if(!q?.every(Number.isFinite))return [];points.push({x:q[0],y:q[1]});
  }
- return [{kind:'ortho',url:info.url,mesh:{cols,rows,points}}];
+ return [{kind:'ortho',url:info.url,opacity:opacidadeOrtoCava(source),mesh:{cols,rows,points}}];
 }
 function fundoCava(){
  if(nomeFundoCavaValido(estado.fundoMapa))return estado.fundoMapa;
@@ -694,7 +706,11 @@ function atualizaFundoCava(){
     desligada, ela não é desenhada — e volta ao ligar o olho. */
  const oculta=isOrtho&&!!ortho&&ortho.visible===false;
  const key=[S.projectId,crs,name,oculta?'oculta':'',...(isOrtho?[]:[view.escala,view.ox,view.oy,cv.clientWidth,cv.clientHeight])].join('|');
- if(key===fundoCavaKey)return true;fundoCavaKey=key;
+ if(key===fundoCavaKey){
+   if(ortho)renderer.setOrthoOpacity(name,opacidadeOrtoCava(ortho));
+   return true;
+ }
+ fundoCavaKey=key;
  let tiles=[];try{tiles=oculta?[]:isOrtho?planoOrtoFundoCava(ortho,crs):planoFundoCava(view,cv.clientWidth,cv.clientHeight,crs,name);}catch(e){console.warn('Fundo da cava:',e.message);}
 
  renderer.setTiles(tiles,name);return true;
@@ -801,23 +817,23 @@ function contextoDasCamadas(){
     if(geo)imagens.push({pos:posicao('R:'+r.id),item:{imageUrl:r._url,bounds:geo.bounds,mesh:geo.mesh,
       opacity:n(r.style?.opacity,.8),name:r.name||'Raster'}});
   }
-  const I=S.img;
-  if(!estado.fundoMapa&&I?.visible!==false&&I?.url){
-    const op=Math.max(0,Math.min(1,n(I.overlay?.options?.opacity,n(I.opacity,1))));
+  const I=S.img,fundo=fundoCava(),
+    ortoFundo=fundo.startsWith(ORTO_FUNDO_CAVA)?fontesOrtoCava().find(q=>ORTO_FUNDO_CAVA+q.id===fundo)?.o:null;
+  // A ortofoto usada como fundo já é desenhada na posição dela na pilha.
+  if(!estado.fundoMapa&&I?.visible!==false&&I?.url&&I!==ortoFundo){
+    const op=orthoOpacidade();
     /* I.url é a prévia fixa integral. Nunca usamos os bounds atuais do overlay:
        durante o modo HD ele pode conter apenas a janela visível, o que antes
        esticava a ortofoto inteira para dentro dessa janela. */
     const geo=I._warpWM&&I._llbounds?georreferenciaMercatorDaImagem(I._llbounds,8):
       (Array.isArray(I.b)&&I.b.length===4?{bounds:I.b.slice(),mesh:null}:georreferenciaDoOverlay(I.overlay));
-    if(geo)imagens.push({pos:posicao('I:0'),orto:true,item:{imageUrl:I.url,bounds:geo.bounds,mesh:geo.mesh,opacity:op,name:I.name||'Ortofoto'}});
+    if(geo)imagens.push({pos:posicao('I:0'),item:{imageUrl:I.url,bounds:geo.bounds,mesh:geo.mesh,opacity:op,name:I.name||'Ortofoto'}});
   }
   {
-    const fundo=fundoCava(),ortoFundo=fundo.startsWith(ORTO_FUNDO_CAVA)?fontesOrtoCava().find(q=>ORTO_FUNDO_CAVA+q.id===fundo)?.o:null,
-      posOrto=ortoFundo&&ortoFundo===I?posicao('I:0'):-1;
+    const posOrto=ortoFundo&&ortoFundo===I?posicao('I:0'):-1;
     imagens.sort((a,b)=>b.pos-a.pos);                      // índice 0 é o topo da árvore: o maior vai primeiro (por baixo)
     for(const q of imagens){
-      /* a cópia da ortofoto que já é o fundo fica onde sempre esteve, por baixo dele */
-      if(ortoFundo&&ortoFundo===I&&(q.orto||(posOrto>=0&&q.pos>posOrto)))q.item.belowBasemap=true;
+      if(posOrto>=0&&q.pos>posOrto)q.item.belowBasemap=true;
       out.push(q.item);
     }
   }
@@ -4278,7 +4294,7 @@ async function presentationBenchResults(d,includeSurface=false){
 window.CCMGISCava2={open:abre,close:fecha,importSelected:importaSelecionada,presentationDesigns,presentationBenchResults,fitBounds:enquadraCamadaNaCava,
   exportToMap:()=>sincronizaCamadas(true),syncLayers:()=>sincronizaCamadas(true),snapshot,
   restoreProjectState:aplicaEstadoProjeto,frame:()=>estado.frame,state:estado,
-  setBasemap:selecionaFundoCava,getBasemap:fundoCava,refreshBasemap:atualizaFundoCava,_basemapPlan:planoFundoCava,
+  setBasemap:selecionaFundoCava,getBasemap:fundoCava,refreshBasemap:atualizaFundoCava,syncOrthoOpacity:sincronizaOpacidadeOrtoCava,_basemapPlan:planoFundoCava,
   openMiningMode:abreModoCava,newDesign:criaNovoDesenho,selectDesign:trocaDesenho,
   selectVariant:variante=>trocaDesenho(estado.desenhoId,variante),cutProject:()=>projetoDaCava(desenhoAtual()),
   syncTheme:aplicaTemaNoMotor,syncStyles:sincronizaEstilosDaCamada,

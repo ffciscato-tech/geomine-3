@@ -237,7 +237,7 @@ function projectData(options){
        of the current map background. Keep one preview per stable source id. */
     ortofotos:(S.ortofotos||[]).filter(o=>o&&o.url&&Array.isArray(o.b)&&
       !(S.img&&(o.id===S.img._ortoId||o.url===S.img.url&&String(o.b)===String(S.img.b))))
-      .map(o=>({id:String(o.id),name:o.name||'Ortofoto',url:o.url,b:o.b.slice(),
+      .map(o=>({id:String(o.id),name:o.name||'Ortofoto',url:o.url,b:o.b.slice(),opacity:o.opacity??1,
         _warpWM:!!o._warpWM,_llbounds:o._llbounds||null,_crsFixo:o._crsFixo||o._sourceCRS||S.workCRS,
         _sourceCRS:o._sourceCRS||o._crsFixo||S.workCRS,src:o.src||null})),
     img:(S.img && S.img.url && S.img.b)?{url:S.img.url, b:S.img.b, src:S.img.src||null,orthoId:S.img._ortoId||null,
@@ -245,7 +245,7 @@ function projectData(options){
       // na sessão de migração não é duplicada dentro do arquivo .ccmgis.
       llb:S.img._llbounds||null, warpWM:!!S.img._warpWM,
       mask:typeof orthoMaskForSave==='function'?orthoMaskForSave(S.img):null,
-      name:S.img.name||'ortofoto',
+      name:S.img.name||'ortofoto',opacity:orthoOpacidade(),
       visible:visSalva('I',0,S.img.visible!==false), groupId:S.img.groupId??null,
       // como o MDT: onde está a cópia nativa na pasta de trabalho, e o CRS de
       // origem fixado nas propriedades (null = cantos lidos no CRS de trabalho)
@@ -1026,6 +1026,7 @@ function loadProject(d){
   if(repTopo.linhas)console.info('CCMGIS — reparo topológico aplicado',repTopo);
   /* sólidos gravados (e os do projeto anterior saem, mesmo sem a chave) */
   try{ if(typeof solDoArquivo==='function')solDoArquivo(d.solidos,d.cava2?.designs||[]); }catch(e){ console.warn('sólidos do projeto',e); }
+  const opacidadeDaImagem=orthoRestauraOpacidade(d.img?.opacity);
   if(d.img && d.img.url && d.img.b){
     const b=d.img.b;
     // a url salva é a imagem JÁ warpada para Mercator; posiciona pelos cantos WGS84
@@ -1035,7 +1036,7 @@ function loadProject(d){
     const crsOrto=d.img.srcCRS||S.workCRS;             // CRS de origem fixado, se houver
     if(!ll){ const sw=toWGS(crsOrto,b[0],b[1]), ne=toWGS(crsOrto,b[2],b[3]); ll=[[sw[1],sw[0]],[ne[1],ne[0]]]; }
     const previewURL=d.img.url;
-    const ov=L2.imageOverlay(previewURL,ll,{pane:panelDaCamada('ortofoto'),opacity:orthoOpacidade()}).addTo(map);
+    const ov=L2.imageOverlay(previewURL,ll,{pane:panelDaCamada('ortofoto'),opacity:opacidadeDaImagem}).addTo(map);
     ov.bringToBack&&ov.bringToBack();
     S.img={url:d.img.url, overlay:ov, b, name:d.img.name||'ortofoto', src:d.img.src||null,_ortoId:d.img.orthoId||null,
            _llbounds:(d.img.llb||null), _warpWM:!!d.img.warpWM,

@@ -3643,6 +3643,7 @@ document.getElementById('btnPlaceImg').onclick=()=>{
   const treeDestination=destinoNaArvore(),previousGroup=S.img?.groupId??null;
   if(S.img)registraOrtoParaDrape(S.img);
   if(S.img&&S.img.overlay) map.removeLayer(S.img.overlay);
+  if(S.img?.url!==S.imgPending)orthoRestauraOpacidade(1);
   const ov=L2.imageOverlay(S.imgPending,bounds,{pane:panelDaCamada('ortofoto'),opacity:orthoOpacidade()}).addTo(map);
   S.img={url:S.imgPending, overlay:ov, b:[W,Sv,E,N], name:(S.imgName||'imagem de fundo'), visible:true,groupId:previousGroup};
   placeNewTreeProduct(S.img,null,treeDestination);

@@ -1083,6 +1083,7 @@ async function addRGBFromTIFF(f, fname, fsize,control){
   if(globalThis.GeoMineRasterImport)GeoMineRasterImport.release(tiff);
   if(S.img)registraOrtoParaDrape(S.img);
   if(S.img&&S.img.overlay) map.removeLayer(S.img.overlay);
+  orthoRestauraOpacidade(1);
   S.img={url:null, overlay:null, b,groupId:S.img?.groupId??null, name:fname.replace(/\.[^.]+$/,''), visible:true,
          src:{file:fname, size:fsize, at:new Date().toISOString()},
          _sourceCRS:S.workCRS,
@@ -1841,6 +1842,16 @@ function orthoCRS(I){ return (I&&I._crsFixo)||S.workCRS; }
    instante em que foi criada. E a prévia ficava por baixo com a MESMA opacidade
    — 0,8 sobre 0,8 é 0,96 na tela. Como no MDT (demPreviewOpacity), a prévia só
    aparece enquanto os tiles carregam; pronta a grade, ela some. */
+function orthoRestauraOpacidade(valor){
+  const op=Number.isFinite(valor)?Math.min(1,Math.max(0,valor)):1;
+  for(const id of ['imgOp','imModOp']){
+    const controle=document.getElementById(id);
+    if(!controle)continue;
+    controle.value=String(op);
+    GeoMineStyleSliders.syncRange(controle,document.getElementById(id+'v'));
+  }
+  return op;
+}
 function orthoOpacidade(){
   const e=document.getElementById('imgOp'); const v=e?+e.value:NaN;
   return Number.isFinite(v)?Math.min(1,Math.max(0,v)):1;
@@ -1861,6 +1872,7 @@ function orthoSetOpacity(v){
   if(_orthoGrid && typeof _orthoGrid.setOpacity==='function') _orthoGrid.setOpacity(v);
   let carregando=false; try{ carregando=!!(_orthoGrid&&_orthoGrid.isLoading&&_orthoGrid.isLoading()); }catch(_){}
   orthoPreviewOpacity(!!_orthoGrid && !carregando && !_orthoGrid._fallbackHole);
+  window.CCMGISCava2?.syncOrthoOpacity?.(v);
 }
 /* Os limiares de branco/preto do "Aplicar" — a MESMA regra de sem-dado que a
    prévia usa. Os tiles lidos do TIFF só olhavam o canal alfa, e com eles ligados

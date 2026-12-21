@@ -1907,7 +1907,7 @@ function registraOrtoParaDrape(I){
      de origem. Guardar só URL + b fazia a próxima ortofoto deixar o drape
      anterior sem a informação necessária para posicionar a textura. */
   const crs=typeof orthoCRS==='function'?orthoCRS(I):(I._crsFixo||I._sourceCRS||S.workCRS);
-  const copia={id,name:I.name||'Ortofoto',url:I.url,b:I.b.slice(),visible:true,
+  const copia={id,name:I.name||'Ortofoto',url:I.url,b:I.b.slice(),visible:true,opacity:I===S.img?orthoOpacidade():(I.opacity??1),
     _warpWM:!!I._warpWM,
     _llbounds:Array.isArray(I._llbounds)?I._llbounds.map(p=>p.slice()):null,
     _workPreviewURL:I._workPreviewURL||null,_crsFixo:crs,_sourceCRS:crs};
