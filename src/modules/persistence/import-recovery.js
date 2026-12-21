@@ -47,7 +47,7 @@ async function checkpoint(control={}){
  try{
   check();const encoder=new TextEncoder();
   for(const text of chunks(data)){
-   check();const part=encoder.encode(text);bytes+=part.byteLength;if(bytes>MAX)throw Error('A cópia de recuperação excede 200 MB. Salve o projeto e reduza a área de trabalho antes de importar o TIFF neste dispositivo.');
+   check();const part=encoder.encode(text);bytes+=part.byteLength;if(bytes>MAX)throw Error('A cópia de recuperação excede 200 MB. Salve o projeto e repita: com o projeto salvo, o TIFF é lido sem essa cópia.');
    if(count>=MAX_CHUNKS)throw Error('A cópia de recuperação contém blocos demais. Salve o projeto antes de importar.');
    const entry={bytes:part.buffer,sha256:await digest(part.buffer)};check();const id=key+':'+count;
    await idbSet(id,entry);written.push(id);count++;
@@ -64,6 +64,9 @@ async function checkpoint(control={}){
 }
 async function before(control={}){
  if(!mobile||restoring||!content())return null;
+ /* Sem alterações pendentes, o arquivo salvo (ou aberto) já é a recuperação:
+    não duplicar no aparelho um projeto que pode passar de 200 MB. */
+ const st=session();if(st&&st.booted&&!st.dirty&&!st.writeActive&&!st.restoring)return null;
  if(lastVersion?.project===S.projectId&&lastVersion.gen===generation()&&lastVersion.version===session()?.version&&available())return pointer();
  if(busy){await busy;return before(control);}
  const operation=checkpoint(control);busy=operation;
