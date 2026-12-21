@@ -1480,9 +1480,27 @@ function voltaAoPontoDoArraste(ed,p,e){
    negativa, a linha arrastada se cruzaria — o arrasto não é mais recusado inteiro: o vértice vai até o
    ponto mais longe do caminho em que tudo ainda fecha (talude exato, lado congelado intocado), e a nota
    diz quanto andou e o que o segurou. Só quando nem um passo curto cabe a nota recusa, com o motivo. */
+/* A nota diz o que de fato segura (21/12/2026): na ponta de um retorno a linha arrastada é a própria borda do
+   retorno (um arco de raio fixo, preso à rampa de baixo). Quando o vértice ao lado dele vai cruzar esse arco, a
+   nota diz isso em vez de "cruzaria o próprio traçado". Só leitura: não muda o que é aceito. */
+function cruzaArcoDeRetorno(R0,R1,corredores){
+  const arco=[];
+  for(const c of corredores||[])if(c.gancho)for(const key of ['borda1','borda2'])for(const q of c[key]||[])arco.push(q);
+  if(!arco.length)return false;
+  const n=R1.length,noArco=R0.map(p=>arco.some(q=>Math.hypot(q.x-p.x,q.y-p.y)<.01));
+  const vivos=[];for(let i=0;i<n;i++)if(Math.hypot(R1[i].x-R1[(i+1)%n].x,R1[i].y-R1[(i+1)%n].y)>1e-7)vivos.push(i);
+  const m=vivos.length,fim=c=>vivos[(c+1)%m];
+  for(let a=0;a<m;a++)for(let b=a+2;b<m;b++){
+    if(a===0&&b===m-1)continue;
+    const i=vivos[a],j=vivos[b];
+    if((noArco[i]&&noArco[fim(a)] || noArco[j]&&noArco[fim(b)]) && segInt(R1[i],R1[fim(a)],R1[j],R1[fim(b)]))return true;
+  }
+  return false;
+}
 function motivoDoLimite(r){
   const f=r?.faces,nome=f?(f.tp==='crista'?'a crista':f.tp==='pe'||f.tp==='pé'?'o pé':'a linha')+' da cota '+fmt(cotaAbsolutaDoDesign(f.z),1):null;
-  if(r?.causa==='traçado')return 'a linha arrastada cruzaria o próprio traçado';
+  if(r?.causa==='traçado')return r.noRetorno?'a linha arrastada cruzaria o arco do retorno da rampa, que fica onde está':
+    'a linha arrastada cruzaria o próprio traçado';
   if(r?.causa==='faces' && f?.tipo==='fixa')return nome+' está congelada e teria de sair do lugar para o talude não mudar';
   if(r?.causa==='faces' && f?.tipo==='dobra')return nome+' se dobraria sobre ela mesma';
   if(r?.causa==='faces' && f?.tipo==='íngreme')return 'o talude entre as cotas '+fmt(cotaAbsolutaDoDesign(Math.min(f.z,f.com)),1)+' e '+fmt(cotaAbsolutaDoDesign(Math.max(f.z,f.com)),1)+' ficaria mais íngreme que o do desenho (a linha de cima não tem como acompanhar ali)';
@@ -1614,7 +1632,8 @@ function planejaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=
   if(R1reto&&!tracadoValido(R1)){R1=R1reto;R1reto=null;}
   if(!tracadoValido(R1))
     return {ok:false,motivo:'o destino faz a linha arrastada cruzar ou inverter o próprio traçado',andou:0,
-      podeLimitar:!baseWork&&!ringWork&&(!!lado||g>0),causa:'traçado'};
+      podeLimitar:!baseWork&&!ringWork&&(!!lado||g>0),causa:'traçado',
+      noRetorno:R0.length===R1.length && cruzaArcoDeRetorno(R0,R1,D.corredores)};
   const limiteReal=baseWork && !lado && ehContinuacao(k) && o.solto && R0.length===R1.length &&
     R0.every((p,i)=>i===vi || p.x===R1[i].x&&p.y===R1[i].y)?D.aneis[idx].P:null;
   const canto=limiteReal?.find(q=>q.si===vi),dx=para.x-de.x,dy=para.y-de.y;
