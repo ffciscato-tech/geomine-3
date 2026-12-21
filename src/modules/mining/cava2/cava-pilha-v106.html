@@ -969,19 +969,120 @@ function transportaTrechos(L,leva,fechada) {
 
 // A largura da berma é livre. As duas linhas de cada face inclinada compartilham
 // direções e ficam separadas pela projeção horizontal do desnível.
-function projetaLinhasDaFace(guiaAntes, guia, linhaAntes, linha, distancia, berma=false) {
-  if (guiaAntes.length !== guia.length || linhaAntes.length !== linha.length) return null;
-  const reta = (a,b) => {
-    const dx=b.x-a.x, dy=b.y-a.y, len=Math.hypot(dx,dy);
-    return len>1e-6 ? {a,ux:dx/len,uy:dy/len,len} : null;
+/* MODO FIRME (21/12/2026, print IMG_1058: "devo poder mexer aqui, está travado, sempre tenho que poder
+   mexer os vértices"). Com um lado congelado, quase metade dos arrastos num desenho com rampa e retorno era
+   recusada com "não há espaço para manter o ângulo e a continuidade das bancadas" — e não era falta de
+   espaço. Medido no DCE 13 (39.280 arrastos, 17.587 recusas), a conta exata abaixo desistia por três motivos:
+   1) alças no mesmo canto, a um milésimo de milímetro uma da outra (pontos da rampa repostos no canto),
+      contavam como uma aresta: cada ponta ia para um apoio e o canto virava um cruzamento de 0,02 mm;
+   2) um trecho reto feito de pedaços (os pontos onde a pista encosta) recebia um apoio por pedaço, e as
+      arestas livres da pista, levadas pelo campo, giravam cada uma um pouco: apoios quase paralelos a 1–4 cm
+      um do outro não têm encontro perto do vértice, e a conferência final (1 cm) reprovava a linha inteira;
+   3) uma aresta curta que some com o movimento saía ao contrário, e a linha era dada como dobrada.
+   O modo firme só roda depois que os dois modos exatos recusam (o que eles aceitam não muda) e resolve os
+   mesmos apoios sem desistir: canto com várias alças é um ponto só; o trecho que era uma reta continua uma
+   reta, num apoio só; a aresta que inverte some, e o canto passa a ser o encontro das duas vizinhas (as
+   alças dela ficam nesse ponto — nenhum vértice é criado nem apagado). O talude continua vindo da paralela
+   exata da linha vizinha. */
+function apoiosFirmes(linhaAntes, linha, suportes, velhas, folga){
+  const n=linha.length;
+  const cruz=(a,b)=>a.ux*b.uy-a.uy*b.ux, esc=(a,b)=>a.ux*b.ux+a.uy*b.uy;
+  const fora=(l,q)=>(q.x-l.a.x)*(-l.uy)+(q.y-l.a.y)*l.ux;
+  const mesmaReta=(a,b)=>esc(a,b)>0 && Math.abs(cruz(a,b))<1e-6 && Math.abs(fora(a,b.a))<1e-3;
+  const encontro=(v,w)=>{
+    const det=cruz(v,w);if(Math.abs(det)<=1e-9)return null;
+    const t=((w.a.x-v.a.x)*w.uy-(w.a.y-v.a.y)*w.ux)/det;
+    return {x:v.a.x+t*v.ux,y:v.a.y+t*v.uy,det};
   };
-  const arestas=guiaAntes.map((a,j)=>({
-    antes:reta(a,guiaAntes[(j+1)%guiaAntes.length]),
-    agora:reta(guia[j],guia[(j+1)%guia.length]), id:a.si, fim:guiaAntes[(j+1)%guiaAntes.length].si
-  }));
+  const vivos=()=>{const L=[];for(let i=0;i<n;i++)if(suportes[i])L.push(i);return L;};
+  // 1) o que era uma reta só continua uma reta só; apoios quase paralelos sem encontro por perto viram um
+  for(let passada=0;passada<2;passada++){
+    const A=vivos(),m=A.length;if(m<3)return null;
+    for(let c0=0;c0<m;c0++){
+      const c=passada?m-1-c0:c0,k=A[c],j=A[(c+1)%m],v=suportes[k],w=suportes[j];
+      if(k===j || mesmaReta(v,w))continue;
+      const eraReta=esc(velhas[k],velhas[j])>0 && Math.abs(cruz(velhas[k],velhas[j]))<=1e-5 &&
+        Math.abs(fora(velhas[k],velhas[j].a))<1e-3;
+      if(v.face && w.face){
+        if(Math.abs(cruz(v,w))>.002 || esc(v,w)<=0)continue;
+        const X=encontro(v,w),q=linhaAntes[j];
+        if(X && Math.hypot(X.x-q.x,X.y-q.y)<=folga)continue;      // a guia dobrou ali de verdade
+      }else if(!eraReta)continue;
+      const principal=!!v.fixo!==!!w.fixo?(v.fixo?w:v):v.face!==w.face?(v.face?v:w):(velhas[k].len>=velhas[j].len?v:w);
+      suportes[principal===v?j:k]={...principal};
+    }
+  }
+  const tirada=new Array(n).fill(false);
+  // 2) vértices no encontro dos apoios; aresta que sai ao contrário some e o cálculo recomeça
+  for(let volta=0;volta<=n;volta++){
+    const A=vivos(),m=A.length;if(m<3)return null;
+    const R=new Array(n).fill(null);
+    let quebra=-1;
+    for(let c=0;c<m;c++){
+      const k=A[c],j=A[(c+1)%m],v=suportes[k],w=suportes[j];
+      if(mesmaReta(v,w))continue;
+      quebra=c;
+      let semSumida=true;
+      for(let i=(k+1)%n;i!==j;i=(i+1)%n)if(tirada[i])semSumida=false;
+      if(v.fixo && w.fixo && semSumida){  // nenhuma das duas retas mudou: o canto fica exatamente onde está
+        for(let i=(k+1)%n;;i=(i+1)%n){R[i]={...linha[i],x:linhaAntes[i].x,y:linhaAntes[i].y};if(i===j)break;}
+        continue;
+      }
+      const q=linhaAntes[j];let X=encontro(v,w);
+      if(X && Math.abs(X.det)<=.05 && Math.hypot(X.x-q.x,X.y-q.y)>folga)X=null;
+      if(!X){const l=!w.fixo?w:v,h=fora(l,q);X={x:q.x+h*l.uy,y:q.y-h*l.ux};}
+      for(let i=(k+1)%n;;i=(i+1)%n){R[i]={...linha[i],x:X.x,y:X.y};if(i===j)break;}
+    }
+    if(quebra<0)return null;                                    // tudo numa reta só: não é um anel
+    // alças de uma mesma reta: cada uma na sua estação entre os dois cantos da reta
+    for(let c0=0;c0<m;c0++){
+      const c=(quebra+1+c0)%m;
+      if(mesmaReta(suportes[A[(c+m-1)%m]],suportes[A[c]]))continue;      // só o começo de cada reta
+      let fim=c;while(mesmaReta(suportes[A[fim]],suportes[A[(fim+1)%m]]))fim=(fim+1)%m;
+      if(fim===c)continue;
+      const iA=A[c],iB=A[(fim+1)%m],a=linhaAntes[iA],b=linhaAntes[iB],dx=b.x-a.x,dy=b.y-a.y,L2=dx*dx+dy*dy;
+      const P=R[iA],Q=R[iB];
+      for(let e=c;e!==fim;e=(e+1)%m){
+        for(let i=(A[e]+1)%n;;i=(i+1)%n){
+          const p=linhaAntes[i],t=L2<1e-10?0:clamp(((p.x-a.x)*dx+(p.y-a.y)*dy)/L2,0,1);
+          R[i]={...linha[i],x:P.x+t*(Q.x-P.x),y:P.y+t*(Q.y-P.y)};
+          if(i===A[(e+1)%m])break;
+        }
+      }
+    }
+    let pior=-1,menor=-1e-7;
+    for(let c=0;c<m;c++){
+      const i=A[c],a=R[i],b=R[(i+1)%n],l=suportes[i],s=(b.x-a.x)*l.ux+(b.y-a.y)*l.uy;
+      if(s<menor){menor=s;pior=c;}
+    }
+    if(pior<0)return R;
+    if(m<4)return null;
+    // as vizinhas da aresta que some têm de se encontrar; quase paralelas é um braço que fecha
+    const v=suportes[A[(pior+m-1)%m]],w=suportes[A[(pior+1)%m]];
+    if(!mesmaReta(v,w) && Math.abs(cruz(v,w))<.02)return null;
+    suportes[A[pior]]=null;tirada[A[pior]]=true;
+  }
+  return null;
+}
+function projetaLinhasDaFace(guiaAntes, guia, linhaAntes, linha, distancia, berma=false, firme=false) {
+  if (guiaAntes.length !== guia.length || linhaAntes.length !== linha.length) return null;
+  const curta=firme?1e-4:1e-6;
+  const reta = (a,b,minimo=1e-6) => {
+    const dx=b.x-a.x, dy=b.y-a.y, len=Math.hypot(dx,dy);
+    return len>minimo ? {a,ux:dx/len,uy:dy/len,len} : null;
+  };
+  const arestas=guiaAntes.map((a,j)=>{
+    const antes=reta(a,guiaAntes[(j+1)%guiaAntes.length],curta);
+    let agora=reta(guia[j],guia[(j+1)%guia.length],curta);
+    // (firme) a aresta da guia que sumiu neste arrasto continua valendo como reta: passa pelo canto em
+    // que ela se fechou, no rumo que tinha. A linha de dentro mede a distância a esse canto.
+    if(firme && antes && !agora)agora={a:guia[j],ux:antes.ux,uy:antes.uy,len:0};
+    return {antes,agora,id:a.si,fim:guiaAntes[(j+1)%guiaAntes.length].si};
+  });
   const suportes=linhaAntes.map((a,i)=>{
-    const j=(i+1)%linha.length, b=linhaAntes[j], lado=reta(a,b);
-    const livre=reta(linha[i],linha[j]);
+    const j=(i+1)%linha.length, b=linhaAntes[j], lado=reta(a,b,curta);
+    // (firme) nada é levado pelo campo: a aresta sem guia fica na reta em que estava
+    const livre=firme?(lado&&{...lado,fixo:true}):reta(linha[i],linha[j]);
     if(!lado || !livre)return null;
     let melhor=null, erro=Infinity;
     for(const {antes,agora,id,fim} of arestas){
@@ -1007,15 +1108,41 @@ function projetaLinhasDaFace(guiaAntes, guia, linhaAntes, linha, distancia, berm
       const afastamento=contato?0:berma?(h+hFim)/2:distancia;
       // Um giro local não refaz uma face antiga em outra parte do desenho.
       // A reta original continua sendo o apoio exato quando a guia não mudou.
-      const guiaFixa=Math.hypot(agora.a.x-antes.a.x,agora.a.y-antes.a.y)<1e-8 &&
+      const retaIgual=firme && Math.abs(antes.ux*agora.uy-antes.uy*agora.ux)<1e-12 &&
+        Math.abs((agora.a.x-antes.a.x)*antes.uy-(agora.a.y-antes.a.y)*antes.ux)<1e-9;
+      const guiaFixa=retaIgual || Math.hypot(agora.a.x-antes.a.x,agora.a.y-antes.a.y)<1e-8 &&
         Math.hypot(agora.len*agora.ux-antes.len*antes.ux,agora.len*agora.uy-antes.len*antes.uy)<1e-8;
-      melhor=guiaFixa?{...lado,face:true}:{ux:agora.ux,uy:agora.uy,
+      melhor=guiaFixa?{...lado,face:true,fixo:firme}:{ux:agora.ux,uy:agora.uy,
         a:{x:agora.a.x-afastamento*agora.uy,y:agora.a.y+afastamento*agora.ux},face:true};
       erro=erroAtual;
     }
+    if(firme && !melhor){
+      // 2ª linha de apoio: paralela a uma aresta da guia em outro afastamento constante (a faixa da pista,
+      // uma berma de largura própria). Acompanha essa aresta conservando o afastamento medido.
+      let cobre=0;
+      for(const {antes,agora} of arestas){
+        if(!antes || !agora || antes.ux*agora.ux+antes.uy*agora.uy<=0)continue;
+        const cos=antes.ux*lado.ux+antes.uy*lado.uy;if(cos<.999995)continue;
+        const dx=a.x-antes.a.x,dy=a.y-antes.a.y,s=dx*antes.ux+dy*antes.uy;
+        const comum=Math.min(s+lado.len*cos,antes.len)-Math.max(s,0);if(comum<.005 || comum<=cobre)continue;
+        const h=antes.ux*dy-antes.uy*dx,hFim=h+lado.len*(antes.ux*lado.uy-antes.uy*lado.ux);
+        if(Math.abs(hFim-h)>.025 || h*distancia<0 || Math.abs(h)>Math.abs(distancia)+45)continue;
+        const igual=Math.abs(antes.ux*agora.uy-antes.uy*agora.ux)<1e-12 &&
+          Math.abs((agora.a.x-antes.a.x)*antes.uy-(agora.a.y-antes.a.y)*antes.ux)<1e-9;
+        const d=(h+hFim)/2;cobre=comum;
+        melhor=igual?{...lado,face:true,fixo:true}:{ux:agora.ux,uy:agora.uy,
+          a:{x:agora.a.x-d*agora.uy,y:agora.a.y+d*agora.ux},face:true};
+      }
+    }
     return melhor||livre;
   });
-  const resultado=linha.map((q,i)=>{
+  let movimento=0;
+  if(firme){
+    for(let i=0;i<guia.length;i++)movimento=Math.max(movimento,Math.hypot(guia[i].x-guiaAntes[i].x,guia[i].y-guiaAntes[i].y));
+    for(let i=0;i<linha.length;i++)movimento=Math.max(movimento,Math.hypot(linha[i].x-linhaAntes[i].x,linha[i].y-linhaAntes[i].y));
+  }
+  const resultado=firme?apoiosFirmes(linhaAntes,linha,suportes,
+    linhaAntes.map((a,i)=>reta(a,linhaAntes[(i+1)%linha.length],curta)),.5+8*movimento):linha.map((q,i)=>{
     // Vários controles podem representar o mesmo canto depois de um recorte.
     // Todos usam as duas primeiras arestas com comprimento em volta desse canto.
     let j=i, k=(i+linha.length-1)%linha.length;
@@ -1033,6 +1160,7 @@ function projetaLinhasDaFace(guiaAntes, guia, linhaAntes, linha, distancia, berm
     const l=w?.face?w:v, h=(q.x-l.a.x)*(-l.uy)+(q.y-l.a.y)*l.ux;
     return {...q,x:q.x+h*l.uy,y:q.y-h*l.ux};
   });
+  if(!resultado)return null;
   // As alças colineares de um recorte têm estações na mesma aresta.
   // Transferir as estações entre seus cantos evita inverter a ordem das
   // alças quando uma das pontas da aresta muda de posição.
@@ -1040,7 +1168,7 @@ function projetaLinhasDaFace(guiaAntes, guia, linhaAntes, linha, distancia, berm
     Math.abs(a.ux*b.uy-a.uy*b.ux)<1e-6 &&
     Math.abs((b.a.x-a.a.x)*a.uy-(b.a.y-a.a.y)*a.ux)<.01;
   const n=suportes.length;
-  for(let i=0;i<n;i++){
+  for(let i=0;i<n&&!firme;i++){
     if(!suportes[i]?.face || mesmoSuporte(suportes[(i+n-1)%n],suportes[i]))continue;
     let j=i;
     while((j+1)%n!==i && mesmoSuporte(suportes[i],suportes[(j+1)%n]))j=(j+1)%n;
@@ -1087,8 +1215,10 @@ function pesosDaRampa(design,faixa){
   }
   return pesos;
 }
-function mantemAnguloDasFaces(original,bloco,origem,faixa,parametros,largurasNominais,pistaRigida=false){
+let motivoDasFaces=null;      // por que a última conta das faces não fechou (para a nota dizer o motivo concreto)
+function mantemAnguloDasFaces(original,bloco,origem,faixa,parametros,largurasNominais,pistaRigida=false,firme=false){
   const design=bloco.design;
+  motivoDasFaces=null;
   const velhos=original.aneis.slice().reverse(), novos=design.aneis.slice().reverse();
   const tangente=Math.tan(rad(parametros.face));
   if(!(tangente>0))return false;
@@ -1105,10 +1235,10 @@ function mantemAnguloDasFaces(original,bloco,origem,faixa,parametros,largurasNom
         for(const campo of ['Sk','P']){
           if(!velhos[anterior][campo]?.length || !velhos[g][campo]?.length)continue;
           const linha=projetaLinhasDaFace(velhos[anterior][campo],novos[anterior][campo],
-            velhos[g][campo],novos[g][campo],dist,berma);
-          if(!linha || !anelDeBancadaValido(linha))return false;
+            velhos[g][campo],novos[g][campo],dist,berma,firme);
+          if(!linha || !anelDeBancadaValido(linha)){motivoDasFaces={g,z:novos[g].z,tp:novos[g].tp,tipo:linha?'dobra':'apoio'};return false;}
           if(!movel){
-            if(linha.some((q,i)=>Math.hypot(q.x-novos[g][campo][i].x,q.y-novos[g][campo][i].y)>.015))return false;
+            if(linha.some((q,i)=>Math.hypot(q.x-novos[g][campo][i].x,q.y-novos[g][campo][i].y)>.015)){motivoDasFaces={g,z:novos[g].z,tp:novos[g].tp,tipo:'fixa'};return false;}
           }else{
             const anel=novos[g], anteriorAoAjuste=anel[campo], ajuste=new Map();
             for(let i=0;i<linha.length;i++)ajuste.set(chave(anteriorAoAjuste[i]),linha[i]);
@@ -1227,10 +1357,10 @@ function arrastaEdicaoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=null){
       ref={k,g,lado,base,vi,rot,origem:{x:de.x,y:de.y},blocos:JSON.parse(JSON.stringify(blocos)),
         marca:globalThis.crypto?.randomUUID?.() || String(Date.now())+'-'+Math.random()};
     }
-    ref.destino={x:para.x,y:para.y};
+    ref.destino=r.destino?{x:r.destino.x,y:r.destino.y}:{x:para.x,y:para.y};
     ref.limites=limitesDoArraste(r.blocos);
     for(const b of r.blocos)objs[b].bermas._edicaoLivre.marcaArraste=ref.marca;
-    origemUltimoVertice=ref;pronto=true;r.andou=distancia;return r;
+    origemUltimoVertice=ref;pronto=true;if(r.completo!==false)r.andou=distancia;return r;
   }finally{
     if(!pronto && ref){
       for(const b of chaves)Object.assign(objs[b],antes[b]);
@@ -1260,7 +1390,40 @@ function voltaAoPontoDoArraste(ed,p,e){
   return p;
 }
 
+/* O VÉRTICE ANDA ATÉ ONDE CABE (21/12/2026, mesmo pedido: "sempre tenho que poder mexer os vértices").
+   Quando o destino não cabe de jeito nenhum — a linha passaria por cima da congelada, a berma ficaria
+   negativa, a linha arrastada se cruzaria — o arrasto não é mais recusado inteiro: o vértice vai até o
+   ponto mais longe do caminho em que tudo ainda fecha (talude exato, lado congelado intocado), e a nota
+   diz quanto andou e o que o segurou. Só quando nem um passo curto cabe a nota recusa, com o motivo. */
+function motivoDoLimite(r){
+  const f=r?.faces,nome=f?(f.tp==='crista'?'a crista':f.tp==='pe'||f.tp==='pé'?'o pé':'a linha')+' da cota '+fmt(cotaAbsolutaDoDesign(f.z),1):null;
+  if(r?.causa==='traçado')return 'a linha arrastada cruzaria o próprio traçado';
+  if(r?.causa==='faces' && f?.tipo==='fixa')return nome+' está congelada e teria de sair do lugar para o talude não mudar';
+  if(r?.causa==='faces' && f?.tipo==='dobra')return nome+' se dobraria sobre ela mesma';
+  if(r?.causa==='faces')return nome+' não fecha com o talude exato';
+  if(r?.causa==='vizinha')return r.congelada?'a linha encosta na linha congelada (a berma entre as duas chega a zero)':
+    'uma linha passaria por cima da linha vizinha';
+  return 'as bancadas não fecham com o talude exato';
+}
 function aplicaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=null){
+  const r=planejaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork,ringWork);
+  if(r.ok)return r.confirma();
+  if(!r.podeLimitar)return r;
+  const pedido=Math.hypot(para.x-de.x,para.y-de.y);
+  let menor=0,maior=1,melhor=null,alvo=null,barrou=r;
+  for(let i=0;i<8 && pedido*(maior-menor)>.01;i++){
+    const t=(menor+maior)/2,p={x:de.x+(para.x-de.x)*t,y:de.y+(para.y-de.y)*t};
+    const q=planejaDeslocamentoLivre(k,idx,lado,rot,de,p,null,null);
+    if(q.ok){menor=t;melhor=q;alvo=p;}else{maior=t;barrou=q;}
+  }
+  const motivo=motivoDoLimite(barrou);
+  if(!melhor || pedido*menor<.02)
+    return {ok:false,motivo:'este vértice não pode ir nessa direção: '+motivo,andou:0};
+  const feito=melhor.confirma();
+  return {...feito,andou:pedido*menor,pedido,falta:pedido*(1-menor),completo:false,destino:alvo,
+    motivo:'o vértice andou '+fmt(pedido*menor,2)+' m dos '+fmt(pedido,2)+' m pedidos: dali em diante '+motivo};
+}
+function planejaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=null){
   const o=objs[k],D=o?.design,n=D?.aneis?.length||0,g=n-1-idx;
   if(!n)return {ok:false,motivo:'não há desenho nesta linha',andou:0};
   if(!lado && travasFixas(k).some(t=>t.g===g && travaExplicita(t)))
@@ -1283,7 +1446,7 @@ function aplicaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=n
     if(lado==='fora')faixa.lo=Math.max(faixa.lo,ga);else faixa.hi=Math.min(faixa.hi,ga);
   }
   if(!faixa)return {ok:false,motivo:'esta linha ainda está congelada; descongele para mover',andou:0};
-  const R0=(baseWork?o.base:D.aneis[idx].P).map(q=>({...q})),R1=(baseWork||ringWork||R0).map(q=>({...q}));
+  const R0=(baseWork?o.base:D.aneis[idx].P).map(q=>({...q}));let R1=(baseWork||ringWork||R0).map(q=>({...q}));
   let vi=-1,md=Infinity;
   R0.forEach((q,i)=>{const dd=Math.hypot(q.x-de.x,q.y-de.y);if(dd<md){md=dd;vi=i;}});
   if(vi<0||![para.x,para.y].every(Number.isFinite))return {ok:false,motivo:'ponto de destino inválido',andou:0};
@@ -1292,13 +1455,38 @@ function aplicaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=n
   if(!baseWork&&!ringWork) for(let i=0;i<R0.length;i++)
     if(Math.hypot(R0[i].x-R0[vi].x,R0[i].y-R0[vi].y)<1e-7)
       R1[i]={...R1[i],x:para.x,y:para.y};
+  /* Ponto sem alça no meio de um trecho reto (onde a pista encosta) não é vértice para quem arrasta: se ele
+     ficasse parado, a reta ganhava uma dobra que ninguém desenhou e a linha vizinha, que não tem esse ponto,
+     não tinha como acompanhar. No modo firme o trecho reto inteiro, do vértice até o próximo canto de verdade
+     (ou alça), gira junto, e esses pontos ficam nas suas estações. */
+  let R1reto=null;
+  if(!baseWork&&!ringWork&&(lado||g>0)){
+    const m=R0.length,V=R0[vi],W=R1.map(q=>({...q}));let mexeu=false;
+    for(const passo of [1,m-1]){
+      const meio=[];let fim=-1,ant=V;
+      for(let c=1,i=(vi+passo)%m;c<m;c++,i=(i+passo)%m){
+        const q=R0[i];if(Math.hypot(q.x-V.x,q.y-V.y)<1e-7)continue;
+        const prox=R0[(i+passo)%m],x=q.x-ant.x,y=q.y-ant.y,u=prox.x-q.x,v=prox.y-q.y;
+        const reto=meio.length||Math.hypot(x,y)>1e-7 ? Math.hypot(u,v)>1e-7 && q.si==null &&
+          Math.abs(Math.atan2(x*v-y*u,x*u+y*v))<.0087 && Math.abs(Math.atan2((q.x-V.x)*(prox.y-V.y)-(q.y-V.y)*(prox.x-V.x),(q.x-V.x)*(prox.x-V.x)+(q.y-V.y)*(prox.y-V.y)))<.0087 : false;
+        if(!reto){fim=i;break;}
+        meio.push(i);ant=q;
+      }
+      if(fim<0||!meio.length)continue;
+      const C=R0[fim],L=Math.hypot(C.x-V.x,C.y-V.y);if(L<1e-6)continue;
+      for(const i of meio){const t=clamp(Math.hypot(R0[i].x-V.x,R0[i].y-V.y)/L,0,1);W[i]={...W[i],x:para.x+t*(C.x-para.x),y:para.y+t*(C.y-para.y)};mexeu=true;}
+    }
+    if(mexeu&&anelDeBancadaValido(W)&&Math.abs(areaAssinada(W))>=1e-6&&areaAssinada(R0)*areaAssinada(W)>0)R1reto=W;
+  }
+  if(R1reto&&(!anelDeBancadaValido(R1)||Math.abs(areaAssinada(R1))<1e-6||areaAssinada(R0)*areaAssinada(R1)<=0)){R1=R1reto;R1reto=null;}
   if(!anelDeBancadaValido(R1)||Math.abs(areaAssinada(R1))<1e-6||areaAssinada(R0)*areaAssinada(R1)<=0)
-    return {ok:false,motivo:'o destino faz a linha arrastada cruzar ou inverter o próprio traçado',andou:0};
+    return {ok:false,motivo:'o destino faz a linha arrastada cruzar ou inverter o próprio traçado',andou:0,
+      podeLimitar:!baseWork&&!ringWork&&(!!lado||g>0),causa:'traçado'};
   const limiteReal=baseWork && !lado && ehContinuacao(k) && o.solto && R0.length===R1.length &&
     R0.every((p,i)=>i===vi || p.x===R1[i].x&&p.y===R1[i].y)?D.aneis[idx].P:null;
   const canto=limiteReal?.find(q=>q.si===vi),dx=para.x-de.x,dy=para.y-de.y;
   const destinoReal=canto?{x:canto.x+dx,y:canto.y+dy}:null;
-  const [A,B]=canto?[limiteReal,limiteReal.map(p=>p===canto?{...p,...destinoReal}:p)]:paresDeEdicao(R0,R1,de);
+  let [A,B]=canto?[limiteReal,limiteReal.map(p=>p===canto?{...p,...destinoReal}:p)]:paresDeEdicao(R0,R1,de);
   const coortes=new Map([[k,faixa]]),fila=[k];
   while(fila.length){
     const a=fila.shift(),x=objs[a],f=coortes.get(a),nn=x.design.aneis.length;
@@ -1307,10 +1495,14 @@ function aplicaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=n
     }
   }
   const arrastoDeBancada=!baseWork && (!ringWork || R0.length===R1.length) && (lado || g>0);
-  let planos,parametrico=false;
+  let planos,parametrico=false,recusa=null;
   // Try true parallel supports first, then one continuous displacement for the
   // whole cohort (including ramp and continuation). Stage before committing.
-  for(const modo of (arrastoDeBancada || baseWork && R0.length===R1.length?['paralelo','suave']:['paralelo','suave','gradual'])){
+  // Num arrasto de bancada, os mesmos dois modos são tentados de novo com a conta firme das faces.
+  for(const tentativa of (arrastoDeBancada?['paralelo','suave','paralelo firme','suave firme']:
+      baseWork && R0.length===R1.length?['paralelo','suave']:['paralelo','suave','gradual'])){
+    const firme=tentativa.endsWith(' firme'),modo=firme?tentativa.slice(0,-6):tentativa;
+    if(firme && R1reto){R1=R1reto;R1reto=null;[A,B]=paresDeEdicao(R0,R1,de);}
     const local=!canto && baseWork && A.length===B.length && A===R0 &&
       R0.every((p,j)=>j===vi || p.x===R1[j].x && p.y===R1[j].y);
     const campo=modo==='gradual'?transporteGradual(A,B):
@@ -1467,8 +1659,8 @@ function aplicaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=n
       if(arrastoDeBancada || baseWork && R0.length===R1.length && !ringWork && modo!=='gradual'){
         const faixa=coortes.get(a);
         const origem=a===k ? g : (objs[a].paiDe && coortes.has(objs[a].paiDe) ? faixa.lo : faixa.hi);
-        if(!mantemAnguloDasFaces(objs[a].design,x,origem,faixa,parametrosDe(a),true,(local || canto && a===k) && faixa.lo===0 && faixa.hi===aneis.length-1)){
-          facesValidas=false;break;
+        if(!mantemAnguloDasFaces(objs[a].design,x,origem,faixa,parametrosDe(a),true,(local || canto && a===k) && faixa.lo===0 && faixa.hi===aneis.length-1,firme)){
+          facesValidas=false;recusa={causa:'faces',faces:motivoDasFaces};break;
         }
         if(canto && a===k && d.baseDerivadaEntrada)atualizaExteriorDasPartidas(d,d.aneis.at(-1));
         recalculaEdicaoLivre(d);
@@ -1480,9 +1672,17 @@ function aplicaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=n
       }
     }
     if(facesValidas && validaCoorteDeEdicao(planos,origemIndependente)) break;
+    if(facesValidas){
+      // qual linha passou por cima de qual: se é a que anda sobre a congelada, a nota diz isso
+      const an=planos.get(k)?.design?.aneis,par=lado?planoDoLado(D.aneis,idx,lado):null;
+      recusa={causa:'vizinha',congelada:!!(par && an && an[Math.min(par.anda,par.par)] && an[Math.max(par.anda,par.par)] &&
+        !bancadaContida(an[Math.min(par.anda,par.par)].P,an[Math.max(par.anda,par.par)].P))};
+    }
     planos=null;
   }
-  if(!planos) return {ok:false,motivo:arrastoDeBancada?'não há espaço para manter o ângulo e a continuidade das bancadas neste destino':'este destino cruzaria uma crista ou um pé da bancada',andou:0};
+  if(!planos) return {ok:false,motivo:arrastoDeBancada?'não há espaço para manter o ângulo e a continuidade das bancadas neste destino':'este destino cruzaria uma crista ou um pé da bancada',andou:0,
+    podeLimitar:arrastoDeBancada&&!ringWork,...recusa};
+  return {ok:true,confirma(){
   for(const [a,x] of planos){
     const original=objs[a];
     if(!parametrico && x.bermas._rampas?.itens?.length && x.design.partidasRampa)
@@ -1496,6 +1696,7 @@ function aplicaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=n
   atualizaApoiosDoArraste([...coortes.keys()]);
   const andou=Math.hypot(para.x-de.x,para.y-de.y);
   return {ok:true,andou,pedido:andou,falta:0,motivo:null,completo:true,blocos:[...coortes.keys()]};
+  }};
 }
 function editaTopologiaLivre(k,idx,lado,op){
   const P=objs[k]?.design?.aneis?.[idx]?.P;if(!P)return {ok:false,erro:'linha não encontrada'};
@@ -10966,6 +11167,7 @@ cv.addEventListener("pointerup",e=>{
     ultimaEdicao=ed.tipo==="linha"?"Linha deslocada.":ed.insercao?"Vértice inserido.":
       "vértice movido "+fmt(r.andou||0,1)+" m";
     regen();
+    if(r.completo===false && r.motivo)mostraNota(r.motivo,true);
   }else{
     ultimaEdicao=r.motivo;mostraNota(r.motivo,true);atualizaDicaSel();redesenha();
   }

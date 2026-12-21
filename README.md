@@ -1825,6 +1825,20 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   dos arrastos aceitos ainda deixa talude fora da medida perto do vértice.
   Teste: `src/modules/mining/cava2-arrasto-nao-refaz-partidas.browser.test.cjs`.
 
+  **Vértice ao lado de linha congelada anda (20/12/2026, print IMG_1058).** A
+  recusa "não há espaço para manter o ângulo e a continuidade das bancadas" não
+  era falta de espaço: `projetaLinhasDaFace` desistia por alças coincidentes
+  num canto, trecho reto feito de pedaços e aresta curta que some (no DCE 13,
+  44,8 % de 39.280 arrastos com lado congelado). Depois que os dois modos de
+  sempre recusam, o arrasto de bancada tenta o **modo firme** (`apoiosFirmes`);
+  se o destino não cabe, o vértice **anda até onde cabe** (bisseção em
+  `aplicaDeslocamentoLivre` sobre `planejaDeslocamentoLivre`) e a nota diz
+  quanto andou e o que o segurou. O que já era aceito sai idêntico. Medido: de
+  448 arrastos, 247 → 446 aceitos; na tela (iPad e desktop, claro e escuro), 95
+  de 96, lado congelado sem mudança em todos. Conhecido: parte dos arrastos
+  aceitos (antigos e novos) deixa alguns metros de talude fora da medida junto
+  do vértice. Teste: `cava2/cava-vertice-ao-lado-da-congelada.test.cjs`.
+
 ## Organização
 
 | Caminho | Conteúdo |
