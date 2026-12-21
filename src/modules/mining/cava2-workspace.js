@@ -1063,10 +1063,12 @@ function linhasDoDesenho(d){
   try{
     const ordem=k=>k===d.tipo?-1:n(String(k).split('#')[1],0);
     Object.keys(A.objs||{}).filter(k=>k===d.tipo||k.startsWith(d.tipo+'#')).sort((a,b)=>ordem(a)-ordem(b)).forEach(k=>{
-      for(const a of A.objs[k]?.design?.aneis||[]){
+      const aneis=A.objs[k]?.design?.aneis||[];
+      for(const a of aneis){
         const P=(a.P||[]).map(q=>({x:+n(q.x).toFixed(3),y:+n(q.y).toFixed(3)}));
         if(P.length>3&&Math.hypot(P[0].x-P.at(-1).x,P[0].y-P.at(-1).y)<1e-6)P.pop();
-        if(P.length>=3)out.push({P,z:n(d.baseZ)+n(a.z),tp:classe(a.tp)});
+        // a linha desenhada do primeiro bloco é o limite do desenho: copiá-la é copiar o desenho
+        if(P.length>=3)out.push({P,z:n(d.baseZ)+n(a.z),tp:classe(a.tp),limite:k===d.tipo&&a===aneis.at(-1)});
       }
     });
   }finally{
@@ -1093,10 +1095,15 @@ function aplicaLinhaCopiada(linha,origem,destino){
   if(typeof toast==='function')toast('Linha copiada para “'+d.nome+'”');
   return true;
 }
-function duplicaDesenho(origem){
+/* CÓPIA TAL E QUAL (pedido de 20/12/2026: "quando eu copio, ele devia copiar tal e qual está no
+   arquivo. Só que ele copia sem os retornos da rampa"). Copiar a linha de LIMITE de um desenho
+   para outro do mesmo tipo é copiar o desenho: vão junto as rampas, os retornos, as linhas
+   congeladas e os ajustes. Só a cópia de uma linha de dentro (pé ou crista de outra cota), ou
+   para outro tipo, começa um desenho novo com os parâmetros do painel. */
+function duplicaDesenho(origem,noAtual=false){
   if(!estado.ready||estado.busyCut||!origem?.engine)return false;
   if(desenhoAtual()?.id===origem.id)salvaAtual(false);
-  const d=criaNovoDesenho(origem.tipo);if(!d)return false;
+  const d=noAtual?desenhoAtual():criaNovoDesenho(origem.tipo);if(!d||d.tipo!==origem.tipo)return false;
   d.engine=clone(origem.engine);d.baseZ=n(origem.baseZ);d.crs=origem.crs||d.crs;d.fonte=null;d.mdtId=origem.mdtId||d.mdtId;
   aplicaDesenho(d,true);salvaAtual(true);renderAbas();
   status(`Todas as linhas de “${origem.nome}” copiadas para “${d.nome}”.`);
@@ -1147,7 +1154,7 @@ function abreCopiaDeLinha(){
     fig.querySelectorAll('polygon[data-i]').forEach(pl=>pl.classList.toggle('sel',i===-2||+pl.dataset.i===i));
     lista.querySelectorAll('button').forEach(b=>{const s=+b.dataset.i===i;b.classList.toggle('sel',s);b.setAttribute('aria-selected',String(s));});
     destinos();
-    msg.textContent=i===-2?'Copia o desenho inteiro, com rampas e ajustes.':i>=0?`${linhas[i].tp} · cota ${formataCota(linhas[i].z)}`:'';
+    msg.textContent=i===-2?'Copia o desenho inteiro, com rampas, retornos e ajustes.':i>=0?`${linhas[i].tp} · cota ${formataCota(linhas[i].z)}`+(linhas[i].limite?' · é o limite: no mesmo tipo de desenho copia tal e qual, com rampas e retornos':''):'';
   };
   const monta=()=>{
     const o=origem();linhas=linhasDoDesenho(o);escolha=-1;ok.disabled=true;
@@ -1156,8 +1163,8 @@ function abreCopiaDeLinha(){
     const k=Math.min(304/Math.max(1e-6,x1-x0),184/Math.max(1e-6,y1-y0)),ox=(320-(x1-x0)*k)/2,oy=(200-(y1-y0)*k)/2;
     T=q=>[ox+(q.x-x0)*k,200-oy-(q.y-y0)*k];
     fig.innerHTML=linhas.map((l,i)=>`<polygon data-i="${i}" class="${l.tp==='Pé'?'pe':'crista'}" points="${l.P.map(q=>T(q).map(v=>v.toFixed(1)).join(',')).join(' ')}"/>`).join('');
-    lista.innerHTML=`<button type="button" role="option" data-i="-2" aria-selected="false"><b>Todas as linhas</b><span>duplica o desenho</span></button>`+
-      linhas.map((l,i)=>`<button type="button" role="option" data-i="${i}" aria-selected="false"><b>${l.tp}</b><span>cota ${esc(formataCota(l.z))}</span></button>`).join('');
+    lista.innerHTML=`<button type="button" role="option" data-i="-2" aria-selected="false"><b>Todas as linhas</b><span>cópia tal e qual, com rampas e retornos</span></button>`+
+      linhas.map((l,i)=>`<button type="button" role="option" data-i="${i}" aria-selected="false"><b>${l.tp}${l.limite?' (limite)':''}</b><span>cota ${esc(formataCota(l.z))}</span></button>`).join('');
     destinos();msg.textContent='';
   };
   const dSeg=(p,a,b)=>{const vx=b[0]-a[0],vy=b[1]-a[1],L=vx*vx+vy*vy,t=L?Math.max(0,Math.min(1,((p[0]-a[0])*vx+(p[1]-a[1])*vy)/L)):0;return Math.hypot(p[0]-a[0]-t*vx,p[1]-a[1]-t*vy);};
@@ -1171,7 +1178,9 @@ function abreCopiaDeLinha(){
   selO.onchange=monta;
   ok.onclick=()=>{
     const o=origem(),dest=selD.value;let feito=false;
-    if(escolha===-2)feito=duplicaDesenho(o);else if(escolha>=0)feito=aplicaLinhaCopiada(linhas[escolha],o,dest);
+    const inteiro=escolha>=0&&linhas[escolha].limite&&(dest===o.tipo||dest==='atual'&&atual?.tipo===o.tipo);
+    if(escolha===-2)feito=duplicaDesenho(o);else if(inteiro)feito=duplicaDesenho(o,dest==='atual');
+    else if(escolha>=0)feito=aplicaLinhaCopiada(linhas[escolha],o,dest);
     if(feito||!rasterDoDesenho(desenhoAtual()))fecha();
   };
   $('.c2cp-x').onclick=$('.c2cp-cancela').onclick=fecha;

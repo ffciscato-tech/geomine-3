@@ -1798,6 +1798,15 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   transparente. Se já existe imagem no mapa, o padrão é **guardar a nova sem
   trocar a do mapa**. Detalhes em "Baixar satélite", abaixo.
 
+  **Copiar o limite copia o desenho tal e qual (20/12/2026).** Pedido: "quando eu
+  copio, ele devia copiar tal e qual está no arquivo. Só que ele copia sem os
+  retornos da rampa". Em ＋ Nova › copiar linha de outro desenho, a linha de
+  limite (marcada "(limite)" na lista) levada para um desenho do mesmo tipo
+  duplica o desenho inteiro — rampas, retornos, linhas congeladas e ajustes —,
+  como "Todas as linhas". Uma linha de dentro, ou a cópia para outro tipo,
+  continua começando um desenho novo com os parâmetros do painel. Teste:
+  `src/modules/mining/cava2-copia-tal-e-qual.browser.test.cjs`.
+
 ## Organização
 
 | Caminho | Conteúdo |
