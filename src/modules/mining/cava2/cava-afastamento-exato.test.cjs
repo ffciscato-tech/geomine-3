@@ -61,6 +61,37 @@ test('vértices coincidentes são um canto só: a linha seguinte continua parale
   assert(Math.abs(A.areaAssinada(O)-180*80)<1e-6);
 });
 
+/* 20/12/2026 — sobra do pedido "qualquer movimento que eu faça distorce o ângulo de talude e a
+   largura da berma": uma aresta que QUASE some no afastamento fica com 1 ou 2 cm. O lado seguinte
+   saía da primeira ponta dela e deixava de ser paralelo ao lado de origem (4 mm em 125 m); com um
+   vértice do limite a poucos metros do canto, a conferência reprovava o cálculo exato e o de antes
+   deixava um bico de 3 m na crista. */
+// maior aresta que volta sobre a anterior (bico): 0 quando não há
+const bico=O=>{let m=0;for(let i=0;i<O.length;i++){const p=O[(i+O.length-1)%O.length],q=O[i],r=O[(i+1)%O.length],
+  l1=Math.hypot(q.x-p.x,q.y-p.y),l2=Math.hypot(r.x-q.x,r.y-q.y);if(Math.min(l1,l2)<0.05)continue;
+  if(((q.x-p.x)*(r.x-q.x)+(q.y-p.y)*(r.y-q.y))/(l1*l2)<-0.9)m=Math.max(m,Math.min(l1,l2));}return m;};
+// polígono convexo: lado longo, aresta curta entre giros de 13,8° e 40,67°, e o resto do contorno
+function anelComArestaQueQuaseSome(dist,sobra,comVerticeVizinho){
+  const g1=13.8,g2=40.67,curta=dist*(Math.tan(g1*Math.PI/360)+Math.tan(g2*Math.PI/360))+sobra;
+  let x=1000,y=2000,az=0;const pts=[{x,y}];
+  const anda=(L,giro)=>{x+=L*Math.cos(az*Math.PI/180);y+=L*Math.sin(az*Math.PI/180);az+=giro;pts.push({x,y});};
+  anda(120,g1);anda(curta,g2);
+  if(comVerticeVizinho)anda(2.59,0);            // vértice do limite a 2,59 m do canto, no mesmo lado
+  anda(comVerticeVizinho?137.41:140,60);anda(150,70);
+  return pts.map((q,i)=>({x:+q.x.toFixed(4),y:+q.y.toFixed(4),si:i}));
+}
+test('aresta que quase some (fica com 1 cm): os lados seguintes continuam paralelos exatos, sem bico',()=>{
+  for(const vizinho of [false,true])for(const sobra of [0.012,0.02,0.004]){
+    const S=anelComArestaQueQuaseSome(15.4,sobra,vizinho),O=A.offsetU(S,-15.4),rotulo=JSON.stringify({vizinho,sobra});
+    assert(O.length>=4&&!cruza(O),rotulo);
+    assert(desvio(O,S,15.4)<1e-6,'toda aresta paralela à de origem, a 15,4 m '+rotulo+' desvio '+desvio(O,S,15.4));
+    assert.equal(bico(O),0,'nenhuma aresta volta sobre a anterior '+rotulo);
+    // a linha seguinte (a berma, 5 m para dentro) nasce desta e também é exata
+    const O2=A.offsetU(O,-5);
+    assert(!cruza(O2)&&desvio(O2,O,5)<1e-6&&bico(O2)===0,'segunda linha exata '+rotulo);
+  }
+});
+
 test('sem cruzamento não há o que limpar; com cruzamento só fica o laço do lado certo',()=>{
   assert.equal(A.limpaAfastamento(P([0,0],[10,0],[10,10],[0,10]),1),null);
   // laço em oito: o lobo grande (anti-horário) fica, o pequeno (invertido) sai

@@ -1763,11 +1763,32 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   pode ficar até 8 cm fora da paralela, e a crista do topo sai com até 19 cm
   a menos numa ponta de um lado longo (3 dos 88 arrastos); (b) com retorno
   marcado, quando dois vértices do limite ficam muito próximos num canto, uma
-  crista acima do retorno pode sair com um bico de uns 3 m (aresta que
-  inverte no afastamento e não é retirada; 1 arranjo nos 88 arrastos). Não
+  crista acima do retorno podia sair com um bico de uns 3 m (1 arranjo nos 88
+  arrastos) — **corrigido em 20/12/2026**, ver abaixo. Não
   volte a deixar cada linha achar a sua reta, nem a aceitar a reta na linha
   de partida sem a repetir na de cima. Teste em
   `mining/cava2/cava-concordancia-da-partida.test.cjs`.
+  **Aresta que quase some no afastamento (20/12/2026, a sobra (b)).** Uma
+  aresta curta do limite, entre dois lados longos, encolhe a cada linha
+  afastada; quando sobra 1 ou 2 cm dela, `afastaExato` juntava as duas pontas
+  com `dedup`, que guarda a **primeira**. O lado seguinte passava a sair dessa
+  ponta e não da outra: deixava de ser paralelo ao lado de origem (medido: 4 mm
+  num lado de 125 m; 3 mm em 44 m no desenho do pedido). Sozinho isso é
+  invisível, mas a conferência do afastamento (`defeitosDoAfastamento`)
+  reprovava a linha inteira e valia o cálculo anterior (`afastaComoAntes`), que
+  no mesmo canto, com um vértice do limite a poucos metros, deixava um **bico
+  de 3,1 m** na crista. Agora o grupo de vértices a menos de 5 cm vira o
+  **encontro das retas dos dois lados vizinhos** (`fundeCantos`, em
+  `cava-pilha-v106.html`) — que é o que a linha afastada é de fato quando a
+  aresta some —, e os dois lados continuam paralelas exatas. Se as retas não se
+  encontram junto do grupo (lados quase alinhados) fica a primeira ponta, como
+  antes; vértices exatamente coincidentes não mudam. Conferido: forma sintética
+  do teste (desvio de 0,0039 m e bico de 3,108 m antes; 2·10⁻¹³ m e nenhum bico
+  depois); 108 formas de regressão e a varredura de rotas junto dos cantos
+  idênticas à versão anterior; 400 movimentos sorteados de vértice no desenho
+  do pedido (22 → 20 arranjos com alguma medida fora, nenhum novo). Não volte a
+  juntar essas pontas pela primeira. Teste em
+  `mining/cava2/cava-afastamento-exato.test.cjs` ("aresta que quase some").
 - **Baixar satélite (GIS › Serviços e bases).** O satélite do mapa de fundo
   vira a camada de imagem do projeto **sem reamostrar**: os quadros do provedor
   são emendados pixel a pixel e os limites gravados são as bordas desses pixels.

@@ -3508,6 +3508,45 @@ function afastaComoAntes(P, dist){ // o cálculo publicado até 29/11/2026, sem 
   if(limpo) return limpo;
   return removeLacos(desdobra(removeLacos(bruto)));
 }
+/* VÉRTICES A MENOS DE 5 cm VIRAM UM CANTO SÓ — NO ENCONTRO DOS DOIS LADOS (20/12/2026, depois do pedido
+   "qualquer movimento que eu faça distorce o ângulo de talude e a largura da berma"). Uma aresta prestes
+   a sumir no afastamento fica com 1 ou 2 cm. O dedup guardava a primeira ponta dela, e o lado seguinte
+   passava a sair dessa ponta e não da outra: deixava de ser paralelo ao lado de origem (3 mm num lado de
+   44 m). A conferência reprovava o cálculo exato inteiro por causa desse lado e valia o cálculo de
+   antes — que, no mesmo canto, deixa um bico de 3 m na crista (visto com retorno marcado e dois vértices
+   do limite quase juntos). Aqui o grupo de vértices vira o ENCONTRO DAS RETAS dos dois lados vizinhos,
+   que é o que a linha afastada é de fato quando a aresta some: os dois lados continuam paralelas exatas.
+   Se as retas não se encontram junto do grupo (lados quase alinhados), fica a primeira ponta, como no
+   dedup. Vértices exatamente coincidentes (os repostos sobre a linha) não mudam. */
+function fundeCantos(P){
+  const grupos=[];                               // {de, ate}: índices do primeiro e do último vértice do grupo
+  for(let i=0;i<P.length;i++){
+    const g=grupos[grupos.length-1];
+    if(g && Math.hypot(P[i].x-P[g.de].x, P[i].y-P[g.de].y)<=0.05) g.ate=i;
+    else grupos.push({de:i, ate:i});
+  }
+  // a linha é fechada: o último grupo pode ser o começo do primeiro (fica o vértice do primeiro, como no dedup)
+  let antesDoPrimeiro=null;
+  if(grupos.length>2){
+    const a=grupos[0], b=grupos[grupos.length-1];
+    if(Math.hypot(P[a.de].x-P[b.de].x, P[a.de].y-P[b.de].y)<=0.05){ antesDoPrimeiro=b.de; grupos.pop(); }
+  }
+  const m=grupos.length, out=[];
+  for(let k=0;k<m;k++){
+    const g=grupos[k], p=P[g.de], chega=k===0 && antesDoPrimeiro!=null ? P[antesDoPrimeiro] : p, sai=P[g.ate];
+    let x=p.x, y=p.y;
+    if(m>=3 && Math.hypot(sai.x-chega.x, sai.y-chega.y)>1e-9){
+      const A=P[grupos[(k-1+m)%m].ate], B=P[grupos[(k+1)%m].de],
+        ux=chega.x-A.x, uy=chega.y-A.y, vx=B.x-sai.x, vy=B.y-sai.y, den=ux*vy-uy*vx;
+      if(Math.hypot(ux,uy)>0.05 && Math.hypot(vx,vy)>0.05 && Math.abs(den)>1e-9*Math.hypot(ux,uy)*Math.hypot(vx,vy)){
+        const t=((sai.x-A.x)*vy-(sai.y-A.y)*vx)/den, X=A.x+t*ux, Y=A.y+t*uy;
+        if(Math.hypot(X-chega.x,Y-chega.y)<=0.1 && Math.hypot(X-sai.x,Y-sai.y)<=0.1){ x=X; y=Y; }
+      }
+    }
+    out.push({x, y, z:p.z, si:p.si});
+  }
+  return out;
+}
 function afastaExato(P, dist){ // devolve null quando a linha fecha antes da distância pedida
   /* CONTAS EM COORDENADAS LOCAIS (29/11/2026). Com coordenadas UTM (7,5 milhões de metros) o
      arredondamento das contas chega a 1e-8 m, e os testes de "vértice em cima de outra aresta"
@@ -3564,7 +3603,7 @@ function afastaExato(P, dist){ // devolve null quando a linha fecha antes da dis
   // 1) arestas que inverteram: o canto passa a ser o encontro das paralelas vizinhas
   const frente=resolveInversoes(nos, d, sentido);
   if(!frente) return null;                      // a linha fecha antes da distância pedida
-  const bruto=dedup(frente.P);
+  const bruto=fundeCantos(frente.P);
   // 2) partes do contorno que se cruzam (braço que fecha): fica o laço do lado certo
   const info={};
   const limpo=limpaAfastamento(bruto, sentido, info);
