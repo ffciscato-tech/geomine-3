@@ -739,6 +739,13 @@ function heal(F,lines,options={}){
   if(!F||!lines?.length)return none;
   const {h,nc,nr,ox,oy,st,lab,area,state}=F,final=state.slice(),pairs=[],extras=[],island=options.islandShare??.1,
     mantido=area.reduce((s,a,i)=>s+(state[i]===1?a:0),0);
+  // Dois contatos podem compartilhar a mesma região externa. Apagar um
+  // deles não autoriza atravessar o contato que continua no desenho.
+  const protegidas=new Set();
+  for(const geom of options.retained||[])sides(F,geom,(a,b)=>{
+    if(state[a]===state[b])return;
+    protegidas.add(state[a]===2?a:b);
+  });
   let unresolved=[];
   lines.forEach((geom,li)=>{
     const votes=new Map(),probes=sides(F,geom,(p,q)=>{
@@ -755,12 +762,12 @@ function heal(F,lines,options={}){
   for(let pass=0,changed=true;changed&&pass<8;pass++){
     changed=false;
     for(const q of pairs){
-      if(final[q.c]===1||ilha(q))continue;
+      if(final[q.c]===1||protegidas.has(q.c)||ilha(q))continue;
       final[q.c]=1;changed=true;
     }
   }
   // pedaços menores do mesmo bolsão, vizinhos da mesma linha apagada, acompanham o principal
-  for(const q of extras)if(final[q.de]===1&&state[q.de]!==1&&final[q.c]!==1&&area[q.c]<=area[q.de])final[q.c]=1;
+  for(const q of extras)if(final[q.de]===1&&state[q.de]!==1&&final[q.c]!==1&&!protegidas.has(q.c)&&area[q.c]<=area[q.de])final[q.c]=1;
   const islands=pairs.filter(q=>final[q.c]!==1).map(q=>q.li);
   /* LAÇO PEQUENO PELO PRÓPRIO POLÍGONO (print IMG_0244). Um bolsão estreito — o terreno
      raspando o pé de uma bancada vira uma lente de 1 ou 2 m de largura — não cabe na grade
@@ -832,7 +839,7 @@ function heal(F,lines,options={}){
   const stateAt=(id,i)=>id?(final[id]===1||(i>=0&&curada(i))?1:final[id]):0;
   const idx=(x,y)=>{const c=Math.floor((x-ox)/h),j=Math.floor((y-oy)/h);return c<0||j<0||c>=nc||j>=nr?-1:j*nc+c;};
   return {flips,unresolved,islands,loops:loops.map(l=>l.li),
-    mask:{h,at:(x,y)=>{const i=idx(x,y);return (i>=0&&fl[i])||noLaco(x,y)?1:0;}},
+    mask:{h,at:(x,y)=>{const i=idx(x,y);if(i<0||protegidas.has(lab[i]))return 0;return fl[i]||noLaco(x,y)?1:0;}},
     // em dúvida (um só lado visível, borda do projeto, vazio do MDT) a linha fica
     separates:geom=>{
       let dif=0,same=0;const m=geom.length-1,skip=Math.max(1,Math.floor(m/60));

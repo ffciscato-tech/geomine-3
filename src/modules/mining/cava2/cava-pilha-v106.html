@@ -520,6 +520,7 @@ function recalculaEdicaoLivre(d){
       L+=Math.hypot(h,z);if(!c.gancho&&!c.entrada&&!c.boca){H+=h;Z+=Math.abs(z);}
     }
     c.eixoL=P.slice(1).reduce((n,q,i)=>n+Math.hypot(q.x-P[i].x,q.y-P[i].y),0);
+    if(Number.isFinite(c.gradEfetivo) && !c.gancho && c.eixoL>0)c.gradEfetivo=100*Math.abs(c.zFim-c.zIni)/c.eixoL;
   }
   d.rampaDesenv=L;d.gradEfetivo=H>0?100*Z/H:0;
   // These audits describe the old geometry; do not keep obsolete annotations.
@@ -1246,6 +1247,31 @@ function projetaLinhasDaFace(guiaAntes, guia, linhaAntes, linha, distancia, berm
   }
   return resultado;
 }
+// No desenho manual, cada seção transversal apoia as duas bordas e o eixo.
+function campoComSecoesDaPista(campo,guia,corredores){
+  const secoes=new Map(),chave=p=>p.x+','+p.y;
+  for(const c of corredores){
+    for(let i=0;i<c.centro.length;i++){
+      const a=c.borda1[i],b=c.borda2[i],m=c.centro[i];
+      if(!a||!b)continue;
+      const u=campo(a),v=campo(b),meio=campo(m);
+      const moveA=u.x!==a.x||u.y!==a.y,moveB=v.x!==b.x||v.y!==b.y,moveM=meio.x!==m.x||meio.y!==m.y;
+      if(!moveA && !moveB && !moveM)continue;
+      const x=b.x-a.x,y=b.y-a.y,X=v.x-u.x,Y=v.y-u.y;
+      const l=Math.hypot(x,y)*Math.hypot(X,Y);
+      const cos=l?(x*X+y*Y)/l:1,sin=l?(x*Y-y*X)/l:0;
+      // Na boca, a borda apoiada na guia comanda; nas demais estações o eixo comanda.
+      const distA=moveA?distAoAnel(guia,a):Infinity,distB=moveB?distAoAnel(guia,b):Infinity;
+      const pelaBorda=!moveM || Math.min(distA,distB)<1e-5;
+      const origem=pelaBorda?(distA<=distB?a:b):m,alvo=pelaBorda?(distA<=distB?u:v):meio;
+      for(const q of [a,b,m]){
+        const dx=q.x-origem.x,dy=q.y-origem.y;
+        secoes.set(chave(q),{x:alvo.x+dx*cos-dy*sin,y:alvo.y+dx*sin+dy*cos});
+      }
+    }
+  }
+  return q=>{const xy=secoes.get(chave(q));return xy?{...q,...xy}:campo(q);};
+}
 function pesosDaRampa(design,faixa){
   const aneis=design.aneis,faces=[];
   const movel=g=>Number(g>=faixa.lo && g<=faixa.hi);
@@ -1301,7 +1327,7 @@ function taludeMaisIngreme(antes,depois,faixa,parametros){
   return null;
 }
 let motivoDasFaces=null;      // por que a última conta das faces não fechou (para a nota dizer o motivo concreto)
-function mantemAnguloDasFaces(original,bloco,origem,faixa,parametros,largurasNominais,pistaRigida=false,firme=false){
+function mantemAnguloDasFaces(original,bloco,origem,faixa,parametros,largurasNominais,firme=false){
   const design=bloco.design;
   motivoDasFaces=null;
   const velhos=original.aneis.slice().reverse(), novos=design.aneis.slice().reverse();
@@ -1347,7 +1373,6 @@ function mantemAnguloDasFaces(original,bloco,origem,faixa,parametros,largurasNom
   }
   // Pontos compartilhados com a linha desenhada mantêm a mesma posição no
   // corredor e na bancada, inclusive no modelo que será salvo.
-  if(pistaRigida)return true;
   for(const [c,peso] of pesosDaRampa(design,faixa)){
     const ajusta=q=>peso(q.z)>0?vincula(q,apoiosDaRampa.get(Math.round(q.z*1e5)+'/'+chave(q))):q;
     for(const key of ['centro','borda1','borda2','poly'])if(c[key])c[key]=c[key].map(ajusta);
@@ -1409,14 +1434,14 @@ function referenciaDoVertice(k,g,lado,base,vi,rot,de){
   }))return null;
   return limitesDoArraste(chaves)===r.limites?r:null;
 }
-function arrastaEdicaoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=null){
+function arrastaEdicaoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=null,previa=false){
   const o=objs[k],an=o?.design?.aneis,g=(an?.length||0)-1-idx,base=!!baseWork;
   const linha=base?o?.base:an?.[idx]?.P;
   const vi=linha?.findIndex(q=>Math.hypot(q.x-de.x,q.y-de.y)<1e-6)??-1;
   // Inserção, remoção e deslocamento da linha inteira têm outra identidade.
   if(vi<0 || ringWork || (base && (baseWork.length!==linha.length || baseWork.some((q,i)=>
       i!==vi && (q.x!==linha[i].x||q.y!==linha[i].y)))) ){
-    return aplicaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork,ringWork);
+    return aplicaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork,ringWork,previa);
   }
   let ref=referenciaDoVertice(k,g,lado,base,vi,rot,de);
   const chaves=ref?Object.keys(ref.blocos):alvos();
@@ -1429,14 +1454,15 @@ function arrastaEdicaoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=null){
       if(travaSk && chaves.includes(travaSk.alvo))fixaTrava();
       atualizaApoiosDoArraste(chaves);
       if(Math.hypot(para.x-ref.origem.x,para.y-ref.origem.y)<1e-7){
+        if(previa)return {ok:true,planos:new Map(chaves.map(b=>[b,{...objs[b]}]))};
         origemUltimoVertice=null;pronto=true;
         return {ok:true,andou:distancia,pedido:distancia,falta:0,completo:true};
       }
       de=ref.origem;
       if(base)baseWork=objs[k].base.map((q,i)=>i===ref.vi?{...q,x:para.x,y:para.y}:{...q});
     }
-    const r=aplicaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork,null);
-    if(!r.ok)return r;
+    const r=aplicaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork,null,previa);
+    if(previa||!r.ok)return r;
     if(!ref){
       const blocos=Object.fromEntries(r.blocos.map(b=>[b,guardaFormaDoArraste(b,antes[b])]));
       ref={k,g,lado,base,vi,rot,origem:{x:de.x,y:de.y},blocos:JSON.parse(JSON.stringify(blocos)),
@@ -1480,54 +1506,24 @@ function voltaAoPontoDoArraste(ed,p,e){
    negativa, a linha arrastada se cruzaria — o arrasto não é mais recusado inteiro: o vértice vai até o
    ponto mais longe do caminho em que tudo ainda fecha (talude exato, lado congelado intocado), e a nota
    diz quanto andou e o que o segurou. Só quando nem um passo curto cabe a nota recusa, com o motivo. */
-/* A nota diz o que de fato segura (21/12/2026): na ponta de um retorno a linha arrastada é a própria borda do
-   retorno (um arco de raio fixo, preso à rampa de baixo). Quando o vértice ao lado dele vai cruzar esse arco, a
-   nota diz isso em vez de "cruzaria o próprio traçado". Só leitura: não muda o que é aceito. */
-function cruzaArcoDeRetorno(R0,R1,corredores){
-  const arco=[];
-  for(const c of corredores||[])if(c.gancho)for(const key of ['borda1','borda2'])for(const q of c[key]||[])arco.push(q);
-  if(!arco.length)return false;
-  const n=R1.length,noArco=R0.map(p=>arco.some(q=>Math.hypot(q.x-p.x,q.y-p.y)<.01));
-  const vivos=[];for(let i=0;i<n;i++)if(Math.hypot(R1[i].x-R1[(i+1)%n].x,R1[i].y-R1[(i+1)%n].y)>1e-7)vivos.push(i);
-  const m=vivos.length,fim=c=>vivos[(c+1)%m];
-  for(let a=0;a<m;a++)for(let b=a+2;b<m;b++){
-    if(a===0&&b===m-1)continue;
-    const i=vivos[a],j=vivos[b];
-    if((noArco[i]&&noArco[fim(a)] || noArco[j]&&noArco[fim(b)]) && segInt(R1[i],R1[fim(a)],R1[j],R1[fim(b)]))return true;
-  }
-  return false;
-}
 function motivoDoLimite(r){
   const f=r?.faces,nome=f?(f.tp==='crista'?'a crista':f.tp==='pe'||f.tp==='pé'?'o pé':'a linha')+' da cota '+fmt(cotaAbsolutaDoDesign(f.z),1):null;
-  if(r?.causa==='traçado')return r.noRetorno?'a linha arrastada cruzaria o arco do retorno da rampa, que fica onde está':
-    'a linha arrastada cruzaria o próprio traçado';
+  if(r?.causa==='traçado')return 'a linha arrastada cruzaria o próprio traçado';
   if(r?.causa==='faces' && f?.tipo==='fixa')return nome+' está congelada e teria de sair do lugar para o talude não mudar';
   if(r?.causa==='faces' && f?.tipo==='dobra')return nome+' se dobraria sobre ela mesma';
   if(r?.causa==='faces' && f?.tipo==='íngreme')return 'o talude entre as cotas '+fmt(cotaAbsolutaDoDesign(Math.min(f.z,f.com)),1)+' e '+fmt(cotaAbsolutaDoDesign(Math.max(f.z,f.com)),1)+' ficaria mais íngreme que o do desenho (a linha de cima não tem como acompanhar ali)';
   if(r?.causa==='faces')return nome+' não fecha com o talude exato';
-  if(r?.causa==='pista')return 'este ponto é do recorte da rampa (a largura, a inclinação e o raio são os do projeto) e é refeito com ela: mova um vértice da bancada, ou o começo ou o retorno da rampa';
-  if(r?.causa==='fixa')return 'o lado congelado teria de mudar';
-  if(r?.causa==='bancada')return 'a bancada da cota '+fmt(cotaAbsolutaDoDesign(r.z),1)+' deixaria de caber no espaço que sobra por dentro';
-  if(r?.causa==='rampa')return r.retorno?'o retorno da rampa na cota '+fmt(cotaAbsolutaDoDesign(r.z),1)+' deixaria de caber':
-    'a rampa não caberia mais entre as cotas '+fmt(cotaAbsolutaDoDesign(Math.min(r.z,r.com)),1)+' e '+fmt(cotaAbsolutaDoDesign(Math.max(r.z,r.com)),1)+' com a largura e a inclinação do projeto';
   if(r?.causa==='vizinha')return r.congelada?'a linha encosta na linha congelada (a berma entre as duas chega a zero)':
     'uma linha passaria por cima da linha vizinha';
   return 'as bancadas não fecham com o talude exato';
 }
-function aplicaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=null){
+function aplicaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=null,previa=false){
   const r=planejaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork,ringWork);
-  if(r.ok)return r.confirma();
+  if(r.ok)return previa?r:r.confirma();
   if(!r.podeLimitar)return r;
   const pedido=Math.hypot(para.x-de.x,para.y-de.y);
   let menor=0,maior=1,melhor=null,alvo=null,barrou=r;
-  // o redesenho gera o desenho inteiro a cada tentativa: quando ele sabe até onde a berma deixa ir, vai direto lá
-  if(r.redesenho && r.cabe>0){
-    const t=r.cabe*.995,p={x:de.x+(para.x-de.x)*t,y:de.y+(para.y-de.y)*t};
-    const q=planejaDeslocamentoLivre(k,idx,lado,rot,de,p,null,null);
-    if(q.ok){menor=t;melhor=q;alvo=p;maior=Math.min(1,t+.005/Math.max(pedido,1e-9));}else{maior=t;barrou=q;}
-  }
-  const passos=r.redesenho?4:8,fino=r.redesenho?.2:.01;
-  for(let i=0;i<passos && pedido*(maior-menor)>fino;i++){
+  for(let i=0;i<8 && pedido*(maior-menor)>.01;i++){
     const t=(menor+maior)/2,p={x:de.x+(para.x-de.x)*t,y:de.y+(para.y-de.y)*t};
     const q=planejaDeslocamentoLivre(k,idx,lado,rot,de,p,null,null);
     if(q.ok){menor=t;melhor=q;alvo=p;}else{maior=t;barrou=q;}
@@ -1535,7 +1531,7 @@ function aplicaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=n
   const motivo=motivoDoLimite(barrou);
   if(!melhor || pedido*menor<.02)
     return {ok:false,motivo:'este vértice não pode ir nessa direção: '+motivo,andou:0};
-  const feito=melhor.confirma();
+  const feito=previa?melhor:melhor.confirma();
   return {...feito,andou:pedido*menor,pedido,falta:pedido*(1-menor),completo:false,destino:alvo,
     motivo:'o vértice andou '+fmt(pedido*menor,2)+' m dos '+fmt(pedido,2)+' m pedidos: dali em diante '+motivo};
 }
@@ -1562,13 +1558,6 @@ function planejaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=
     if(lado==='fora')faixa.lo=Math.max(faixa.lo,ga);else faixa.hi=Math.min(faixa.hi,ga);
   }
   if(!faixa)return {ok:false,motivo:'esta linha ainda está congelada; descongele para mover',andou:0};
-  if(lado && !baseWork && !ringWork){
-    /* O redesenho só fica com o arrasto que ele faz inteiro. O que ele não faz (ponto que é borda da rampa,
-       falta de espaço para a rampa ou para uma bancada, berma que acaba) segue para o modo de antes, que
-       decide como sempre decidiu: nenhum vértice passa a ser recusado por causa do redesenho. */
-    const redesenho=planejaRedesenho(k,idx,lado,de,para);
-    if(redesenho?.ok)return redesenho;
-  }
   const R0=(baseWork?o.base:D.aneis[idx].P).map(q=>({...q}));let R1=(baseWork||ringWork||R0).map(q=>({...q}));
   let vi=-1,md=Infinity;
   R0.forEach((q,i)=>{const dd=Math.hypot(q.x-de.x,q.y-de.y);if(dd<md){md=dd;vi=i;}});
@@ -1651,13 +1640,16 @@ function planejaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=
   if(R1reto&&!tracadoValido(R1)){R1=R1reto;R1reto=null;}
   if(!tracadoValido(R1))
     return {ok:false,motivo:'o destino faz a linha arrastada cruzar ou inverter o próprio traçado',andou:0,
-      podeLimitar:!baseWork&&!ringWork&&(!!lado||g>0),causa:'traçado',
-      noRetorno:R0.length===R1.length && cruzaArcoDeRetorno(R0,R1,D.corredores)};
+      podeLimitar:!baseWork&&!ringWork&&(!!lado||g>0),causa:'traçado'};
   const limiteReal=baseWork && !lado && ehContinuacao(k) && o.solto && R0.length===R1.length &&
     R0.every((p,i)=>i===vi || p.x===R1[i].x&&p.y===R1[i].y)?D.aneis[idx].P:null;
   const canto=limiteReal?.find(q=>q.si===vi),dx=para.x-de.x,dy=para.y-de.y;
   const destinoReal=canto?{x:canto.x+dx,y:canto.y+dy}:null;
-  let [A,B]=canto?[limiteReal,limiteReal.map(p=>p===canto?{...p,...destinoReal}:p)]:paresDeEdicao(R0,R1,de);
+  // As amostras das bocas entre duas alças também pertencem à aresta que se move.
+  // Só os vértices editáveis definem as duas arestas de influência do canto.
+  const alcas=canto?limiteReal.filter(p=>Number.isInteger(p.si) && p.si>=0 && p.si<R0.length):null;
+  const suporte=alcas?.length>=3 && new Set(alcas.map(p=>p.si)).size===alcas.length?alcas:limiteReal;
+  let [A,B]=canto?[suporte,suporte.map(p=>p===canto?{...p,...destinoReal}:p)]:paresDeEdicao(R0,R1,de);
   const coortes=new Map([[k,faixa]]),fila=[k];
   while(fila.length){
     const a=fila.shift(),x=objs[a],f=coortes.get(a),nn=x.design.aneis.length;
@@ -1681,30 +1673,12 @@ function planejaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=
     const local=!canto && baseWork && A.length===B.length && A===R0 &&
       R0.every((p,j)=>j===vi || p.x===R1[j].x && p.y===R1[j].y);
     const campo=modo==='gradual'?transporteGradual(A,B):
-      local?campoDoVertice(A,B,vi,modo==='paralelo'):campoDoContorno(A,B,modo==='paralelo');
+      (canto||local)?campoDoVertice(A,B,canto?A.indexOf(canto):vi,modo==='paralelo'):campoDoContorno(A,B,modo==='paralelo');
     planos=new Map();
     for(const [a,f] of coortes){
       const original=objs[a],x={...original,bermas:{...original.bermas}};
-      const pontoDaEdicao=(a===k && canto) || (local && de);
-      const rigida=pontoDaEdicao && f.lo===0 && f.hi===original.design.aneis.length-1 && original.design.corredores.length;
-      // Uma pista já desenhada é um conjunto. Se o vértice é dela, trasladar a
-      // pista; se é só da bancada, manter a pista nas suas coordenadas.
-      const pontosDaPista=new Map(),idsMovidos=new Set();
-      const chave=p=>Math.round(p.x*1e5)+','+Math.round(p.y*1e5);
-      if(rigida){
-        const destinosFixos=new Set((original.design.partidasRampa||[]).filter(r=>r.cotaChegada!=null).map(r=>r.id));
-        for(const c of original.design.corredores)if(!destinosFixos.has(c.idPartida??1) && [c.borda1,c.borda2,c.centro].some(L=>L?.length&&distanciaAoEixo(L,pontoDaEdicao)<1e-4))
-          idsMovidos.add(c.idPartida??1);
-        for(const c of original.design.corredores){
-          const anda=idsMovidos.has(c.idPartida??1);
-          for(const L of [c.borda1,c.borda2,c.centro,c.poly])for(const p of L||[])pontosDaPista.set(chave(p),anda);
-        }
-      }
-      const leva=q=>{
-        if(!pontosDaPista.size)return campo(q);
-        const anda=pontosDaPista.get(chave(q));
-        return anda==null?campo(q):anda?{...q,x:q.x+dx,y:q.y+dy}:{...q};
-      };
+      const leva=(canto||local) && f.lo===0 && f.hi===original.design.aneis.length-1 && original.design.corredores.length
+        ?campoComSecoesDaPista(campo,A,original.design.corredores):campo;
       delete x.bermas._edicaoLivre;
       x.bermas._travas=travasFixas(a).map(t=>JSON.parse(JSON.stringify(t)));
       if(!x.bermas._travas.length) delete x.bermas._travas;
@@ -1714,7 +1688,18 @@ function planejaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=
       const mov=gg=>gg>=f.lo&&gg<=f.hi;
       if(x.bermas._rampas){
         const conf=JSON.parse(JSON.stringify(x.bermas._rampas));
-        for(const r of conf.itens)if(mov(r.g)){r.ponto=leva(r.ponto);if(r.apoio)r.apoio=r.apoio.map(leva);if(r.retornos)r.retornos=r.retornos.map(leva);}
+        for(const r of conf.itens){
+          if(mov(r.g)){
+            r.ponto=leva(r.ponto);
+            if(r.apoio)r.apoio=r.apoio.map(leva);
+            if(r.retornos)r.retornos=r.retornos.map(leva);
+          }
+          const chegada=r.chegadaCongelada;
+          if(chegada && mov(chegada.g)){
+            chegada.P=chegada.P.map(leva);
+            if(chegada.apoio)chegada.apoio=chegada.apoio.map(leva);
+          }
+        }
         x.bermas._rampas=conf;d.chavePartidas=JSON.stringify(conf);
         if(d.partidasRampa)d.partidasRampa=d.partidasRampa.map(r=>mov(r.g)?{...r,...leva(r)}:r);
       }
@@ -1767,10 +1752,7 @@ function planejaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=
         return desloca(q,w);
       });
       for(const [c,peso] of pesos){
-        const move=q=>{
-          if(!rigida)return desloca(q,peso(q.z));
-          return idsMovidos.has(c.idPartida??1)?{...q,x:q.x+dx,y:q.y+dy}:q;
-        };
+        const move=q=>desloca(q,peso(q.z));
         for(const key of ['centro','borda1','borda2','poly'])if(c[key])c[key]=c[key].map(move);
         if(c.centroCirc)c.centroCirc=move(c.centroCirc);
         if(c.entradaExterna?.pontoJuncao)c.entradaExterna.pontoJuncao=move(c.entradaExterna.pontoJuncao);
@@ -1834,7 +1816,7 @@ function planejaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=
       if(arrastoDeBancada || baseWork && R0.length===R1.length && !ringWork && modo!=='gradual'){
         const faixa=coortes.get(a);
         const origem=a===k ? g : (objs[a].paiDe && coortes.has(objs[a].paiDe) ? faixa.lo : faixa.hi);
-        if(!mantemAnguloDasFaces(objs[a].design,x,origem,faixa,parametrosDe(a),true,(local || canto && a===k) && faixa.lo===0 && faixa.hi===aneis.length-1,firme)){
+        if(!mantemAnguloDasFaces(objs[a].design,x,origem,faixa,parametrosDe(a),true,firme)){
           facesValidas=false;recusa={causa:'faces',faces:motivoDasFaces};break;
         }
         if(canto && a===k && d.baseDerivadaEntrada)atualizaExteriorDasPartidas(d,d.aneis.at(-1));
@@ -1862,7 +1844,7 @@ function planejaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=
   }
   if(!planos) return {ok:false,motivo:arrastoDeBancada?'não há espaço para manter o ângulo e a continuidade das bancadas neste destino':'este destino cruzaria uma crista ou um pé da bancada',andou:0,
     podeLimitar:arrastoDeBancada&&!ringWork,...(encostou||recusa)};   // encostar na congelada é o motivo que a pessoa vê
-  return {ok:true,confirma(){
+  return {ok:true,planos,confirma(){
   for(const [a,x] of planos){
     const original=objs[a];
     if(!parametrico && x.bermas._rampas?.itens?.length && x.design.partidasRampa)
@@ -1876,311 +1858,6 @@ function planejaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=
   atualizaApoiosDoArraste([...coortes.keys()]);
   const andou=Math.hypot(para.x-de.x,para.y-de.y);
   return {ok:true,andou,pedido:andou,falta:0,motivo:null,completo:true,blocos:[...coortes.keys()]};
-  }};
-}
-
-/* ===== REDESENHAR A PARTIR DA LINHA EDITADA (21/12/2026) =====
-   Pedidos: "eu quero que a possibilidade de mexer saia sempre correto"; "tem que sempre respeitar as linhas que
-   eu modifiquei para ele recomeçar o desenho ou redesenhar a partir dali"; "não tem sentido eu fazer um degrau:
-   como é que o caminhão vai passar de uma berma para outra?".
-   Com o lado de fora congelado e uma rampa que parte de uma bancada, o arrasto de um vértice da linha que anda
-   não TRANSPORTA mais as linhas de dentro e a pista (era o que deixava talude fora da medida e pista de 7 a 15 m
-   onde são 10): a linha arrastada vira semente (bermas._sementes) e tudo o que vem depois dela é GERADO de novo —
-   cada linha o afastamento exato da anterior, a rampa e os retornos refeitos pela rota marcada, com a largura e a
-   inclinação do projeto. O lado congelado não entra na conta: sai igual, ponto a ponto. O que varia é só a berma
-   entre a congelada e a que anda. O bloqueio que resta é falta de espaço de verdade, e a nota diz qual.
-   A semente é a linha SEM o recorte da rampa; o vértice que a pessoa vê pode estar na faixa da rampa (uma largura
-   para dentro): a semente é corrigida até o vértice do desenho cair onde o dedo soltou. */
-function linhaRotulada(L){
-  let prox=1999999;for(const q of L)if(Number.isFinite(q.si) && q.si>prox)prox=q.si;
-  const vistos=new Set();
-  return L.map(q=>{let si=q.si;if(si==null || vistos.has(si))si=++prox;vistos.add(si);return {x:q.x,y:q.y,si};});
-}
-function desvioEntreLinhas(A,B){
-  if(!A?.length || !B?.length)return Infinity;
-  let m=0;
-  for(const q of A)m=Math.max(m,distAoAnel(B,q));
-  for(const q of B)m=Math.max(m,distAoAnel(A,q));
-  return m;
-}
-function assinaturaDaPista(d){
-  return (d.corredores||[]).map(c=>(c.gancho?'G'+(c.indiceDoRetorno??''):'')+(+c.zIni).toFixed(3)+'>'+(+c.zFim).toFixed(3));
-}
-function medidaDosLances(d){
-  return (d.corredores||[]).map(c=>{
-    if(c.gancho)return null;
-    let lo=Infinity,hi=0;
-    for(let i=0;i<Math.min(c.borda1.length,c.borda2.length);i++){
-      const w=Math.hypot(c.borda1[i].x-c.borda2[i].x,c.borda1[i].y-c.borda2[i].y);
-      if(w>.05){lo=Math.min(lo,w);hi=Math.max(hi,w);}
-    }
-    const L=c.centro.slice(1).reduce((n,q,i)=>n+Math.hypot(q.x-c.centro[i].x,q.y-c.centro[i].y),0);
-    return {lo,hi,greide:L>0?100*Math.abs(c.zFim-c.zIni)/L:0};
-  });
-}
-const foraDoRedesenho=new Map();        // bloco → lado congelado de um desenho antigo que não entra no redesenho
-const baseDoRedesenho=new Map();        // bloco → {assinatura do desenho da tela, de onde o redesenho parte}
-function assinaturaDoRedesenho(k,idx,soCongelado=false){
-  const o=objs[k],an=o.design.aneis;let h=0,m=0;
-  for(let i=idx+(soCongelado?1:0);i<an.length;i++)for(const q of an[i].P){m++;h=(h+(q.x*31+q.y*17)*(m%97+1))%1e12;}
-  return [idx,an.length,m,h.toFixed(3),chaveEdicaoLivre(o.base,parametrosDe(k),tipoDe(k),o.anc,o.retornos),
-    JSON.stringify(o.bermas._rampas),travasFixas(k).map(t=>t.g+(t.solta?'s':'')).join()].join('|');
-}
-/* União ou diferença de dois anéis (Clipper). Os pontos de A e de B voltam com as coordenadas e a alça que tinham. */
-function operaAneis(A,B,tipo){
-  const C=window.ClipperLib||window.parent.ClipperLib;if(!C?.Clipper || A.length<3 || B.length<3)return null;
-  const o=A[0],esc=1e5,fontes=new Map();
-  const inteiro=P=>{const R=P.map(q=>{const X=Math.round((q.x-o.x)*esc),Y=Math.round((q.y-o.y)*esc),c=X+','+Y;if(!fontes.has(c))fontes.set(c,q);return {X,Y};});
-    return C.Clipper.Orientation(R)?R:R.reverse();};
-  const op=new C.Clipper(),out=[];op.PreserveCollinear=true;op.StrictlySimple=true;
-  op.AddPath(inteiro(A),C.PolyType.ptSubject,true);op.AddPath(inteiro(B),C.PolyType.ptClip,true);
-  if(!op.Execute(tipo==='uniao'?C.ClipType.ctUnion:C.ClipType.ctDifference,out,C.PolyFillType.pftNonZero,C.PolyFillType.pftNonZero))return null;
-  return out.map(P=>P.map(q=>{const f=fontes.get(q.X+','+q.Y);return f?{x:f.x,y:f.y,...(f.si!=null?{si:f.si}:{})}:{x:o.x+q.X/esc,y:o.y+q.Y/esc};}));
-}
-/* A semente de um desenho que a receita não reproduz (a linha foi levada por arrastos antigos): a linha que está na
-   tela com o recorte da rampa preenchido. O recorte é o da receita — sai do lado congelado e da rota, não da linha. */
-function sementeDaLinhaVisivel(visivel,natural,recortada){
-  const pedacos=(operaAneis(natural,recortada,'diferenca')||[]).filter(P=>P.length>=3 && Math.abs(areaAssinada(P))>.5);
-  let E=visivel.map(q=>({...q}));
-  for(const R of pedacos){
-    const U=(operaAneis(E,R,'uniao')||[]).filter(P=>P.length>=3).sort((a,b)=>Math.abs(areaAssinada(b))-Math.abs(areaAssinada(a)))[0];
-    if(U)E=U;
-  }
-  if(areaAssinada(E)*areaAssinada(visivel)<0)E.reverse();
-  return E.filter((q,i)=>{const a=E[(i+E.length-1)%E.length];return Math.hypot(q.x-a.x,q.y-a.y)>1e-6 || q.si!=null;});
-}
-function condicoesDoRedesenho(k,idx,lado){
-  const o=objs[k],D=o?.design,conf=o?.bermas?._rampas,n=D?.aneis?.length||0;
-  if(lado!=='fora' || !n || !conf || conf.principal || conf.itens?.length!==1)return null;
-  const rota=conf.itens[0];
-  if(rota.fracao!=null || rota.chegadaCongelada || rota.sem?.length || rota.apoio)return null;
-  if(o.paiDe || ehContinuacao(k) || alvos().some(b=>objs[b].paiDe===k) || travaSk?.alvo===k || o.bermas._semRampa?.length)return null;
-  if(Object.keys(o.bermas).some(g=>/^\d+$/.test(g) && o.bermas[g]?.length))return null;
-  const p=parametrosDe(k);
-  if(!p.rampaOn)return null;
-  const pl=planoDoLado(D.aneis,idx,lado);
-  if(!pl || pl.anda!==idx || pl.par!==idx+1)return null;
-  const gA=n-1-idx,travas=travasFixas(k);
-  if(rota.g>=gA || !travas.some(t=>t.g===gA-1 && travaExplicita(t)))return null;
-  if(travas.some(t=>t.g>=gA && !t.solta && !t.nova))return null;      // outro congelamento do lado que anda
-  return {o,D,n,p,pl,gA,conf};
-}
-function geraDaReceita(k,bermas){
-  const o=objs[k],p=parametrosDe(k);
-  return geraDesign(o.base,p,tipoDe(k),o.anc,bermas,bermas._travas||null,o.retornos,!objs[o.paiDe]?.base?.length,
-    entradaHerdadaDoBloco(k,p),(d,saida)=>preparaSaidaNoBloco(k,d,saida),destinoDaContinuacao(k));
-}
-function planejaRedesenho(k,idx,lado,de,para){
-  const c=condicoesDoRedesenho(k,idx,lado);
-  const nada=porque=>{planejaRedesenho.ultimo=porque;return null;};   // por que este arrasto ficou com o modo antigo
-  if(!c)return nada('condições');
-  const {o,D,n,p,pl,gA}=c,W=+p.rampaL||0,pedido=Math.hypot(para.x-de.x,para.y-de.y);
-  const falha=(causa,extra={})=>({ok:false,andou:0,podeLimitar:true,redesenho:true,causa,...extra,
-    motivo:'não há espaço para manter o ângulo e a continuidade das bancadas neste destino'});
-  const sementesDe=linhas=>{
-    const finais=Object.fromEntries(Object.entries({...(o.bermas._sementes?.finais||{}),...(planejaRedesenho.finais||{})}).filter(([g,v])=>v && linhas[g]));
-    return {v:1,linhas,...(Object.keys(finais).length?{finais}:{})};
-  };
-  const receita=linhas=>{
-    const b={...o.bermas,_rampas:JSON.parse(JSON.stringify(o.bermas._rampas)),_sementes:sementesDe(linhas)};
-    delete b._edicaoLivre;
-    // uma linha descongelada do lado que anda era a forma antiga de guardar uma edição: ela é refeita com as outras
-    b._travas=travasFixas(k).filter(t=>t.g<gA).map(t=>JSON.parse(JSON.stringify(t)));
-    if(!b._travas.length)delete b._travas;
-    return b;
-  };
-  const gera=linhas=>{
-    const b=receita(linhas);
-    try{const d=geraDaReceita(k,b);return d?.aneis?.length?{d,b}:null;}catch(e){return null;}
-  };
-  // desenho levado pelo modo antigo que a receita não reproduz: enquanto o lado congelado for o mesmo, nem tenta de novo
-  const transportadoAgora=!!o.bermas._edicaoLivre && !o.bermas._edicaoLivre.parametrico;
-  if(transportadoAgora && foraDoRedesenho.get(k)===assinaturaDoRedesenho(k,idx,true))return nada('a linha da tela não é a que a receita gera');
-  planejaRedesenho.finais=null;
-  const assinatura=assinaturaDoRedesenho(k,idx);
-  let ref=baseDoRedesenho.get(k);
-  if(ref?.assinatura!==assinatura){
-    const A=D.aneis[idx],outras={};
-    for(const [g,L] of Object.entries(o.bermas._sementes?.linhas||{}))if(+g!==gA && L?.length>=3)outras[g]=L;
-    const congeladoIgual=r=>!!r && r.d.aneis.length===n && r.d.aneis.every((a,i)=>i<=idx || desvioEntreLinhas(a.P,D.aneis[i].P)<=1e-5);
-    // 1) o desenho da tela é o que a receita gera com a linha que anda de semente (desenho novo, ou já redesenhado)
-    // (um desenho que o modo antigo de arrasto gravou não é o da receita: nem tenta)
-    const transportado=!!o.bermas._edicaoLivre && !o.bermas._edicaoLivre.parametrico;
-    let linhas={...outras,[gA]:linhaRotulada(A.antesDasPartidas?.P||A.P)},r0=transportado?null:gera(linhas),legado=false,porque=null;
-    let ok=congeladoIgual(r0) && desvioEntreLinhas(r0.d.aneis[idx].P,A.P)<=.002;
-    if(!ok){
-      /* 2) desenho levado por arrastos antigos: a semente é a linha VISÍVEL com o recorte da rampa preenchido.
-            O lado congelado continua tendo de sair igual, ponto a ponto; as linhas de dentro são redesenhadas. */
-      legado=true;
-      /* 2a) a linha da tela vale como está (semente FINAL) quando o retorno da rampa é nesta cota: o gancho sai do
-             lado congelado, a linha já contorna o patamar e dali para dentro tudo nasce dela. Sem salto. */
-      planejaRedesenho.finais={[gA]:true};
-      linhas={...outras,[gA]:linhaRotulada(A.P)};
-      r0=anelDeBancadaValido(linhas[gA])?gera(linhas):null;
-      const zA=r0?.d.aneis[idx]?.z;
-      ok=congeladoIgual(r0) && desvioEntreLinhas(r0.d.aneis[idx].P,A.P)<=.02 &&
-        r0.d.corredores.some(c=>c.gancho && Math.abs(c.zIni-zA)<1e-6);
-      if(!ok)planejaRedesenho.finais=null;
-      const rN=ok?null:gera(outras),aN=rN?.d.aneis[idx];
-      if(ok){}else
-      if(!congeladoIgual(rN))porque=rN?'a receita não devolve o lado congelado que está na tela':'a receita não gera o desenho';
-      else{
-        const E=aN.antesDasPartidas?.P?sementeDaLinhaVisivel(A.P,aN.antesDasPartidas.P,aN.P):A.P.map(q=>({...q}));
-        linhas={...outras,[gA]:linhaRotulada(E)};
-        r0=anelDeBancadaValido(linhas[gA])?gera(linhas):null;
-        // semeada mais acima que não cabe sobre a linha da tela: é refeita
-        for(let c2=0;r0 && r0.d.aneis.length!==n && Object.keys(linhas).some(g=>+g>gA) && c2<n;c2++){
-          const maior=Math.max(...Object.keys(linhas).map(Number));
-          linhas=Object.fromEntries(Object.entries(linhas).filter(([g])=>+g<maior));r0=gera(linhas);
-        }
-        ok=congeladoIgual(r0);
-        /* "Tem que sempre respeitar as linhas que eu modifiquei": se a receita não devolve a linha da tela (ela
-           recorta de novo o trecho da rampa, até uma largura de pista), o redesenho não vale neste desenho. */
-        const salto=ok?desvioEntreLinhas(r0.d.aneis[idx].P,A.P):0;
-        if(ok && salto>.2){ok=false;porque='a receita não devolve a linha da tela (difere '+salto.toFixed(1)+' m)';foraDoRedesenho.set(k,assinaturaDoRedesenho(k,idx,true));}
-        else if(!ok)porque=!r0?'a linha da tela não serve de semente (o traçado dela não gera o desenho)':
-          r0.d.aneis.length!==n?'sobre a linha da tela a receita gera '+r0.d.aneis.length+' linhas, e o desenho tem '+n:
-          'com a linha da tela de semente o lado congelado não sai igual';
-      }
-    }
-    ref={assinatura,ok,linhas,d0:r0?.d||null,legado,porque,finais:ok?planejaRedesenho.finais:null};
-    planejaRedesenho.finais=null;
-    baseDoRedesenho.set(k,ref);
-  }
-  if(!ref.ok)return nada(ref.porque||'o desenho da tela não é o que a receita gera');
-  const E0=ref.linhas[gA];
-  planejaRedesenho.finais=ref.finais||null;      // vale para as gerações deste arrasto
-  /* Num desenho antigo a linha da tela pode não ser a que a receita devolve (no trecho da rampa ela volta para a
-     medida do projeto): o arrasto vale pelo quanto o dedo andou, contado do vértice como a receita o desenha. */
-  let q0=de;
-  if(ref.legado){let m=Infinity;for(const v of ref.d0.aneis[idx].P){const dd=Math.hypot(v.x-de.x,v.y-de.y);if(dd<m){m=dd;q0=v;}}}
-  const paraTela=para;para={x:q0.x+paraTela.x-de.x,y:q0.y+paraTela.y-de.y};
-  // o vértice da semente que responde pelo ponto arrastado: ele mesmo, ou o que está uma largura de rampa para fora
-  let j=-1,dj=Infinity;
-  E0.forEach((q,i)=>{const dd=Math.hypot(q.x-de.x,q.y-de.y);if(dd<dj){dj=dd;j=i;}});
-  if(j<0 || dj>2.5*W+1){
-    planejaRedesenho.ultimo='recorte da rampa: sem vértice da bancada por perto ('+dj.toFixed(1)+' m)';
-    const r=falha('pista');return {...r,podeLimitar:false,motivo:'este vértice não pode ir nessa direção: '+motivoDoLimite(r)};
-  }
-  const iguais=E0.map((q,i)=>Math.hypot(q.x-E0[j].x,q.y-E0[j].y)<1e-7);
-  // a linha congelada sem o recorte da rampa: é dela que a semente não pode passar
-  const congelada=D.aneis[pl.par].antesDasPartidas?.P||D.aneis[pl.par].P,folga=.35;
-  /* A semente vai para onde o vértice do DESENHO tem de chegar. Fora da faixa da rampa os dois são o mesmo ponto
-     e a primeira geração já acerta; na faixa (uma largura para dentro) ou junto de um degrau o vértice do desenho
-     responde de outro jeito, e a semente é corrigida pelo que ele de fato andou (secante de Broyden, até 6 gerações).
-     Um ponto que não responde à semente é do recorte da rampa: ele é refeito com ela, não arrastado. */
-  const daRampa=(porque,preso=false)=>{
-    planejaRedesenho.ultimo='recorte da rampa: '+porque;
-    const r=falha('pista');
-    // um ponto que nem se mexe com a semente não vai andar "um pouco": a resposta sai sem tentar frações
-    return preso?{...r,podeLimitar:false,motivo:'este vértice não pode ir nessa direção: '+motivoDoLimite(r)}:r;
-  };
-  const TOL=Math.min(.1,Math.max(.01,.25*pedido));   // o vértice fica a menos de 10 cm de onde o dedo soltou (e de ¼ do pedido)
-  let alvo={x:E0[j].x+paraTela.x-de.x,y:E0[j].y+paraTela.y-de.y},feito=null,erro=Infinity,linhasFeitas=null;
-  let J=[1,0,0,1],antX=null,antQ=null,previsto={x:para.x,y:para.y},respondeu=true;
-  for(let it=0;it<5;it++){
-    const E1=E0.map((q,i)=>iguais[i]?{...q,x:alvo.x,y:alvo.y}:{...q});
-    if(!anelDeBancadaValido(E1) || areaAssinada(E1)*areaAssinada(E0)<=0)
-      return it?daRampa('a correção cruza o traçado (geração '+it+', erro '+erro.toFixed(2)+')'):falha('traçado',{noRetorno:false});
-    if(!dentroDe(congelada,alvo) || distAoAnel(congelada,alvo)<folga || !bancadaContida(E1,congelada)){
-      if(!it){
-        // até onde a berma deixa: a semente anda na reta do dedo até a folga da congelada
-        const cabeEm=t=>{const q={x:E0[j].x+(paraTela.x-de.x)*t,y:E0[j].y+(paraTela.y-de.y)*t};return dentroDe(congelada,q) && distAoAnel(congelada,q)>=folga+.02;};
-        let lo=0,hi=1;
-        if(cabeEm(0))for(let c2=0;c2<12;c2++){const t=(lo+hi)/2;if(cabeEm(t))lo=t;else hi=t;}
-        return falha('vizinha',{congelada:true,cabe:lo});
-      }
-      if(erro<=TOL)break;                       // a correção pediu mais do que cabe: fica a melhor geração
-      // o ponto acompanhou a semente e ela chegou à congelada: é a berma que acabou; se nem acompanhou, é da rampa
-      return respondeu?falha('vizinha',{congelada:true}):daRampa('a correção chega à congelada (geração '+it+', erro '+erro.toFixed(2)+')');
-    }
-    let linhas={...ref.linhas,[gA]:E1},r=gera(linhas);
-    // uma linha editada mais acima fica onde está enquanto a crista de baixo couber por fora dela
-    for(let c2=0;r && c2<n;c2++){
-      const an=r.d.aneis,conflito=Object.keys(linhas).map(Number).filter(g=>g>gA).sort((a,b)=>a-b)
-        .find(g=>!an[n-1-g] || r.d.aneis.length!==n || !bancadaContida(an[n-1-g].P,an[n-g].P));
-      if(conflito==null)break;
-      linhas=Object.fromEntries(Object.entries(linhas).filter(([g])=>+g<conflito));
-      r=gera(linhas);
-    }
-    if(!r)return falha('bancada',{z:D.aneis[0].z});
-    const d=r.d;
-    if(d.aneis.length!==n){
-      const falta=D.aneis[Math.max(0,n-1-d.aneis.length)];
-      return falha('bancada',{z:falta.z});
-    }
-    const P1=d.aneis[idx].P;let q=null,dq=Infinity;
-    for(const v of P1){const dd=Math.hypot(v.x-previsto.x,v.y-previsto.y);if(dd<dq){dq=dd;q=v;}}
-    const ex=q.x-para.x,ey=q.y-para.y,e=Math.hypot(ex,ey);
-    if(it===0){
-      respondeu=e<=.5*pedido;
-      // a semente andou e o ponto não foi junto: ele não é da bancada, é a borda da rampa (sai do lado congelado e da rota)
-      if(!respondeu)return daRampa('não respondeu (erro '+e.toFixed(2)+' de '+pedido.toFixed(2)+', semente a '+dj.toFixed(1)+' m)',true);
-    }
-    if(antX){
-      // J ← J + (Δq − J·Δx)·Δxᵀ / |Δx|²
-      const dx=alvo.x-antX.x,dy=alvo.y-antX.y,n2=dx*dx+dy*dy,fx=q.x-antQ.x-(J[0]*dx+J[1]*dy),fy=q.y-antQ.y-(J[2]*dx+J[3]*dy);
-      if(n2>1e-12)J=[J[0]+fx*dx/n2,J[1]+fx*dy/n2,J[2]+fy*dx/n2,J[3]+fy*dy/n2];
-    }
-    if(e<erro){erro=e;feito=r;linhasFeitas=linhas;}
-    if(e<=.01)break;
-    const det=J[0]*J[3]-J[1]*J[2];
-    if(Math.abs(det)<.05)break;                 // o ponto só anda numa direção: está preso ao recorte da rampa
-    let sx=-(J[3]*ex-J[1]*ey)/det,sy=-(-J[2]*ex+J[0]*ey)/det;
-    const passo=Math.hypot(sx,sy),teto=Math.max(2*e,.5);
-    if(passo>teto){sx*=teto/passo;sy*=teto/passo;}
-    antX={x:alvo.x,y:alvo.y};antQ={x:q.x,y:q.y};
-    alvo={x:alvo.x+sx,y:alvo.y+sy};
-    // a semente anda o que o dedo andou; se a correção pede muito mais, o ponto não é da bancada: é do recorte
-    if(Math.hypot(alvo.x-E0[j].x,alvo.y-E0[j].y)>1.5*pedido+.25)break;
-    previsto={x:q.x+J[0]*sx+J[1]*sy,y:q.y+J[2]*sx+J[3]*sy};
-  }
-  if(!feito || erro>TOL)return daRampa('não chegou (erro '+erro.toFixed(2)+' de '+pedido.toFixed(2)+', semente a '+dj.toFixed(1)+' m)');
-  const d=feito.d,d0=ref.d0;
-  for(let i=idx+1;i<n;i++)if(desvioEntreLinhas(d.aneis[i].P,D.aneis[i].P)>1e-5)return falha('fixa');   // o lado congelado sai igual
-  const an=d.aneis;
-  for(let i=n-2;i>=0;i--){
-    const P=an[i].P;
-    if(!anelDeBancadaValido(P) || areaAssinada(P)<=1e-6 || !bancadaContida(P,an[i+1].P))
-      return i===idx?falha('vizinha',{congelada:true}):falha('bancada',{z:D.aneis[i].z});
-  }
-  const pista0=assinaturaDaPista(d0),pista1=assinaturaDaPista(d);
-  if(pista0.join('|')!==pista1.join('|') || (d.partidasRampa||[]).some(r=>r.pendente)){
-    const some=pista0.findIndex((s,i)=>pista1[i]!==s),cA=d0.corredores[Math.max(0,some)];
-    return falha('rampa',{retorno:!!cA?.gancho,z:(cA?.zIni||0)+(+o.z0||0),com:(cA?.zFim||0)+(+o.z0||0),detalhe:pista0.join(' ')+' → '+pista1.join(' ')});
-  }
-  if(ref.finais){
-    /* A linha vale como está na tela, mas a pista que chega a esta cota, o patamar do retorno e o lance que sai
-       dela vêm do lado congelado: a linha não pode entrar na pista nem largar o começo do lance. */
-    const invasao=dd=>{
-      const P=dd.aneis[idx].P,zA=dd.aneis[idx].z;let m=0;
-      for(const c of dd.corredores||[]){
-        const chega=Math.abs(c.zFim-zA)<1e-6 || (c.gancho && Math.abs(c.zIni-zA)<1e-6),sai=!c.gancho && Math.abs(c.zIni-zA)<1e-6;
-        if(!chega && !sai)continue;
-        for(const v of [...(c.borda1||[]),...(c.borda2||[])]){
-          const dentro=dentroDe(P,v);
-          if(chega?dentro:!dentro)m=Math.max(m,distAoAnel(P,v));
-        }
-      }
-      return m;
-    };
-    if(invasao(d)>invasao(d0)+.05){planejaRedesenho.ultimo='a linha entraria na pista desta cota';return falha('pista');}
-  }
-  const m0=medidaDosLances(d0),m1=medidaDosLances(d);
-  for(let i=0;i<m1.length;i++){
-    const a=m0[i],b=m1[i];if(!a || !b)continue;
-    if(b.greide>Math.max(a.greide,+p.rampaG||0)+.6 || b.lo<Math.min(a.lo,W)-.3 || b.hi>Math.max(a.hi,W)+3)   // (o +3 cobre o canto côncavo)
-      return falha('rampa',{z:d.corredores[i].zIni+(+o.z0||0),com:d.corredores[i].zFim+(+o.z0||0),detalhe:JSON.stringify([a,b])});
-  }
-  return {ok:true,redesenho:true,confirma(){
-    planejaRedesenho.finais=ref.finais||null;
-    o.bermas=feito.b;o.bermas._sementes=sementesDe(linhasFeitas);planejaRedesenho.finais=null;
-    o.design=deslocaCotaEdicaoLivre(JSON.parse(JSON.stringify(d)),+o.z0||0);
-    gravaEdicaoLivre(k,true,true);
-    atualizaApoiosDoArraste([k]);
-    // o próximo arrasto parte deste desenho sem gerar de novo para conferir
-    try{baseDoRedesenho.set(k,{assinatura:assinaturaDoRedesenho(k,idx),ok:true,linhas:linhasFeitas,d0:d,legado:false,porque:null,finais:o.bermas._sementes.finais||null});}catch(e){baseDoRedesenho.delete(k);}
-    return {ok:true,andou:pedido,pedido,falta:0,motivo:null,completo:true,blocos:[k],redesenho:true};
   }};
 }
 function editaTopologiaLivre(k,idx,lado,op){
@@ -3142,11 +2819,6 @@ function apagaDaSelecaoEmDiante(){
     delete o.bermas._edicaoLivre;
     for(const key of Object.keys(o.bermas)) if(key!=="_travas" && +key>gMax) delete o.bermas[key];
     if(Array.isArray(o.bermas._travas)){ o.bermas._travas=o.bermas._travas.filter(t=>t.g<=gMax); if(!o.bermas._travas.length) delete o.bermas._travas; }
-    if(o.bermas._sementes?.linhas){           // as linhas redesenhadas que ficam continuam valendo; as apagadas saem
-      const linhas=Object.fromEntries(Object.entries(o.bermas._sementes.linhas).filter(([g])=>+g<=gMax));
-      const finais=Object.fromEntries(Object.entries(o.bermas._sementes.finais||{}).filter(([g])=>linhas[g]));
-      if(Object.keys(linhas).length)o.bermas._sementes={v:1,linhas,...(Object.keys(finais).length?{finais}:{})};else delete o.bermas._sementes;
-    }
   }
   for(const ck of filhos) delete objs[ck];
   o.retomarPartida=true;
@@ -3513,7 +3185,7 @@ function zeraBloco(o){
   o.bermas={}; o.ovMeta=null;
   o.prm=null; o.z0=0; o.paiDe=null; o.comoPe=false; o.comoCrista=false;
   o.retornos=[];
-  o.solto=0;o._apoio=null;o.retomarPartida=false;
+  o.solto=0;o._apoio=null;o.retomarPartida=false;o.retornoDaChegada=null;
   return o;
 }
 // apaga a CADEIA inteira de limites e devolve os dois blocos-raiz ao estado
@@ -6656,9 +6328,8 @@ function ajustaAfastamentosDasBancadas(aneis,corredores,p,bermas,travas,livre=fa
     const originais=aneis.map(a=>a.P);
     for(let g=1;g<aneis.length;g++){
       const a=aneis[g],anterior=aneis[g-1],h=Math.abs(a.z-anterior.z);
-      // (a linha editada — semente — é a borda de uma berma de largura livre: não volta à paralela da de fora)
       if((antesDaBoca && antesDaBoca[g-1]===anterior.P) || (podeMover && !podeMover(g)) || a.projecaoEntrada || travas.some(t=>t?.g===g && t.P && (!t.solta || !livre)) ||
-         (h<1e-7 && (a.ov || a.semente || bermas?.[g]?.length)))continue;
+         (h<1e-7 && (a.ov || bermas?.[g]?.length)))continue;
       const dist=h<1e-7 ? p.berma : h/tanFace;
       if(!(dist>0.02 && Number.isFinite(dist)))continue;
       const locais=corredores.filter(c=>Math.abs(c.zFim-a.z)<1e-5 ||
@@ -7741,24 +7412,12 @@ function geraPartidaNaBancada(d,rota,p,tipo,travas,externo,antesDaSaida,usarApoi
   if(fracao>1e-7 && fracao<1-1e-7)prm.primeiraAltura=Math.abs(altura)*(1-fracao);
   let ancora=pontoDaLinha(base,rota.ponto);
   const ext=false;
+  delete prm.saidaDeRetorno; // a saída herdada pertence apenas à pista que continua o retorno
   const geraLocal=()=>geraDesignUnitario(base,prm,tipo,ancora,{},null,rota.retornos||[],ext);
-  /* As linhas editadas (d.sementesDasLinhas, postas por geraDesign) entram também na cadeia desta rampa: sem
-     isso a pista era traçada sobre os afastamentos nominais da linha de partida e, onde a pessoa alargou uma
-     berma, ficava no ar. A cadeia sem rampa roda primeiro: é ela que diz o que cada linha seria sem a edição. */
-  let nominalComSementes=null;
-  if(d.sementesDasLinhas && rota.fracao==null && !alvo){
-    const S=[];
-    for(const [gg,L] of Object.entries(d.sementesDasLinhas)){ const j=+gg-g; if(j>0 && aneis[+gg] && L?.length>=3) S[j]={E:L,F:!!d.finaisDasLinhas?.[gg]}; }
-    if(S.length){
-      prm.sementesDaPartida=S;
-      nominalComSementes=geraDesignCompleto(base,{...prm,rampaOn:false},tipo,ancora,{},null,[],ext).aneis.slice().reverse();
-    }
-  }
   let local=geraLocal();
   const apoios=rota.fracao==null && d.corredores.length && usaParedeDeOutraRampa(aneis,local,zPartida,tp)
     ? aneis.slice(g) : null;
   if(apoios){
-    delete prm.sementesDaPartida;nominalComSementes=null;
     // As alças colineares identificam os vértices de edição do modelo completo.
     // A numeração local da pista é independente e não altera esses vértices.
     prm.apoiosDaRampa=apoios.map(a=>quinasDoContorno(a.P).map(q=>({x:q.x,y:q.y})));
@@ -7782,7 +7441,7 @@ function geraPartidaNaBancada(d,rota,p,tipo,travas,externo,antesDaSaida,usarApoi
   if(!local.corredores.length && guia)return geraPartidaNaBancada(d,rota,p,tipo,travas,externo,antesDaSaida,false,conservar);
   if(!local.corredores.length)return {id:rota.id,...rota.ponto,g,pendente:true,
     motivo:' O ponto foi guardado. Ajuste a geometria da pista ou reposicione a partida.'};
-  const nominal=(alvo?aneis.slice(g):apoios) || nominalComSementes || geraDesignCompleto(base,{...prm,rampaOn:false},tipo,ancora,{},null,[],ext).aneis.slice().reverse();
+  const nominal=(alvo?aneis.slice(g):apoios) || geraDesignCompleto(base,{...prm,rampaOn:false},tipo,ancora,{},null,[],ext).aneis.slice().reverse();
   if(rota.sem?.length){
     const intervalos=rota.sem.map(f=>({de:f.de-Math.abs(zPartida),ate:f.ate-Math.abs(zPartida)}));
     aplicaFaixasSemRampa(local,intervalos,prm,rota.retornos||[],(d,faixas)=>
@@ -7945,20 +7604,6 @@ function ligaPesEntreLances(d,p,tipo,travas,externo){
   if(mudou)atualizaMedidasDasBancadas(d);
   return d;
 }
-/* As linhas que entram como sementes na cadeia de uma rampa de bancada: as editadas (bermas._sementes) e, com
-   elas, o contorno das congeladas, como o gerador as usa. Sem linha editada nada muda (null). */
-function linhasParaAsPartidas(bermas,fixas,d){
-  const L=bermas?._sementes?.linhas;
-  if(!L || !Object.keys(L).length)return null;
-  const out={},aneis=d.aneis.slice().reverse();
-  for(const [g,P] of Object.entries(L))if(P?.length>=3)out[g]=P;
-  for(const t of fixas){
-    const a=aneis[t?.g],ant=aneis[t?.g-1];
-    if(!a || !ant || !(t.S?.length>=4) || t.nova)continue;
-    if(Math.abs(a.z-ant.z)<1e-9)out[t.g]=t.S;      // borda de dentro de uma berma: o contorno gravado vale sempre
-  }
-  return out;
-}
 function geraDesign(base,p,tipo,anc,bermas,trava,retornos,externo=true,entrada=null,antesDaSaida=null,destinoDoFilho=null){
   const config=bermas?._rampas;
   const finaliza=d=>ligaPesEntreLances(d,p,tipo,trava,externo);
@@ -7969,7 +7614,7 @@ function geraDesign(base,p,tipo,anc,bermas,trava,retornos,externo=true,entrada=n
      mesma em todas as linhas — os desenhos gravados tinham ali talude e berma fora da medida. */
   const versaoPartidas=livre?.parametrico===false && config.itens.length ? VERSAO_PARTIDAS_MANUAL : trava || destinoDoFilho || config.itens.some(r=>r.chegadaCongelada) ? 12 :
     config.itens.length+Number(!!config.principal)>1 ? 11 : 10;
-  const prm={...p,...(config.opcoesPrincipal||{}),rampaOn:p.rampaOn && config.principal};
+  const prm={...p,...(config.opcoesPrincipal||{}),...(p.saidaDeRetorno?opcoesDaPista(p):{}),rampaOn:p.rampaOn && (config.principal||!!p.saidaDeRetorno)};
   const ajustes={...bermas};delete ajustes._rampas;
   const fixas=Array.isArray(trava)?trava:(trava?[trava]:[]);
   const sementes=fixas.map(t=>t?.P && t.PsemPartidas?{...t,P:t.PsemPartidas}:t);
@@ -7995,9 +7640,6 @@ function geraDesign(base,p,tipo,anc,bermas,trava,retornos,externo=true,entrada=n
   if(p.rampaOn){
     const filho=destinoDoFilho?.(d,p,tipo);
     const foto=livre?.design;
-    const linhasEditadas=linhasParaAsPartidas(ajustes,fixas,d);
-    if(linhasEditadas){Object.defineProperty(d,'sementesDasLinhas',{value:linhasEditadas,enumerable:false,configurable:true});
-      Object.defineProperty(d,'finaisDasLinhas',{value:bermas._sementes?.finais||null,enumerable:false,configurable:true});}
     for(const item of config.itens){
       // A fotografia gravada no congelamento permite distinguir uma pista
       // já existente de outra criada depois, inclusive em arquivos antigos.
@@ -8017,7 +7659,6 @@ function geraDesign(base,p,tipo,anc,bermas,trava,retornos,externo=true,entrada=n
       }catch(e){d.avisos.push('R'+item.id+' · '+e.message);}
     }
   }
-  delete d.sementesDasLinhas;delete d.finaisDasLinhas;
   for(const t of fixas){
     if(!t?.P || t.solta || t.nova)continue;
     const a=anelDaGeracao(d,t.g);if(!a)continue;
@@ -8042,7 +7683,7 @@ function geraDesignUnitario(base0, p, tipo, anc0, bermas, trava, retornos, acess
   const livre=bermas?._edicaoLivre;
   if(resultado.bancadasSemRampa && livre?.v===1 && !livre.design?.bancadasSemRampa &&
     livre.chave===chaveEdicaoLivre(base0,p,tipo,anc0,retornos))livre.design=JSON.parse(JSON.stringify(resultado));
-  if(!acessoExterno){
+  if(!acessoExterno && !p.saidaDeRetorno){
     abreTracoNoR(resultado,p.rampaOn);
     if(p.rampaOn)concordaSaidaDaRampa(resultado,p,bermas,trava,antesDaSaida);
   }
@@ -8142,26 +7783,6 @@ function geraDesignCompleto(base0, p, tipo, anc0, bermas, trava, retornos, acess
   // bancada.
   let ancProx=null;
   const rampaOn = p.rampaOn && p.rampaG>0;
-  /* LINHAS EDITADAS SÃO SEMENTES (21/12/2026, "tem que sempre respeitar as linhas que eu modifiquei para ele
-     recomeçar o desenho a partir dali"). bermas._sementes.linhas[g] é a borda de dentro de uma berma como a
-     pessoa a deixou (sem o recorte da rampa): a linha nasce dela, e tudo o que vem depois é o afastamento exato
-     dela — só a largura daquela berma varia, o talude nunca. No cálculo de uma rampa que parte de uma bancada
-     (p.sementesDaPartida) a mesma linha entra com o que a rampa já fez nas linhas de antes (o patamar de um
-     retorno): o que a cadeia da rampa tem de diferente da cadeia sem rampa é recortado dela. */
-  const sementes=p.sementesDaPartida || (!rampaOn && bermas._sementes?.linhas ?
-    Object.fromEntries(Object.entries(bermas._sementes.linhas).map(([g,L])=>[g,{E:L,F:!!bermas._sementes.finais?.[g]}])) : null);
-  const sementeEm=g=>{ const s=sementes?.[g]; return s?.E?.length>=3 && !travaEm(g) ? s : null; };
-  const linhaDaSemente=(s,natural)=>{
-    const E=s.E.map(q=>({x:q.x, y:q.y, si:q.si}));
-    if(!rampaOn){ s.natural=natural; return E; }
-    /* Semente FINAL (bermas._sementes.finais): a linha já é a que fica na tela, com o patamar do retorno. A cadeia
-       faz as contas do retorno sobre a linha natural (o gancho sai do lado de fora, que não mudou) e depois põe
-       a semente no lugar da linha e do esqueleto: não entalha de novo. */
-    if(s.F) return natural;
-    if(!s.natural || mesmoTracado(s.natural,natural)) return E;
-    let Q=E; try{ Q=combinaBancada(E,s.natural,natural); }catch(e){ Q=E; }
-    return Q!==E && Q.length>=4 && areaAssinada(Q)>0 ? Q.map(q=>({x:q.x, y:q.y, si:q.si})) : E;
-  };
   // R FIXO: projetado uma única vez sobre a linha desenhada — editar o
   // limite longe do R não move a entrada da rampa
   let anc = anc0 ? {x:anc0.x,y:anc0.y} : {x:E[0].x, y:E[0].y};
@@ -8187,6 +7808,12 @@ function geraDesignCompleto(base0, p, tipo, anc0, bermas, trava, retornos, acess
      retBoca = a saída do último gancho, de onde a janela da rampa passa a começar (o lado de topo — ver
      portalDoRetorno em anelComRampaInt); guiaRet = o apoio do primeiro lance depois dele (guiaDoRetorno). */
   let dirAtual=p.dir, retBoca=null, guiaRet=null;
+  if(p.saidaDeRetorno){
+    const r=p.saidaDeRetorno;
+    retBoca={T0:r.T0,N:r.N,tT:r.T,A1:r.A1,k1:r.k1};
+    guiaRet=guiaDoRetorno(Sk0,r.P0,dirAtual);
+    if(!guiaRet)throw Error('A linha de continuação não comporta a saída do retorno.');
+  }
   const primeirasBocas=new Map(), gPartida=Sk0===E?0:1;
   const portalDe=(S, passo)=>{
     if(voltas>0) return null;
@@ -8426,7 +8053,7 @@ function geraDesignCompleto(base0, p, tipo, anc0, bermas, trava, retornos, acess
       // MENOR que a pedida (aparecia 5% num projeto de 10%). A inclinação tem de
       // ser constante em toda a continuidade da rampa — então a boca já desce no
       // gradiente nominal, e o que a torna acessível é o CHANFRO, não um patamar.
-      const niIni=arestaFim ? arestaFim.dir : null;
+      const niIni=arestaFim ? arestaFim.dir : (partiuDoRetorno ? retBoca.N : null);
       // largura CHEIA em todo trecho: quem dá o acesso é a boca de fora
       let guiaChegada=null;
       if(p.limiteDaChegada && rest-h<1e-6){
@@ -8573,11 +8200,11 @@ function geraDesignCompleto(base0, p, tipo, anc0, bermas, trava, retornos, acess
     if(corr){ corredores.push(corr); if(avisoTrecho) avisos.push(avisoTrecho); }
     // há retorno marcado neste lance?
     const marca=(corr && marcas.length) ? marcaDoLance(corr) : null;
-    if(marca){ marca.usada=true; if(!(rest-h>1e-6)) marca.nota='é o último lance da rampa: não há bancada depois dele'; }
+    if(marca) marca.usada=true;
     // só agora a âncora avança: os cortes de anel deste banco já usaram o fim real
     if(ancProx){ anc=ancProx; ancProx=null; }
     z=zB; rest-=h; Hef+=h;
-    if(rest>1e-6){
+    if(rest>1e-6 || marca){
       // berma UNIFORME e contínua — a rampa corre na face, não sobre a berma
       // (se a string foi editada, a cadeia regenera a partir dela)
       // a berma pode ter LARGURA EDITADA em janelas locais; fora delas é nominal
@@ -8608,14 +8235,10 @@ function geraDesignCompleto(base0, p, tipo, anc0, bermas, trava, retornos, acess
       const edB=bermas[aneis.length];
       // a PRÓPRIA congelada nasce do esqueleto gravado (não só o que vem depois
       // dela): senão ela mesma andava ~1,3 m junto com a linha desenhada
-      const semAqui=sementeEm(aneis.length);
-      const vF=semAqui?.F && rampaOn ? semAqui.E.map(q=>({x:q.x, y:q.y, si:q.si})) : null;
       const SkC2=(tAqui && tAqui.S && tAqui.S.length>=4)
         ? tAqui.S.map(q=>({x:q.x, y:q.y, si:q.si}))
-        : semAqui ? linhaDaSemente(semAqui, offsetBermaVar(SkP, p.berma, edB))
         : (retBoca ? null : p.apoiosDaRampa?.[aneis.length]) || offsetBermaVar(SkP, p.berma, edB);
       if(tAqui && tAqui.S && tAqui.S.length>=4 && !tAqui.alvo) Eref=SkC2;   // só nas juntas (❄); a trava da tecla F (que tem .alvo) fica como era
-      if(semAqui && !rampaOn) Eref=SkC2;   // e nas linhas editadas: daqui para dentro os vértices são os dela
       // ">" estrito: berma 0 dá área IGUAL (offset nulo) e é válida
       if(SkC2.length<4 || perimetro(SkC2)<minPer || areaAssinada(SkC2)<=0 ||
          Math.abs(areaAssinada(SkC2))>Math.abs(areaAssinada(SkP))*(1+1e-9)){ truncou=true; gargalo=gargalo||achaGargalo(SkP); break; }
@@ -8658,7 +8281,7 @@ function geraDesignCompleto(base0, p, tipo, anc0, bermas, trava, retornos, acess
           avisos.push('Projeção da entrada: não foi possível encaixar a face da rampa nesta bancada sem alterar o restante; reposicione R.');
         if(rt.ent) ancBoca=rt.ent;
       }else{
-        C2=semAqui ? SkC2.map(q=>({x:q.x, y:q.y, si:q.si})) : offsetU(Pb, -p.berma);
+        C2=offsetU(Pb, -p.berma);
       }
       if(C2.length<4){ truncou=true; gargalo=gargalo||achaGargalo(SkP); break; }
       C2=garanteDentro(Pb, C2, Math.min(0.3, p.berma*0.5));
@@ -8731,7 +8354,7 @@ function geraDesignCompleto(base0, p, tipo, anc0, bermas, trava, retornos, acess
           }
         }
       }
-      if(vF){ C2=vF; if(retorno) retorno.Sk=vF.map(q=>({x:q.x, y:q.y, si:q.si})); }
+      if(rest<=1e-6 && !retorno)break;
       if(retorno){
         const R=retorno.g.retorno;
         retorno.g.indiceDoRetorno=retorno.i;
@@ -8742,8 +8365,8 @@ function geraDesignCompleto(base0, p, tipo, anc0, bermas, trava, retornos, acess
         arestaFim={b1:{x:R.P0.x, y:R.P0.y}, dir:{x:R.N.x, y:R.N.y}};
         retBoca={T0:{x:R.T0.x, y:R.T0.y}, N:{x:R.N.x, y:R.N.y}, tT:{x:R.T.x, y:R.T.y}, A1:{x:R.A1.x, y:R.A1.y}, k1:R.k1};
       }
-      aneis.push({P:C2, z:zB, tp:tpE, ov: (edB && edB.length) ? "edit" : false, ...(semAqui ? {semente:true} : {}),
-        Sk:retorno ? retorno.Sk.map(q=>({x:q.x, y:q.y, si:q.si})) : (vF||SkC2),projecaoEntrada:projecaoCrista,
+      aneis.push({P:C2, z:zB, tp:tpE, ov: (edB && edB.length) ? "edit" : false,
+        Sk:retorno ? retorno.Sk.map(q=>({x:q.x, y:q.y, si:q.si})) : SkC2,projecaoEntrada:projecaoCrista,
         // estado da RAMPA neste ponto: sem congelar isto, a rampa se re-assenta
         // quando a linha externa muda e ARRASTA a string congelada junto (ela
         // andava 27 m mesmo com o esqueleto fixo)
@@ -8790,7 +8413,7 @@ function geraDesignCompleto(base0, p, tipo, anc0, bermas, trava, retornos, acess
             if(!(tSeed.est.bocaR && tSeed.est.tBoca)){ bocaR=null; tBoca=null; }
           }
         }
-      }else Sk = retorno ? retorno.Sk : (vF||SkC2);
+      }else Sk = retorno ? retorno.Sk : SkC2;
       // a guia do lance que sai do gancho (a linha de onde ele parte é a que acabou de virar semente)
       guiaRet=(rampaOn && retBoca && (retorno || (tSeed && tSeed.est && tSeed.est.retorno))) ? guiaDoRetorno(Sk, anc, dirAtual) : null;
     }
@@ -9180,6 +8803,77 @@ function limitaPaisNasContinuacoes(){
     if(pai.ovMeta)pai.ovMeta={...pai.ovMeta,H:altura};
   }
 }
+// A referência gravada é à pista do pai. O gancho é reconstruído sobre
+// a aresta de chegada atual, inclusive ao reabrir ou deslocar o projeto.
+function patamarNaChegada(k,numero,raio){
+  const o=objs[k],pai=objs[o.paiDe],d=pai?.design;
+  const pista=d?.corredores.findLast(c=>!c.gancho && numeroDaPista(c)===numero && Math.abs(c.zFim-o.z0)<1e-5);
+  if(!pista)return {erro:'Esta pista já não chega à cota da linha de continuação.'};
+  const limite=d.aneis.find(a=>Math.abs(a.z-o.z0)<1e-5 && a.tp===(tipoDe(k)==='pilha'?'crista':'pe'));
+  if(!limite)return {erro:'A linha de chegada não foi encontrada nesta bancada.'};
+  const opt=opcoesDaRampa(o.paiDe,numero),b1=pista.borda1.at(-1),b2=pista.borda2.at(-1);
+  const W=Math.hypot(b2.x-b1.x,b2.y-b1.y),T=pista.centro.at(-1),A=pista.centro.findLast(q=>Math.hypot(q.x-T.x,q.y-T.y)>.1);
+  if(!A||W<1e-6)return {erro:'O lance não tem uma aresta de chegada válida.'};
+  const dir=(T.x-A.x)*(b2.y-b1.y)-(T.y-A.y)*(b2.x-b1.x)>0?1:-1;
+  // Na chegada a uma linha congelada a borda interna da estrada pode
+  // coincidir com a string. Considerar também a largura já ocupada pela
+  // seção de chegada. O patamar continua limitado pela bancada anterior.
+  const fora=q=>dentroDe(limite.P,q)?0:distAoAnel(limite.P,q);
+  const recuo=Math.max(fora(b1),fora(b2));
+  const anterior=d.aneis.slice(d.aneis.indexOf(limite)+1).find(a=>Math.abs(a.z-o.z0)>1e-5);
+  const pistaExterior=recuo>.05 && recuo<=W+.05 && distAoAnel(limite.P,b2)<.05;
+  const exterior=pistaExterior && anterior?anterior.P:limite.P;
+  const volta=retornoDaRampa(garanteCCW(o.base),exterior,pista,raio??opt.raioMin,0,dir,
+    3*Math.abs(pista.zFim-pista.zIni)/Math.max(.0001,opt.rampaG/100));
+  if(volta.erro)return volta;
+  return {...volta,dir:-dir};
+}
+function desenhoComRetornoNaChegada(k,p,gerar){
+  const o=objs[k],ligacao=o.retornoDaChegada;
+  if(!ligacao || !p.rampaOn)return gerar(o.base,p,o.anc);
+  const numero=ligacao.numero,volta=patamarNaChegada(k,numero,p.raioMin);
+  if(volta.erro){
+    const d=gerar(o.base,{...p,rampaOn:false},o.anc);
+    d.avisos.push('Retorno na chegada: '+volta.erro);return d;
+  }
+  const saida=volta.g.retorno;
+  const d=gerar(volta.P,{...p,dir:volta.dir,saidaDeRetorno:saida},saida.P0);
+  for(const c of d.corredores)if(c.idPartida==null)c.numeroRampa=numero;
+  volta.g.retornoNaChegada=true;volta.g.numeroRampa=numero;
+  d.corredores.unshift(volta.g);
+  Object.assign(d,medidasDaRampa(d.corredores,p,d.avisos));
+  return d;
+}
+function alternaRetornoNaChegada(hit){
+  if(!hit)return false;
+  let filho;
+  if(hit.c.retornoNaChegada)filho=hit.k;
+  else if(!hit.c.gancho){
+    const numero=numeroDaPista(hit.c),d=objs[hit.k].design;
+    if(hit.c!==d.corredores.findLast(c=>!c.gancho&&numeroDaPista(c)===numero))return false;
+    filho=alvos().find(k=>objs[k].paiDe===hit.k && Math.abs(objs[k].z0-hit.c.zFim)<1e-5);
+  }
+  if(!filho)return false;
+  const o=objs[filho],numero=numeroDaPista(hit.c);
+  const remover=o.retornoDaChegada?.numero===numero;
+  const prm=o.prm||parametrosDe(filho);
+  if(!remover){
+    const ensaio=patamarNaChegada(filho,numero,prm.raioMin);
+    if(ensaio.erro){mostraNota('Retorno: '+ensaio.erro,true);return true;}
+  }
+  const anterior=o.retornoDaChegada,ativo=blocoAtivo;
+  marcaHistorico();
+  o.retornoDaChegada=remover?null:{numero,ligadaAntes:anterior?.ligadaAntes??prm.rampaOn};
+  o.prm={...prm,rampaOn:remover?anterior.ligadaAntes:true};
+  blocoAtivo=filho;blocoParaPainel();regen();
+  if(!remover && !o.design?.corredores.some(c=>c.retornoNaChegada)){
+    const motivo=o.erro||'A curva não cabe nesta bancada.';
+    o.retornoDaChegada=anterior;o.prm=prm;blocoAtivo=ativo;blocoParaPainel();regen();mostraNota(motivo,true);return true;
+  }
+  mostraNota(remover?'Retorno removido.':'Retorno na chegada de R'+numero+
+    (parametrosDe(filho).H>0?' · a rampa continua pela saída da curva.':' · aumente o nº de bancadas para continuar da saída.'));
+  return true;
+}
 function entradaHerdadaDoBloco(k,pk,D=objs[objs[k]?.paiDe]?.design){
   const o=objs[k],pai=objs[o?.paiDe],entrada=D?.entradaProjecao,
     fundo=D?.aneis?.[0];
@@ -9292,17 +8986,17 @@ function regen(aposGerar){
     o._estruturaMudou=!!(o.ovMeta && (o.ovMeta.H!==meta.H || o.ovMeta.banco!==meta.banco));
     if(o._estruturaMudou && Object.keys(o.bermas).length){
       const tinhaBermas=Object.keys(o.bermas).some(k=>/^\d+$/.test(k));
-      const {_semRampa,_rampas,_sementes}=o.bermas;
-      // as linhas que a pessoa redesenhou continuam valendo quando só o nº de bancadas muda (a geração é a mesma)
-      const sementes=_sementes?.linhas && o.ovMeta.banco===meta.banco ? {_sementes} : {};
-      o.bermas={...(_semRampa?{_semRampa}:{}),...(_rampas?{_rampas}:{}),...sementes};
+      const {_semRampa,_rampas}=o.bermas;
+      o.bermas={...(_semRampa?{_semRampa}:{}),...(_rampas?{_rampas}:{})};
       if(tinhaBermas)avisoOv="bermas editadas descartadas (a estrutura de bancos mudou)";
     }
     o.ovMeta=meta;
     if(o.base && o.base.length>=3){
       // bloco descongelado: é levado junto com a linha em que se apoia (ver "O LIMITE DE UM BLOCO DE CONTINUAÇÃO…")
       preparaApoiosDaRampaApagada(k,pk);
-      const gera=()=>geraDesign(o.base, pk, tipoDe(k), o.anc, o.bermas, travaDe(k), o.retornos,!objs[o.paiDe]?.base?.length,entradaHerdadaDoBloco(k,pk),(d,saida)=>preparaSaidaNoBloco(k,d,saida),destinoDaContinuacao(k));
+      const gera=()=>desenhoComRetornoNaChegada(k,pk,(base,p,anc)=>geraDesign(base,p,tipoDe(k),anc,o.bermas,travaDe(k),o.retornos,
+        !objs[o.paiDe]?.base?.length,p.saidaDeRetorno?null:entradaHerdadaDoBloco(k,p),
+        (d,saida)=>preparaSaidaNoBloco(k,d,saida),destinoDaContinuacao(k)));
       try{
         const gs=geraSeguindo(k, gera, lensAntes[k]);
         if(gs.motivo) naoSeguiram.push({k, motivo:gs.motivo}); else if(gs.levou) seguiram.push(k);
@@ -9429,6 +9123,7 @@ function estadoAtual(){
     bl[k]={b:o.base, a:o.anc, o:o.bermas, m:o.prm||null, z:o.z0||0,
            pd:o.paiDe||null, cp:!!o.comoPe, cc:!!o.comoCrista, rt:o.retornos||[]};
     if(o.retomarPartida)bl[k].retomarPartida=true;
+    if(o.retornoDaChegada)bl[k].retornoDaChegada=o.retornoDaChegada;
     if(o.solto) bl[k].sl=1;        // bloco descongelado (só quando é: o instantâneo dos demais desenhos não muda)
   }
   return JSON.stringify({
@@ -9454,7 +9149,7 @@ function aplicaEstado(txt,retomarTrava=false){
       o.base=b.b; o.anc=b.a; o.bermas=b.o||{};
       o.prm=b.m||null; o.z0=b.z||0; o.paiDe=b.pd||null;
       o.comoPe=!!b.cp; o.comoCrista=!!b.cc; o.retornos=b.rt||[];
-      o.retomarPartida=!!b.retomarPartida;
+      o.retomarPartida=!!b.retomarPartida;o.retornoDaChegada=b.retornoDaChegada||null;
       o.solto=b.sl?1:0; o._apoio=null;      // a linha de apoio é tirada de novo do desenho: reabrir e desfazer não movem nada
       o.design=null; o.erro=null; o.ovMeta=null;
     }
@@ -10329,7 +10024,29 @@ function agendaInteracao(pintar=false){
     if(pintarAgora)redesenha();
   });
 }
+function resolveGestoDeEdicao(ed,previa){
+  const base=ed.tipo==='base' || ed.tipo==='linha' && ed.base;
+  const idx=base?objs[ed.alvo].design.aneis.length-1:ed.idx;
+  const destino=ed.tipo==='linha'?ed.destino:ed.work[base?ed.idx:ed.vi];
+  return arrastaEdicaoLivre(ed.alvo,idx,ed.lado||null,ed.tipo==='anel'?ed.orig[ed.vi].si:null,
+    ed.p0,destino,base?ed.work:null,ed.tipo==='linha'&&!base?ed.work:null,previa);
+}
 function redesenha(){
+  const ed=editando;
+  if(!ed?.arrastou || !ed.work || !objs[ed.alvo]?.design)return desenhaCenaCava();
+  const r=ed.previa || (ed.previa=resolveGestoDeEdicao(ed,true));
+  const originais=new Map();
+  // A troca só dura a pintura síncrona. Histórico, snap e salvamento leem o modelo confirmado.
+  try{
+    for(const [k,o] of r.planos||[]){originais.set(k,objs[k]);objs[k]=o;}
+    editando=null;
+    desenhaCenaCava();
+  }finally{
+    for(const [k,o] of originais)objs[k]=o;
+    editando=ed;
+  }
+}
+function desenhaCenaCava(){
   pinturaPendente=false;
   if(quadroInteracao&&!cursorPendente){cancelAnimationFrame(quadroInteracao);quadroInteracao=0;}
   const dpr=window.devicePixelRatio||1;
@@ -10540,7 +10257,7 @@ const DICAS={
   editar:"Arraste um vértice para movê-lo. Dois cliques ou toques no vértice apagam o ponto. O + insere um vértice. Para deslocar um limite congelado ou novo, arraste pelo segmento. Ctrl+Z desfaz.",
   rampa:"toque em qualquer ponto de um pé da DCE ou de uma crista da cava ou sobre uma pista para adicionar uma rampa. Para criar outra no mesmo marcador, mantenha pressionado. Para mover uma partida, toque no R e depois na linha",
   apagarRampa:"Toque na pista para apagar a rampa até as linhas congeladas mais próximas. Sem linha intermediária congelada, será apagada a rampa deste bloco.",
-  retorno:"toque no LANCE em que a rampa deve retornar · ela vira no fim desse lance (gancho plano) e segue no sentido contrário · o raio do painel é o raio INTERNO da curva · toque no gancho para remover",
+  retorno:"toque no lance, inclusive na chegada de um trecho encerrado · ela vira no fim desse lance (gancho plano) e segue no sentido contrário · o raio do painel é o raio INTERNO da curva · toque no gancho para remover",
   medir:"toque nos pontos para medir a distância · ↺ no painel Régua desfaz o último · Esc limpa · ✕ fecha a régua",
   selpoly:"clique os vértices do polígono de seleção · feche no primeiro ponto, com Enter ou duplo clique · Esc cancela",
 };
@@ -11088,6 +10805,7 @@ cv.addEventListener("pointerdown", e=>{
        patamar da bancada, e dali para cima (para baixo, na cava) segue no sentido contrário. Tocar no gancho —
        ou de novo no ponto marcado — remove o retorno. Vale para a rampa principal e para cada rota (R1, R2…). */
     const hit=rampaNoPonto(q,foiToque(e)?15:9),o=hit && objs[hit.k],rota=o?.bermas?._rampas?.itens.find(r=>r.id===hit.c.idPartida);
+    if(alternaRetornoNaChegada(hit))return;
     if(hit && (rota || hit.c.idPartida==null)){
       const pontos=rota ? (rota.retornos??=[]) : (o.retornos??=[]), nome=rota ? ' de R'+rota.id : '';
       const daRampa=c=>c.gancho && (rota ? c.idPartida===rota.id : c.idPartida==null);
@@ -11583,7 +11301,6 @@ cv.addEventListener("pointermove", e=>{
       const move=q=>({...q,x:q.x+dx,y:q.y+dy});
       editando.destino=p;editando.work=editando.orig.map(move);
       if(editando.base && editando.visOrig!==editando.orig) editando.viewWork=editando.visOrig.map(move);
-      if(!editando.base)objs[editando.alvo].design.aneis[editando.idx].P=editando.work;
     }else if(editando.tipo==="anel"){
       // move SÓ o vértice pego — a string selecionada tem os vértices da linha
       // desenhada, então editar uma string é igual a editar a linha externa
@@ -11595,7 +11312,6 @@ cv.addEventListener("pointermove", e=>{
       for(let j=0;j<editando.orig.length;j++) editando.work[j]=editando.orig[j];
       const alvo=voltaAoPontoDoArraste(editando,gA,e);
       editando.work[editando.vi]={...editando.orig[editando.vi],x:alvo.x,y:alvo.y};
-      objs[editando.alvo].design.aneis[editando.idx].P=editando.work;
     }else{
       const origem=editando.cursor0||editando.p0,
         exB=editando.exclui||(editando.exclui=blocosQueAndamCom(editando.alvo)),
@@ -11605,6 +11321,7 @@ cv.addEventListener("pointermove", e=>{
       editando.work[editando.idx]={...editando.work[editando.idx],x,y};
       if(editando.viewWork)for(const p of editando.viewWork)if(p.si===editando.idx){p.x=origem.x+x-editando.p0.x;p.y=origem.y+y-editando.p0.y;}
     }
+    editando.previa=null;
     agendaInteracao(true); return;
   }
   if(ferramenta==="rampa" && !maoTemp && !e.buttons){
@@ -11621,12 +11338,6 @@ cv.addEventListener("pointermove", e=>{
   }
   if(desenho && desenho.pts.length) agendaInteracao(true);
 });
-function restauraPrevia(ed){
-  if(ed?.tipo==="anel" || (ed?.tipo==="linha" && !ed.base)){
-    const r=objs[ed.alvo]?.design?.aneis[ed.idx];
-    if(r && r.P===ed.work)r.P=ed.orig;
-  }
-}
 function apagaVerticeSobCursor(e){
   if(ambosLadosFixos())return false;
   let destino=ladoDaSelecao()?null:verticeDeBaseSobCursor(e);
@@ -11685,7 +11396,7 @@ cv.addEventListener("pointerup",e=>{
   }
   const ed=editando;
   if(!ed || ed.pointerId!==e.pointerId)return;
-  restauraPrevia(ed);editando=null;
+  editando=null;
   if(ed.tipo==="floco"){
     if(!ed.arrastou && Math.hypot(e.offsetX-ed.sx,e.offsetY-ed.sy)<3)ed.acao();
     return;
@@ -11709,8 +11420,7 @@ cv.addEventListener("pointerup",e=>{
   const idx=base?(o.design?.aneis?.length||0)-1:ed.idx;
   let r;
   if(idx<0 && base){o.base=ed.work;r={ok:true};}
-  else r=arrastaEdicaoLivre(ed.alvo,idx,ed.lado||null,ed.tipo==="anel"?ed.orig[ed.vi].si:null,
-    ed.p0,destino,base?ed.work:null,ed.tipo==="linha"&&!base?ed.work:null);
+  else r=resolveGestoDeEdicao(ed,false);
   if(r.ok){
     marcaHistorico();
     ultimaEdicao=ed.tipo==="linha"?"Linha deslocada.":ed.insercao?"Vértice inserido.":
@@ -11728,7 +11438,7 @@ function cancelaArrasteCava(e){
     arrasto=null;cv.classList.remove("arrastando");
   }
   if(editando && (id==null || editando.pointerId===id)){
-    restauraPrevia(editando);editando=null;encaixeMarca=null;ultimoToqueVertice=null;
+    editando=null;encaixeMarca=null;ultimoToqueVertice=null;
     redesenha();
   }
 }

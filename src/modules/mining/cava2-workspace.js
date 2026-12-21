@@ -1265,7 +1265,7 @@ function listaMdtsValidos(){return typeof S==='undefined'?[]:(S.rasters||[]).fil
 function limitesMdt(R){
   if(!R)return null;
   try{
-    const st=R._st||(typeof rasterStats==='function'?(R._st=rasterStats(R.d)):null),mn=+st?.mn,mx=+st?.mx;
+    const st=R._st||(typeof rasterStats==='function'?(R._st=rasterStats(R.d)):null),mn=+(st?.mnAbs??st?.mn),mx=+(st?.mxAbs??st?.mx);
     if(Number.isFinite(mn)&&Number.isFinite(mx)&&mx>=mn)return {min:mn,max:mx};
   }catch(e){}
   const z=R.d?.z||[];let min=Infinity,max=-Infinity;
@@ -2233,7 +2233,7 @@ async function preparaSolidoDoRecorte(d, R, grid, C, current, cura=null){
     for(let i=0;i<nc;i++){
       const k=row+i;
       if(!Number.isFinite(z[k]))continue;
-      if(!kept(i,j)){if(!(cura&&cura.at(xll+(i+.5)*cs,y)>0))z[k]=NaN;continue;}
+      if(!kept(i,j)){if(!(cura&&mask.permiteRestauro(i,j)&&cura.at(xll+(i+.5)*cs,y)>0))z[k]=NaN;continue;}
       const bottom=cava2CotaMdt(R.d,xll+(i+.5)*cs,y),v=z[k];
       terrainZ[k]=bottom;
       volume+=Math.abs(v-bottom)*area;cells++;zmin=Math.min(zmin,v,bottom);zmax=Math.max(zmax,v,bottom);
@@ -2390,7 +2390,10 @@ async function executaCorteMdtAtual(forcar,novaRevisao,treeDestination){
   const produto=await preparaSolidoDoRecorte(d,R,grid,C,current,cura);
   if(!current())throw Error('O desenho mudou durante o recorte.');
   // onde a interseção foi apagada as cristas, pés e rampas passam inteiros, como a superfície
-  C.features=linhasDoSolido(C,grid,cura?{cobre:(x,y)=>produto.mask.cobre(x,y)||cura.at(x,y)>0}:produto.mask);
+  C.features=linhasDoSolido(C,grid,cura?{cobre(x,y){
+    const i=Math.floor((x-grid.xll)/grid.cs),j=Math.floor((y-grid.yll)/(grid.csy||grid.cs));
+    return i>=0&&j>=0&&i<grid.nc&&j<grid.nr&&Number.isFinite(grid.z[(grid.nr-1-j)*grid.nc+i]);
+  }}:produto.mask);
   if(!C.features.length)throw Error('Nenhuma linha na área de interseção.');
   // A save while the grid is being calculated sees the last completed design.
   if(novaRevisao){
@@ -2469,7 +2472,9 @@ function sincronizaCamadas(manual){
   clearTimeout(estado.syncTimer);estado.syncTimer=0;
   const A=api(),d=desenhoAtual();
   if(!A||!d){if(manual)status('A área 2D ainda está carregando.',true);return false;}
-  salvaAtual(false);const design=designRuntime(d),L=publicaDesenho(d,design,true),R=rasterDoDesenho(d),
+  salvaAtual(false);const R=rasterDoDesenho(d);
+  if(R)normalizaCotaDesenho(d,R);
+  const design=designRuntime(d),L=publicaDesenho(d,design,true),
     C=R?publicaCorteMdt(d,design,true,false,!!d.cutMdt):null;
   if(manual)reconstroiCamadasAusentes();if(typeof refreshUI==='function')refreshUI();
   try{if(typeof layoutSeVisivel==='function')layoutSeVisivel();}catch(e){}
@@ -3523,14 +3528,25 @@ function cava2CasaContatos(inter,reg,g){
   const info=inter.map(f=>{let L=0,x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;const P=f.geom||[];
     for(let i=0;i<P.length;i++){const q=P[i];if(q[0]<x0)x0=q[0];if(q[0]>x1)x1=q[0];if(q[1]<y0)y0=q[1];if(q[1]>y1)y1=q[1];
       if(i)L+=Math.hypot(q[0]-P[i-1][0],q[1]-P[i-1][1]);}return {L,x0,y0,x1,y1};});
+  // Resolver primeiro as geometrias idênticas, inclusive se a ordem da lista mudou.
+  // O casamento por tolerância fica para contatos recalculados e projetos antigos.
+  const exatos=new Set();
   for(const r of reg){
+    const P=r?.geom;if(!Array.isArray(P)||P.length<2)continue;
+    const f=inter.find(f=>!casados.has(f)&&f.geom.length===P.length&&
+      P.every((p,i)=>p[0]===f.geom[i][0]&&p[1]===f.geom[i][1]));
+    if(f){casados.set(f,r);exatos.add(r);}
+  }
+  for(const r of reg){
+    if(exatos.has(r))continue;
     if(!(r?.len>0)||!Array.isArray(r.p)||!r.p.length)continue;
-    const tol=Math.max(.5,.25*cel,.02*r.len);let melhor=null,fm=0;
+    const tol=Math.max(.5,.25*cel,.02*r.len);let melhor=null,fm=0,menorErro=Infinity;
     inter.forEach((f,i)=>{
       const I=info[i];if(casados.has(f)||I.L<.5*r.len||I.L>2*r.len)return;
       if(r.p.every(q=>q[0]<I.x0-tol||q[0]>I.x1+tol||q[1]<I.y0-tol||q[1]>I.y1+tol))return;
-      let ok=0;for(const q of r.p)if(cava2DistLinha(f.geom,q[0],q[1])<=tol)ok++;
-      const fr=ok/r.p.length;if(fr>=.8&&fr>fm){fm=fr;melhor=f;}
+      let ok=0,erro=0;for(const q of r.p){const dist=cava2DistLinha(f.geom,q[0],q[1]);if(dist<=tol)ok++;erro+=dist;}
+      const fr=ok/r.p.length;erro=erro/r.p.length+Math.abs(I.L-r.len)/r.len*tol;
+      if(fr>=.8&&(fr>fm||fr===fm&&erro<menorErro)){fm=fr;menorErro=erro;melhor=f;}
     });
     if(melhor)casados.set(melhor,r);
   }
@@ -3762,7 +3778,7 @@ function cava2Raspao(g){
   const cel=Math.max(1e-3,Math.min(Math.abs(n(g?.cs,1))||1,Math.abs(n(g?.csy,g?.cs))||1));
   return Math.min(1.25,Math.max(.3,.1*cel));
 }
-function cava2RecortaSuperficieNoMdt(src,g,modoUp,passo,guardarAreas,rampas,apagados,pistas,cartografia){
+function cava2RecortaSuperficieNoMdt(src,g,modoUp,passo,guardarAreas,rampas,apagados,pistas,cartografia,contatosDaBruta=null){
   const linhas=[],desenho=[];
   for(const f of src||[]){
     const e=String(f.props?.ELEMENTO||''),ring=cava2GeomFechada((f.geom||[]).map(p=>({x:p[0],y:p[1]})));
@@ -3782,7 +3798,7 @@ function cava2RecortaSuperficieNoMdt(src,g,modoUp,passo,guardarAreas,rampas,apag
       TOPOLOGIA:Math.hypot(f.geom[0][0]-f.geom.at(-1)[0],f.geom[0][1]-f.geom.at(-1)[1])<1e-6?'fechada':'aberta'}}));
   const apagadasNoMdt=cava2CasaContatos(inter,apagados,g);
   const retiradas=[...apagadasNoMdt.keys()].map(f=>f.geom);
-  inter=inter.filter(f=>!apagadasNoMdt.has(f));
+  inter=contatosDaBruta??inter.filter(f=>!apagadasNoMdt.has(f));
   // a pista também é projeto, inclusive o trecho que sai do anel de fora (o início da rampa)
   const fill=(pistas||[]).filter(P=>P?.length>=3);let pistasMantidas=null;
   const mantidasDaPista=()=>pistasMantidas||(pistasMantidas=fill.flatMap(P=>GeoMineCavaTerrain.clipPolygon(P,g,{keepAbove:modoUp})));
@@ -3803,14 +3819,14 @@ function cava2RecortaSuperficieNoMdt(src,g,modoUp,passo,guardarAreas,rampas,apag
       // sem a pista nas regiões, o trecho da rampa que sai do anel de fora ficava sem cura
       const F=GeoMineCavaTerrain.faces(poligonos.surface.concat(poligonos.floor,mantidasDaPista()),
         linhas.concat(fill.map(P=>({ring:P.map(q=>[q[0],q[1]])}))),g);
-      cura=F?GeoMineCavaTerrain.heal(F,retiradas):null;
+      cura=F?GeoMineCavaTerrain.heal(F,retiradas,{retained:inter.map(f=>f.geom)}):null;
     }catch(e){console.warn('Cava2: interseção apagada não pôde ser resolvida',e);}
     if(cura?.mask){
       mask=cura.mask;
       const lado=p=>{let x=0,y=0;for(const q of p){x+=q[0];y+=q[1];}return mask.at(x/p.length,y/p.length);};
       // o outro lado do contato: o projeto onde o MDT o cortava, só nas regiões em que o desenho volta a valer
       GeoMineCavaTerrain.intersect(linhas,g,{keepAbove:!modoUp,ramps:rampas,onPolygon:(p,t)=>{if(lado(p)>0)poligonos[t].push(p);}});
-      inter=inter.filter(f=>cura.separates(f.geom));
+      // Os contatos conservados continuam sendo os limites do recorte.
     }
   }
   const feats=[],orig=typeof window!=='undefined'?window.sampleZbil:null,raspa=cava2Raspao(g),folga=.05;
@@ -3895,9 +3911,22 @@ function publicaCorteMdt(d,design,silencioso,forcar,finalizar){
     return null;
   }
   const passo=Math.min(.75,Math.abs(n(g.cs,.5))*.5,Math.abs(n(g.csy,g.cs))*.5),modoUp=d.tipo==='pilha';let q;
+  // Uma prévia deste mesmo projeto, cota e MDT já contém a escolha do usuário.
+  // Se alguma exclusão veio da Recortada, ela ainda precisa ser conciliada com a Bruta.
+  let contatosDaBruta=null;
+  if(finalizado&&L._cava2MdtId===R.id&&L._cava2BaseContato&&
+      (d.contatosApagados||[]).every(r=>r.em==='previa')){
+    let ref=null;
+    try{ref=JSON.parse(L._cava2BaseContato);}catch(_){}
+    if(ref?.[0]===assinaturaMdt(R,false)&&ref[1]===d.tipo&&ref[2]===n(d.baseZ)&&
+        cava2TextoReceita(L._cava2Engine)===cava2TextoReceita(d.engine)){
+      const linhasBrutas=L.features.filter(cava2EhContato);
+      if(linhasBrutas.every(f=>!f.multi))contatosDaBruta=linhasBrutas.map(f=>clone(f));
+    }
+  }
   const pistas=finalizado?feicoesPreenchimentoDoDesign(design,n(d.baseZ),d).filter(f=>['Rampa','Retorno'].includes(f.props?.ELEMENTO))
     .map(f=>f.geom.map((p,i)=>[p[0],p[1],f.zg?.[i]??f.props.COTA])):[];
-  try{q=cava2RecortaSuperficieNoMdt(feicoesCompativeisCorte(src),g,modoUp,passo,finalizado,cava2RampasParaIntersecao(design,n(d.baseZ)),d.contatosApagados,pistas,finalizado?feicoesCartograficasDoDesign(design,n(d.baseZ),d).filter(f=>['Pé','Crista','Rampa','Retorno'].includes(f.props?.ELEMENTO)&&!(d.apagadas||[]).includes(f._cava2Key)):null);}
+  try{q=cava2RecortaSuperficieNoMdt(feicoesCompativeisCorte(src),g,modoUp,passo,finalizado,cava2RampasParaIntersecao(design,n(d.baseZ)),d.contatosApagados,pistas,finalizado?feicoesCartograficasDoDesign(design,n(d.baseZ),d).filter(f=>['Pé','Crista','Rampa','Retorno'].includes(f.props?.ELEMENTO)&&!(d.apagadas||[]).includes(f._cava2Key)):null,contatosDaBruta);}
   catch(e){console.error('Interseção Área 2D × MDT',e);return mostraBrutaSemCorte(d,
     `Falha ao calcular a interseção com “${R.name}”: ${e.message||e}`,true);}
   const normalizadas=normalizaCorteMdt(q?.feats,d,R);
@@ -3961,7 +3990,9 @@ function sincronizaCamadas(manual){
   clearTimeout(estado.syncTimer);estado.syncTimer=0;const A=api(),d=desenhoAtual();
   if(!A||!d){if(manual)status('A área 2D ainda está carregando.',true);return false;}
   if(d.somenteRecortada||d.variante==='recortada'){atualizaContexto();return true;}
-  salvaAtual(false);const design=designRuntime(d),L=publicaDesenho(d,design,true),R=rasterDoDesenho(d),
+  salvaAtual(false);const R=rasterDoDesenho(d);
+  if(R)normalizaCotaDesenho(d,R);
+  const design=designRuntime(d),L=publicaDesenho(d,design,true),
     C=R?publicaCorteMdt(d,design,true,false,!!d.cutMdt):null;
   if(manual)reconstroiCamadasAusentes();if(typeof refreshUI==='function')refreshUI();
   try{if(typeof layoutSeVisivel==='function')layoutSeVisivel();}catch(e){}

@@ -688,6 +688,13 @@ function cubMascaraDeContatos(R,contatos){
     retiradas.length?cubFacesDosContatos([...presentes,...retiradas]):vivas;
   const dominio=new Uint8Array(total);
   for(const f of original.faces)cubPintaFace(dominio,nc,nr,xll,yll,cs,sy,f.P,3);
+  // A superfície pode cobrir um bolsão suprimido, mas somente dentro
+  // do perímetro conservado. Um contato aberto não define um polígono.
+  let perimetro=null;
+  if(retiradas.length&&vivas.faces.length&&!vivas.abertas.length){
+    perimetro=new Uint8Array(total);
+    for(const f of vivas.faces)cubPintaFace(perimetro,nc,nr,xll,yll,cs,sy,f.P,1);
+  }
   const zonas=vivas.faces.map(f=>({...f,valor:1}));
   // Ordenar do exterior para o interior preserva os vazios e eventuais ilhas.
   for(const f of cubFacesDosContatos(retiradas).faces)zonas.push({...f,valor:2});
@@ -728,7 +735,7 @@ function cubMascaraDeContatos(R,contatos){
   for(let j=0;j<nr;j++){let n=0;
     for(let i=0;i<nc;i++){if(estado[j*nc+i]===2)n++;soma[(j+1)*passo+i+1]=soma[j*passo+i+1]+n;}
   }
-  const mascara={contagem(i,j,w,h){
+  const mascara={permiteRestauro(i,j){return !perimetro||perimetro[j*nc+i]===1;},contagem(i,j,w,h){
     return soma[(j+h)*passo+i+w]-soma[j*passo+i+w]-soma[(j+h)*passo+i]+soma[j*passo+i];
   },cobre(x,y,dx=0,dy=0){
     const c0=Math.floor((x-dx/2-xll)/cs+1e-8),j0=Math.floor((y-dy/2-yll)/sy+1e-8);
