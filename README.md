@@ -3,14 +3,14 @@
 Código-fonte do GeoMine, o GIS web da CCM publicado em https://geomine-3.web.app/
 (projeto Firebase `geomine-3`).
 
-A raiz deste repositório corresponde à versão publicada em 20/12/2026 às 22h36
+A raiz deste repositório corresponde à versão publicada em 20/12/2026 às 22h47
 (horário de Brasília), e a montagem feita a partir daqui reproduz o site byte a
 byte:
 
 | Arquivo gerado | SHA-256 |
 |---|---|
-| `dist/GeoMine.html` | `e364559cb121aa646ed47fef507793622eff8f11675f2aed126c56afc5e1eee9` |
-| `public/index.html` | `d81b5bfa667d094292cdff3200ba1c95fb143b8482734f346fa8d8f9c949c71a` |
+| `dist/GeoMine.html` | `d8a697af8766e013b04786b4a53d80146aba3cad5ce4b3979b3328f0fe981f5f` |
+| `public/index.html` | `5e81450fed848f942d39df6e6bd2fcff7eb832a98ef4c1b45f2c88e34d4104bc` |
 
 Os mesmos valores estão em `CURRENT_RELEASE.json` (`distSha256` e
 `publishedSha256`), junto com o histórico de publicações e validações.
