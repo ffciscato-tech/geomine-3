@@ -1847,6 +1847,19 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   não abria nada. A republicação da fotografia só conta como edição quando a
   camada publicada sai diferente. Teste:
   `cava2-fotografia-nao-edita.browser.test.cjs`.
+  **Modo amplo do arrasto (21/12/2026, "eu vejo que tem espaço para
+  movimentar").** Medido no desenho real (linha com ❄ fora, 31 alças, 4
+  direções, 2 a 14 m): 371 → 382 de 496 arrastos inteiros, nenhum perdido. Três
+  bloqueios falsos: ponto sem alça colado ao vértice ficava parado (origem do
+  "degrau") e agora acompanha em proporção (`planejaDeslocamentoLivre`); aresta
+  curta que some entre lados quase paralelos (`apoiosFirmes(...,amplo)`); corda
+  de berma em cunha que não acompanhava a vizinha (`projetaLinhasDaFace`). Os
+  modos "paralelo amplo" e "suave amplo" só entram depois que os antigos
+  recusam, e passam por `arestaInvertida` e `taludeMaisIngreme`. **Não
+  resolvido:** 52 bloqueios "o talude entre as cotas … ficaria mais íngreme":
+  há espaço em planta, mas a rampa não acompanha a linha arrastada; os demais
+  (62) são reais (berma de 5 m, ponta do retorno). Teste:
+  `cava2/cava-modo-amplo.test.cjs`.
 
 ## Organização
 
