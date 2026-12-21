@@ -1857,9 +1857,29 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   modos "paralelo amplo" e "suave amplo" só entram depois que os antigos
   recusam, e passam por `arestaInvertida` e `taludeMaisIngreme`. **Não
   resolvido:** 52 bloqueios "o talude entre as cotas … ficaria mais íngreme":
-  há espaço em planta, mas a rampa não acompanha a linha arrastada; os demais
-  (62) são reais (berma de 5 m, ponta do retorno). Teste:
+  há espaço em planta, mas a linha de cima não acompanha (lance de rampa ao
+  lado, cantos quase colineares, face já fora da medida); os demais (62) são
+  reais (berma de 5 m, ponta do retorno). Teste:
   `cava2/cava-modo-amplo.test.cjs`.
+
+  **Redesenhar a partir da linha editada (21/12/2026, requisito permanente:
+  "Tem que sempre respeitar as linhas que eu modifiquei para ele recomeçar o
+  desenho ou redesenhar a partir dali").** Com o lado de fora congelado (❄), a
+  linha arrastada vira semente (`bermas._sementes`: `linhas[g]` e, em desenho
+  já salvo, `finais[g]` = a linha da tela como está, sem entalhar a rampa de
+  novo) e as bancadas de dentro, os lances e o retorno são GERADOS a partir
+  dela (`planejaRedesenho`). O que o redesenho não faz inteiro (borda da rampa,
+  linha que entraria na pista, lance que alargaria mais de 3 m) segue para o
+  modo antigo, sem recusa nova. Medido nos dois desenhos reais salvos: inteiros
+  382 → 417 e 365 → 396; ~80 % dos arrastos pelo redesenho, com o vértice onde
+  o dedo o deixou, lado congelado idêntico, pista 9,7–16,2 m e greide
+  8,9–10,6 % (modo antigo: 1–24 m e até 24 %). Custo: ~0,15–0,2 s por arrasto
+  no computador. **Não resolvido:** `finais` só vale com retorno na cota da
+  linha arrastada; arrasto SEM lado congelado seguido de mudança do número de
+  bancadas ainda volta ao desenho antigo; a nota do arrasto diz quando o que
+  segura é o arco do retorno (`cruzaArcoDeRetorno`). Testes:
+  `cava2/cava-redesenha-da-linha-editada.test.cjs`,
+  `cava2/cava-nota-do-retorno.test.cjs`.
 
 ## Organização
 
