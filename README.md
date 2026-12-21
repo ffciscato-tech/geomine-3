@@ -471,6 +471,26 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   desenho" e um limite novo zeram o registro. Sem nada apagado o corte é
   idêntico ao anterior (conferido com a CSN: mesmo volume, mesmas células e
   feições). Testes em `cava2-terrain-contact.test.cjs`.
+  **Religado em 20/12/2026** (print IMG_1059, dois buracos circulados na
+  superfície recortada do FASE 1: "esses buracos que ficaram no meio da feição
+  do DCE foi porque eu apaguei a intersecção. Quando eu apagar a intersecção, é
+  sinal que eu não quero que ela apareça. Então não pode fazer nada ali, não
+  pode deixar um buraco, tem que deixar como se fosse normal"). A chamada de
+  `faces`/`heal` tinha saído do Recortar na versão publicada por fora em 08/12:
+  o motor seguia testado, mas ninguém o chamava, e apagar o laço só tirava a
+  linha — o buraco ficava. Voltou em `cava2RecortaSuperficieNoMdt` (a máscara
+  segue em `C._cava2CutSurface.mask` para o `rasterize`) e ganhou dois elos que
+  a versão de 08/12 exige: `preparaSolidoDoRecorte` não esvazia a célula da
+  superfície que a máscara cobre (ali não há material, mas há projeto), e
+  `linhasDoSolido` deixa as cristas, pés e rampas passarem por ela. **O sólido
+  não muda** (naquele trecho o projeto está do lado de dentro do terreno); a
+  "ilha" de material cercada por um laço apagado continua como na versão de
+  08/12 (sai do sólido). Vale apagando na Bruta ou na Recortada; o buraco fecha
+  no **próximo Recortar** (o aviso da tela agora diz isso). Medido em pilha e em
+  cava: 0 célula vazia onde eram 113 a 441, crista e pé inteiros (10,4 m na
+  Bruta e na Recortada), volume idêntico. Teste de navegador em
+  `mining/cava2-intersecao-apagada-sem-buraco.browser.test.cjs` (falha na
+  versão de 20/12 20h49, passa com a correção).
 - **Na aba Cava, a linha selecionada tem um ❄ de cada lado: o lado congelado
   fica totalmente congelado e o outro, totalmente livre. O ângulo do talude
   nunca varia: a única coisa que muda é o tamanho da berma.** Três pedidos de
@@ -1125,6 +1145,29 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   lixeira só cancela o traçado; o motor informa por `__api.drawingInProgress`),
   sem camada gerada, sem interseção e sem Recortada. O nome do botão acompanha:
   "Limpar desenho" / "Excluir este desenho vazio". Testes no mesmo arquivo.
+- **O ✕ da aba ativa da Cava exclui a aba.** Pedido de 20/12/2026, print
+  IMG_1059 com as abas "Bruta DCE 1 A", "Bruta FINAL", "Recortada FINAL",
+  "Bruta FASE 1" e "Recortada FASE 1": "e também de poder apagar as abas das
+  feições brutas geradas". Cada Recortar de um desenho que já tem recorte gera
+  uma revisão com a sua aba Bruta; a Recortada saía pela lixeira, mas a Bruta só
+  saía limpando o desenho e tocando de novo na lixeira — e, com Recortada, não
+  saía (pela árvore de camadas saía, levando a aba da Recortada junto). A aba
+  ativa ganhou um **✕** ao lado do ✎ (`excluiAbaAtual`). (1) **Na Bruta** ele
+  exclui a Bruta (`excluiBruta`): a aba, as camadas da Bruta e o grupo vazio
+  dela. **A Recortada, o MDT recortado e o sólido não são tocados**: o registro
+  vira "só Recortada" (`somenteRecortada` + `brutaExcluida`, gravados no
+  projeto; a receita do desenho fica guardada nele) e a aba da Recortada
+  continua, com a lixeira ligada e o Recortar desligado. Sem Recortada o
+  desenho sai inteiro; aba vazia sai sem pergunta. (2) **Na Recortada** é a
+  lixeira da subaba; num desenho cuja Bruta já foi excluída a aba sai junto com
+  os produtos. (3) Pergunta antes, dizendo o que sai e o que fica, e **um
+  Desfazer repõe** aba, camadas e grupo: o do app (`cava2RawDeleted`, em
+  `doUndo`) ou o ↶ da barra da Cava, que fica ligado na aba que sobrou enquanto
+  essa exclusão for a última ação. (4) A "Lixeira" da barra continua igual
+  (limpa o desenho; vazio, exclui). De passagem: o ✎ (e o ✕) nasciam
+  desligados depois de um Recortar, porque as abas eram desenhadas com o
+  recorte em curso — agora são redesenhadas ao fim dele. Teste de navegador em
+  `mining/cava2-excluir-aba.browser.test.cjs`.
 - **Rampa da Cava/DCE: a inclinação pedida vale em todo o trajeto, não na
   média.** Pedido de 28/11/2026, print IMG_0303 (régua marcando +14,20 % entre
   dois pontos de uma rampa de 12 %): "não é a média da inclinação, é a

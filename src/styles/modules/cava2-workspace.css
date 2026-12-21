@@ -78,6 +78,10 @@
   border-radius:5px;cursor:pointer;font:18px var(--font);
 }
 .cava2-tab-rename:hover{border-color:var(--blue)}
+/* ✕ da aba ativa: exclui a aba (Bruta ou Recortada) */
+.cava2-tab-delete{font:700 14px var(--font)}
+.cava2-tab-delete:hover{border-color:#c0392b;color:#c0392b}
+.cava2-tab-delete:disabled{opacity:.45;cursor:default}
 .cava2-design-tab{touch-action:manipulation}
 .cava2-tab-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .cava2-design-nav :focus-visible{outline:2px solid var(--blue);outline-offset:-2px}

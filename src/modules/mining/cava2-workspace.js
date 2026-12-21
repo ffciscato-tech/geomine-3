@@ -224,7 +224,7 @@ function criaInterface(){
   }
   estado.frame.addEventListener('load',()=>{
     estado.frame.contentWindow.cavaCutHistory={nextOrder:undoNextOrder,available:podeDesfazerRecorte,
-      undo:()=>desfazExclusaoRecorte(S.undo.pop())};
+      undo:()=>desfazExclusaoDaCava(S.undo.pop())};
     estado.ready=true;montaMenuFundoCava();instalaMenuDaRampa();
     aplicaTemaNoMotor();aplicaPainel();
     try{window.GeoMineTouchWorkspace?.install(estado.frame.contentDocument);}catch(_){}
@@ -929,6 +929,13 @@ function renderAbas(){
       editar.title='Renomear desenho';editar.setAttribute('aria-label',editar.title);
       editar.disabled=estado.busyCut;editar.onclick=()=>pedeNomeDaAba(d);
       box.appendChild(editar);
+      // ✕ da aba ativa: exclui ESTA aba (ver excluiAbaAtual)
+      const excluir=document.createElement('button');
+      excluir.type='button';excluir.className='cava2-tab-rename cava2-tab-delete';excluir.textContent='✕';
+      excluir.title=variante==='bruta'?'Excluir esta aba: a Bruta deste desenho':'Excluir esta aba: a Recortada e seus produtos';
+      excluir.setAttribute('aria-label',excluir.title);excluir.dataset.variant=variante;
+      excluir.disabled=estado.busyCut||(!!d.somenteRecortada&&!d.brutaExcluida);excluir.onclick=()=>excluiAbaAtual();
+      box.appendChild(excluir);
       b.ondblclick=e=>{e.preventDefault();pedeNomeDaAba(d);};
       b.onkeydown=e=>{if(e.key==='F2'){e.preventDefault();e.stopPropagation();pedeNomeDaAba(d);}};
     }
@@ -1606,12 +1613,18 @@ function recorteCompletoParaVersao(d){
 }
 function desenhoDaSaidaRecortada(o){
   const owner=o?._cava2CutSnapshotOf||(cava2RasterGerado(o)&&o.src.designId);
-  return owner?registrosDeRecorte().find(d=>!d.somenteRecortada&&d.id===owner):null;
+  return owner?registrosDeRecorte().find(d=>(!d.somenteRecortada||d.brutaExcluida)&&d.id===owner):null;
 }
 function podeDesfazerRecorte(ordemLocal){
   const a=S.undo?.at(-1),d=desenhoAtual();
-  return !!(a?.t==='cava2CutDeleted'&&a.project===S.projectId&&d?.id===a.id&&!d.resultadoCorte&&
-    !estado.busyCut&&a._undoOrd>ordemLocal&&!gmUndoProdutoPendente());
+  if(!a||a.project!==S.projectId||estado.busyCut||!(a._undoOrd>ordemLocal)||gmUndoProdutoPendente())return false;
+  // aba excluída pelo ✕: o desenho ativo já é outro (ou nenhum), e o ↶ da Cava a traz de volta
+  if(a.t==='cava2RawDeleted')return true;
+  if(a.t!=='cava2CutDeleted')return false;
+  return a.design?!estado.desenhos.some(o=>o.id===a.id):!!(d?.id===a.id&&!d.resultadoCorte);
+}
+function desfazExclusaoDaCava(a){
+  return a?.t==='cava2RawDeleted'?desfazExclusaoBruta(a):desfazExclusaoRecorte(a);
 }
 // Remove the saved cut identity only when its products have gone. Source strings, contact edits
 // and independent solids remain owned by the Bruta and the cubage commands.
@@ -1662,14 +1675,18 @@ function migraSaidasRecortadasAusentes(d){
   return true;
 }
 function desenhoDoGrupoRecortado(g){
-  if(!g)return null;return registrosDeRecorte().find(d=>!d.somenteRecortada&&d.grupos?.recortada!=null&&String(d.grupos.recortada)===String(g.id))||null;
+  if(!g)return null;return registrosDeRecorte().find(d=>(!d.somenteRecortada||d.brutaExcluida)&&d.grupos?.recortada!=null&&String(d.grupos.recortada)===String(g.id))||null;
 }
 function apagaConjuntoRecortado(d){
-  if(!d||d.somenteRecortada||estado.busyCut)return false;
+  /* pacote que só tem a Recortada (sem a receita do desenho): a exclusão segue sendo pela árvore.
+     Desenho cuja Bruta a pessoa excluiu pelo ✕ da aba (brutaExcluida): a Recortada pode sair
+     por aqui, e como não há Bruta para onde voltar a aba — o registro — sai junto. */
+  if(!d||estado.busyCut||(d.somenteRecortada&&!d.brutaExcluida))return false;
+  const semBruta=!!d.somenteRecortada,indice=estado.desenhos.indexOf(d);
   const {layers,rasters}=produtosDoRecorte(d);
   const presa=layers.find(l=>typeof canEditLayer==='function'&&!canEditLayer(l,false));
   if(presa){canEditLayer(presa,true);return false;}
-  if(!confirm('Excluir a Recortada de “'+d.nome+'” e suas camadas geradas?'))return false;
+  if(!confirm('Excluir a Recortada de “'+d.nome+'” e suas camadas geradas?'+(semBruta?'\n\nA Bruta deste desenho já foi excluída: a aba sai junto.':'')))return false;
   const solid=(S.solidos||[]).find(s=>s.id===d.resultadoCorte?.solidId);
   const keys=new Set([...layers.map(l=>'L:'+l.id),...rasters.map(r=>'R:'+r.id),'G:'+d.grupos?.recortada]);
   if(solid)keys.add('S:'+solid.id);
@@ -1678,13 +1695,23 @@ function apagaConjuntoRecortado(d){
       .map(o=>({o,visible:o.visible!==false})),stack:(S.stack||[]).map((key,i)=>({key,i})).filter(o=>keys.has(o.key)),
     layers:layers.map(o=>({o,i:S.layers.indexOf(o)})),rasters:rasters.map(o=>({o,i:S.rasters.indexOf(o),hd:o.demHD}))};
   clearTimeout(estado.syncTimer);estado.syncTimer=0;
-  d.variante='bruta';if(d.id===estado.desenhoId)aplicaVarianteCava(d);
+  if(!semBruta){d.variante='bruta';if(d.id===estado.desenhoId)aplicaVarianteCava(d);}
   // Global delete functions handle selections, raster tile layers and dependent panels.
   for(const l of layers)deleteVectorLayer(l,{groupedCut:true});
   for(const r of rasters)deleteRaster(r,{groupedCut:true});
   if(rasters.includes(S.selRaster))S.selRaster=null;
   if(solid){action.solid={o:solid,i:S.solidos.indexOf(solid)};solApaga(solid);}
   action.record=encerraRegistroDoRecorte(d);action.record.variant=action.variant;
+  if(semBruta&&indice>=0){
+    // sem Bruta e sem Recortada não sobra nada do desenho: o registro sai (o Desfazer o repõe)
+    action.design=clone(d);action.index=indice;action.activeDesign=estado.desenhoId;
+    estado.desenhos.splice(indice,1);delete estado.cutHashes[d.id];
+    if(estado.desenhoId===d.id){
+      const proximo=estado.desenhos[Math.min(indice,estado.desenhos.length-1)]||null;
+      estado.desenhoId=proximo?.id||null;estado.outputKey=null;
+      if(proximo)aplicaDesenho(proximo,false);else{limpaMotorSemDesenho();atualizaContexto();}
+    }
+  }
   const raw=camadaDoDesenho(d.id);
   if(action.variant==='recortada'&&raw&&treeCanShowAutomatically(raw)&&
       (d.id===estado.desenhoId||action.visibility.some(v=>v.visible&&(layers.includes(v.o)||rasters.includes(v.o)))))
@@ -1696,7 +1723,11 @@ function apagaConjuntoRecortado(d){
   toast(d.nome+' · Recortada excluída');return true;
 }
 function desfazExclusaoRecorte(a){
-  const d=registrosDeRecorte().find(o=>o.id===a.id);
+  let d=registrosDeRecorte().find(o=>o.id===a.id);
+  if(!d&&a.design&&S.projectId===a.project&&!estado.busyCut){
+    // a aba tinha saído junto (desenho sem Bruta): o registro volta para o lugar dele
+    d=clone(a.design);estado.desenhos.splice(Math.min(a.index??estado.desenhos.length,estado.desenhos.length),0,d);
+  }
   if(!d||S.projectId!==a.project||d.resultadoCorte||estado.busyCut){toast('O desenho já possui outro estado de recorte.');return;}
   restauraRegistroDoRecorte(d,a.record);
   for(const v of a.visibility||[]){
@@ -1711,9 +1742,108 @@ function desfazExclusaoRecorte(a){
   }
   const keys=new Set(a.stack.map(o=>o.key));
   S.stack=S.stack.filter(k=>!keys.has(k));for(const {key,i} of a.stack)S.stack.splice(Math.min(i,S.stack.length),0,key);
+  if(a.design&&estado.ready&&a.activeDesign===d.id){estado.desenhoId=d.id;estado.outputKey=null;aplicaDesenho(d,false);}
   if(d.id===estado.desenhoId){S.activeId=a.active;if(a.selected&&S.rasters.includes(a.selected))S.selRaster=a.selected;}
   estado.outputKey=null;renderAbas();atualizaContexto();if(estado.ready)salvaRegistroLocal();refreshUI();zApply();
   window.GeoMineSessionAutosave?.markDirty('restauração da Recortada');toast(d.nome+' · Recortada restaurada');
+}
+/* EXCLUIR A ABA PELO ✕ (20/12/2026, print IMG_1059 com as abas "Bruta DCE 1 A", "Bruta FINAL",
+   "Recortada FINAL", "Bruta FASE 1", "Recortada FASE 1": "e também de poder apagar as abas das
+   feições brutas geradas"). Cada Recortar de um desenho que já tem recorte gera uma revisão, com a
+   sua aba Bruta; a Recortada saía pela lixeira, mas a Bruta só saía limpando o desenho e tocando de
+   novo na lixeira — e, com Recortada, não saía de jeito nenhum (ou saía pela árvore de camadas,
+   levando a aba da Recortada junto). A aba ativa ganhou um ✕, ao lado do ✎:
+     • na Recortada, é a lixeira da subaba (apagaConjuntoRecortado);
+     • na Bruta, exclui a Bruta: o desenho editável sai da barra de abas e as camadas da Bruta saem
+       da árvore. A Recortada, o MDT recortado e o sólido NÃO são tocados: o registro vira "só
+       Recortada" (somenteRecortada + brutaExcluida; a receita fica guardada nele) e a aba dela
+       continua. Sem Recortada, o registro sai inteiro.
+   Pergunta antes, e um único Desfazer (o do app ou o ↶ da Cava) repõe aba, camadas e grupo. */
+function excluiAbaAtual(){
+  const d=desenhoAtual();if(!d||estado.busyCut)return false;
+  if(d.somenteRecortada||d.variante==='recortada')return apagaConjuntoRecortado(d);
+  return excluiBruta(d);
+}
+function excluiBruta(d){
+  const idx=estado.desenhos.indexOf(d);
+  if(idx<0||d.somenteRecortada||estado.busyCut||!estado.ready)return false;
+  if(desenhoSemNada(d))return removeDesenhoVazio(d);
+  const ativo=d.id===estado.desenhoId;
+  if(ativo&&d.variante!=='recortada')salvaAtual(false);          // a receita guardada é a que está na tela
+  const camadas=(S.layers||[]).filter(q=>q._cava2DesignId===d.id||q._cava2CutOf===d.id||q._cava2CutFillOf===d.id);
+  const presa=camadas.find(l=>typeof canEditLayer==='function'&&!canEditLayer(l,false));
+  if(presa){canEditLayer(presa,true);return false;}
+  const fica=resultadoCavaDisponivel(d);
+  if(!confirm('Excluir a Bruta de “'+d.nome+'”?\n\nO desenho editável (limite, bancadas, rampa e edições) sai da aba Cava e as camadas da Bruta saem da árvore.'+
+      (fica?'\n\nA Recortada, o MDT recortado e o sólido continuam.':'')+'\n\nO Desfazer traz de volta; depois de salvar e recarregar, não.'))return false;
+  clearTimeout(estado.syncTimer);estado.syncTimer=0;
+  const chaves=new Set(camadas.map(l=>'L:'+l.id)),grupo=cava2GrupoPorId(d.grupos?.bruta);
+  if(grupo)chaves.add('G:'+grupo.id);
+  const action={t:'cava2RawDeleted',project:S.projectId,id:d.id,index:idx,design:clone(d),kept:fica,
+    cutHash:estado.cutHashes[d.id]??null,activeDesign:estado.desenhoId,active:S.activeId,
+    layers:camadas.map(o=>({o,i:S.layers.indexOf(o),g:o.groupId??null})),
+    stack:(S.stack||[]).map((key,i)=>({key,i})).filter(o=>chaves.has(o.key))};
+  for(const q of camadas)removeCamadaGerada(q);
+  if(grupo&&cava2GrupoVazio(grupo)){S.groups=S.groups.filter(x=>x!==grupo);action.group=grupo;}
+  else chaves.delete('G:'+(grupo?.id));
+  S.stack=(S.stack||[]).filter(k=>!chaves.has(k));action.stack=action.stack.filter(o=>chaves.has(o.key));
+  delete estado.cutHashes[d.id];estado.outputKey=null;
+  if(fica){
+    d.somenteRecortada=true;d.brutaExcluida=true;d.variante='recortada';
+    if(d.grupos&&action.group)delete d.grupos.bruta;
+    if(ativo)aplicaDesenho(d,false,vistaDaCava());
+  }else{
+    action.groups=cava2RemoveGruposVazios(d);
+    estado.desenhos.splice(idx,1);
+    if(ativo){
+      const proximo=estado.desenhos[Math.min(idx,estado.desenhos.length-1)]||null;
+      estado.desenhoId=proximo?.id||null;
+      if(proximo)aplicaDesenho(proximo,false);else{limpaMotorSemDesenho();atualizaContexto();}
+    }
+  }
+  undoPush(action);renderAbas();salvaRegistroLocal();atualizaContexto();api()?.atualizaBotoesHist?.();
+  if(typeof refreshUI==='function')refreshUI();if(typeof zApply==='function')zApply();
+  try{window.GeoMineSessionAutosave?.markDirty('exclusão da Bruta');}catch(e){}
+  try{window.GeoMineWorkspaceResume?.request();}catch(e){}
+  try{if(S._view==='v3d'&&typeof v3Auto==='function')v3Auto();}catch(e){}
+  const msg=d.nome+' · Bruta excluída'+(fica?' (a Recortada continua)':'')+'. O Desfazer traz de volta.';
+  status(msg);if(typeof toast==='function')toast(msg);
+  return true;
+}
+function desfazExclusaoBruta(a){
+  if(!a||a.t!=='cava2RawDeleted')return false;
+  const atual=estado.desenhos.find(o=>o.id===a.id);
+  if(S.projectId!==a.project||estado.busyCut||!estado.ready||(atual&&!atual.brutaExcluida)){
+    if(typeof toast==='function')toast('O desenho já possui outro estado: a Bruta não foi restaurada.');return false;}
+  if(desenhoAtual())salvaAtual(false);
+  for(const g of [a.group,...(a.groups||[])])if(g&&!cava2GrupoPorId(g.id)&&(g.parentId==null||cava2GrupoPorId(g.parentId)))S.groups.push(g);
+  for(const {o,i,g} of a.layers.slice().sort((x,y)=>x.i-y.i)){
+    if((S.layers||[]).some(q=>q===o||q.id===o.id))continue;
+    if(g!=null&&cava2GrupoPorId(g))o.groupId=g;
+    S.layers.splice(Math.min(i,S.layers.length),0,o);
+    try{if(o.visible&&o.llayer&&typeof map!=='undefined')o.llayer.addTo(map);}catch(e){}
+    try{if(typeof drawLayer==='function')drawLayer(o);}catch(e){}
+  }
+  const chaves=new Set(a.stack.map(o=>o.key));
+  S.stack=(S.stack||[]).filter(k=>!chaves.has(k));for(const {key,i} of a.stack)S.stack.splice(Math.min(i,S.stack.length),0,key);
+  let d=atual;
+  if(d){
+    // o registro tinha ficado como "só Recortada": volta a ter a Bruta, com o recorte como está agora
+    delete d.somenteRecortada;delete d.brutaExcluida;d.engine=clone(a.design.engine);
+    d.grupos={...clone(a.design.grupos),...d.grupos,...(a.design.grupos?.bruta!=null?{bruta:a.design.grupos.bruta}:{})};
+  }else{
+    d=clone(a.design);
+    estado.desenhos.splice(Math.min(a.index??estado.desenhos.length,estado.desenhos.length),0,d);
+  }
+  d.variante='bruta';estado.cutHashes[d.id]=a.cutHash;estado.outputKey=null;
+  estado.desenhoId=d.id;aplicaDesenho(d,false);
+  if(a.active!=null&&(S.layers||[]).some(l=>l.id===a.active))S.activeId=a.active;
+  renderAbas();salvaRegistroLocal();atualizaContexto();api()?.atualizaBotoesHist?.();
+  if(typeof refreshUI==='function')refreshUI();if(typeof zApply==='function')zApply();
+  try{window.GeoMineSessionAutosave?.markDirty('restauração da Bruta');}catch(e){}
+  try{window.GeoMineWorkspaceResume?.request();}catch(e){}
+  const msg=d.nome+' · Bruta restaurada';status(msg);if(typeof toast==='function')toast(msg);
+  return true;
 }
 
 function preparaExclusaoSaida(saida){
@@ -2024,6 +2154,8 @@ async function cortaMdtAtual(forcar){
   }finally{
     estado.regenerandoSaidasId=null;estado.busyCut=false;
     if(S.projectId===project){
+      // as abas foram desenhadas com o recorte em curso: o ✎ e o ✕ da aba ativa nasceram desligados
+      if(concluido)renderAbas();
       if(!concluido){
         limpaProdutosDaTentativaDeRecorte(d,antes);
         if(novo){
@@ -2053,7 +2185,10 @@ async function cortaMdtAtual(forcar){
 }
 // Build a closed shell on the retained native cells. Coarse interior tiles share all
 // edge vertices with finer boundary tiles. The volume is integrated on the 0.20 m grid.
-async function preparaSolidoDoRecorte(d, R, grid, C, current){
+/* `cura` é a máscara das interseções apagadas (cava2RecortaSuperficieNoMdt): ali a superfície
+   recortada conserva a cota do desenho — sem buraco — mas a célula não entra no sólido, porque o
+   desenho está do lado de dentro do terreno e não há material. */
+async function preparaSolidoDoRecorte(d, R, grid, C, current, cura=null){
   const {nc,nr,cs,xll,yll,z}=grid, sy=grid.csy||cs, pile=d.tipo==='pilha';
   const presentes=C.features.filter(cava2EhContato).map(f=>f.geom);
   const retiradas=C._cava2ContatosRetirados||[];
@@ -2073,7 +2208,7 @@ async function preparaSolidoDoRecorte(d, R, grid, C, current){
     for(let i=0;i<nc;i++){
       const k=row+i;
       if(!Number.isFinite(z[k]))continue;
-      if(!kept(i,j)){z[k]=NaN;continue;}
+      if(!kept(i,j)){if(!(cura&&cura.at(xll+(i+.5)*cs,y)>0))z[k]=NaN;continue;}
       const bottom=cava2CotaMdt(R.d,xll+(i+.5)*cs,y),v=z[k];
       terrainZ[k]=bottom;
       volume+=Math.abs(v-bottom)*area;cells++;zmin=Math.min(zmin,v,bottom);zmax=Math.max(zmax,v,bottom);
@@ -2092,7 +2227,7 @@ async function preparaSolidoDoRecorte(d, R, grid, C, current){
     for(let j=y-1;j<=y;j++)for(let i=x-1;i<=x;i++){
       if(i<0||j<0||i>=nc||j>=nr)continue;
       const v=z[(nr-1-j)*nc+i];if(!Number.isFinite(v))continue;
-      const t=terrainZ[(nr-1-j)*nc+i];
+      const t=terrainZ[(nr-1-j)*nc+i];if(!Number.isFinite(t))continue;   // célula só da superfície (interseção apagada)
       const k=i-x+1+2*(j-y+1);
       const upper=pile?v:t,lower=pile?t:v;
       bits|=1<<k;last=k;lastTop=upper;lastBase=lower;
@@ -2202,7 +2337,8 @@ function linhasDoSolido(C,grid,mask){
 
 async function executaCorteMdtAtual(forcar,novaRevisao,treeDestination){
   let d=desenhoAtual();if(!d)return false;
-  if(d.somenteRecortada){status('Abra o projeto de origem para alterar e recortar esta cava.',true);return false;}
+  if(d.somenteRecortada){status(d.brutaExcluida?'A Bruta deste desenho foi excluída: não há desenho para recortar de novo (o Desfazer a traz de volta).':
+    'Abra o projeto de origem para alterar e recortar esta cava.',true);return false;}
   const def=typeof proj4==='function'?proj4.defs(d.crs||S.workCRS):null;
   if(!def||def.projName==='longlat'||def.units&&def.units!=='m')throw new Error('Use um CRS projetado em metros para gerar o MDT de 0,20 m.');
   salvaAtual(false);
@@ -2225,9 +2361,11 @@ async function executaCorteMdtAtual(forcar,novaRevisao,treeDestination){
   if(!(grid.cutVolume?.validCells>0)||!C.features.some(f=>['Interseção','Crista','Pé','Rampa','Retorno'].includes(f.props?.ELEMENTO)))
     throw Error('O recorte precisa de células do MDT e linhas do desenho na mesma área.');
   showLoad('Formando o sólido entre as interseções…');
-  const produto=await preparaSolidoDoRecorte(d,R,grid,C,current);
+  const cura=C._cava2CutSurface?.mask||null;
+  const produto=await preparaSolidoDoRecorte(d,R,grid,C,current,cura);
   if(!current())throw Error('O desenho mudou durante o recorte.');
-  C.features=linhasDoSolido(C,grid,produto.mask);
+  // onde a interseção foi apagada as cristas, pés e rampas passam inteiros, como a superfície
+  C.features=linhasDoSolido(C,grid,cura?{cobre:(x,y)=>produto.mask.cobre(x,y)||cura.at(x,y)>0}:produto.mask);
   if(!C.features.length)throw Error('Nenhuma linha na área de interseção.');
   // A save while the grid is being calculated sees the last completed design.
   if(novaRevisao){
@@ -3327,8 +3465,9 @@ function cava2ReconciliaContatosDoDesenho(d){
   estado.cutHashes[d.id]=null;cava2AtualizaBotaoApagadas();
   try{window.GeoMineSessionAutosave?.markDirty('interseção apagada da cava/DCE');}catch(e){}
   if(typeof toast==='function'){
-    if(novosRecortada)toast(`${d.nome}: interseção apagada na Recortada. O próximo sólido será calculado pelas interseções que ficaram.`);
-    else if(novosPrevia)toast(`${d.nome}: interseção apagada. O próximo sólido será calculado pelas interseções que ficaram.`);
+    // o que a pessoa precisa saber: o buraco só fecha no próximo Recortar (o corte não é refeito sozinho)
+    if(novosRecortada)toast(`${d.nome}: interseção apagada na Recortada. Toque em Recortar: o desenho passa inteiro ali, sem buraco, e o sólido é calculado pelas interseções que ficaram.`);
+    else if(novosPrevia)toast(`${d.nome}: interseção apagada. No próximo Recortar o desenho passa inteiro ali, sem buraco, e o sólido é calculado pelas interseções que ficaram.`);
   }
   return novosPrevia+novosRecortada;
 }
@@ -3611,15 +3750,43 @@ function cava2RecortaSuperficieNoMdt(src,g,modoUp,passo,guardarAreas,rampas,apag
   // a pista também é projeto, inclusive o trecho que sai do anel de fora (o início da rampa)
   const fill=(pistas||[]).filter(P=>P?.length>=3);let pistasMantidas=null;
   const mantidasDaPista=()=>pistasMantidas||(pistasMantidas=fill.flatMap(P=>GeoMineCavaTerrain.clipPolygon(P,g,{keepAbove:modoUp})));
+  /* INTERSEÇÃO APAGADA NÃO DEIXA BURACO (20/12/2026, print IMG_1059 com dois furos na Recortada:
+     "esses buracos que ficaram no meio da feição do DCE foi porque eu apaguei a interseção. Quando
+     eu apagar a interseção, é sinal que eu não quero que ela apareça. Então não pode fazer nada ali,
+     não pode deixar um buraco, tem que deixar como se fosse normal"). É o requisito de 22/11 ("se eu
+     apagá-las o desenho bruto deve ser mantido"): GeoMineCavaTerrain.faces/heal dizem onde o desenho
+     volta a valer. A chamada tinha saído do Recortar na versão de 08/12 — a linha apagada só deixava
+     de ser desenhada e o furo ficava, agora sem linha nenhuma em volta. Onde a máscara vale: as
+     faces do outro lado do contato entram na superfície (o MDT recortado de 0,20 m tem cota ali),
+     as cristas, pés e rampas não são cortados, e a linha de contato que deixou de separar dois
+     lados sai. O sólido não muda: ali o desenho está do lado de dentro do terreno, sem material. */
+  let mask=null;
+  if(retiradas.length&&guardarAreas){
+    let cura=null;
+    try{
+      // sem a pista nas regiões, o trecho da rampa que sai do anel de fora ficava sem cura
+      const F=GeoMineCavaTerrain.faces(poligonos.surface.concat(poligonos.floor,mantidasDaPista()),
+        linhas.concat(fill.map(P=>({ring:P.map(q=>[q[0],q[1]])}))),g);
+      cura=F?GeoMineCavaTerrain.heal(F,retiradas):null;
+    }catch(e){console.warn('Cava2: interseção apagada não pôde ser resolvida',e);}
+    if(cura?.mask){
+      mask=cura.mask;
+      const lado=p=>{let x=0,y=0;for(const q of p){x+=q[0];y+=q[1];}return mask.at(x/p.length,y/p.length);};
+      // o outro lado do contato: o projeto onde o MDT o cortava, só nas regiões em que o desenho volta a valer
+      GeoMineCavaTerrain.intersect(linhas,g,{keepAbove:!modoUp,ramps:rampas,onPolygon:(p,t)=>{if(lado(p)>0)poligonos[t].push(p);}});
+      inter=inter.filter(f=>cura.separates(f.geom));
+    }
+  }
   const feats=[],orig=typeof window!=='undefined'?window.sampleZbil:null,raspa=cava2Raspao(g),folga=.05;
   let cobertura=null;
   if(guardarAreas&&typeof GeoMineCavaTerrain.cover==='function'){
     try{cobertura=GeoMineCavaTerrain.cover(poligonos.surface.concat(poligonos.floor,mantidasDaPista()));}
     catch(e){console.warn('Cava2: cobertura das faces mantidas indisponível',e);}
   }
-  const usaMascara=!!(cobertura?.size&&typeof orig==='function');
+  const usaMascara=!!((mask||cobertura?.size)&&typeof orig==='function');
   if(usaMascara)window.sampleZbil=(gg,x,y)=>{
     if(gg!==g)return orig(gg,x,y);
+    if(mask&&mask.at(x,y)>0)return modoUp?-1e9:1e9;      // interseção apagada: ali a linha do desenho não é cortada
     const t=orig(gg,x,y);
     if(cobertura?.size&&Number.isFinite(t)){
       const zs=cobertura.at(x,y);
@@ -3628,7 +3795,7 @@ function cava2RecortaSuperficieNoMdt(src,g,modoUp,passo,guardarAreas,rampas,apag
     return t;};
   try{for(const f of cartografia||desenho)feats.push(...(cavaRecortaFeicaoNoMdt(f,g,modoUp,passo)||[]));}
   finally{if(usaMascara)window.sampleZbil=orig;}
-  return {feats:feats.concat(inter),stats,poligonos,retiradas,raspa};
+  return {feats:feats.concat(inter),stats,poligonos,retiradas,raspa,mask};
 }
 function cava2RecortaLimitesNoMdt(design,d,R,g,modoUp,passo){
   if(typeof cavaRecortaFeicaoNoMdt!=='function')return [];
@@ -3716,7 +3883,8 @@ function publicaCorteMdt(d,design,silencioso,forcar,finalizar){
   estiloCamada(C,todas);
   if(L.sym?.mode==='cat'&&L.sym.field==='ELEMENTO')cava2CopiaAparencia(L,C);
   const ramps=pistas.flatMap(P=>GeoMineCavaTerrain.clipPolygon(P,g,{keepAbove:modoUp}));
-  C._cava2CutSurface={surface:q.poligonos.surface,floor:q.poligonos.floor,ramps};
+  // mask: onde a pessoa apagou a interseção o desenho segue valendo (ver cava2RecortaSuperficieNoMdt)
+  C._cava2CutSurface={surface:q.poligonos.surface,floor:q.poligonos.floor,ramps,mask:q.mask||null};
   return C;
 }
 
@@ -3838,11 +4006,18 @@ function aplicaVarianteCava(d){
   if(lixeira){
     const texto=cut?'Excluir a Recortada e seus produtos':desenhoSemNada(d)?'Excluir este desenho vazio':'Limpar desenho';
     lixeira.title=texto;lixeira.setAttribute('aria-label',texto);lixeira.dataset.tooltip=texto;
-    if(!d.somenteRecortada&&lixeira.dataset.cutDisabled!=null){lixeira.disabled=lixeira.dataset.cutDisabled==='1';delete lixeira.dataset.cutDisabled;}
+    if((!d.somenteRecortada||d.brutaExcluida)&&lixeira.dataset.cutDisabled!=null){lixeira.disabled=lixeira.dataset.cutDisabled==='1';delete lixeira.dataset.cutDisabled;}
   }
   // projeto que só tem a Recortada (pacote exportado do desenho): não há Bruta para onde voltar,
-  // então ali a lixeira continua desligada e a exclusão segue sendo pela árvore de camadas
-  const liberados=new Set(['t_mover','t_cava','t_pilha','b_ajustar','b_grade','b_png','b_dxf','ccmgisPainelCorner','ccmgisEmpolamento','cava2Basemap',...(!d.somenteRecortada?['ccmgis_cortar_cava','b_limpar']:[])]);
+  // então ali a lixeira continua desligada e a exclusão segue sendo pela árvore de camadas.
+  // Bruta excluída pelo ✕ da aba (brutaExcluida): a lixeira apaga a Recortada e a aba sai junto;
+  // o Recortar fica desligado, porque não há desenho para recortar de novo.
+  // Bruta recém-excluída pelo ✕: a aba que sobra é a Recortada, onde o motor fica travado — o ↶ da
+  // barra continua ligado enquanto essa exclusão for a última ação, para a pessoa poder voltar atrás.
+  const ultima=S.undo?.at(-1),voltaBruta=cut&&ultima?.t==='cava2RawDeleted'&&ultima.project===S.projectId;
+  const liberados=new Set(['t_mover','t_cava','t_pilha','b_ajustar','b_grade','b_png','b_dxf','ccmgisPainelCorner','ccmgisEmpolamento','cava2Basemap',
+    ...(!d.somenteRecortada?['ccmgis_cortar_cava','b_limpar']:d.brutaExcluida?['b_limpar']:[]),...(voltaBruta?['b_desfazer']:[])]);
+  if(voltaBruta){const u=D.getElementById('b_desfazer');if(u){delete u.dataset.cutDisabled;u.disabled=false;}}
   for(const el of D.querySelectorAll('button,input,select,textarea')){
     if(liberados.has(el.id)||el.closest('.cava-number')?.querySelector('#ccmgisEmpolamento'))continue;
     if(cut){if(el.dataset.cutDisabled==null)el.dataset.cutDisabled=el.disabled?'1':'0';el.disabled=true;}
@@ -4090,6 +4265,7 @@ window.CCMGISCava2={open:abre,close:fecha,importSelected:importaSelecionada,pres
   rulerActive:()=>!!estado.regua,rulerSync:sincronizaReguaDaCava,rulerClosed:reguaDaCavaFechada,rulerHint:instrucaoDaReguaNaCava,rulerLeave:reguaAoSairDaCava,
   editGeometry:editaGeometriaCava,vectorCommand:comandoVetorialCava,
   openRaw:abreBrutaNaCava,rawForGroup:desenhoBrutoDoGrupo,contactsForVolume:contatosParaCubagem,cutForGroup:desenhoDoGrupoRecortado,cutForOutput:desenhoDaSaidaRecortada,deleteCut:id=>apagaConjuntoRecortado(registrosDeRecorte().find(d=>d.id===id)),undoCutDeletion:desfazExclusaoRecorte,deleteCutResult:apagaRecortadaAtual,deleteEmptyDesign:()=>removeDesenhoVazio(desenhoAtual()),isEmptyDesign:()=>desenhoSemNada(desenhoAtual()),
+  deleteTab:excluiAbaAtual,deleteRaw:()=>excluiBruta(desenhoAtual()),undoRawDeletion:desfazExclusaoBruta,
   beforeLayerDelete:preparaExclusaoCamada,onLayerDeleted:removeDesenhoDaCamada,
   restoreLayerDeletion:restauraExclusaoCamada,chooseWorkMdt:selecionaMdtTrabalho,
   beforeRasterDelete:preparaExclusaoRaster,onRasterDeleted:(R,snapshot)=>registraExclusaoSaida(snapshot),
