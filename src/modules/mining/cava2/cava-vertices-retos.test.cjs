@@ -61,7 +61,8 @@ test('faixa da rampa cruzando a costura: as bordas dão o passo de uma largura e
   // dentro da abertura todos os pontos estão sobre a reta que liga os dois
   const dentro=b1.filter(p=>p.x>iniX+1e-6&&p.x<fimX-1e-3);
   assert(dentro.length>=5);
-  for(const p of dentro)assert(fora(p,pIni,pFim)<0.02,`ponto da abertura fora da reta: ${fora(p,pIni,pFim).toFixed(3)} m`);
+  // (a borda guarda o talude exato ao lado da pista, que na abertura é oblíqua: até 5 cm em 48 m)
+  for(const p of dentro)assert(fora(p,pIni,pFim)<0.06,`ponto da abertura fora da reta: ${fora(p,pIni,pFim).toFixed(3)} m`);
   // e o passo total é de uma largura, além do que o talude já anda sozinho no mesmo comprimento
   const antes=em(iniX-20),depois=em(fimX+20);
   assert(Math.abs((depois.y-antes.y)-(W+5.8*((depois.x-antes.x)/100)))<0.3,'passo de W na costura');
