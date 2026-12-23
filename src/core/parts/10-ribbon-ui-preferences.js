@@ -442,7 +442,7 @@ const CATS=[
       {ic:'favorab_rel',nome:'Relatório',act:()=>{ abreFavorabilidade(); setTimeout(()=>{const b=document.getElementById('fvRelatorio'); if(b) b.click();},250); }},
     ]},
   ]},
-  {id:'analises', nome:'ANÁLISES', view:'map', grupos:[
+  {id:'analises', nome:'MODELAGEM', view:'map', grupos:[
     {label:'Medição', it:[
       {ic:'medir',nome:'Medir distância',act:()=>actTool('measure')},
       {ic:'medarea',nome:'Medir área',act:()=>actTool('measure')},

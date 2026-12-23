@@ -526,7 +526,7 @@ function v3VectorExtent(){
       });
     });
   });
-  const meshes=window.GeoMineGeology?.meshViews?.extent3D();
+  const meshes=window.GeoMineGeology?.meshViews?.extent3D(true);
   if(meshes){
     for(const k of ['xmin','ymin','zmin'])e[k]=Math.min(e[k],meshes[k]);
     for(const k of ['xmax','ymax','zmax'])e[k]=Math.max(e[k],meshes[k]);

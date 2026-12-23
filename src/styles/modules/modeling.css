@@ -1,0 +1,94 @@
+/* Modelagem geológica — janela única sobre a área de trabalho. Os nomes curtos (--text, --dim…)
+   são os do módulo de geoestatística e apontam para as cores do tema do GeoMine. */
+#gmModel{--text:var(--ink);--dim:var(--ink-dim);--panel-2:var(--panel2);--line-soft:var(--line);--accent:var(--amber);--accent-soft:color-mix(in srgb,var(--amber) 22%,transparent);--warn:#d98a1f;--sans:var(--font);--mono:ui-monospace,Menlo,Consolas,monospace;
+  position:fixed;inset:0;z-index:2600;display:none;padding:calc(10px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left));background:#000a;color:var(--ink);font-size:13px;outline:0}
+body.light #gmModel{background:#0006;--warn:#a35f00}
+#gmModel.on{display:block}
+/* A tabela de atributos fica acima de tudo; não pode atravessar a janela. */
+body.gm-modeling-open #attrPanel{visibility:hidden!important;pointer-events:none!important}
+#gmModel [hidden]{display:none!important}
+#gmModel *{box-sizing:border-box}
+#gmModel .gmm-box{height:100%;max-width:1500px;margin:auto;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 16px 60px #000c}
+#gmModel .gmm-box>header{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;padding:9px 12px;border-bottom:1px solid var(--line)}
+#gmModel .gmm-box>header>strong{font-size:15px;margin-right:auto}
+#gmModelPick{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}
+#gmModelPick label{display:flex;align-items:center;gap:5px;color:var(--ink-dim);font-size:12px}
+#gmModelPick select{max-width:220px}
+#gmModel .gmm-close{order:3;min-width:36px}
+#gmModel nav{display:flex;gap:2px;overflow-x:auto;padding:0 8px;border-bottom:1px solid var(--line);background:var(--panel2);scrollbar-width:none;flex:none}
+#gmModel nav::-webkit-scrollbar{display:none}
+#gmModel nav button{flex:none;border:0;border-bottom:3px solid transparent;background:none;color:var(--ink-dim);padding:10px 11px 8px;font:inherit;cursor:pointer;white-space:nowrap}
+#gmModel nav button[aria-selected=true]{color:var(--ink-bright);border-color:var(--amber);font-weight:600}
+#gmModel main{flex:1;min-height:0;display:flex}
+#gsCtl{width:310px;flex:none;overflow:auto;padding:12px;border-right:1px solid var(--line);-webkit-overflow-scrolling:touch}
+#gsView{flex:1;min-width:0;overflow:auto;padding:12px;-webkit-overflow-scrolling:touch}
+#gmModelNote{min-height:30px;padding:7px 12px;border-top:1px solid var(--line);color:var(--ink-dim);font-size:12px;line-height:1.35;flex:none}
+#gmModelNote[data-kind=ok]{color:var(--ok)}
+#gmModelNote[data-kind=warn],#gmModel .note[data-kind=warn]{color:var(--warn)}
+#gmModel button,#gmModel input,#gmModel select{font:inherit}
+#gmModel .btn,#gmModel .ghost{min-height:34px;padding:6px 11px;border-radius:7px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);cursor:pointer}
+#gmModel .btn{background:var(--amber);border-color:var(--amber);color:#1a1206;font-weight:600}
+#gmModel button:disabled{opacity:.5;cursor:default}
+#gmModel button:focus-visible,#gmModel input:focus-visible,#gmModel select:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
+#gsCtl>.btn,#gmcBody>.btn,#gmcCsv>.btn,#gmModelEst>.btn,#gmModelEst>.ghost,#gsCtl>.ghost{width:100%;margin-top:8px}
+#gmModel input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),#gmModel select{width:100%;min-width:0;min-height:32px;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font-size:12.5px}
+#gmModelPick select{width:auto}
+#gmModel input[type=range]{width:100%}
+#gmModel .field{display:block;margin-top:8px}
+#gmModel .field>span:first-child,#gmModel .field>label{display:block;margin-bottom:3px;color:var(--ink-dim);font-size:11.5px}
+#gmModel .row{display:flex;align-items:center;gap:7px;margin-top:7px;cursor:pointer;line-height:1.3}
+#gmModel .row small{margin-left:auto;color:var(--ink-dim)}
+#gmModel .params2,#gmModel .params3{display:grid;grid-template-columns:1fr 1fr;gap:0 8px;align-items:end}
+#gmModel .params3{grid-template-columns:1fr 1fr 1fr}
+#gmModel .note{margin-top:7px;color:var(--ink-dim);font-size:11.5px;line-height:1.45}
+#gmModel h4{margin:16px 0 2px;font-size:12px;letter-spacing:.02em;color:var(--ink-bright)}
+#gsCtl>h4:first-child,#gmcBody>h4:first-child{margin-top:0}
+#gmModel details{margin-top:9px;border:1px solid var(--line);border-radius:7px;padding:7px 9px}
+#gmModel summary{cursor:pointer;color:var(--ink)}
+#gmbRestr>.ghost{margin-top:7px}
+.gmm-checks{max-height:210px;overflow:auto}
+.gmm-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px;align-items:center}
+.gmm-inline{display:flex;gap:6px;margin-top:7px}
+.gmm-restr{display:flex;align-items:center;gap:8px;margin-top:6px;padding:6px 6px 6px 9px;border:1px solid var(--line);border-radius:7px}
+.gmm-restr span{flex:1;min-width:0;color:var(--ink-dim);font-size:11.5px}
+.gmm-restr b{display:block;color:var(--ink);font-size:12.5px;overflow-wrap:anywhere}
+.gmm-card{border:1px solid var(--line);border-radius:9px;padding:11px 12px;margin-bottom:10px;background:var(--panel2)}
+#gmModel header{background:none;box-shadow:none;min-height:0}
+.gmm-card>header{padding:0;border:0;display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline}
+.gmm-card>header small{color:var(--ink-dim)}
+.gmm-card table{border-collapse:collapse;margin-top:8px;font-size:12px;font-variant-numeric:tabular-nums}
+.gmm-card th,.gmm-card td{padding:5px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+.gmm-card th{color:var(--ink-dim);font-weight:600}
+.gmm-card th:first-child,.gmm-card td:first-child{text-align:left}
+.gmm-card tr.total td{font-weight:700}
+.gmm-kv td:last-child{text-align:left!important;white-space:normal}
+.gmm-kv td:first-child{color:var(--ink-dim)}
+.gmm-scroll{overflow-x:auto}
+.gmm-colors{display:flex;flex-direction:column;gap:5px;margin-top:9px}
+.gmm-colors div,.gmm-colors label{display:flex;align-items:center;gap:8px}
+#gmModel .gmm-colors input[type=text]{width:92px}
+#gmModel .gmm-colors input[type=color]{width:38px;height:28px;padding:1px;border:1px solid var(--line);border-radius:5px;background:none}
+.gmm-empty{max-width:520px;margin:5vh auto;line-height:1.55;color:var(--ink-dim)}
+.gmm-empty b{color:var(--ink-bright);font-size:15px}
+.gmm-empty li{margin:6px 0}
+.gmm-chart{background:#fff;color:#1b2530;border:1px solid var(--line);border-radius:9px;padding:9px;max-width:740px}
+.gmm-chart .gmm-actions{margin:0 0 6px;justify-content:space-between}
+#gsView canvas{max-width:100%;height:auto}
+#gsView .gsCard{max-width:100%}
+#kgProg{height:6px;margin-top:8px;border-radius:3px;overflow:hidden;background:var(--panel2)}
+#kgProgBar{height:100%;width:0;background:var(--amber)}
+@media (max-width:820px){
+  #gmModel{padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+  #gmModel .gmm-box{border-radius:0;border-width:0}
+  #gmModelPick{order:4;width:100%}
+  #gmModel main{display:block;overflow:auto;-webkit-overflow-scrolling:touch}
+  #gsCtl,#gsView{width:auto;overflow:visible}
+  #gsCtl{border-right:0;border-bottom:1px solid var(--line)}
+}
+@media (pointer:coarse){
+  #gmModel .btn,#gmModel .ghost,#gmModel input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),#gmModel select{min-height:40px}
+  #gmModel input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),#gmModel select{font-size:16px}
+  #gmModel input[type=checkbox]{width:20px;height:20px;flex:none}
+}
+/* Lista suspensa sem o desenho nativo: no Safari ele ignora o fundo do tema e o texto some. */
+#gmModel select{appearance:none;-webkit-appearance:none;padding-right:26px!important;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23889db0' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")!important;background-repeat:no-repeat!important;background-position:right 9px center!important;background-size:10px 6px!important}

@@ -505,6 +505,11 @@ function layoutPlotCandidates(bounds,model=window.GeoMineLayoutLive?.model()){
   for(const n of (model?.nodes||stackSync())){
     if(n.o.visible===false)continue;const o=n.o,key=nodeKey(n.t,n.id);
     if(n.t==='L'){
+      if(window.GeoMineGeology?.blockViews?.isLayer(o)){
+        if(!window.GeoMineGeology.blockViews.inLayout(o,bounds))continue;catalog.keys.add(key);
+        const s=o.sym||{};(s.mode==='cat'?s.cats:s.mode==='grad'?s.classes:[]).forEach((c,i)=>catalog.classKeys.add(legendClassKey(n,s.mode,c,i)));
+        continue;
+      }
       if(window.GeoMineGeology?.meshViews?.isLayer(o)){
         const m=window.GeoMineGeology.meshes?.getWorkMesh(o._geology.meshId),s=o.sym||{};
         if(Number(s.opacity??1)<=0||o._geology.meshRole!=='vectors'&&Number(s.fill??o.fill??1)<=0)continue;

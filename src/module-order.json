@@ -1736,6 +1736,29 @@
       "path": "modules/integration/claude-share.js",
       "open_tag": "<script id=\"geomine-claude-share\">",
       "close_tag": "</script>"
+    },
+    {
+      "order": 165,
+      "slot": "asset-167",
+      "kind": "style",
+      "path": "styles/modules/modeling.css",
+      "open_tag": "<style id=\"geomine-modeling-style\">",
+      "close_tag": "</style>"
+    },
+    {
+      "order": 166,
+      "slot": "asset-168",
+      "kind": "script",
+      "path": "modules/modeling/modeling-workspace.js",
+      "parts": [
+        "modules/modeling/modeling-compositing.js",
+        "modules/modeling/modeling-blocks.js",
+        "modules/modeling/modeling-views.js",
+        "modules/modeling/modeling-geostat.js",
+        "modules/modeling/modeling-workspace.js"
+      ],
+      "open_tag": "<script id=\"geomine-modeling\">",
+      "close_tag": "</script>"
     }
   ]
 }

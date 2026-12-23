@@ -15,6 +15,11 @@ byte:
 Os mesmos valores estão em `CURRENT_RELEASE.json` (`distSha256` e
 `publishedSha256`), junto com o histórico de publicações e validações.
 
+**Aba MODELAGEM.** A antiga ANÁLISES reúne agora o banco de furos, compósitos,
+variografia 3D, modelo de blocos, krigagem, validação e tonelagem por teor de
+corte (`src/modules/modeling/`). Regras de cálculo, gravação no projeto e testes:
+`docs/modelagem.md`.
+
 **De onde vem esta versão.** Em 02/12/2026 às 15h57 o site foi devolvido, a
 pedido do usuário, à publicação de 01/12/2026 às 23h01 (commit `5fab1c1`), e de
 lá em diante foi publicado por fora deste repositório. Em 08/12/2026 o código

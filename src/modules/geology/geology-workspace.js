@@ -124,11 +124,14 @@ function ensureState(){
   return S.geology;
 }
 function snapshot(){
-  const source=ensureState(),meshes=window.GeoMineGeology?.meshes;
+  // Compósitos e blocos têm gravação própria (compactada): não passam pela cópia em JSON.
+  const {modeling,...source}=ensureState(),meshes=window.GeoMineGeology?.meshes;
   const data=cloneGeo(meshes&&Array.isArray(source.meshes)?{...source,meshes:meshes.snapshotMeshes()}:source)||{schemaVersion:SCHEMA_VERSION,sections:[],settings:{}};
   /* O gráfico é sempre recalculável a partir da linha, MDT e camadas. Não
      grave centenas de amostras/cotas no .ccmgis a cada salvamento. */
   if(data.section&&typeof data.section==='object')delete data.section.result;
+  const model=window.GeoMineModeling?window.GeoMineModeling.snapshot():modeling;
+  if(model)data.modeling=model;
   return data;
 }
 function restore(data,options={}){
@@ -149,6 +152,7 @@ function restore(data,options={}){
     if(def)prepareNewGeologyFeatures(layer,def);
   });
   window.GeoMineGeology?.meshes?.restoreLayers?.();
+  window.GeoMineModeling?.restore(S.geology.modeling||null);
   return S.geology;
 }
 

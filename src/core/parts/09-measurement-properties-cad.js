@@ -1431,6 +1431,8 @@ function openLayerProps(L){
   window.GeoMineFeatureStyleBrush?.cancel();
   if(L?._geology?.kind==='surpac-mesh'&&window.GeoMineGeology?.meshes)
     return window.GeoMineGeology.meshes.open(L._geology.meshId);
+  if(L?._geology?.kind==='block-model'&&window.GeoMineModeling)
+    return window.GeoMineModeling.open('blocks',{modelId:L._geology.modelId});
   lpLayer=L;
   if(typeof gmpOpen==='function') gmpOpen('lpModal');
   document.getElementById('lpRename').value=L.name;

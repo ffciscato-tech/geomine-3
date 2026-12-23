@@ -234,9 +234,21 @@ function install(){
   alias(stats,'analises','Estatísticas');
   const calculator=alias(take('analises','Calculadora'),'janela','Calculadora');
   const ruler=alias(take('analises','Régua'),'janela','Régua');
+  /* MODELAGEM: o modelo geológico entra ao lado das funções que a aba já tinha. Os comandos da
+     Geologia repetidos aqui chamam os mesmos botões e não mudam o destino dos originais. */
+  const model=(id,nome,tab,desc,aliases=[])=>({ic:'blocos',nome,desc,commandId:'modelagem:'+id,aliases,_catalogCanonical:true,sourceIds:[],act:()=>GeoMineModeling.open(tab)});
+  const fromGeo=(id,name,nome)=>{const src=source('geologia',name);return {ic:src.ic,nome:nome||src.nome,desc:src.desc,commandId:'modelagem:'+id,aliases:[...(src.aliases||[])],_catalogCanonical:true,sourceIds:[],act:btn=>src.act(btn)};};
   replace('analises',[
+    group('Banco de furos',[fromGeo('furos-csv','Furos · CSV'),fromGeo('furos-surpac','Furos · String Surpac'),fromGeo('log','Log Sondagem'),
+      model('compositos','Compósitos','comp','Regulariza as análises dos furos em amostras de mesmo comprimento',['Compositagem','Composite'])]),
     group('Interpolação',['IDW²','Multilevel B-Spline','Vizinho mais próximo','Krigagem ordinária'].map(n=>take('mineracao',n,{commandId:'analises:'+slug(n)}))),
-    group('Estatística',[stats,take('mineracao','Variograma',{commandId:'analises:variograma'})]),
+    group('Estatística',[stats,take('mineracao','Variograma',{commandId:'analises:variograma'}),
+      model('variografia','Variografia 3D','vario','Variograma direcional, mapas e ajuste do modelo anisotrópico dos compósitos',['Variograma direcional','Anisotropia'])]),
+    group('Modelo geológico',[fromGeo('solidos','Superfícies / Sólidos Surpac'),fromGeo('dominio','Domínio Geológico'),fromGeo('secao','Seção Geológica')]),
+    group('Modelo de blocos',[model('blocos','Modelo de blocos','blocks','Cria a grade e a restringe por superfícies, sólidos e polígonos',['Block model']),
+      model('estimativa','Estimar teores','est','Krigagem ordinária, ID² ou vizinho mais próximo no modelo de blocos',['Krigagem 3D','Estimativa de teor']),
+      model('validacao','Validar estimativa','cv','Validação cruzada e swath plot',['Validação cruzada','Swath plot']),
+      model('recursos','Tonelagem e teor','res','Tonelagem, teor e metal por teor de corte e classe',['Recursos minerais','Curva tonelagem teor','Teor de corte'])]),
     group('Medição',['Medir Distância','Medir Área'].map(n=>take('analises',n)).concat([calculator,ruler]))
   ]);
   // Planejadas: uma ocorrência, no domínio próprio, mantendo o aviso "em breve".
@@ -273,6 +285,12 @@ function install(){
     'gis:baixar-satelite':icon('satelite','<path d="M4 9h16v13H4z" fill="#cfe3d0"/><path d="m4 18 5-5 4 4 3-3 4 4" stroke="#3f8a4f" stroke-width="2"/><path d="m21 5 6 6m-4.5-7.5 6 6-3 3-6-6z" fill="#dbe9f4"/><path d="M24 14v13m-4.5-4.5L24 27l4.5-4.5" stroke="#c48a25" stroke-width="2.2"/>'),
     'gis:publicar-apresentacao':icon('apresentacao','<path d="M4 5h24v16H4z" fill="#e3eee6"/><path d="M3 4h26M16 21v5m-6 3 6-4 6 4"/><path d="M8 17v-4m5 4V9m5 8v-6" stroke="#2d6a4f" stroke-width="2.6"/><path d="m22 10 4 3-4 3z" fill="#e87722" stroke="#ba6829"/>'),
     'gis:publicar-html':icon('publicar','<path d="M5 6h22v15H5z" fill="#dbe9f4"/><path d="M5 10h22" /><path d="m9 18 5-5 4 4 3-3 3 3" stroke="#3f8a4f" stroke-width="2"/><path d="M16 22v7m-4-3 4 4 4-4" stroke="#c48a25" stroke-width="2.2"/><circle cx="8" cy="8" r=".8" fill="#244c60"/>'),
+    'modelagem:compositos':icon('compositos','<path d="M10 3v26M22 3v26" stroke-width="1.2"/><path d="M7 5h6v5H7zm0 8h6v3H7zm0 6h6v8H7z" fill="#eda73c"/><path d="M19 5h6v7h-6zm0 7h6v7h-6zm0 7h6v7h-6z" fill="#8fc9a0"/><path d="M14 16h4m-1.5-2 2 2-2 2" stroke="#c48a25"/>'),
+    'modelagem:variografia':icon('variografia','<ellipse cx="16" cy="16" rx="13" ry="6" transform="rotate(-30 16 16)" fill="#cfe4f2"/><path d="M4.7 22.5 27.3 9.5M13 11l6 10" stroke="#267cb0" stroke-width="2"/><path d="M4 28c6-1 5-7 12-7" stroke="#d99022" stroke-width="2.4"/>'),
+    'modelagem:blocos':icon('blocos3d','<path d="m16 3 11 6v14l-11 6-11-6V9z" fill="#d9ead9"/><path d="m5 9 11 6 11-6M16 15v14M10.5 6l11 6v14M21.5 6l-11 6v14M5 16l11 6 11-6" stroke-width="1.3"/>'),
+    'modelagem:estimativa':icon('estimar','<path d="M4 12h8v8H4z" fill="#8fc9e0"/><path d="M12 12h8v8h-8z" fill="#f3cf5b"/><path d="M4 20h8v8H4z" fill="#8fc9a0"/><path d="M12 20h8v8h-8z" fill="#e88a4a"/><path d="M26 3v12m-3-3 3 3 3-3" stroke="#c48a25" stroke-width="2"/><path d="M23 21h6M26 18v6"/>'),
+    'modelagem:validacao':icon('validar','<path d="M4 4v24h24"/><path d="M6 26 27 6" stroke-dasharray="3 2"/><path d="M9 22h.1M13 20h.1M15 15h.1M20 14h.1M23 9h.1" stroke="#267cb0" stroke-width="3.5"/><path d="m18 23 3 3 6-7" stroke="#3f8a4f" stroke-width="2.6"/>'),
+    'modelagem:recursos':icon('recursos','<path d="M4 4v24h24"/><path d="M6 7c4 13 10 17 21 18" stroke="#267cb0" stroke-width="2.6"/><path d="M6 23c9-1 14-6 20-16" stroke="#e0701f" stroke-width="2.6"/>'),
     'analises:variograma':icon('variogram','<path d="M4 4v24h24M6 24c7-1 6-15 18-15h4"/><path d="m8 21 1-1m4-5 1-1m5-3 1 1m4-4 1 1" stroke="#d99022" stroke-width="3.5"/>')
   };
   for(const groups of layouts.values())for(const g of groups)for(const cmd of g.it){

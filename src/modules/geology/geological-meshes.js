@@ -355,5 +355,5 @@
     const observer=new ResizeObserver(draw);observer.observe(box);draw();box.scrollIntoView({block:'nearest'});
     return ()=>{observer.disconnect();geo.dispose();mat.dispose();renderer.dispose();renderer.forceContextLoss();host.innerHTML='';};
   }
-  api.meshes={list,getWorkMesh,open,importFiles,rename,restoreLayers,snapshotMeshes:list,limits:{maxBytes:MAX_BYTES,maxFaces:MAX_FACES,maxVertices:MAX_VERTICES,maxTotalFaces:MAX_TOTAL_FACES},__test:{commitParsed,metricCRS,bounds,views,meshWorkerJob,validateFiles}};
+  api.meshes={list,views,getWorkMesh,open,importFiles,rename,restoreLayers,snapshotMeshes:list,limits:{maxBytes:MAX_BYTES,maxFaces:MAX_FACES,maxVertices:MAX_VERTICES,maxTotalFaces:MAX_TOTAL_FACES},__test:{commitParsed,metricCRS,bounds,views,meshWorkerJob,validateFiles}};
 })();
