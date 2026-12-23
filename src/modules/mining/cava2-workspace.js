@@ -4084,7 +4084,7 @@ function aplicaVarianteCava(d){
   // Bruta recém-excluída pelo ✕: a aba que sobra é a Recortada, onde o motor fica travado — o ↶ da
   // barra continua ligado enquanto essa exclusão for a última ação, para a pessoa poder voltar atrás.
   const ultima=S.undo?.at(-1),voltaBruta=cut&&ultima?.t==='cava2RawDeleted'&&ultima.project===S.projectId;
-  const liberados=new Set(['ccmgis_fatia','t_mover','t_cava','t_pilha','b_ajustar','b_grade','b_png','b_dxf','ccmgisPainelCorner','ccmgisEmpolamento','cava2Basemap',
+  const liberados=new Set(['ccmgis_fatia','ccmgis_mais','t_mover','t_cava','t_pilha','b_ajustar','b_grade','b_png','b_dxf','ccmgisPainelCorner','ccmgisEmpolamento','cava2Basemap',
     ...(!d.somenteRecortada?['ccmgis_cortar_cava','b_limpar']:d.brutaExcluida?['b_limpar']:[]),...(voltaBruta?['b_desfazer']:[])]);
   if(voltaBruta){const u=D.getElementById('b_desfazer');if(u){delete u.dataset.cutDisabled;u.disabled=false;}}
   for(const el of D.querySelectorAll('button,input,select,textarea')){

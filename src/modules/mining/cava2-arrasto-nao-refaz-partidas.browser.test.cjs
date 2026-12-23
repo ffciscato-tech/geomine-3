@@ -63,10 +63,11 @@ test('Cava: depois de arrastar um vértice de bancada, o regen devolve o desenho
       return out;
     });
     assert.ok(r.lances>0&&r.recortadas>0,'o desenho tem uma rampa que parte da bancada e recorta as linhas');
-    const manuais=r.casos.filter(c=>c.manual);
-    assert.ok(manuais.length>=3,'houve arrastos manuais aceitos: '+JSON.stringify(r.casos.length));
-    assert.ok(['dentro','fora'].some(l=>manuais.some(c=>c.lado===l)),'inclusive com um lado congelado');
-    for(const c of manuais)assert.ok(c.mudouNoRegen<1e-9,`o regen não pode mudar o desenho do arrasto: ${JSON.stringify(c)}`);
+    // (desde 23/12/2026 o arrasto refaz o desenho pela receita e não grava mais um traçado manual: vale para todos os aceitos)
+    const aceitos=r.casos;
+    assert.ok(aceitos.length>=12,'houve arrastos aceitos: '+aceitos.length);
+    for(const l of [null,'dentro','fora'])assert.ok(aceitos.some(c=>c.lado===l),'inclusive com o lado '+l+' congelado');
+    for(const c of aceitos)assert.ok(c.mudouNoRegen<1e-9,`o regen não pode mudar o desenho do arrasto: ${JSON.stringify(c)}`);
     assert.deepEqual(erros,[],'sem erro de página');
   }finally{await browser.close();await new Promise(ok=>servidor.close(ok));}
 });
