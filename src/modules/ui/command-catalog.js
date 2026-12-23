@@ -230,7 +230,7 @@ function install(){
 
   const mining=original('mineracao').filter(g=>g.label!=='Geoestatística');
   mining.push(group('Pesquisa mineral',[research]));replace('mineracao',mining);
-  const stats=take('mineracao','Estatísticas',{commandId:'analises:estatisticas'});
+  const stats=take('mineracao','Estatísticas',{commandId:'analises:estatisticas',rotuloFaixa:'Esta\u00adtís\u00adticas'});
   alias(stats,'analises','Estatísticas');
   const calculator=alias(take('analises','Calculadora'),'janela','Calculadora');
   const ruler=alias(take('analises','Régua'),'janela','Régua');
@@ -242,8 +242,8 @@ function install(){
     group('Banco de furos',[fromGeo('furos-csv','Furos · CSV'),fromGeo('furos-surpac','Furos · String Surpac'),fromGeo('log','Log Sondagem'),
       model('compositos','Compósitos','comp','Regulariza as análises dos furos em amostras de mesmo comprimento',['Compositagem','Composite'])]),
     group('Interpolação',['IDW²','Multilevel B-Spline','Vizinho mais próximo','Krigagem ordinária'].map(n=>take('mineracao',n,{commandId:'analises:'+slug(n)}))),
-    group('Estatística',[stats,take('mineracao','Variograma',{commandId:'analises:variograma'}),
-      model('variografia','Variografia 3D','vario','Variograma direcional, mapas e ajuste do modelo anisotrópico dos compósitos',['Variograma direcional','Anisotropia'])]),
+    group('Estatística',[stats,take('mineracao','Variograma',{commandId:'analises:variograma',rotuloFaixa:'Vario\u00adgrama'}),
+      {...model('variografia','Variografia 3D','vario','Variograma direcional, mapas e ajuste do modelo anisotrópico dos compósitos',['Variograma direcional','Anisotropia']),rotuloFaixa:'Vario\u00adgrafia 3D'}]),
     group('Modelo geológico',[fromGeo('solidos','Superfícies / Sólidos Surpac'),fromGeo('dominio','Domínio Geológico'),fromGeo('secao','Seção Geológica')]),
     group('Modelo de blocos',[model('blocos','Modelo de blocos','blocks','Cria a grade e a restringe por superfícies, sólidos e polígonos',['Block model']),
       model('estimativa','Estimar teores','est','Krigagem ordinária, ID² ou vizinho mais próximo no modelo de blocos',['Krigagem 3D','Estimativa de teor']),

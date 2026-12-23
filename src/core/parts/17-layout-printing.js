@@ -190,6 +190,8 @@ function layoutSymbolControls(panel){
   const position=get('northPos'),legendCorner=new Option('Canto superior direito da legenda','legend');
   legendCorner.disabled=true;
   position.add(legendCorner,0);
+  const barPosition=get('barPos'),footer=new Option('Rodapé da legenda','legend');
+  footer.disabled=true;barPosition.add(footer,0);
   let owner;
   function sync(committed=false){
     const settings=layoutCurrentSymbols();
@@ -197,7 +199,11 @@ function layoutSymbolControls(panel){
     for(const input of host.querySelectorAll('[data-map-symbol]'))input.value=settings[input.dataset.mapSymbol];
     if(committed||owner!==currentOwner||document.activeElement!==number)number.value=settings.thickness;
     owner=currentOwner;
-    slider.disabled=number.disabled=get('barPos').disabled=settings.bar==='none';
+    slider.disabled=number.disabled=settings.bar==='none';
+    const inLegend=!!document.querySelector('#sheetWrap [data-layout-role="scale-bar"][data-anchor="legend"]');
+    footer.hidden=!inLegend;
+    if(inLegend)barPosition.value='legend';
+    barPosition.disabled=inLegend||settings.bar==='none'||settings.hideLegendScaleNorth;
     const anchored=!!document.querySelector('#sheetWrap [data-layout-role="compass"][data-anchor="legend"]');
     legendCorner.hidden=!anchored;
     if(anchored)position.value='legend';
@@ -396,7 +402,7 @@ function layoutViewControlsSync(){
   button.setAttribute('aria-pressed',String(hidden));
   button.classList.toggle('on',hidden);
   const action=(hidden?'Mostrar':'Ocultar')+' legenda, escala gráfica e norte';
-  button.title=action;
+  button.setAttribute('aria-label',action);
   button.dataset.tooltip=action;
   button.dataset.alagisTip=action;
   document.getElementById('layout').classList.toggle('lo-hide-map-elements',hidden&&!button.hidden);
@@ -924,23 +930,6 @@ async function layoutOrthoParts(image,crs,win,density,current){
   return parts;
 }
 
-function layoutScaleBarGeometry(barMM,barFS,BH,barLabels,unit,scaleLabel){
-  const labelFont=3.25*barFS,scaleFont=3.15*barFS;
-  const textMM=(txt,fs,bold)=>String(txt).length*fs*0.58*(bold?1.04:1);
-  const padX=Math.max(1.2,0.55*barFS),padY=Math.max(1,0.5*barFS);
-  const leftOverflow=textMM(barLabels[0]||'0',labelFont,false)/2;
-  const rightOverflow=Math.max(
-    textMM(barLabels[barLabels.length-1]||'',labelFont,false)/2,
-    4*barFS+textMM(unit,labelFont,true));
-  const contentLeft=-leftOverflow;
-  const contentRight=Math.max(barMM+rightOverflow,textMM(scaleLabel,scaleFont,true));
-  const contentTop=Math.min(0,-1.35-0.78*scaleFont);
-  const contentBottom=Math.max(BH+1,BH+4.7*barFS+0.24*labelFont);
-  return {boxW:contentRight-contentLeft+2*padX,
-    boxH:contentBottom-contentTop+2*padY,
-    bxOffset:padX-contentLeft,byOffset:padY-contentTop,
-    padX,padY,contentLeft,contentRight,contentTop,contentBottom};
-}
 function layoutInvalidateOrtho(reason,redraw=true){
   S._loRenderEpoch=(S._loRenderEpoch||0)+1;S._loRenderId=(S._loRenderId||0)+1;
   S._lastSVG=null;S._lastOrthoDpi=0;S._lastOrthoRequestDpi=0;
@@ -1964,74 +1953,68 @@ async function buildLayout(options){
   const symbolFrame={x:mL,y:mT,w:mapW,h:mapH},occupiedSymbols=[];
   let legendBox=null;
 
-  // ---- barra de escala gráfica (caixa branca, 4 segmentos, valor "bonito") ----
-  // O usuário controla o comprimento pretendido. O valor padrão (0,7×)
-  // reduz a régua de 36% para cerca de 25% do mapa, preservando a relação
-  // rigorosa entre milímetros no papel e distância representada.
-  let NSEG=4;
-  const passoFixo=(typeof barPassoAtual==='function')? barPassoAtual() : null;
-  const barTargetFrac=clamp(0.36*barLengthScale,0.10,0.54);
-  const barMaxFrac=clamp(barTargetFrac*1.28,0.13,0.69);
-  const tgtM=(barTargetFrac*mapW)/mmPerM/NSEG;              // metros por segmento (alvo)
-  const pow=Math.pow(10,Math.floor(Math.log10(Math.max(tgtM,1e-6))));
-  const NICE=[1,2,2.5,5,10].map(v=>v*pow);                  // 1/2/2,5/5 × 10^k
-  let segM=NICE.reduce((a,b)=>Math.abs(b-tgtM)<Math.abs(a-tgtM)?b:a);
-  if(passoFixo){
-    /* Passo digitado pelo usuário: é respeitado como está. Se 4 divisões não
-       couberem, a barra perde divisões — nunca muda o valor pedido. */
-    segM=passoFixo;
-    while(NSEG>1 && NSEG*segM*mmPerM > barMaxFrac*mapW) NSEG--;
-    try{
-      const hint=document.getElementById('loBarHint');
-      if(!output&&hint)hint.innerHTML=(NSEG<2)
-        ? '<b style="color:var(--sel)">Passo de '+segM.toLocaleString('pt-BR')+
-          ' m é grande para 1:'+scale+'</b> — a barra ficou com uma única divisão. Reduza o passo ou aumente a escala.'
-        : 'Barra com '+NSEG+' divisões de '+segM.toLocaleString('pt-BR')+
-          ' m (total '+(NSEG*segM).toLocaleString('pt-BR')+' m).';
-    }catch(e){}
-  }else{
-    // guarda: a barra acompanha o comprimento escolhido sem perder exatidão
-    while(NSEG*segM*mmPerM > barMaxFrac*mapW){
-      const k=NICE.indexOf(segM);
-      if(k>0) segM=NICE[k-1]; else { segM=segM/2; break; }
+
+  // Todas as medidas da régua estão em milímetros de papel, mesmo em legendas reduzidas.
+  let barInLegend=false;
+  function makeRuler(font,maxWidth,inLegend){
+    if(!showMapElements||symbols.bar==='none')return null;
+    const fixed=barPassoAtual(),bh=symbols.thickness,pad=1.3;
+    const title='1:'+Math.round(scale).toLocaleString('pt-BR');
+    const titleFont=inLegend?font:font*3.15/3.25;
+    const frac=clamp(.36*barLengthScale,.10,.54);
+    const target=frac*mapW/(4*mmPerM);
+    const pow=10**Math.floor(Math.log10(Math.max(1e-12,target)));
+    let step=fixed||[1,2,2.5,5,10].map(n=>n*pow).reduce((a,b)=>Math.abs(b-target)<Math.abs(a-target)?b:a);
+    let n=4,partial=false;
+    const maxLength=Math.min(maxWidth,clamp(frac*1.28,.13,.69)*mapW);
+    const nf=new Intl.NumberFormat('pt-BR',{maximumSignificantDigits:8});
+    function measure(){
+      const unit=step>=1000?'km':'m',vals=Array.from({length:n+1},(_,i)=>nf.format(i*step/(unit==='m'?1:1000)));
+      const bx=pad+legTextW('0',font)/2,by=pad+titleFont*1.15+1.1;
+      const dx=step*mmPerM,ux=bx+n*dx+legTextW(vals[n],font)/2+1;
+      return {unit,vals,bx,by,dx,ux,w:Math.max(bx+legTextW(title,titleFont,700),ux+legTextW(unit,font,700))+pad,
+        h:by+bh+1.2+1.35*font+pad};
     }
+    let g=measure();
+    for(let attempt=0;attempt<30&&(g.w>maxWidth||((!fixed||n>1)&&n*g.dx>maxLength));attempt++){
+      if(n>1){n--;}
+      else{
+        // Uma única divisão maior que a faixa é representada por uma subdivisão cotada.
+        const dec=10**Math.floor(Math.log10(step)),ratio=step/dec;
+        step=(ratio>5.001?5:ratio>2.501?2.5:ratio>2.001?2:ratio>1.001?1:.5)*dec;
+        partial=!!fixed;
+      }
+      g=measure();
+      if(g.dx<.01)break;
+    }
+    return {...g,draw(x,y,k=1){
+      const {bx,by,dx,ux,unit,vals,w,h}=g;
+      const attr=inLegend?'legend':'map';
+      let ink=inLegend?'':`<rect width="${w}" height="${h}" fill="white" fill-opacity=".9" stroke="#111" stroke-width=".25" rx=".8"/>`;
+      ink+=layoutScaleMarks(symbols.bar,bx,by,dx,n,bh);
+      const widest=Math.max(...vals.map(v=>legTextW(v,font)));
+      const stride=Math.max(1,Math.ceil((widest+1.2)/dx)),baseline=by+bh+1.2+font;
+      for(let i=0;i<=n;i++){
+        const tx=bx+i*dx;
+        ink+=`<path d="M${tx} ${by+bh}v1" stroke="#111" stroke-width=".25"/>`;
+        if(i===0||i===n||(i%stride===0&&n-i>=stride))
+          ink+=`<text x="${tx}" y="${baseline}" text-anchor="middle" font-size="${font}">${vals[i]}</text>`;
+      }
+      ink+=`<text x="${ux}" y="${baseline}" font-size="${font}" font-weight="700">${unit}</text>`;
+      ink+=`<text x="${bx}" y="${by-1.1}" font-size="${titleFont}" font-weight="700">${title}</text>`;
+      if(!output){
+        const hint=document.getElementById('loBarHint');
+        if(hint&&fixed)hint.textContent=(partial?'Passo maior que o espaço disponível. Subdivisão exibida: ':'Barra: ')+n+' × '+nf.format(step)+' m.';
+      }
+      return `<g data-layout-role="scale-bar" data-model="${symbols.bar}" data-anchor="${attr}" aria-label="Escala gráfica" transform="translate(${x} ${y}) scale(${1/k})" font-family="Signika, sans-serif" fill="#111">${ink}</g>`;
+    }};
   }
-  const segMM=segM*mmPerM, barMM=NSEG*segMM;
-  /* Em escalas pequenas, rótulos em metros como 2.500 / 5.000 / 7.500 se
-     atropelavam. Acima de 1 km por segmento usamos km com uma casa decimal:
-     2,5 / 5 / 7,5 / 10 km, muito mais curto e igualmente preciso. */
-  const km=(segM>=1000);
-  const unit=km?'km':'m';
-  const nf=new Intl.NumberFormat('pt-BR',{maximumFractionDigits:1});
-  const lbl=i=>nf.format(i*segM/(km?1000:1));
-  const barLabels = Array.from({length:NSEG+1},(_,i)=>lbl(i));
-  const scaleLabel='1:'+Math.round(scale).toLocaleString('pt-BR');
-  const barBaseFS=1.25;
-  const barFS=barBaseFS*barTextFS;                           // somente a tipografia da escala
-  const BH=symbols.thickness;                                  // milímetros no papel
-  /* A moldura acompanha a extensão real estimada dos textos e da régua.
-     Antes havia uma reserva fixa de 11× a fonte à direita; ao encurtar a
-     barra essa reserva virava um grande retângulo branco vazio. */
-  const barGeo=layoutScaleBarGeometry(barMM,barFS,BH,barLabels,unit,scaleLabel);
-  const bx=barGeo.bxOffset,by=barGeo.byOffset;
-  let barSVG='';
-  barSVG+=`<rect x="0" y="0" width="${barGeo.boxW.toFixed(2)}" height="${barGeo.boxH.toFixed(2)}" fill="#fff" fill-opacity="0.9" stroke="#111" stroke-width="0.25" rx="0.8"/>`;
-  barSVG+=layoutScaleMarks(symbols.bar,bx,by,segMM,NSEG,BH);
-  /* Mantém os marcos de todas as divisões, mas omite rótulos intermediários
-     quando a largura física do segmento é insuficiente. O primeiro e o
-     último valor sempre aparecem; portanto a leitura continua completa sem
-     números sobrepostos. */
-  /* rótulos calculados antes da moldura para dimensioná-la pelo conteúdo */
-  const widestLabel=Math.max(...barLabels.map(s=>String(s).length));
-  const minLabelGap=Math.max(5.2, widestLabel*3.25*barFS*0.56+1.2);
-  const labelStride=Math.max(1,Math.ceil(minLabelGap/Math.max(segMM,0.01)));
-  for(let i=0;i<=NSEG;i++){
-    barSVG+=`<line x1="${(bx+i*segMM).toFixed(2)}" y1="${(by+BH).toFixed(2)}" x2="${(bx+i*segMM).toFixed(2)}" y2="${(by+BH+1).toFixed(2)}" stroke="#111" stroke-width="0.25"/>`;
-    const showLabel=(i===0 || i===NSEG || (i%labelStride===0 && NSEG-i>=labelStride));
-    if(showLabel) barSVG+=`<text x="${(bx+i*segMM).toFixed(2)}" y="${(by+BH+4.7*barFS).toFixed(2)}" text-anchor="middle" font-size="${(3.25*barFS).toFixed(2)}">${barLabels[i]}</text>`;
+  function footerSVG(bar,x,y,width,k=1){
+    if(!bar)return '';
+    barInLegend=true;
+    return `<path d="M${x} ${y}h${width}" stroke="#888" stroke-width=".18"/>`+
+      bar.draw(x+(width-bar.w/k)/2,y+.45/k,k);
   }
-  barSVG+=`<text x="${(bx+barMM+4.0*barFS).toFixed(2)}" y="${(by+BH+4.7*barFS).toFixed(2)}" font-size="${(3.25*barFS).toFixed(2)}" font-weight="700">${unit}</text>`;
-  barSVG+=`<text x="${bx.toFixed(2)}" y="${(by-1.35).toFixed(2)}" font-size="${(3.15*barFS).toFixed(2)}" font-weight="700">${scaleLabel}</text>`;
 
   let bandItems=null; // legenda da faixa do selo (modo A4)
   if(wantLeg){
@@ -2047,6 +2030,8 @@ async function buildLayout(options){
       const maxWidth=Math.max(1,legOut?legCol:Math.min(mapW-6,mapW*0.72));
       const maxHeight=Math.max(1,legOut?mapH:mapH-8);
       const {pad,sw,sh,tit,fTit}=LG;
+      const initialBar=makeRuler(LG.fItm,maxWidth,true);
+      const rowsMaxH=Math.max(1,maxHeight-(initialBar?initialBar.h+1:0));
 
       // Mantenha cada título com a primeira entrada que ele apresenta.
       const blocks=[];
@@ -2109,7 +2094,7 @@ async function buildLayout(options){
         const contentW=columns.reduce((w,c)=>w+c.width,0)+(columns.length-1)*legColGap;
         const width=2*pad+Math.max(15,legendHeaderWidth+0.8,contentW);
         const height=2*pad+tit+columns.reduce((h,c)=>Math.max(h,c.height),0);
-        return {columns,width,height,scale:Math.min(1,maxWidth/width,maxHeight/height)};
+        return {columns,width,height,scale:Math.min(1,maxWidth/width,rowsMaxH/height)};
       }
       // Tente o tamanho de texto escolhido em uma, duas e três colunas.
       // Para quadros ainda menores, use a composição inteira que admite a maior escala.
@@ -2136,7 +2121,10 @@ async function buildLayout(options){
           }
         }
       }
-      const {columns,width,height}=plan;
+      const {columns}=plan,k=plan.scale;
+      const foot=makeRuler(LG.fItm*k,maxWidth,true);
+      const width=Math.max(plan.width,(foot?.w||0)/k);
+      const height=plan.height+(foot?(foot.h+1)/k:0);
       const atLeft=legPos.endsWith('l'),atTop=legPos.startsWith('t');
       function legendAt(scale){
         const w=width*scale,h=height*scale;
@@ -2144,21 +2132,7 @@ async function buildLayout(options){
         const y=legOut?mT:atTop?mT+4:mT+mapH-h-4;
         return {x,y,w,h};
       }
-      let k=plan.scale;
       legendBox=legendAt(k);
-      if(!legOut&&symbols.bar!=='none'){
-        const trial=layoutPlaceMapSymbol(symbolFrame,barGeo.boxW,barGeo.boxH,symbols.barPos,
-          [legendBox]);
-        if(trial.overlap>1e-6){
-          // Em quadros estreitos, conserve a medida da régua. Use o maior espaço
-          // disponível junto a ela, na horizontal ou na vertical, para a legenda.
-          const clearance=LAYOUT_SYMBOL_MARGIN+LAYOUT_SYMBOL_GAP;
-          const beside=(mapW-3-clearance-barGeo.boxW)/width;
-          const stacked=(mapH-4-clearance-barGeo.boxH)/height;
-          const fit=Math.max(beside,stacked);
-          if(fit>0&&fit<k){k=fit;legendBox=legendAt(k);}
-        }
-      }
       const {x:lx,y:ly}=legendBox;
       if(!legOut)occupiedSymbols.push(legendBox);
       svg+=`<g data-layout-role="legend" font-family="Signika, sans-serif" transform="translate(${lx} ${ly}) scale(${k})">`;
@@ -2204,6 +2178,7 @@ async function buildLayout(options){
         svg+='</g>';
         left+=column.width+legColGap;
       }
+      svg+=footerSVG(foot,0,plan.height,width,k);
       svg+='</g>';
     }
   }
@@ -2324,6 +2299,9 @@ async function buildLayout(options){
       svg+=`<text x="${LX+2}" y="${(LY+3.6).toFixed(2)}" font-size="2.6" font-weight="700" letter-spacing="0.5" fill="#111">${loT('LEGENDA')}</text>`;
       if(wantLeg)svg+=legendCompass(LX,LY,LW,5);
       svg+=`<line x1="${LX}" y1="${(LY+5).toFixed(2)}" x2="${(LX+LW).toFixed(2)}" y2="${(LY+5).toFixed(2)}" stroke="#111" stroke-width="0.25"/>`;
+      const bandBar=k=>wantLeg?makeRuler(2*legFS*k,LW-3,true):null;
+      let foot=bandBar(1);
+      let rowsRoom=LH-8-(foot?foot.h+1:0);
       if(bandItems && bandItems.length){
         // Legenda maior que o selo => DIVIDE EM COLUNAS (até 4); só depois de
         // esgotar as colunas é que encolhe, e cortar itens é o último recurso.
@@ -2338,7 +2316,7 @@ async function buildLayout(options){
           return Math.max(normal*legRowSpacing,Math.min(normal,bandInkHeight(k)));
         }
         const rowH0=bandRowHeight(1);
-        const rowsFit1=Math.max(1, Math.floor((LH-8)/rowH0 + 1e-6));
+        const rowsFit1=Math.max(1, Math.floor(rowsRoom/rowH0 + 1e-6));
         const minColW=Math.max(19, 10*legFS);            // largura mínima legível (mm)
         /* O vão é descontado da largura útil; assim aumentar o espaçamento não
            empurra a última coluna para dentro do selo. */
@@ -2351,13 +2329,15 @@ async function buildLayout(options){
         let ks=1, rowH=rowH0, rowsFit=rowsFit1;
         for(let t=0;t<8 && rowsFit<rowsPer && ks>0.55;t++){
           ks=Math.max(0.55, ks*0.9);
+          foot=bandBar(ks);
+          rowsRoom=LH-8-(foot?foot.h+1:0);
           rowH=bandRowHeight(ks);
-          rowsFit=Math.max(1, Math.floor((LH-8)/rowH + 1e-6));
+          rowsFit=Math.max(1, Math.floor(rowsRoom/rowH + 1e-6));
         }
         if(legRowSpacing>1&&rowsFit<rowsPer){
           // Use a folga que cabe na faixa antes de omitir entradas por falta de altura.
-          rowH=Math.min(rowH,Math.max(bandInkHeight(ks),(LH-8)/rowsPer));
-          rowsFit=Math.max(1,Math.floor((LH-8)/rowH+1e-6));
+          rowH=Math.min(rowH,Math.max(bandInkHeight(ks),rowsRoom/rowsPer));
+          rowsFit=Math.max(1,Math.floor(rowsRoom/rowH+1e-6));
         }
         const sw2=5*symFS*ks, sh2=2.4*symFS*ks;
         const indMM=3*legFS*ks;
@@ -2397,7 +2377,7 @@ async function buildLayout(options){
         // divisórias sutis entre colunas
         for(let c=1;c<ncols;c++){
           const dx=colX(c)-legColGap/2;
-          svg+=`<line x1="${dx.toFixed(2)}" y1="${(LY+6).toFixed(2)}" x2="${dx.toFixed(2)}" y2="${(LY+LH-2).toFixed(2)}" stroke="#ddd" stroke-width="0.2"/>`;
+          svg+=`<line x1="${dx.toFixed(2)}" y1="${(LY+6).toFixed(2)}" x2="${dx.toFixed(2)}" y2="${(LY+LH-2-(foot?foot.h+1:0)).toFixed(2)}" stroke="#ddd" stroke-width="0.2"/>`;
         }
         let count=0;
         for(const it of bandItems){
@@ -2435,6 +2415,7 @@ async function buildLayout(options){
       } else {
         svg+=`<text x="${LX+2}" y="${(LY+9).toFixed(2)}" font-size="1.9" fill="#999">(sem itens — ligue camadas ou a opção Legenda)</text>`;
       }
+      svg+=footerSVG(foot,LX+1,LY+LH-(foot?foot.h+1:0),LW-2);
       svg+='</g>';
     }
     // ---- CAIXA DE TEXTO ao lado da legenda (A3) ----
@@ -2482,9 +2463,10 @@ async function buildLayout(options){
     svg+=`</g>`;
   }
 
-  if(showMapElements&&symbols.bar!=='none'){
-    const bar=layoutPlaceMapSymbol(symbolFrame,barGeo.boxW,barGeo.boxH,symbols.barPos,occupiedSymbols);
-    svg+=`<g data-layout-role="scale-bar" data-model="${symbols.bar}" aria-label="Escala gráfica" transform="translate(${bar.x.toFixed(3)} ${bar.y.toFixed(3)})" font-family="Signika, sans-serif" fill="#111">${barSVG}</g>`;
+  if(!barInLegend&&showMapElements&&symbols.bar!=='none'){
+    const ruler=makeRuler(3.25*1.25*barTextFS,Math.max(1,mapW-6),false);
+    const bar=layoutPlaceMapSymbol(symbolFrame,ruler.w,ruler.h,symbols.barPos,occupiedSymbols);
+    svg+=ruler.draw(bar.x,bar.y);
   }
   if(north&&!legendBox){
     const k=Math.max(0,Math.min(.7,(mapW-6)/north.w,(mapH-8)/north.h));

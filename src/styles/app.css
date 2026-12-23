@@ -81,7 +81,7 @@
     gap:2px 3px;align-content:start}
   .ribgrp-grid .rbtn{flex-direction:row;justify-content:flex-start;gap:5px;min-width:88px;
     padding:2px 5px;text-align:left}
-  .ribgrp-grid .rbtn span:last-child{-webkit-line-clamp:2;line-clamp:2;font-size:9.5px}
+  .ribgrp-grid .rbtn > .rib-rotulo{font-size:9.5px}
   /* ícone menor no editor, para a barra ficar da mesma altura das outras */
   .ribgrp-grid .rbtn .ric{width:18px;height:18px;flex:none}
   .ribgrp-grid .rbtn .ric svg{width:16px;height:16px}
@@ -92,12 +92,14 @@
   .rbtn{display:inline-flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:4px;
     min-width:var(--rbtnw,56px);max-width:calc(var(--rbtnw,56px) + 20px);padding:5px 5px 3px;border:1px solid transparent;border-radius:8px;cursor:pointer;
     font-size:var(--riclbl,9.5px);font-weight:500;color:var(--ink);user-select:none;text-align:center;transition:.12s;position:relative;line-height:1.15}
-  /* Nome que não cabe quebra ENTRE PALAVRAS em até duas linhas ("Apagar /
-     feição"); palavra única maior que o botão tem a fonte reduzida em
-     ribRotulosCabem, nunca partida ao meio nem cortada com reticências. */
-  .rbtn span:last-child{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
-    overflow-wrap:normal;word-break:normal;hyphens:manual}
-  body.nolabels .rbtn span:last-child{display:none}
+  .rbtn > .rib-rotulo{
+    display:block;min-width:0;max-width:100%;white-space:normal;
+    word-break:normal;overflow-wrap:anywhere;-webkit-hyphens:auto;hyphens:auto}
+  /* Uma palavra que cabe inteira passa para a próxima linha antes de ser dividida. */
+  .rib-rotulo .rib-palavra{display:inline-block;max-width:100%;vertical-align:top;
+    -webkit-hyphens:manual;hyphens:manual}
+  .rib-rotulo .rib-hifen::before{content:"\00ad"}
+  body.nolabels .rbtn > .rib-rotulo{display:none}
   body.nolabels .ribgrp .glabel{display:none}
   .rbtn:hover{border-color:var(--line);background:#ffffff08}
   .rbtn.on{border-color:var(--amber);background:linear-gradient(180deg,#f5a5241f,#f5a52408)}
@@ -527,6 +529,32 @@
   #btnLoMapElements[hidden],#btnLoMapElements[aria-pressed="false"] .lo-eye-slash{display:none}
   #layout.lo-hide-map-elements #sheetWrap :is([data-layout-role="legend"],[data-layout-role="scale-bar"],[data-layout-role="compass"]){display:none}
   .layoutbar .lo-top-code{font-family:var(--mono);font-size:10px;font-weight:800;line-height:1;pointer-events:none}
+
+#layout .layoutbar{gap:3px;padding:4px 6px}
+#layout .layoutbar > button.lo-compacto,#layout #layoutBasemapControl > button.lo-compacto{
+  width:28px;min-width:28px;height:28px;min-height:28px;flex:none;padding:3px;gap:0;border-radius:5px;
+  align-items:center;justify-content:center;touch-action:manipulation;-webkit-touch-callout:none}
+#layout .lo-compacto:focus-visible{outline:2px solid var(--sel,#2a8dc1);outline-offset:1px}
+#layout .gm-lo-icon{display:block;width:18px;height:18px;pointer-events:none;fill:none;stroke:var(--lo-ink,#cfe1ed);
+  stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+#layout .gm-lo-icon .papel{fill:var(--lo-paper,#304e61)}
+#layout .gm-lo-icon .ouro{fill:#efc184;stroke:#91643c}
+#layout .gm-lo-icon .azul{stroke:var(--lo-blue,#9dd2ec)}
+#layout .gm-lo-icon .verde{fill:#96bd91;stroke:#536f52}
+#layout .gm-lo-icon .terra{fill:#739168;stroke:#466149}
+#layout .gm-lo-icon .route{fill:none;stroke:#f5ce78;stroke-width:2.5}
+#layout .gm-lo-icon .seta{stroke:var(--lo-blue,#9dd2ec);stroke-width:2}
+body.light #layout,#layout .lo-compacto.on,#layout #btnLoCopyTop{--lo-ink:#294960;--lo-paper:#e6f0f6;--lo-blue:#306e92}
+body:not(.light) #layout .lo-compacto:not(.on):not(#btnLoCopyTop) .lo-nativo{filter:brightness(0) invert(.90)}
+#layout .lo-compacto[data-idioma=en] .ouro{fill:#add8c4;stroke:#406653}
+#layout .lo-compacto:disabled{opacity:.45}
+#layout #layoutBasemapControl{width:38px;padding:4px;gap:3px;align-items:center}
+#layout #layoutBasemapControl .gm-lo-icon{width:20px;height:20px}
+#layout #layoutBasemapControl .on{box-shadow:inset 0 -2px #97651d}
+#layout .layout-stage #sheetWrap{padding-right:52px}
+#layout #loBaseStatus:not(:empty){position:absolute;right:50px;top:10px;z-index:4;max-width:min(230px,65%);
+  padding:5px 8px;border:1px solid var(--line);border-radius:5px;background:var(--panel);color:var(--ink);font-size:11px}
+
   .layoutbar .lo-divider{width:1px;height:25px;margin:0 2px;background:var(--line);flex:none}
   .layoutbar #btnLoCopyTop{width:auto;min-width:82px;padding:4px 8px;gap:4px;overflow:visible}
   .layoutbar #btnLoCopyTop .lo-copy-label{font-size:10px;font-weight:800;pointer-events:none}
@@ -1282,9 +1310,8 @@
   body.alagis3 #ribbon.ribbon-fit .rbtn .ric .ric-png,
   body.alagis3 #ribbon.ribbon-fit .rbtn .ric .ric-project-png{
     transform:translateZ(0) scale(var(--fit-ric-scale,var(--ric-scale,.7083333)))!important}
-  body.alagis3 #ribbon.ribbon-fit .rbtn span:last-child{
-    font-size:var(--fit-riclbl)!important;line-height:1;overflow-wrap:normal;word-break:normal;
-    -webkit-line-clamp:2;line-clamp:2}
+  body.alagis3 #ribbon.ribbon-fit .rbtn > .rib-rotulo{
+    font-size:var(--fit-riclbl)!important;line-height:1.08}
   body.alagis3 #ribbon.ribbon-fit .ribgrp .glabel{
     font-size:var(--fit-glabel,9px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   /* O Editor usa duas linhas dentro da mesma faixa; no modo compacto os

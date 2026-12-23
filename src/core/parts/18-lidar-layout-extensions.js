@@ -3147,7 +3147,7 @@ function loNotaSyncBotao(){
   const a3=(S.loMode==='a4' && S.loPranchaFormato==='a3');
   b.disabled=!a3;
   b.classList.toggle('on', a3 && !!loNotaGet().on);
-  b.title=a3? 'Caixa de texto junto à legenda'
+  b.dataset.tooltip=a3? 'Caixa de texto junto à legenda'
             : 'Caixa de texto na legenda — disponível na prancha A3';
 }
 function loNotaAbre(){
@@ -3909,7 +3909,7 @@ function layoutSideMenuSync(){
       ['loLegSc','legend','Tamanho da legenda',v=>(+v).toFixed(2).replace(/0$/,'').replace('.',',')+'×','Tamanho da legenda'],
       ['loLegFS','font','Texto da legenda',v=>(+v).toFixed(1).replace('.',',')+'×','Texto da legenda'],
       ['loCoordFS','grid','Texto das coordenadas (fonte da quadrícula)',layoutCoordFontLabel,'Texto das coordenadas'],
-      ['loBarFS','scale','Texto da escala gráfica',v=>(+v).toFixed(1).replace('.',',')+'×','Texto da escala'],
+      ['loBarFS','scale','Texto da escala fora da legenda',v=>(+v).toFixed(1).replace('.',',')+'×','Escala fora da legenda'],
       ['loBarSc','scale','Comprimento da escala gráfica',v=>(+v).toFixed(2).replace(/0$/,'').replace('.',',')+'×','Comprimento da escala'],
       ['loSym','symbol','Símbolos da legenda',v=>(+v).toFixed(1).replace('.',',')+'×','Símbolos da legenda'],
       ['loLegColGap','columns','Espaçamento entre colunas da legenda',v=>(+v).toFixed(1).replace(/\.0$/,'').replace('.',',')+' mm','Colunas da legenda'],

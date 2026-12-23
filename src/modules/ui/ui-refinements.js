@@ -420,6 +420,11 @@ function sync(){
   b.classList.toggle('on',locked);b.classList.remove('layout-dirty');
   b.setAttribute('aria-pressed',String(locked));
   b.setAttribute('aria-label',locked?'Descongelar propriedades do layout':'Congelar propriedades do layout');
+  if(id==='btnLoRedraw'){
+    b.dataset.tooltip=b.getAttribute('aria-label');
+    b.innerHTML=locked?"<svg class=\"gm-lo-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path class=\"arco\" d=\"M8 11V7a4 4 0 0 1 8 0v4\"/><rect class=\"ouro\" x=\"5\" y=\"10\" width=\"14\" height=\"11\" rx=\"2\"/><path d=\"M12 14v3\"/></svg>":"<svg class=\"gm-lo-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path class=\"arco\" d=\"M8 11V7a4.4 4.4 0 0 1 8.7-1\"/><rect class=\"ouro\" x=\"5\" y=\"10\" width=\"14\" height=\"11\" rx=\"2\"/><path d=\"M12 14v3\"/></svg>";
+    continue;
+  }
   b.title=locked?'Propriedades congeladas. Abrir o cadeado atualiza o layout.':'Atualização automática. Fechar o cadeado congela as propriedades.';
   b.innerHTML=icon+'<span class="lo-action-label">'+(locked?'Congelado':'Automático')+'</span>';
  }

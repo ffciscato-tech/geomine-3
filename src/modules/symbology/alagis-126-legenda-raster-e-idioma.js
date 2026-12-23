@@ -82,17 +82,18 @@ function pintaBotao(){
   const b=document.getElementById('btnLoIdioma');
   if(!b) return;
   const en=(S.loIdioma==='en');
-  b.textContent=en?'EN':'PT';
-  b.title=en
+  b.dataset.idioma=en?'en':'pt';
+  b.dataset.tooltip=en
     ? 'Title block and legend in English — click for Portuguese'
     : 'Selo e legenda em português — clique para inglês';
-  b.setAttribute('aria-label',b.title);
+  b.setAttribute('aria-label',b.dataset.tooltip);
 }
 function instala(){
   const barra=document.querySelector('.layoutbar');
   if(!barra || document.getElementById('btnLoIdioma')) { pintaBotao(); return; }
   const b=document.createElement('button');
-  b.type='button'; b.className='tbtn'; b.id='btnLoIdioma';
+  b.type='button'; b.className='tbtn lo-compacto'; b.id='btnLoIdioma';
+  b.innerHTML="<svg class=\"gm-lo-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><circle class=\"papel\" cx=\"10.5\" cy=\"10.5\" r=\"8\"/><path class=\"azul\" d=\"M2.5 10.5h16M10.5 2.5c-4.6 4.8-4.6 11.3 0 16 4.6-4.7 4.6-11.2 0-16Z\"/><path class=\"ouro\" d=\"M12 13h10v5.8h-5l-3 2.8v-2.8h-2Z\"/></svg>";
   b.onclick=alternaIdioma;
   const ref=document.getElementById('btnLoFromMap');
   if(ref&&ref.parentNode===barra) barra.insertBefore(b,ref.nextSibling);

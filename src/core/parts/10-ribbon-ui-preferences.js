@@ -2917,7 +2917,7 @@ function uiIconTooltipInit(root=document){
     '#layoutTopTools [title]','#a3StatusViews [title]'
   ].join(',');
   const ehIcone=el=>{
-    if(!el||el.dataset.uiTipBound||el.id==='ribHoverTip'||el.closest('#ribbon'))return false;
+    if(!el||el.dataset.uiTipBound||el.id==='ribHoverTip'||el.closest('#ribbon')||el.matches('.lo-compacto'))return false;
     const tx=(el.textContent||'').replace(/\s+/g,' ').trim(),aria=el.getAttribute('aria-label')||'',
       temSvg=!!el.querySelector('svg,.lo-top-ic,.ric,.ric-png,.ric-lib');
     return temSvg||!!aria||tx.length<=4||el.matches('.mtool,.xbtn,.gset,.gdel,.a3-util,[data-a3nav]');
@@ -2963,28 +2963,63 @@ function uiIconTooltipInit(root=document){
 }
 setTimeout(()=>uiIconTooltipInit(document),0);
 let RIB_FIT_RAF=0;
-/* Rótulo que não cabe: o CSS quebra entre palavras em até duas linhas. Se
-   ainda assim não couber — palavra única mais larga que o botão
-   ("Sincronizar") ou texto que pediria três linhas —, a fonte DAQUELE rótulo
-   diminui até caber (mínimo 72% e nunca abaixo de 6 px), em vez de partir a palavra ao meio
-   ("Recupera / r") ou cortar com reticências ("Apagar..."). */
-function ribRotulosCabem(bar){
-  if(!bar) return;
-  bar.querySelectorAll('.rbtn span:last-child').forEach(sp=>{
-    sp.style.removeProperty('font-size');
-    if(!sp.offsetParent||!sp.textContent.trim()) return;
-    const base=parseFloat(getComputedStyle(sp).fontSize)||10;
-    /* linhas de fato ocupadas (o desenho das letras passa 1 px da caixa com
-       entrelinha justa; comparar alturas encolhia rótulos que já cabiam) */
-    const linhas=()=>{const r=document.createRange();r.selectNodeContents(sp);
-      return new Set([...r.getClientRects()].filter(q=>q.width>0).map(q=>Math.round(q.top))).size;};
-    const naoCabe=()=>sp.scrollWidth>sp.clientWidth+1||linhas()>2;
-    let f=base;
-    const piso=Math.max(base*.72,6);              // abaixo de 6 px ninguém lê
-    while(naoCabe()&&f>piso){
-      f-=.25; sp.style.setProperty('font-size',f.toFixed(2)+'px','important');
-    }
+/* Divisões dos termos da faixa para navegadores sem dicionário pt-BR instalado. */
+const ribSilabas=new Map(`aca-ma-men-to acu-mu-la-ção ado-tar aflo-ra-men-to aju-da ali-nhar am-bi-en-tais am-bos
+amos-tra amé-ri-ca aná-li-se apa-gar apre-sen-ta-ção as-pec-to ata-lhos ati-var atu-a-li-zar
+atu-a-li-za-ções avan-çar axi-al bai-xar ba-lan-ço ban-ca-da ban-co bar-ra-gem blo-cos buf-fer
+cai-xa cal-cu-la-do-ra ca-lha ca-ma-da ca-ma-das can-ce-lar car-re-gar cen-tra-li-zar chu-va
+ci-clo ci-sa-lha-men-to com-par-ti-lhar com-pó-si-tos con-ge-lar con-ta-to con-ti-nu-ar
+con-tri-bu-in-te con-ver-ter co-pi-ar cor-tar co-ta-dos co-tas cris-ta crí-ti-ca cu-ba-gem
+cur-so cur-vas cus-to cí-lios cír-cu-lo de-cli-vi-da-de de-fi-nir de-for-ma-ção den-si-fi-car
+de-pres-sões de-se-nhar de-se-nho de-ter-mi-nar di-fe-ren-ça di-men-si-o-na-men-to di-que
+di-rei-to di-re-ção dis-sol-ver dis-tân-cia di-vi-dir do-bra do-mí-nio dra-pe-ar dre-na-gem
+dre-no edi-tar elip-se es-ca-da es-ca-lar es-co-lher es-pe-lhar es-quer-do es-ta-bi-li-da-de
+es-ta-du-al es-ta-tís-ti-cas es-ten-der es-te-re-o-gra-ma es-ti-lo es-ti-mar es-ti-ma-ti-va
+es-tra-da es-tru-tu-ral ex-cluir ex-plo-dir ex-por-tar ex-po-si-ção ex-trair ex-tra-va-so-res
+ex-tra-ção fa-lha fa-vo-ra-bi-li-da-de fe-char feed-back fei-ção fei-ções fi-cha fil-tro
+flu-xo fo-li-a-ção fra-tu-ra fro-ta fu-ros ge-o-ló-gi-ca ge-o-ló-gi-co ge-o-me-tri-a
+ge-o-téc-ni-ca ge-o-téc-ni-co ge-rar gi-rar glo-bal gra-de ha-chu-ra hi-dráu-li-ca
+his-tó-ri-cas im-por-tar in-cli-nô-me-tro in-se-rir ins-tru-men-ta-ção in-ter-se-ção
+inun-da-ção in-ver-ter kri-ga-gem la-dos la-ti-na li-cen-ça li-cen-ças li-mi-te lim-par
+lim-pe-za li-ne-a-ção li-nha li-nhas li-to-lo-gia lon-gi-tu-di-nal ma-cro man-cha ma-nu-al
+ma-pas mar-co me-dir me-mo-ri-al mes-clar mo-de-lo mo-ni-to-ra-men-to mo-ver mul-ti-cri-té-rio
+multi-level múl-ti-pla no-vi-da-des ní-vel off-set open-street-map or-di-ná-ria pa-ra-le-la
+pa-ra-mé-tri-ca par-tes pa-râ-me-tros per-fil pes-qui-sa pi-e-zô-me-tro pi-lha plan-ta
+po-li-go-ni-zar po-li-li-nha po-lí-go-no pon-to pon-tos pre-en-cher pre-fe-rên-cias
+pro-gres-si-va pro-je-to pro-je-ções pro-pri-e-da-des pró-xi-mo pu-bli-car que-brar ram-pa
+ras-ter ras-ters re-cor-tar re-cu-pe-rar re-cur-sos re-fi-no re-la-tó-rio re-no-me-ar
+re-que-ri-men-to re-ser-va res-tri-ções re-tân-gu-lo ré-gua sal-var sa-té-li-te seg-men-to
+se-le-ci-o-nar se-le-ção se-ção se-ções sim-pli-fi-car si-mu-lar so-bre so-lar so-los
+som-bre-a-do son-da-gem su-a-vi-zar su-per-fi-ci-al su-per-fí-cie su-per-fí-ci-es su-por-te
+sé-ri-es sís-mi-ca só-li-do só-li-dos ta-lu-de tal-ve-gue te-o-res ter-re-no tes-te-mu-nho
+to-ne-la-gem to-tal trans-ver-sais trans-ver-sal tra-ço tre-cho trin-chei-ra tu-to-ri-ais
+uni-ão va-li-dar va-ri-o-gra-fia va-ri-o-gra-ma va-zão ve-ri-fi-car vi-si-bi-li-da-de vis-ta
+vi-su-a-li-za-ção vi-zi-nho vol-tar vo-lu-me vér-ti-ce xis-to-si-da-de ór-gão`.trim().split(/\s+/).map(forma=>[forma.replaceAll('-',''),forma.split('-')]));
+function ribTextoDoRotulo(nome){
+  return esc(nome).replace(/[\p{L}\u00ad]+/gu,palavra=>{
+    const silabas=palavra.includes('\u00ad')?palavra.split('\u00ad'):ribSilabas.get(palavra.toLowerCase());
+    if(!silabas || palavra===palavra.toUpperCase())return palavra;
+    // O hífen é apenas visual. A busca, os atalhos e a automação leem o nome original.
+    const original=palavra.replaceAll('\u00ad','');
+    let pos=0;
+    const partes=silabas.map(s=>{const inicio=pos;pos+=s.length;return original.slice(inicio,pos);});
+    return '<bdi class="rib-palavra">'+partes.join('<i class="rib-hifen" aria-hidden="true"></i>')+'</bdi>';
   });
+}
+function ribRotulosCabem(bar){
+  if(!bar)return;
+  for(const rotulo of bar.querySelectorAll('.rbtn > .rib-rotulo')){
+    rotulo.style.removeProperty('font-size');
+    if(!rotulo.offsetWidth)continue;
+    const base=parseFloat(getComputedStyle(rotulo).fontSize);
+    const piso=Math.min(base,Math.max(6,base*.72));
+    let fonte=base;
+    // Se o nome ainda precisar de mais de duas linhas no piso, o botão cresce em altura.
+    while(fonte>piso && rotulo.clientHeight>2*parseFloat(getComputedStyle(rotulo).lineHeight)+1){
+      fonte=Math.max(piso,fonte-.25);
+      rotulo.style.setProperty('font-size',fonte+'px','important');
+    }
+  }
 }
 if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>{try{ribRotulosCabem(document.getElementById('ribbon'));}catch(_){}});
 function ribbonFitOneRow(cat){
@@ -3130,6 +3165,7 @@ function ribbonBuild(){
   }
   // ribbon: grupos da categoria ativa
   const cat=catAtual();
+  bar.dataset.catId=cat.id;
   const cont=document.getElementById(RIB_SRC[cat.view]||'sideMain');
   (cat.grupos||[]).forEach(grp=>{
     const g=document.createElement('div'); g.className='ribgrp'+(cat.id==='editor'?' ribgrp-grid':'');
@@ -3149,7 +3185,7 @@ function ribbonBuild(){
       b.dataset.commandId=cmd.commandId||'';
       if(['novo-projeto','abrir','salvar','salvar-como','salvarcomo','recuperar','exportar-mcp','compartilhar-chatgpt','compartilhar-claude'].includes(cmd.ic))b.setAttribute('data-comando-sem-fonte','');
       b.setAttribute('aria-label',cmd.nome);
-      b.innerHTML='<span class="ric">'+ribIcon(cmd)+'</span><span>'+esc(cmd.nome)+'</span>';
+      b.innerHTML='<span class="ric">'+ribIcon(cmd)+'</span><span class="rib-rotulo">'+ribTextoDoRotulo(cmd.rotuloFaixa||cmd.nome)+'</span>';
       const sec=ribSecaoDoComando(cat,cmd);
       if(cmd.visual){
         b.classList.add('visual-only','soon');

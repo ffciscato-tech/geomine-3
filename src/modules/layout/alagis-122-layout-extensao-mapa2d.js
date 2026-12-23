@@ -150,11 +150,11 @@ function instalar(){
   const barra=document.querySelector('.layoutbar');
   if(barra && !document.getElementById('btnLoFromMap')){
     const b=document.createElement('button');
-    b.type='button'; b.className='tbtn'; b.id='btnLoFromMap';
-    b.title='Trazer a vista do Mapa 2D para a prancha — centro e escala da tela, '+
+    b.type='button'; b.className='tbtn lo-compacto'; b.id='btnLoFromMap';
+    b.dataset.tooltip='Trazer a vista do Mapa 2D para a prancha — centro e escala da tela, '+
             'como o "definir para a extensão da tela principal" do QGIS';
     b.setAttribute('aria-label','Trazer a vista do Mapa 2D');
-    b.innerHTML='<span class="lo-top-ic">'+ICONE+'</span>';
+    b.innerHTML="<svg class=\"gm-lo-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path class=\"verde\" d=\"m1.7 6 3.2-1.5 3.4 1.3 2.5-1v10l-3.4 1.1-3.3-1.2-2.4 1Z\"/><path class=\"papel\" d=\"M13.5 3.5h8.2v17h-8.2\"/><path class=\"seta\" d=\"M9 11.5h9m-3-3 3 3-3 3\"/></svg>";
     b.onclick=trazerDoMapa2D;
     const ref=document.getElementById('btnLoCenterReset');
     if(ref&&ref.parentNode===barra) barra.insertBefore(b,ref.nextSibling);
