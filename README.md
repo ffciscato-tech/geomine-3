@@ -487,6 +487,44 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   `modeling/solid-attributes.js`. Testes:
   `validation/solid-attributes-core.test.cjs` e
   `validation/solid-attributes.browser.cjs`.
+- **Cava ótima.** Pedido de 23/12/2026 ("quero que a gente faça uma cava ótima
+  com comandos. Pode ser com pseudoflow"). MINERAÇÃO › Cava ótima calcula a cava
+  final e as cavas aninhadas de um modelo da MODELAGEM ou do CSV importado em
+  MINERAÇÃO › Blocos, com sub-blocos ou não.
+  - **Nada é presumido.** Preço, custos, recuperação, densidades, relação e a
+    unidade do teor são digitados; campo vazio vira aviso. Só o talude (33°), os
+    fatores (0,3 a 1, passo 0,1) e o agrupamento vêm preenchidos. Não preencher
+    valores de mercado aqui.
+  - **Critérios.** *Maior valor*: preço × fator de receita, menos lavra por
+    tonelada movida e processo por tonelada de minério; sem teor de corte
+    digitado, vale o que paga o processo. *Maior recuperação*: sem preço, o maior
+    metal com a relação estéril/minério até o limite informado; quando a série de
+    cavas dá um salto, a tela diz quanto metal uma cava melhor ainda poderia ter.
+  - **Talude e terreno.** O ângulo digitado é o talude geral, igual em todas as
+    direções, e nenhuma parede passa dele. O MDT manda: bloco acima do terreno
+    não conta, bloco cortado conta a parte de dentro, e onde o MDT não tem cota a
+    cava não entra. Dá para limitar por polígono e por cota mínima.
+  - **Resultado.** Tabela por fator, contorno e curvas da parede na planta e no
+    3D (prévia, que some ao fechar a janela), CSV. *Calcular não grava nada*:
+    "Adicionar ao projeto" cria o contorno (com os números nos atributos), as
+    curvas e o sólido entre o terreno e a cava; "Usar na Cava Paramétrica" leva a
+    boca, numa cota só, para um desenho novo, sem mexer em face, berma e altura.
+    O sólido é liso e tem o volume dos blocos, mas troca pedaços de bloco na
+    parede: as toneladas dele nas Propriedades podem diferir um pouco da tabela
+    (2% de minério no caso de teste). A tabela é a do cálculo.
+  - **Tamanho.** A conta roda num Worker, com andamento e Cancelar. Modelo grande
+    é agrupado (2 × 2 × 1, 2 × 2 × 2…) quando a rede passa de 9 milhões de blocos
+    no PC ou 3,5 milhões no tablet, e a tela avisa.
+  - **Por código.** Função nativa `mineracao.cava_otima` (ver "Funções nativas")
+    e `GeoMineOptimalPit.calcular({...})`, `adicionar`, `levarParaCava`.
+  - **Fora desta versão.** Talude por setor ou por rocha, custo que cresce com a
+    profundidade, vários metais, fases com largura mínima de lavra, valor no
+    tempo (VPL) e gravação da fase em cada bloco.
+  Contas em `mining/optimal-pit-core.js` (pseudoflow de Hochbaum, arcos
+  implícitos), tela em `mining/optimal-pit.js`. Testes:
+  `validation/optimal-pit-core.test.cjs` (1000 cavas iguais às de um fluxo máximo
+  independente) e `validation/optimal-pit.browser.cjs`. Detalhes em
+  `docs/modelagem.md`.
 - **Na aba Cava, o MDT ligado na árvore aparece sobre o fundo, e a barra dos
   desenhos é baixa.** Pedido de 22/11/2026 (print IMG_0239: "DIMINUIR" sobre a
   barra "＋ Nova · abas · fundo" e a camada DEM, com o olho ligado, apontada com
@@ -2145,9 +2183,17 @@ pedido só:
   (`inventario.js`: camadas por grupo, tipos, contagens e volumes dos sólidos).
 - **Funções nativas.** As do conector MCP (`funcoesGeoMine`, no operador — hoje
   `camadas.listar_feicoes`, `camadas.definir_visibilidade`,
-  `mapa.enquadrar_camada` e `topografia.gerar_perfil`) também chegam por aqui:
+  `mapa.enquadrar_camada`, `topografia.gerar_perfil` e `mineracao.cava_otima`)
+  também chegam por aqui:
   `funcao NOME '{…}'`. A lista vem no fim de `comandos`. Não pedem a permissão
   dos comandos por código: têm parâmetros validados e fazem só aquilo.
+  `mineracao.cava_otima` abre o painel, calcula e devolve a tabela; só grava com
+  `"adicionar":true` ou `"usarNaCava":true`. Em modelo grande, aumente a espera:
+  `--espera 300 funcao mineracao.cava_otima @parametros.json`. Exemplo de
+  parâmetros (sem preço): `{"teor":"FE","unidadeTeor":"%",
+  "criterio":"recuperacao","relacaoMaxima":2,"corte":30,
+  "atributoDensidade":"SG","densidadeEsteril":2.6,"mdt":"MDT"}` — os números são
+  os que a pessoa informar, nunca um palpite.
 - O GeoMine aberto antes de a página ganhar o recurso responde "Ação
   desconhecida." a `executar`; a ferramenta avisa que é preciso recarregar.
 

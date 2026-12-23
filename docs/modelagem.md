@@ -38,6 +38,49 @@ geológica**, com estas etapas:
 O resultado é estimativa geométrica do modelo. A declaração de recursos exige
 avaliação de pessoa qualificada.
 
+## Cava ótima (MINERAÇÃO › Cava ótima)
+
+Usa os modelos desta aba e o CSV importado em MINERAÇÃO › Blocos.
+
+- **Valor do bloco** (critério de valor), com fator de receita `f`:
+  `minério · (f · preço · recuperação · teor − processo) − lavra · toneladas`.
+  Bloco abaixo do corte paga só a lavra. Sem corte digitado, o corte é o teor em
+  que a receita paga o processo. O valor da tabela é sempre com `f = 1`, na moeda
+  dos preços digitados.
+- **Maior recuperação**: maior metal contido com estéril/minério até o limite. É
+  resolvida por uma série de cavas ótimas (relaxação de Lagrange). O resultado
+  nunca passa do limite; quando a série dá um salto, a tela informa o teto do
+  metal que outra cava poderia alcançar. Em modelos pequenos conferidos por força
+  bruta, 49 de 60 deram a melhor cava possível.
+- **Talude**: para tirar um bloco é preciso tirar todos os que têm o centro dentro
+  do cone do ângulo digitado, em todas as direções. O padrão de arcos reproduz o
+  cone inteiro, sem aproximação, com blocos de qualquer proporção.
+- **Terreno**: a fração do bloco abaixo do MDT vem da média ponderada das cotas nos
+  cantos (e no meio, quando a área permite). A cava pode abrir além do modelo; ali
+  a rocha é estéril com a densidade do estéril.
+- **Sub-blocos**: o CSV é levado à grade do bloco-pai. Em cada um, os sub-blocos
+  acima do corte são minério, com a sua densidade; o resto é estéril. Importação
+  com amostra dos blocos é recusada, porque faltaria tonelagem.
+- **Casca**: superfície lisa que envolve o fundo dos blocos, com o mesmo volume e
+  nenhuma face acima do ângulo. Em cava de poucos blocos o volume pode diferir; a
+  tela mostra a diferença.
+- **Solução**: pseudoflow (Hochbaum) com arcos implícitos, num Worker. As cavas
+  aninhadas são resolvidas umas dentro das outras.
+
+Tempo no navegador, 8 cavas a 33°, blocos de 10 × 10 × 5 m, num computador de
+4 núcleos em nuvem (o tablet é mais lento; não foi medido):
+
+| Modelo | Blocos | Corpo concentrado | Teor espalhado no modelo todo |
+|---|---|---|---|
+| 50 × 50 × 20 | 50 mil | 1 s | 1 s |
+| 80 × 80 × 30 | 192 mil | 1 s | 2 s |
+| 120 × 120 × 40 | 576 mil | 2 s | 8 s |
+| 200 × 200 × 50 | 2 milhões | 4 s | 33 s |
+
+É uma cava econômica de projeto conceitual: um só ângulo de talude geral, sem
+rampa, sem largura mínima de fundo, sem custo por profundidade e sem valor no
+tempo. O desenho operacional é feito depois, na Cava Paramétrica.
+
 ## Onde fica
 
 | Arquivo em `src/modules/modeling/` | Conteúdo |
@@ -49,6 +92,8 @@ avaliação de pessoa qualificada.
 | `solid-attributes-core.js` | Interseção do sólido com os blocos: volume, massa, médias, classes e teor de corte |
 | `solid-attributes.js` | Seção "Atributos do modelo de blocos" nas Propriedades do sólido da Cubagem |
 | `modeling-workspace.js` | `GeoMineModeling`: painel, estado e ligação com o projeto |
+| `../mining/optimal-pit-core.js` | `GeoMineOptimalPitCore`: valor, precedência, pseudoflow, cavas aninhadas e casca; o próprio texto é a fonte do Worker |
+| `../mining/optimal-pit.js` | `GeoMineOptimalPit`: painel, leitura do modelo e do MDT, prévia, projeto, Cava Paramétrica e chamada por código |
 
 Os dados ficam em `geology.modeling` no `.ccmgis` (`composites`, `blocks`,
 `activeBlock`), com os valores dos blocos compactados. A camada da árvore
@@ -62,8 +107,16 @@ node --test validation/modeling-geostat.test.cjs validation/modeling-core.test.c
 NODE_PATH=$(npm root -g) node validation/modeling/browser.cjs [desktop|ipad|retrato] [claro]
 node --test validation/solid-attributes-core.test.cjs
 NODE_PATH=$(npm root -g) node validation/solid-attributes.browser.cjs [desktop|ipad] [claro]
+node --test validation/optimal-pit-core.test.cjs
+NODE_PATH=$(npm root -g) node validation/optimal-pit.browser.cjs [desktop|ipad] [claro] [--fotos PASTA]
 ```
 
 O primeiro compara variografia e krigagem com as referências em Python de
 `validation/modeling/`. O segundo percorre a tela inteira em `dist/GeoMine.html`
 com uma campanha sintética de 36 furos.
+
+Os da cava ótima comparam o ótimo com um fluxo máximo independente (Dinic, com
+todos os pares de blocos do cone), medem o talude em todas as direções, conferem a
+casca fechada e percorrem a tela: campos vazios, tabela, planta, 3D, projeto, Cava
+Paramétrica, cancelar, CSV com sub-blocos e função nativa. Os preços deles são só
+de teste.
