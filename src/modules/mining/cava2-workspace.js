@@ -789,7 +789,9 @@ function contextoDasCamadas(){
       reduzido=reduzCaminhoPreservandoForma(c.P0,alvo,c.closed),P=reduzido.map(p=>pontoNoTrabalho(c.L,p));
     if(!P.length)continue;
     if(c.closed&&gruposPoligonos.has(c.f)){gruposPoligonos.get(c.f).paths.push(P);continue;}
-    const item={paths:[P],layerId:c.L.id,foreground:feicaoIntersecaoEmPrimeiroPlano(c.L,c.f),color:c.st.stroke||c.st.color||c.L.color||'#687786',
+    const item={paths:[P],layerId:c.L.id,foreground:feicaoIntersecaoEmPrimeiroPlano(c.L,c.f),
+      /* contato publicado deste desenho: no arrasto o motor o troca pela linha ao vivo (cava-slice.js) */
+      contato:temDesign&&c.L._cava2DesignId===atual?.id&&cava2EhContato(c.f),color:c.st.stroke||c.st.color||c.L.color||'#687786',
       fillColor:c.st.color||c.st.stroke||c.L.color||'#687786',
       weight:Number.isFinite(+c.st.weight)?+c.st.weight:1,dash:c.st.dash||'',opacity:Number.isFinite(+c.st.opacity)?+c.st.opacity:1,
       /* Mesma regra do Mapa 2D: hatch=none significa contorno sem qualquer
@@ -4328,6 +4330,7 @@ window.CCMGISCava2={open:abre,close:fecha,importSelected:importaSelecionada,pres
   setBasemap:selecionaFundoCava,getBasemap:fundoCava,refreshBasemap:atualizaFundoCava,syncOrthoOpacity:sincronizaOpacidadeOrtoCava,_basemapPlan:planoFundoCava,
   openMiningMode:abreModoCava,newDesign:criaNovoDesenho,selectDesign:trocaDesenho,
   selectVariant:variante=>trocaDesenho(estado.desenhoId,variante),cutProject:()=>projetoDaCava(desenhoAtual()),
+  lineLayer:d=>camadaDoDesenho(d?.id),outputRemoved:saidaSuprimida,
   syncTheme:aplicaTemaNoMotor,syncStyles:sincronizaEstilosDaCamada,
   rulerActive:()=>!!estado.regua,rulerSync:sincronizaReguaDaCava,rulerClosed:reguaDaCavaFechada,rulerHint:instrucaoDaReguaNaCava,rulerLeave:reguaAoSairDaCava,
   editGeometry:editaGeometriaCava,vectorCommand:comandoVetorialCava,

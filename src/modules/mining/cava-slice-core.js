@@ -51,8 +51,9 @@ function rampCells(a,b,e,f,L,fn){
   eachInside([a,e,f,b],L,(c,i,j)=>{const x=L.x0+(i+.5)*L.sx,y=L.y0+(j+.5)*L.sy,p=d0(x,y),q=d1(x,y);fn(c,p+q>1e-12?(z0*q+z1*p)/(p+q):z0);});
 }
 /* Cota da cava em cada célula. designs: blocos da cadeia (aneis do fundo para fora, corredores);
-   onde dois blocos cobrem a célula vale o mais fundo. base: cota de trabalho somada às cotas. */
-function surface(designs,L,base=0){
+   onde dois blocos cobrem a célula vale o mais fundo (na pilha, up, o mais alto). base: cota de
+   trabalho somada às cotas. */
+function surface(designs,L,base=0,up=false){
   const n=cells(L),out=new Float32Array(n).fill(NaN),band=new Int16Array(n),z=new Float32Array(n),stamp=new Int32Array(n);
   for(const d of designs){
     const an=d?.aneis;if(!an?.length)continue;band.fill(-1);z.fill(NaN);
@@ -77,7 +78,7 @@ function surface(designs,L,base=0){
       eachInside(q.poly,L,(c,i,j)=>{if(stamp[c]===k+1)rest.push(c,i,j);});
       for(let r=0;r<rest.length;r+=3){const x=L.x0+(rest[r+1]+.5)*L.sx,y=L.y0+(rest[r+2]+.5)*L.sy;let best=Infinity,v=q.zIni;for(const s of q.centro||[]){const e=(s.x-x)**2+(s.y-y)**2;if(e<best){best=e;v=s.z;}}z[rest[r]]=v;}
     }
-    for(let c=0;c<n;c++)if(z[c]===z[c]){const v=z[c]+base;if(!(out[c]<=v))out[c]=v;}
+    for(let c=0;c<n;c++)if(z[c]===z[c]){const v=z[c]+base;if(up?!(out[c]>=v):!(out[c]<=v))out[c]=v;}
   }
   return out;
 }
@@ -176,6 +177,15 @@ function contours(z,L,level,keep){
     if(run.length>1)parts.push({points:run,closed:closed&&run.length===P.length});}
   return parts;
 }
+/* Onde a cava encontra o minério: em cada ponto de parede ou de piso vale a cota da própria cava
+   ali, e exposed(c,z) diz se há minério nessa cota. A linha é o limite entre o que a cava corta em
+   minério e em estéril; a borda da cava e a interseção com o terreno não entram nela.
+   within(z): só a parte da cava nessas cotas (fatia). */
+function oreEdge(L,pit,ground,exposed,within){
+  const f=new Float32Array(cells(L));let ore=0;
+  for(let c=0;c<f.length;c++){const p=pit[c];if(!(p<ground[c])||within&&!within(p)){f[c]=NaN;continue;}const o=!!exposed(c,p);f[c]=o?0:1;if(o)ore++;}
+  return {ore,lines:ore?contours(f,L,.5,(c,p)=>!p.out):[]};
+}
 /* Corte horizontal de uma malha fechada: anéis de [x,y]. */
 function meshSection(mesh,z){
   const V=mesh.vertices,n=V.length,links=new Map(),pt=new Map();
@@ -209,6 +219,9 @@ function solidProjection(ore,L,zb,zt){
   for(let j=0;j<L.ny;j++)for(let i=0;i<L.nx;i++){let s=0;for(let b=-1;b<=1;b++)for(let a=-1;a<=1;a++){const x=i+a,y=j+b;if(x>=0&&y>=0&&x<L.nx&&y<L.ny)s+=m[x+y*L.nx];}f[i+j*L.nx]=1-s/9;}
   return contours(f,L,.5).map(l=>l.points.map(p=>[p.x,p.y]));
 }
+/* Limite do minério numa bancada k do modelo de blocos. */
+function blockSection(ore,k){const m=ore.model,nxy=m.nx*m.ny,mask=new Uint8Array(nxy);if(k<0||k>=m.nz)return [];const lo=m.oz+k*m.dz;
+  for(let c=0;c<nxy;c++)mask[c]=ore.thickness(c,lo,lo+m.dz)>1e-6*m.dz?1:0;return maskOutline(mask,m.nx,m.ny).map(l=>l.map(([i,j])=>[m.ox+i*m.dx,m.oy+j*m.dy]));}
 /* Bloco visto no corte: por baixo do plano olhando de cima, por cima dele olhando de baixo. */
 function blockLevel(m,z,below){const u=(z-m.oz)/m.dz,k=below?Math.floor(u+1e-9):Math.ceil(u-1e-9)-1;return k>=0&&k<m.nz?k:-1;}
 
@@ -244,5 +257,5 @@ function holeWithin(trace,zb,zt){
     const at=t=>[a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t];if(!run.length)run.push(at(t0));run.push(at(t1));if(t1<1){out.push(run);run=[];}}
   if(run.length)out.push(run);return out;
 }
-root.GeoMineCavaSliceCore=Object.freeze({topLevel,bottomLevel,surface,signature,sample,blockOre,solidOre,volumes,ratio,contours,meshSection,maskOutline,blockProjection,solidProjection,blockLevel,shell,holeAt,holeWithin});
+root.GeoMineCavaSliceCore=Object.freeze({topLevel,bottomLevel,surface,signature,sample,blockOre,solidOre,volumes,ratio,contours,meshSection,oreEdge,maskOutline,blockSection,blockProjection,solidProjection,blockLevel,shell,holeAt,holeWithin});
 })(typeof window!=='undefined'?window:globalThis);

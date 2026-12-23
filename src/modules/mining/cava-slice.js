@@ -3,12 +3,16 @@
    projeção do corpo de minério, dos blocos e dos furos, e acompanhar a relação estéril/minério
    enquanto se arrasta a crista ou o pé. Liga e desliga: o resto da aba Cava fica como está.
    O motor chama pinta() a cada quadro, também na prévia do arrasto; o cálculo fica em
-   cava-slice-core.js. A escolha do minério e das cotas acompanha o desenho (d.fatia). */
+   cava-slice-core.js. A escolha do minério e das cotas acompanha o desenho (d.fatia).
+   INTERSEÇÕES AO VIVO, com ou sem a fatia (23/12/2026: "sempre que arrastar a intersecção deve ser
+   atualizada com o MDT e com o corpo de minério/modelo de blocos"): durante o arrasto o contato com
+   o terreno é refeito a cada quadro no lugar da linha publicada, que volta assim que é recalculada;
+   e a linha cava × minério aparece sempre que o corpo ou os blocos estão visíveis. */
 (function(root){
 'use strict';
 if(!root.document)return;
 const K=root.GeoMineCavaSliceCore,SETTLE=160;
-let on=false,bar=null,cur=null,world=null,view=null,busyUntil=0,settle=0,frame=0,drag=null,shownKey='';
+let on=false,bar=null,cur=null,world=null,view=null,busyUntil=0,settle=0,frame=0,drag=null,shownKey='',live=null,liveView=null;
 const cava=()=>root.CCMGISCava2,api=()=>cava()?.frame?.()?.contentWindow?.__api||null,doc=()=>cava()?.frame?.()?.contentDocument||null;
 const design=()=>{const s=cava()?.state;return s?.desenhos?.find(d=>d.id===s.desenhoId)||null;};
 const raster=d=>d?.mdtId==null?null:(S.rasters||[]).find(r=>String(r.id)===String(d.mdtId)&&r.d?.z)||null;
@@ -45,9 +49,10 @@ function holesOf(crs,attr){
 /* Tudo o que não muda enquanto se arrasta: fontes, limites e furos. Refeito a cada sincronização. */
 const cache={};
 function memo(name,key,make){const e=cache[name];if(e&&e.key.length===key.length&&key.every((v,i)=>Object.is(v,e.key[i])))return e.value;const value=make();cache[name]={key,value};return value;}
+const bodyMesh=(solid,crs)=>memo('mesh',[solid.id,solid.vertices,crs,S.workCRS],()=>{const w=root.GeoMineGeology.meshes.getWorkMesh(solid.id),v=convert(S.workCRS,crs);return v?{...w,vertices:w.vertices.map(p=>[...v(p[0],p[1]),p[2]])}:w;});
 function prepare(d){
   const R=raster(d),crs=d.crs||S.workCRS,c=chosen(d),B=root.GeoMineBlockModel,m=c.model,st=R._st||(R._st=rasterStats(R.d));
-  const mesh=c.solid?memo('mesh',[c.solid.id,c.solid.vertices,crs,S.workCRS],()=>{const w=root.GeoMineGeology.meshes.getWorkMesh(c.solid.id),v=convert(S.workCRS,crs);return v?{...w,vertices:w.vertices.map(p=>[...v(p[0],p[1]),p[2]])}:w;}):null;
+  const mesh=c.solid?bodyMesh(c.solid,crs):null;
   const blocks=m?memo('blocks',[m,m.vals[c.attr],m.mask,c.cutoff],()=>K.blockOre(m,c.attr,c.cutoff)):null;
   let floor=Infinity;if(mesh)for(const p of mesh.vertices)floor=Math.min(floor,p[2]);if(blocks?.count)floor=Math.min(floor,blocks.zmin);
   for(const q of pits())for(const a of q.aneis)floor=Math.min(floor,a.z+(+d.baseZ||0));
@@ -60,7 +65,7 @@ function prepare(d){
     conv:m?convert(crs,m.crs||S.workCRS):null,back:m?convert(m.crs||S.workCRS,crs):null};
 }
 const groundOf=c=>{const g=c.R.d,to=c.R.crs||g.crs||S.workCRS,v=convert(c.crs,to);return v?(x,y)=>{const q=v(x,y);return sampleZbil(g,q[0],q[1]);}:(x,y)=>sampleZbil(g,x,y);};
-function pits(){const A=api();return A?A.alvos().filter(k=>A.tipoDe(k)==='cava').map(k=>A.objs[k]?.design).filter(q=>q?.aneis?.length):[];}
+function pits(kind='cava'){const A=api();return A?A.alvos().filter(k=>A.tipoDe(k)===kind).map(k=>A.objs[k]?.design).filter(q=>q?.aneis?.length):[];}
 
 /* ---------------------------------------------------- volumes (reticulado fixo) -- */
 /* O reticulado não muda durante o arrasto, para o número não oscilar por amostragem. */
@@ -95,6 +100,8 @@ function exposure(c,L){
     col=memo('viewCols',[c.blocks,L.x0,L.y0,L.sx,L.nx,L.ny,c.crs],()=>oreColumns(c,L));
   return (q,z)=>{const a=col[q];if(a<0)return null;const k=Math.floor((z-m.oz)/m.dz-1e-6);if(k<0||k>=m.nz)return null;const l=a+k*nxy,t=v[l];if(!(t>=cut)||m.mask&&!m.mask[l])return null;const s=B.slot(c.palette,t);return s<0?null:cols[s];};
 }
+/* Linha cava × minério no reticulado da tela. */
+function oreLines(c,L,pit,ground,within){const e=exposure(c,L);return e?K.oreEdge(L,pit,ground,e,within).lines.map(smooth):[];}
 /* Tira o degrau do reticulado da tela sem deslocar a linha (média com os vizinhos, 3 vezes). */
 function smooth(e){
   let P=e.points;const n=P.length;if(n<5)return e;
@@ -112,8 +119,9 @@ function picture(f,ds,sig){
   const img=sheet('shell',L.nx,L.ny),g=img.getContext('2d'),z=plane(c);
   g.putImageData(new ImageData(K.shell(L,pit,ground,{from:fromTop(c)?'top':'bottom',zb:c.zb,zt:c.zt,light,exposed:exposure(c,L)}),L.nx,L.ny),0,0);
   const edge=K.contours(pit,L,z+(fromTop(c)?.01:0),(q,p)=>!p.out&&ground[q]>z).map(smooth),cut=pit.map((v,i)=>v-ground[i]),
-    meet=K.contours(cut,L,0,(q,p)=>!p.out&&ground[q]<=c.zt&&ground[q]>=c.zb).map(smooth);
-  view={key,pose,sig,at:now,fine:!moving,px,L,img,edge,meet,g:c.R.d.z,src:c.by==='corpo'?c.mesh:c.blocks};
+    meet=K.contours(cut,L,0,(q,p)=>!p.out&&ground[q]<=c.zt&&ground[q]>=c.zb).map(smooth),
+    ore=oreLines(c,L,pit,ground,z=>z<=c.zt+.01&&z>=c.zb-.01);
+  view={key,pose,sig,at:now,fine:!moving,px,L,img,edge,meet,ore,g:c.R.d.z,src:c.by==='corpo'?c.mesh:c.blocks};
   if(moving){busyUntil=now+SETTLE;clearTimeout(settle);settle=setTimeout(()=>{busyUntil=0;if(on)api()?.redesenha();},SETTLE+20);}
   return view;
 }
@@ -149,15 +157,23 @@ function rings(f,list,style,closed=true){
   if(style.halo){ctx.strokeStyle=style.halo;ctx.lineWidth=style.width+2;ctx.stroke();}
   ctx.strokeStyle=style.color;ctx.lineWidth=style.width;ctx.stroke();ctx.setLineDash([]);
 }
-const ORE='#a8431c',MEET='#12843a';
+const ORE='#a8431c',MEET='#12843a',ONPIT='#7a1fa2',TOP=[],BASE=[9,3,2,3],REACH=[5,3];
+/* Limites do minério na fatia: no Topo, na Base e o máximo entre as duas cotas. Topo e Base seguem a
+   mesma fonte da conta ("Contar minério por"): o corpo ou os blocos com teor acima do corte. */
 function bodyLines(c){
-  const z=plane(c);
-  if(c.mesh&&c.showSolid)return {cut:memo('section',[c.mesh,z],()=>K.meshSection(c.mesh,z+1e-6)),all:memo('projection',[c.mesh,c.zb,c.zt],()=>{
+  const level=(name,top)=>{
+    const z=top?c.zt-1e-6:c.zb+1e-6;
+    if(c.by==='corpo')return c.mesh&&c.showSolid?memo(name,[c.mesh,z],()=>K.meshSection(c.mesh,z)):[];
+    return c.blocks&&c.showBlocks?memo(name,[c.blocks,z,c.crs],()=>K.blockSection(c.blocks,K.blockLevel(c.model,z,!top)).map(l=>c.back?l.map(p=>c.back(p[0],p[1])):l)):[];};
+  return {top:level('sectionTop',true),base:level('sectionBase',false),...bodyReach(c)};
+}
+function bodyReach(c){
+  if(c.mesh&&c.showSolid)return {all:memo('projection',[c.mesh,c.zb,c.zt],()=>{
     let b=[Infinity,Infinity,-Infinity,-Infinity];for(const p of c.mesh.vertices)b=[Math.min(b[0],p[0]),Math.min(b[1],p[1]),Math.max(b[2],p[0]),Math.max(b[3],p[1])];
     const s=Math.max((b[2]-b[0])/180,(b[3]-b[1])/180,.05),L={x0:b[0]-2*s,y0:b[1]-2*s,sx:s,sy:s,nx:Math.ceil((b[2]-b[0])/s)+4,ny:Math.ceil((b[3]-b[1])/s)+4};
     return K.solidProjection(memo('bodyColumns',[c.mesh],()=>K.solidOre(c.mesh,L)),L,c.zb,c.zt);})};
-  if(!c.mesh&&c.blocks&&c.showBlocks)return {cut:[],all:memo('blockProjection',[c.blocks,c.zb,c.zt,c.crs],()=>K.blockProjection(c.blocks,c.zb,c.zt).map(l=>c.back?l.map(p=>c.back(p[0],p[1])):l))};
-  return {cut:[],all:[]};
+  if(!c.mesh&&c.blocks&&c.showBlocks)return {all:memo('blockProjection',[c.blocks,c.zb,c.zt,c.crs],()=>K.blockProjection(c.blocks,c.zb,c.zt).map(l=>c.back?l.map(p=>c.back(p[0],p[1])):l))};
+  return {all:[]};
 }
 /* Furos: a projeção de toda a trajetória que passa na fatia, os trechos com minério na cor do teor
    e, no plano do corte, o ponto em que o furo cruza a cota. */
@@ -190,7 +206,9 @@ function drawHoles(f,c){
 function drawLegend(f,c,w){
   const {ctx}=f,items=[],z=level(plane(c)),body=bodyLines(c),light=document.body.classList.contains('light');
   if(view?.edge.length)items.push(['#0c0f12',3,[],'Borda da cava em '+z]);if(view?.meet.length)items.push([MEET,3,[],'Interseção cava × terreno']);
-  if(body.cut.length)items.push([ORE,3,[],'Corpo cortado em '+z]);if(body.all.length)items.push([ORE,1.6,[5,3],'Projeção do corpo na fatia']);
+  if(view?.ore.length)items.push([ONPIT,3,[],'Cava × minério']);
+  if(body.top.length)items.push([ORE,3,TOP,'Minério no topo, '+level(c.zt)]);if(body.base.length)items.push([ORE,2.4,BASE,'Minério na base, '+level(c.zb)]);
+  if(body.all.length)items.push([ORE,1.4,REACH,'Maior alcance do minério na fatia']);
   if(holeMarks(c).length)items.push(['#22303b',1.6,[],'Projeção dos furos',light?'':'#fff']);if(!items.length)return;
   ctx.font='600 10px "Signika",sans-serif';const W=Math.max(...items.map(i=>ctx.measureText(i[3]).width))+52,H=8+17*items.length,x=Math.max(6,f.W-W-10),corner=doc()?.getElementById('cava2MapaLateral'),y=corner&&!corner.hidden?corner.offsetTop+corner.offsetHeight+6:10;
   ctx.fillStyle=light?'rgba(255,255,255,.94)':'rgba(17,28,38,.94)';ctx.strokeStyle=light?'#9fb2c0':'#3b5264';ctx.lineWidth=1;ctx.beginPath();ctx.roundRect(x,y,W,H,6);ctx.fill();ctx.stroke();
@@ -208,11 +226,54 @@ function pinta(moment,f){
   }
   if(!view||!world)return;
   if(moment==='depois'){
-    const body=bodyLines(c);rings(f,body.all,{color:ORE,width:1.6,dash:[6,4],halo:'rgba(255,255,255,.55)'});rings(f,body.cut,{color:ORE,width:3,halo:'rgba(255,255,255,.6)'});
+    const body=bodyLines(c);rings(f,body.all,{color:ORE,width:1.4,dash:REACH,halo:'rgba(255,255,255,.55)'});
+    rings(f,body.base,{color:ORE,width:2.4,dash:BASE,halo:'rgba(255,255,255,.6)'});rings(f,body.top,{color:ORE,width:3,halo:'rgba(255,255,255,.6)'});
+    for(const e of view.ore)rings(f,[e.points],{color:ONPIT,width:3,halo:'rgba(255,255,255,.75)'},e.closed);
     for(const e of view.meet)rings(f,[e.points],{color:MEET,width:3,halo:'rgba(255,255,255,.7)'},e.closed);
     for(const e of view.edge)rings(f,[e.points],{color:'#0c0f12',width:3.4,halo:'rgba(255,255,255,.7)'},e.closed);
     drawHoles(f,c);
   }else drawLegend(f,c,world);
+}
+
+/* ------------------------------------------------- interseções ao vivo, sem a fatia -- */
+/* O que as linhas ao vivo precisam: o terreno, a aparência da Interseção no desenho e, na cava, o
+   minério que está visível na árvore. Sem minério visível nada é calculado com o desenho parado. */
+function prepareLive(d){
+  const R=raster(d),A=cava();if(!R)return null;
+  const up=d.tipo==='pilha',crs=d.crs||S.workCRS,L=A.lineLayer?.(d),like={props:{ELEMENTO:'Interseção',CLASSE:'daylight'}};let style=null;
+  if(L&&L.visible!==false&&!A.outputRemoved?.(d,'intersection')&&featureVisible(L,like)){const s=featureStyle(L,like);style={color:s.stroke||s.color||MEET,width:Number.isFinite(+s.weight)?+s.weight:1.2,dash:String(s.dash||'').split(/[ ,]+/).map(Number).filter(v=>v>0),opacity:Number.isFinite(+s.opacity)?+s.opacity:1};}
+  const c={d,R,crs,up,style,gone:(d.contatosApagados||[]).map(r=>r.geom||r.p).filter(l=>l?.length>1),by:''};
+  if(!up){
+    const o=chosen(d),layer=o.model&&modelLayer(o.model),blocks=!!layer&&layer.visible!==false,body=!!o.solid&&o.solid.visible!==false,by=o.by==='blocos'?blocks?'blocos':body?'corpo':'':body?'corpo':blocks?'blocos':'',m=o.model;
+    if(by==='corpo')Object.assign(c,{by,solid:o.solid,mesh:bodyMesh(o.solid,crs)});
+    else if(by)Object.assign(c,{by,model:m,attr:o.attr,cutoff:o.cutoff,palette:m.palette[o.attr]||(m.palette[o.attr]=root.GeoMineBlockModel.palette(m,o.attr)),
+      blocks:memo('blocks',[m,m.vals[o.attr],m.mask,o.cutoff],()=>K.blockOre(m,o.attr,o.cutoff)),conv:convert(crs,m.crs||S.workCRS)});
+  }
+  return c;
+}
+/* Contato que a pessoa apagou continua apagado no arrasto. */
+const removed=(c,P,tol)=>c.gone.some(G=>{let hit=0,n=0;for(let i=0;i<P.length;i+=Math.max(1,P.length>>5)){n++;let best=Infinity;
+  for(let j=1;j<G.length;j++){const a=G[j-1],b=G[j],u=b[0]-a[0],v=b[1]-a[1],l=u*u+v*v,t=l?Math.max(0,Math.min(1,((P[i].x-a[0])*u+(P[i].y-a[1])*v)/l)):0;best=Math.min(best,Math.hypot(P[i].x-a[0]-t*u,P[i].y-a[1]-t*v));}
+  if(best<=tol)hit++;}return hit>=.8*n;});
+/* Chamado pelo motor a cada quadro. f.novo: a linha publicada ainda é a do desenho anterior.
+   Devolve true quando o contato com o terreno já foi pintado aqui. */
+function paintLive(f){
+  const c=live,d=design();if(!c||c.d!==d)return false;
+  const ds=pits(c.up?'pilha':'cava'),meet=f.novo&&c.style;if(!ds.length||!meet&&!c.by)return false;
+  const now=performance.now(),base=+d.baseZ||0,sig=K.signature(ds,base),pose=[f.W,f.H,f.escala,f.ox,f.oy].join('|'),key=[pose,sig,c.by,c.attr,c.cutoff,d.id,c.crs,!!meet].join('|');let v=liveView;
+  if(!(v&&v.key===key&&v.g===c.R.d.z&&v.src===(c.mesh||c.blocks)&&(v.fine||now<busyUntil))){
+    const moving=f.previa||v&&(v.pose!==pose||v.sig!==sig)&&now-v.at<SETTLE*2,px=moving?4:2,s=px/f.escala,
+      L={x0:-f.ox/f.escala,y0:f.oy/f.escala,sx:s,sy:-s,nx:Math.max(2,Math.ceil(f.W/px)),ny:Math.max(2,Math.ceil(f.H/px))},
+      far=convert(c.crs,c.R.crs||c.R.d.crs||S.workCRS),ground=memo('viewGround',[c.R.d,c.R.d.z,pose,px,c.crs],()=>K.sample(L,groundOf(c),far?8:1)),pit=K.surface(ds,L,base,c.up),
+      gap=meet&&pit.map((v,i)=>c.up?ground[i]-v:v-ground[i]),tol=Math.max(.5,3*s,.5*Math.abs(+c.R.d.cs||0));
+    v=liveView={key,pose,sig,at:now,fine:!moving,g:c.R.d.z,src:c.mesh||c.blocks,ore:c.by?oreLines(c,L,pit,ground):[],
+      meet:meet?K.contours(gap,L,0,(q,p)=>!p.out).filter(e=>!c.gone.length||!removed(c,e.points,tol)).map(smooth):[]};
+    if(moving){busyUntil=now+SETTLE;clearTimeout(settle);settle=setTimeout(()=>{busyUntil=0;api()?.redesenha();},SETTLE+20);}
+  }
+  for(const e of v.ore)rings(f,[e.points],{color:ONPIT,width:2.6,halo:'rgba(255,255,255,.75)'},e.closed);
+  if(meet){f.ctx.globalAlpha=c.style.opacity;for(const e of v.meet)rings(f,[e.points],c.style,e.closed);f.ctx.globalAlpha=1;}
+  if(v.ore.length)f.legenda.push([ONPIT,[],'Cava × minério']);
+  return !!meet;
 }
 
 /* -------------------------------------------------------------------- barra -- */
@@ -293,8 +354,11 @@ function sync(redraw=false){
   if(b&&!b.dataset.wired){b.dataset.wired='1';b.addEventListener('click',()=>toggle(!on));}
   const can=!!(d&&d.tipo==='cava'&&!d.somenteRecortada&&raster(d)),show=on&&can&&d.variante!=='recortada';
   if(b){b.disabled=!can;b.classList.toggle('ativa',show);b.setAttribute('aria-pressed',String(show));}
-  if(!show){if(bar)bar.hidden=true;if(cur){cur=null;view=null;world=null;for(const k of Object.keys(cache))delete cache[k];A.setSlice(null,redraw);}return;}
-  build();const first=bar.hidden||!cur;cur=prepare(d);bar.hidden=false;if(first)shownKey='';paintBar();
+  if(!show){
+    if(bar)bar.hidden=true;if(cur){cur=null;view=null;world=null;for(const k of Object.keys(cache))delete cache[k];A.setSlice(null,false);}
+    live=d&&!d.somenteRecortada&&d.variante!=='recortada'?prepareLive(d):null;if(!live)liveView=null;
+    A.setLive?.(live?paintLive:null);if(redraw)A.redesenha();return;}
+  live=liveView=null;A.setLive?.(null);build();const first=bar.hidden||!cur;cur=prepare(d);bar.hidden=false;if(first)shownKey='';paintBar();
   A.setSlice({zb:cur.zb,zt:cur.zt,baixo:cur.side==='baixo',oculta:cur.hidden,pinta},redraw);
 }
 function toggle(v=!on){

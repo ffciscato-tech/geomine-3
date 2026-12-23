@@ -110,7 +110,7 @@ try{
  await p.evaluate(()=>CCMGISCava2.newDesign('pilha'));await rest(500);assert.equal(await p.isVisible('#cavaSlice'),false);assert.equal(await p.evaluate(()=>CCMGISCava2.frame().contentWindow.__api.slice),null);
  await p.evaluate(()=>CCMGISCava2.selectDesign(CCMGISCava2.state.desenhos[0].id));await rest(600);assert.equal(await p.isVisible('#cavaSlice'),true);assert.equal((await state()).by,'blocos');
  // desligar devolve o desenho de antes, ponto por ponto
- await press('.cs-close');await p.evaluate(()=>{const A=CCMGISCava2.frame().contentWindow.__api;A.setTool('mover');A.setView({...A.getView(),vistaManual:false});});await rest(700);
+ await p.evaluate(()=>GeoMineCavaSlice.set({corte:undefined}));await press('.cs-close');await p.evaluate(()=>{const A=CCMGISCava2.frame().contentWindow.__api;A.setTool('mover');A.setView({...A.getView(),vistaManual:false});});await rest(700);
  assert.equal(await p.isVisible('#cavaSlice'),false);const back=await canvas();assert.equal(back[0],off[0]);if(back[1]!==off[1])await shot('6_diferente');assert.equal(back[1],off[1],'o desenho não voltou igual');
  // cava com rampa: a hierarquia das linhas no arrasto é a mesma com e sem a fatia
  await p.evaluate(drawPit,{X0:D.X0,Y0:D.Y0,ramp:true,n:12});await rest(500);const hier=await p.evaluate(hierarchy);await rest(300);
