@@ -860,7 +860,11 @@
       "kind": "style",
       "path": "styles/modules/cava2-workspace.css",
       "open_tag": "<style id=\"cava2-workspace-style\">",
-      "close_tag": "</style>"
+      "close_tag": "</style>",
+      "parts": [
+        "styles/modules/cava2-workspace.css",
+        "styles/modules/cava-slice.css"
+      ]
     },
     {
       "order": 74,
@@ -869,7 +873,9 @@
       "path": "modules/mining/cava2-workspace.js",
       "parts": [
         "modules/mining/cava2-terrain-contact.js",
-        "modules/mining/cava2-workspace.js"
+        "modules/mining/cava2-workspace.js",
+        "modules/mining/cava-slice-core.js",
+        "modules/mining/cava-slice.js"
       ],
       "open_tag": "<script id=\"cava2-workspace-module\">",
       "close_tag": "</script>",

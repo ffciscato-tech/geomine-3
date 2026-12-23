@@ -279,6 +279,7 @@
   #ccmgisV74Toolbar #b_dxf{--ccmgis-icon:#42d392;--ccmgis-icon-hover:#95ebc3;}
   #ccmgisV74Toolbar #b_png{--ccmgis-icon:#c58aff;--ccmgis-icon-hover:#dfb9ff;}
   #ccmgisV74Toolbar #ccmgis_cortar_cava{--ccmgis-icon:#ff765e;--ccmgis-icon-hover:#ffb09f;}
+  body[data-ccmgis-target="pilha"] #ccmgis_fatia{display:none;}
 
   #ccmgisV74Toolbar .ccmgis-tool:not(.ativa),
   #ccmgisV74Toolbar .ccmgis-toggle:not(:has(input:checked)){
@@ -481,6 +482,7 @@ body.ccmgis-claro #ccmgisV74Toolbar .cava-icone:has(input:checked) {
     <button type="button" id="t_apagar_rampa" class="cava-icone ccmgis-tool" title="Apagar rampa" aria-label="Apagar rampa" aria-pressed="false" data-tooltip="Apagar rampa"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="via" d="M2.5 17.5 17 4l3 2-14.5 14Z"/><circle class="remocao" cx="17.7" cy="16.9" r="4.2"/><path class="menos" d="M15.6 16.9h4.2"/></svg></button>
     <button type="button" id="b_parar" class="cava-icone ccmgis-tool" title="Encerrar nesta bancada" aria-label="Encerrar nesta bancada" data-tooltip="Encerrar nesta bancada"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="aresta" d="M2 12h4v4h4v4h11"/><path class="aresta" d="M13 20V3.5"/><path class="via" d="M13 4h7.4l-2.2 3 2.2 3H13Z"/></svg></button>
     <button type="button" id="ccmgis_cortar_cava" class="cava-icone ccmgis-tool ccmgis-cut-tool" title="Recortar cava no MDT" aria-label="Recortar cava no MDT" data-tooltip="Recortar cava no MDT"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="lamina" d="m7.4 14.6 12.8-11-7.8 9.8"/><path class="lamina" d="m14.3 15.1-10.6-12 12.9 10.7"/><circle class="no" cx="6.2" cy="17.4" r="3.1"/><circle class="no" cx="17.5" cy="17.4" r="3.1"/></svg></button>
+    <button type="button" id="ccmgis_fatia" class="cava-icone ccmgis-tool" aria-pressed="false" title="Fatia: cortar a cava entre duas cotas" aria-label="Fatia: cortar a cava entre duas cotas" data-tooltip="Fatia entre duas cotas · estéril/minério"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="via" d="M5.4 8.5h13.2l-1.7 7H7.1Z"/><path class="aresta" d="M2 4h2.5l3 16h9l3-16H22"/><path class="gesto" d="M2 8.5h20M2 15.5h20"/></svg></button>
     <button type="button" id="b_desfazer" class="cava-icone ccmgis-tool" title="Desfazer (Ctrl+Z)" aria-label="Desfazer (Ctrl+Z)" data-tooltip="Desfazer (Ctrl+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="historico" d="M10 5 3.5 10.5 10 16v-3.7h2.7c4.4 0 6.7 2.5 8 6.7.2-7.1-3-10-8-10H10Z"/></svg></button>
     <button type="button" id="b_refazer" class="cava-icone ccmgis-tool" title="Refazer (Ctrl+Shift+Z)" aria-label="Refazer (Ctrl+Shift+Z)" data-tooltip="Refazer (Ctrl+Shift+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(24) scale(-1 1)"><path class="historico" d="M10 5 3.5 10.5 10 16v-3.7h2.7c4.4 0 6.7 2.5 8 6.7.2-7.1-3-10-8-10H10Z"/></g></svg></button>
     <button type="button" id="b_linha_fora" class="cava-icone ccmgis-tool" title="Abrir a linha de fora (uma berma): crista de baixo no DCE, pé de cima na cava — ela passa a ser o limite" aria-label="Abrir a linha de fora" data-tooltip="Linha de fora (uma berma) como limite"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="aresta" d="m13 4-8 2-2 11 9 4 8-6-.4-3"/><path class="interno" d="m8 10 5-1 2 5-4 3-4-2Z"/><path class="gesto" d="m14.4 9.8 6.2-6.2m-4.4 0h4.4V8"/></svg></button>
@@ -1358,10 +1360,14 @@ function taludeMaisIngreme(antes,depois,faixa,parametros){
   }
   return null;
 }
+let trocasDasFaces=[];      // (misto) trechos de gerações em que a berma parada passou a acompanhar a vizinha
 let motivoDasFaces=null;      // por que a última conta das faces não fechou (para a nota dizer o motivo concreto)
 function mantemAnguloDasFaces(original,bloco,origem,faixa,parametros,largurasNominais,firme=false){
   const design=bloco.design;
-  motivoDasFaces=null;
+  // (misto) conta firme; só a berma cuja linha ficaria parada ao lado de uma que andou usa a conta ampla
+  const misto=firme==='misto';if(misto)firme=true;
+  const igual=(P,Q)=>P.length===Q.length&&P.every((p,i)=>Math.abs(p.x-Q[i].x)<1e-3&&Math.abs(p.y-Q[i].y)<1e-3);
+  motivoDasFaces=null;trocasDasFaces=[];
   const velhos=original.aneis.slice().reverse(), novos=design.aneis.slice().reverse();
   const tangente=Math.tan(rad(parametros.face));
   if(!(tangente>0))return false;
@@ -1377,8 +1383,15 @@ function mantemAnguloDasFaces(original,bloco,origem,faixa,parametros,largurasNom
         const dist=passo*(berma?parametros.berma:dh/tangente);
         for(const campo of ['Sk','P']){
           if(!velhos[anterior][campo]?.length || !velhos[g][campo]?.length)continue;
-          const linha=projetaLinhasDaFace(velhos[anterior][campo],novos[anterior][campo],
+          let linha=projetaLinhasDaFace(velhos[anterior][campo],novos[anterior][campo],
             velhos[g][campo],novos[g][campo],dist,berma,firme);
+          if(misto && berma && movel && linha && igual(linha,velhos[g][campo]) && !igual(novos[anterior][campo],velhos[anterior][campo])){
+            const ampla=projetaLinhasDaFace(velhos[anterior][campo],novos[anterior][campo],
+              velhos[g][campo],novos[g][campo],dist,berma,2);
+            if(ampla && anelDeBancadaValido(ampla) && !igual(ampla,velhos[g][campo])){
+              linha=ampla;trocasDasFaces.push(passo<0?{lo:faixa.lo,hi:g}:{lo:g,hi:faixa.hi});
+            }
+          }
           if(!linha || !anelDeBancadaValido(linha)){motivoDasFaces={g,z:novos[g].z,tp:novos[g].tp,tipo:linha?'dobra':'apoio'};return false;}
           if(!movel){
             if(linha.some((q,i)=>Math.hypot(q.x-novos[g][campo][i].x,q.y-novos[g][campo][i].y)>.015)){motivoDasFaces={g,z:novos[g].z,tp:novos[g].tp,tipo:'fixa'};return false;}
@@ -1597,6 +1610,27 @@ function aplicaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=n
   return {...feito,andou:pedido*menor,pedido,falta:pedido*(1-menor),completo:false,destino:alvo,
     motivo:'o vértice andou '+fmt(pedido*menor,2)+' m dos '+fmt(pedido,2)+' m pedidos: dali em diante '+motivo};
 }
+/* A CAVA INTEIRA ACOMPANHA (23/12/2026, "tem que sempre movimentar o resto que não está aparecendo"). Com retorno
+   na rampa, a bancada do retorno é larga e as duas bordas dela não são paralelas em todo o contorno. O modo
+   firme deixa parada a aresta sem paralela: a linha seguinte ficava onde estava, com todas as que vêm depois
+   dela, e só o limite andava (abria uma cunha entre os dois). Uma solução com linha parada passa a ser a
+   reserva: só vale se nenhum dos modos seguintes conseguir levar o conjunto inteiro. */
+function linhasParadas(planos,coortes){
+  let n=0;
+  for(const [a,x] of planos){
+    const A=objs[a].design.aneis,B=x.design.aneis,f=coortes.get(a);
+    for(let i=0;i<A.length;i++){
+      const g=A.length-1-i;if(g<f.lo||g>f.hi)continue;
+      const P=A[i].P,Q=B[i]?.P;
+      if(Q && P.length===Q.length && P.every((p,j)=>Math.abs(p.x-Q[j].x)<1e-3&&Math.abs(p.y-Q[j].y)<1e-3))n++;
+    }
+  }
+  return n;
+}
+function facesComDefeito(planos,coortes){
+  return [...planos].flatMap(([a,x])=>[!!arestaInvertida(objs[a].design,x.design,coortes.get(a)),
+    !!taludeMaisIngreme(objs[a].design,x.design,coortes.get(a),parametrosDe(a))]);
+}
 function planejaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=null){
   const o=objs[k],D=o?.design,n=D?.aneis?.length||0,g=n-1-idx;
   if(!n)return {ok:false,motivo:'não há desenho nesta linha',andou:0};
@@ -1728,17 +1762,17 @@ function planejaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=
     }
   }
   const arrastoDeBancada=!baseWork && (!ringWork || R0.length===R1.length) && (lado || g>0);
-  let planos,parametrico=false,recusa=null,encostou=null;
+  let planos,parametrico=false,recusa=null,encostou=null,reserva=null,paradas=Infinity,defeitosDaReserva=null;
   // Try true parallel supports first, then one continuous displacement for the
   // whole cohort (including ramp and continuation). Stage before committing.
   // Num arrasto de bancada, os mesmos dois modos são tentados de novo com a conta firme das faces.
-  const doArrasto=['paralelo','suave','paralelo firme','suave firme','paralelo amplo','suave amplo'];
+  const doArrasto=['paralelo','suave','paralelo firme','suave firme','paralelo amplo','suave amplo','paralelo misto','suave misto'];
   for(const tentativa of (arrastoDeBancada?(simples?[...doArrasto,...doArrasto.map(t=>t+' simples')]:doArrasto):
       baseWork && R0.length===R1.length?['paralelo','suave']:['paralelo','suave','gradual'])){
     const nome=tentativa.endsWith(' simples')?tentativa.slice(0,-8):tentativa;
     if(nome!==tentativa && simples){R1=simples.R1;R1reto=simples.reto;simples=null;[A,B]=paresDeEdicao(R0,R1,de);}
     const elastico=!!simples;
-    const firme=nome.endsWith(' amplo')?2:nome.endsWith(' firme'),modo=firme?nome.slice(0,-6):nome;
+    const firme=nome.endsWith(' amplo')?2:nome.endsWith(' misto')?'misto':nome.endsWith(' firme'),modo=firme?nome.slice(0,-6):nome;
     if(firme && R1reto){R1=R1reto;R1reto=null;[A,B]=paresDeEdicao(R0,R1,de);}
     const local=!canto && baseWork && A.length===B.length && A===R0 &&
       R0.every((p,j)=>j===vi || p.x===R1[j].x && p.y===R1[j].y);
@@ -1893,7 +1927,9 @@ function planejaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=
         // o que é novo (modo amplo, trecho inteiro) só vale limpo: nenhuma aresta ao contrário, talude não aperta
         const defeito=(firme===2||elastico)&&arestaInvertida(objs[a].design,d,faixa) ||
           ((firme===2||elastico)?taludeMaisIngreme(objs[a].design,d,faixa,parametrosDe(a)):null);
-        if(defeito){facesValidas=false;recusa={causa:'faces',faces:defeito};break;}
+        const doMisto=firme==='misto'&&!elastico&&trocasDasFaces.reduce((r,t)=>r||arestaInvertida(objs[a].design,d,t)||
+          taludeMaisIngreme(objs[a].design,d,t,parametrosDe(a)),null);
+        if(defeito||doMisto){facesValidas=false;recusa={causa:'faces',faces:defeito||doMisto};break;}
         recalculaEdicaoLivre(d);
       }else if(ajustaAfastamentosDasBancadas(aneis,d.corredores,parametrosDe(a),x.bermas,
         x.bermas._travas||[],true,gPar=>mov(gPar) && !(a===k && gPar===g),continuacoes,true))
@@ -1902,7 +1938,14 @@ function planejaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=
         if(t.solta && mov(t.g) && aneis[t.g]) t.P=aneis[t.g].P.map(q=>({...q}));
       }
     }
-    if(facesValidas && validaCoorteDeEdicao(planos,origemIndependente)) break;
+    if(facesValidas && validaCoorteDeEdicao(planos,origemIndependente)){
+      const n=arrastoDeBancada && !lado ? linhasParadas(planos,coortes) : 0;
+      if(!n && !reserva)break;
+      // trocar a reserva só por quem leva mais linhas SEM criar aresta ao contrário nem talude mais íngreme que ela não tinha
+      const feias=n<paradas?facesComDefeito(planos,coortes):null;
+      if(feias && (!reserva || !feias.some((v,i)=>v&&!defeitosDaReserva[i]))){paradas=n;reserva=planos;defeitosDaReserva=feias;if(!n)break;}
+      planos=null;continue;
+    }
     if(facesValidas){
       // qual linha passou por cima de qual: se é a que anda sobre a congelada, a nota diz isso
       const an=planos.get(k)?.design?.aneis,par=lado?planoDoLado(D.aneis,idx,lado):null;
@@ -1911,6 +1954,25 @@ function planejaDeslocamentoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=
       if(recusa.congelada)encostou=recusa;
     }
     planos=null;
+  }
+  if(!planos && reserva){
+    planos=reserva;
+    // a borda de fora que ficou parada segura o limite desenhado junto dela: nunca os dois separados
+    for(const [a,x] of planos){
+      const o=objs[a],P=o.design.aneis.at(-1).P,Q=x.design.aneis.at(-1).P;
+      if(P.length!==Q.length || !P.every((p,i)=>Math.abs(p.x-Q[i].x)<1e-3&&Math.abs(p.y-Q[i].y)<1e-3))continue;
+      x.base=o.base;x.anc=o.anc;
+      for(const c of ['limiteExterior','baseDerivadaEntrada','contornoExterior','ancInicial','entradaProjecao'])
+        if(o.design[c])x.design[c]=JSON.parse(JSON.stringify(o.design[c]));
+    }
+  }
+  /* O limite desenhado e a linha de fora são a mesma borda. Num arrasto de bancada com rampa o limite ia só pelo
+     campo e a linha de fora pela paralela exata: os dois se afastavam. O vértice do limite que é ponto da linha
+     de fora vai com ela. */
+  if(planos && arrastoDeBancada && !parametrico)for(const [a,x] of planos){
+    const o=objs[a],P=o.design.aneis.at(-1).P,Q=x.design.aneis.at(-1).P;
+    if(coortes.get(a).lo!==0 || !o.base || x.base?.length!==o.base.length || P.length!==Q.length)continue;
+    x.base=x.base.map((q,i)=>{const j=P.findIndex(p=>Math.abs(p.x-o.base[i].x)<.02&&Math.abs(p.y-o.base[i].y)<.02);return j<0?q:{...q,x:Q[j].x,y:Q[j].y};});
   }
   if(!planos) return {ok:false,motivo:arrastoDeBancada?'não há espaço para manter o ângulo e a continuidade das bancadas neste destino':'este destino cruzaria uma crista ou um pé da bancada',andou:0,
     podeLimitar:arrastoDeBancada&&!ringWork,...(encostou||recusa)};   // encostar na congelada é o motivo que a pessoa vê
@@ -3322,6 +3384,7 @@ function desenhaLinhasFixadas(k, an){
   const peso=ferramenta==="editar" ? 3 : 2;       // com a ferramenta de selecionar linhas, as congeladas saltam à vista
   for(const t of travasFixas(k)){
     const a=an[an.length-1-t.g]; if(!a || t.nova || t.solta) continue;   // descongelada: linha comum, sem marca
+    if(!naFatia(cotaAbsolutaDoDesign(a.z))) continue;
     const abertas=partesDaBancada(a);
     for(const linha of abertas||[a.P])if(!tracaLinhaPorCota(linha,!abertas,cotaAbsolutaDoDesign(a.z),{color:"#2c7fb8",weight:peso}))
       tracaAnel(linha,"#2c7fb8",peso,false,!abertas);
@@ -9903,7 +9966,7 @@ function desenhaContexto(frente){
   imagens(false);
   ctx.globalAlpha=1;
   for(const item of contexto){
-    if(!!item.foreground!==primeiroPlano)continue;
+    if(!!item.foreground!==primeiroPlano||fatia?.oculta?.has(item.layerId))continue;
     const cor=item.color||"#687786",lw=Math.max(0,Number.isFinite(+item.weight)?+item.weight:1),
       op=Math.max(0,Math.min(1,Number.isFinite(+item.opacity)?+item.opacity:1));
     ctx.beginPath();
@@ -10018,7 +10081,47 @@ function trechosLinhaPorCota(P,fechado,cota){
   return runs;
 }
 function trechosLinhaBasePorCota(P,fechado,z){return trechosLinhaPorCota(P,fechado,+z);}
+/* FATIA ENTRE DUAS COTAS (23/12/2026): com ela ligada só aparece, e só se pega para editar, o que
+   está entre zb e zt. Quem pinta a casca, os blocos, o corpo e os furos é o GeoMine
+   (cava-slice.js), por fatia.pinta(momento); a geometria do projeto não muda. */
+let fatia=null;
+/* Com o limite fora da fatia não havia vértice à vista até tocar numa linha. A borda do corte (a linha mais
+   alta que aparece; de baixo, a mais baixa) já vem selecionada, e segue o corte enquanto a cota anda. */
+function linhaDaFatia(){
+  if(editando)return;
+  if(sel?.daFatia)sel=null;
+  if(!fatia||sel||ferramenta!=="editar"||modoLinha)return;
+  const k=blocoAtivo,an=objs[k]?.design?.aneis;
+  if(!an||visibilidade[tipoDe(k)]?.on===false||naFatia(cotaTrabalhoDoObjeto(k)))return;
+  const Z=an.map(a=>cotaAbsolutaDoDesign(a.z)),v=an.map((a,i)=>i).filter(i=>i<an.length-1&&naFatia(Z[i])&&visibilidade[tipoDe(k)]?.[an[i].tp]!==false);
+  if(!v.length)return;
+  const idx=v.reduce((a,b)=>(fatia.baixo?Z[b]<Z[a]-1e-9||Math.abs(Z[b]-Z[a])<1e-9&&b<a:Z[b]>Z[a]+1e-9||Math.abs(Z[b]-Z[a])<1e-9&&b>a)?b:a);
+  sel={alvo:k,idx,daFatia:true};
+}
+const naFatia=z=>!fatia||!Number.isFinite(z)||(z<=fatia.zt+.01&&z>=fatia.zb-.01);
+function partesNaFatia(P,fechado,cota){
+  const Q=(P||[]).map((p,i)=>({x:+p.x,y:+p.y,z:typeof cota==="function"?+cota(p,i):+cota}));
+  if(Q.every(q=>naFatia(q.z)))return null;
+  const out=[],lo=fatia.zb-.01,hi=fatia.zt+.01;let run=[];
+  const fim=()=>{if(run.length>1)out.push(run);run=[];};
+  for(let i=0;i<(fechado?Q.length:Q.length-1);i++){
+    const a=Q[i],b=Q[(i+1)%Q.length],dz=b.z-a.z;let t0=0,t1=1;
+    if(Math.abs(dz)>1e-9){const u=(lo-a.z)/dz,v=(hi-a.z)/dz;t0=Math.max(0,Math.min(u,v));t1=Math.min(1,Math.max(u,v));}
+    else if(!naFatia(a.z))t1=-1;
+    if(t1<=t0){fim();continue;}
+    const em=t=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,z:a.z+dz*t});
+    if(t0>0)fim();if(!run.length)run.push(em(t0));run.push(em(t1));if(t1<1)fim();
+  }
+  fim();return out;
+}
+function pintaFatia(momento){
+  ctx.save();
+  try{return fatia.pinta(momento,{ctx,W:cv.clientWidth,H:cv.clientHeight,escala,ox,oy,previa:!!fatia.previa});}
+  catch(e){console.warn("Cava: fatia",e);}finally{ctx.restore();}
+}
 function tracaLinhaPorCota(P,fechado,cota,estilo){
+  const cortada=fatia&&superficieTrabalho?partesNaFatia(P,!!fechado,cota):null;
+  if(cortada){for(const L of cortada)tracaLinhaPorCota(L,false,p=>Math.max(fatia.zb,Math.min(fatia.zt,p.z)),estilo);return true;}
   const runs=trechosLinhaPorCota(P,!!fechado,cota);if(!runs.length)return false;
   estilo=estilo||{};const cor=estilo.color||"#111827",peso=Math.max(.8,+estilo.weight||2),
     dashBase=padraoDeTraco(estilo.dash),
@@ -10047,6 +10150,7 @@ function estiloIntegrado(k,chave,padrao){
     fill:Math.max(0,Math.min(1,Number.isFinite(+s.fill)?+s.fill:(Number.isFinite(+p.fill)?+p.fill:0)))};
 }
 function opacidadeNaCota(x,y,z){
+  if(!naFatia(z))return 0;
   if(!superficieTrabalho)return 1;const zt=amostraSuperficieTrabalho(x,y),rel=classeCotaTrabalho(Number.isFinite(zt)?z-zt:NaN);
   if(rel!=="below")return 1;const opBruta=+superficieTrabalho.opacity,
     opMdt=Math.max(0,Math.min(1,Number.isFinite(opBruta)?opBruta:1));
@@ -10178,7 +10282,7 @@ function baseParaDesenho(k){
     (editando.viewWork||editando.work):limiteVisivelDoBloco(k);
 }
 function verticesDaBaseParaEdicao(k){
-  const o=objs[k],P=baseParaDesenho(k);if(!P||!o?.base)return [];
+  const o=objs[k],P=baseParaDesenho(k);if(!P||!o?.base||!naFatia(cotaTrabalhoDoObjeto(k)))return [];
   const derivada=moveBase(k)?!!editando.viewWork:P!==o.base,
     usados=new Set();
   return P.flatMap((p,i)=>{
@@ -10267,7 +10371,7 @@ function desenhaObjeto(k){
     // Antes o pé só era tracejado nos anéis do meio, então o primeiro e o
     // último saíam cheios como se fossem crista: era daí a impressão de
     // "duas cristas", ainda mais com vários limites encadeados.
-    if(vis[a.tp]!==false){
+    if(vis[a.tp]!==false&&naFatia(cotaAbsolutaDoDesign(a.z))){
       const exterior=i===an.length-1;
       const linha=exterior && o.solto && ehContinuacao(k) && moveBase(k)?baseParaDesenho(k):a.P;
       const entrada=exterior && o.design.contornoExterior && o.design.corredores.find(c=>c.entradaExterna);
@@ -10328,7 +10432,7 @@ function desenhaObjeto(k){
     retornosVisiveis.forEach(({t,i:indice,id},i)=>{
       const gancho=o.design.corredores.find(c=>c.gancho && c.indiceDoRetorno===indice && (id==null ? c.idPartida==null : c.idPartida===id)) ||
         (id==null ? null : o.design.corredores.find(c=>c.gancho && c.indiceDoRetorno===indice && c.idPartida==null && !(o.retornos||[]).length));
-      if(o.bermas?._semRampa?.length && !gancho)return;
+      if(o.bermas?._semRampa?.length && !gancho || gancho && !naFatia(cotaAbsolutaDoDesign(gancho.zIni)))return;
       const onde=gancho?.centroCirc || t, [sx,sy]=W2S(onde.x,onde.y);
       ctx.setLineDash([]);
       ctx.fillStyle="rgba(246,244,238,0.92)";
@@ -10339,14 +10443,15 @@ function desenhaObjeto(k){
     });
   }
   // curvas fechadas demais para a frota: anel vermelho no ponto e o raio ao lado
-  if(o.design.curvasAgudas && o.design.curvasAgudas.length){
-    for(const q of o.design.curvasAgudas){
+  const agudas=(o.design.curvasAgudas||[]).filter(q=>naFatia(cotaAbsolutaDoDesign(q.z)));
+  if(agudas.length){
+    for(const q of agudas){
       const [sx,sy]=W2S(q.x,q.y);
       ctx.strokeStyle="#c0392b"; ctx.lineWidth=2; ctx.setLineDash([]);
       ctx.beginPath(); ctx.arc(sx,sy,7,0,7); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(sx-4,sy-4); ctx.lineTo(sx+4,sy+4); ctx.stroke();
     }
-    const pior=o.design.curvasAgudas.reduce((m,q)=>q.r<m.r?q:m);
+    const pior=agudas.reduce((m,q)=>q.r<m.r?q:m);
     const [px,py]=W2S(pior.x,pior.y);
     rotuloHalo("R="+fmt(pior.r,1)+" m", px, py-14, "#c0392b", 11);
   }
@@ -10411,7 +10516,7 @@ function desenhaObjeto(k){
   // rótulos de cota nas cristas + no fundo/topo (✎ = string editada)
   for(let i=0;i<an.length;i++){
     const a=an[i];
-    if(a.tp!=="crista" && i!==0) continue;
+    if(a.tp!=="crista" && i!==0 || !naFatia(cotaAbsolutaDoDesign(a.z))) continue;
     const cum=cumulativo(a.P);
     const p=pontoNoArco(a.P,cum,cum[cum.length-1]*0.22);
     const [sx,sy]=W2S(p.x,p.y);
@@ -10420,7 +10525,7 @@ function desenhaObjeto(k){
   // A identificação acompanha a partida ao reabrir ou apagar outra rampa.
   if(vis.rampa!==false && (o.design.corredores.length || o.design.partidasRampa?.length)){
     for(const a of origensVisiveis(o.design)){
-    if(a.semBoca)continue;
+    if(a.semBoca||!naFatia(cotaTrabalhoDoObjeto(k)))continue;
     const [sx,sy]=W2S(a.x,a.y);
     ctx.fillStyle=cor.rampaS;
     ctx.beginPath(); ctx.arc(sx,sy,4,0,7); ctx.fill();
@@ -10429,9 +10534,10 @@ function desenhaObjeto(k){
     const rotuladas=new Set();
     for(const c of o.design.corredores){
       const id=c.idPartida||1;
-      if(c.gancho || rotuladas.has(id))continue;
+      const meio=c.centro[Math.floor(c.centro.length/2)];
+      if(c.gancho || rotuladas.has(id) || !naFatia(cotaAbsolutaDoDesign(meio.z)))continue;
       rotuladas.add(id);
-      const meio=c.centro[Math.floor(c.centro.length/2)],[mx,my]=W2S(meio.x,meio.y);
+      const [mx,my]=W2S(meio.x,meio.y);
       const grad=c.eixoL>0 && !c.entradaExterna?100*Math.abs(c.zFim-c.zIni)/c.eixoL:o.design.gradEfetivo;
       rotuloHalo(fmt(grad,1)+"%",mx,my-12,cor.rampaS,10);
     }
@@ -10478,9 +10584,10 @@ function redesenha(){
   // A troca só dura a pintura síncrona. Histórico, snap e salvamento leem o modelo confirmado.
   try{
     for(const [k,o] of r.planos||[]){originais.set(k,objs[k]);objs[k]=o;}
-    editando=null;
+    editando=null;if(fatia)fatia.previa=true;
     desenhaCenaCava();
   }finally{
+    if(fatia)fatia.previa=false;
     for(const [k,o] of originais)objs[k]=o;
     editando=ed;
   }
@@ -10496,10 +10603,11 @@ function desenhaCenaCava(){
   ctx.fillStyle=document.body.classList.contains("ccmgis-claro")?"#ffffff":"#f6f4ee"; ctx.fillRect(0,0,W,H);
   grade();
   desenhaContexto(false);
+  if(fatia){pintaFatia("antes");ctx.save();ctx.globalAlpha=.55;grade();ctx.restore();}
   // desenha TODOS os limites da cadeia (cava, cava#1, cava#2, ...) e depois a pilha
   for(const k of alvos()) desenhaObjeto(k);
   // Only the intersection is foreground; reference layers keep their old order.
-  desenhaContexto(true);
+  if(fatia)pintaFatia("depois");else desenhaContexto(true);
 
   // O limite bruto acompanha a visibilidade do objeto, inclusive no recorte.
   if(ferramenta!=="editar"){
@@ -10587,7 +10695,8 @@ function desenhaCenaCava(){
   }
   desenhaMedicao();
   desenhaMarcaDeEncaixe();         // onde o ímã grudou (ver "ÍMÃ NA ABA CAVA")
-  if(alvos().some(k=>objs[k]?.base&&visibilidade[tipoDe(k)]?.on!==false))desenhaLegendaCotaTrabalho();
+  if(fatia)pintaFatia("legenda");
+  else if(alvos().some(k=>objs[k]?.base&&visibilidade[tipoDe(k)]?.on!==false))desenhaLegendaCotaTrabalho();
   // dica quando vazio
   if(!objs.cava.base && !objs.pilha.base && !contexto?.length && !(desenho&&desenho.pts.length)){
     ctx.fillStyle="#8d8571"; ctx.font="14px Signika, sans-serif";
@@ -10972,6 +11081,7 @@ function defineTool(t){
   cv.classList.toggle("pan", t==="mover");
   $("st_dica").innerHTML="<b>"+(t==="apagarRampa"?"APAGAR RAMPA":t.toUpperCase())+"</b> — "+(DICAS[t]||"");
   window.dispatchEvent(new CustomEvent("cava2:tool-changed",{detail:{tool:t}}));
+  linhaDaFatia();if(sel?.daFatia)atualizaDicaSel();
   redesenha();return true;
 }
 
@@ -11203,7 +11313,21 @@ function iniciaGesto(ed,e){
 }
 let ultimoToqueVertice=null,duploToqueConsumido=null;
 let gestoPrimarioArrastou=false,gestoAnteriorArrastou=false;
-cv.addEventListener("pointerdown", e=>{
+/* NENHUM VÉRTICE TRAVADO POR UM BOTÃO (23/12/2026, "não pode nenhum ponto travado"). Os botões da linha
+   selecionada (❄, ✂, ⊙, lixeira) aparecem junto do toque e às vezes caem em cima de um vértice. O toque
+   continua sendo do botão; o ARRASTO que começa ali passa a pegar o vértice que está por baixo. */
+function verticeSobBotao(e){
+  if(!ladoDaSelecao() && !ambosLadosFixos() && verticeDeBaseSobCursor(e))return true;
+  const an=objs[sel?.alvo]?.design?.aneis,lado=ladoDaSelecao(),plano=lado&&an?planoDoLado(an,sel.idx,lado):null;
+  if(!an?.[sel.idx] || ambosLadosFixos())return false;
+  return alcasDoAnel(sel.alvo,plano?plano.anda:sel.idx,!!plano).some(p=>{const [x,y]=W2S(p.x,p.y);return Math.hypot(e.offsetX-x,e.offsetY-y)<(plano?17:10);});
+}
+function pegaPorBaixoDoBotao(ed){
+  editando=null;aoPressionar(ed.inicio,true);
+  if(editando)return true;
+  editando={...ed,inicio:null};return false;
+}
+function aoPressionar(e,semBotoes){
   if(e.isPrimary && e.button===0){
     gestoAnteriorArrastou=gestoPrimarioArrastou;gestoPrimarioArrastou=false;
   }
@@ -11308,25 +11432,28 @@ cv.addEventListener("pointerdown", e=>{
     // clique agarrava o vértice da linha solta e nunca chegava na seleção).
     const escolhendoLinha = !!modoLinha;
     // os dois ❄ da string selecionada (lado congelado) ganham de qualquer outra pegada
-    if(sel && !escolhendoLinha){
+    if(sel && !escolhendoLinha && !semBotoes){
       const B=botoesDeLado();
       if(B){
+        const inicio={offsetX:e.offsetX,offsetY:e.offsetY,clientX:e.clientX,clientY:e.clientY,pointerId:e.pointerId,pointerType:e.pointerType,button:0,buttons:1,isPrimary:e.isPrimary,timeStamp:e.timeStamp},
+          // ✂, ⊙ e lixeira agem ao tocar; com um vértice por baixo, só ao soltar sem ter arrastado
+          aciona=acao=>verticeSobBotao(e)?iniciaGesto({tipo:"floco",acao,inicio},e):acao();
         for(const lado of ["fora","dentro"]){
-          if(Math.hypot(e.offsetX-B[lado].x, e.offsetY-B[lado].y)<=17){ iniciaGesto({tipo:"floco",acao:()=>alternaLadoCongelado(lado,B[lado].ok)},e); return; }
+          if(Math.hypot(e.offsetX-B[lado].x, e.offsetY-B[lado].y)<=17){ iniciaGesto({tipo:"floco",acao:()=>alternaLadoCongelado(lado,B[lado].ok),inicio},e); return; }
         }
-        if(B.descongela && Math.hypot(e.offsetX-B.descongela.x, e.offsetY-B.descongela.y)<=16){ iniciaGesto({tipo:"floco",acao:descongelaSel},e); return; }
-        if(B.divide && Math.hypot(e.offsetX-B.divide.x, e.offsetY-B.divide.y)<=17){ divideNaSelecao(); return; }
+        if(B.descongela && Math.hypot(e.offsetX-B.descongela.x, e.offsetY-B.descongela.y)<=16){ iniciaGesto({tipo:"floco",acao:descongelaSel,inicio},e); return; }
+        if(B.divide && Math.hypot(e.offsetX-B.divide.x, e.offsetY-B.divide.y)<=17){ aciona(divideNaSelecao); return; }
         if(B.recomeca && Math.hypot(e.offsetX-B.recomeca.x, e.offsetY-B.recomeca.y)<=17){
-          let pergunta=window.confirm; try{ if(window.parent && window.parent!==window && typeof window.parent.confirm==="function") pergunta=m=>window.parent.confirm(m); }catch(_){}
+          aciona(()=>{let pergunta=window.confirm; try{ if(window.parent && window.parent!==window && typeof window.parent.confirm==="function") pergunta=m=>window.parent.confirm(m); }catch(_){}
           if(pergunta("Recomeçar o desenho a partir desta linha?\n\nEla vira a linha de partida e tudo o mais deste desenho (bancadas, rampa, edições) é apagado e gerado de novo a partir dela. O desfazer devolve.")) recomecaDaSelecao();
-          return;
+          });return;
         }
         if(B.apaga && Math.hypot(e.offsetX-B.apaga.x, e.offsetY-B.apaga.y)<=17){
-          const nL=sel.idx+1;
+          aciona(()=>{const nL=sel.idx+1;
           // a aba Cava roda num quadro sem permissão de abrir janelas: a pergunta é feita pela página
           let pergunta=window.confirm; try{ if(window.parent && window.parent!==window && typeof window.parent.confirm==="function") pergunta=m=>window.parent.confirm(m); }catch(_){}
           if(pergunta(`Apagar esta linha e todas as posteriores (${nL} linha${nL>1?"s":""})?\n\nAs linhas anteriores ficam como estão. O desfazer devolve.`)) apagaDaSelecaoEmDiante();
-          return;
+          });return;
         }
       }
     }
@@ -11380,7 +11507,7 @@ cv.addEventListener("pointerdown", e=>{
       }
     }
     // 1b) "+" da string selecionada → novo vértice em TODAS as linhas
-    if(sel && !escolhendoLinha && !doisFixos && objs[sel.alvo].design && objs[sel.alvo].design.aneis[sel.idx]){
+    if(sel && !semBotoes && !escolhendoLinha && !doisFixos && objs[sel.alvo].design && objs[sel.alvo].design.aneis[sel.idx]){
       // MESMA lista do desenho: só os vértices da linha desenhada. O desenho do
       // "+" passou a usar os handles filtrados por si, mas o clique continuou
       // testando a lista COMPLETA de pontos — então o "+" que aparecia na tela
@@ -11417,6 +11544,7 @@ cv.addEventListener("pointerdown", e=>{
       if(blocoAtivo!==melhor.alvo){ blocoAtivo=melhor.alvo; blocoParaPainel(); atualizaDicaSel(); }
       melhor.c0=q;iniciaGesto(melhor,e);return;
     }
+    if(semBotoes)return;
     // 2b) "+" do ponto médio: insere um vértice novo e já começa a arrastá-lo
     let melM=null;
     if(!escolhendoLinha && !ladoAtivo && !doisFixos) for(const k of basesVisiveisNaEdicao()){
@@ -11458,7 +11586,7 @@ cv.addEventListener("pointerdown", e=>{
       const k=bD?.alvo||sel?.alvo||blocoAtivo,an=objs[k]?.design?.aneis;
       const idx=bD?(bD.bloco?an.length-1:bD.idx):(sel?.idx??((an?.length||0)-1));
       const g=(an?.length||0)-1-idx;
-      if(an?.[idx] && linhaIndependente(k,g) && visibilidade[tipoDe(k)]?.on!==false){
+      if(an?.[idx] && linhaIndependente(k,g) && visibilidade[tipoDe(k)]?.on!==false && naFatia(cotaAbsolutaDoDesign(an[idx].z))){
         const base=g===0,vis=base?baseParaDesenho(k):an[idx].P;
         if(bD || distAoAnel(vis,q)*escala<=8){
           const orig=base?objs[k].base:vis;
@@ -11477,7 +11605,7 @@ cv.addEventListener("pointerdown", e=>{
         if(modoLinha?.startsWith("partida:")){
           if(tipoDe(k)!==modoLinha.slice(8))return;
         }else if(i===o.design.aneis.length-1 && !ehContinuacao(k))return;
-        if(visibilidade[tipoDe(k)]?.[a.tp]===false)return;
+        if(visibilidade[tipoDe(k)]?.[a.tp]===false||!naFatia(cotaAbsolutaDoDesign(a.z)))return;
         const d=distAoAnel(a.P, q)*escala;
         if(d<(escolhendoLinha && foiToque(e)?14:8) && (!melS||d<melS.d-(melS.alvo===blocoAtivo?0.25:0))) melS={alvo:k, idx:i, d};
       });
@@ -11502,7 +11630,8 @@ cv.addEventListener("pointerdown", e=>{
     atualizaDicaSel();
     redesenha();
   }
-});
+}
+cv.addEventListener("pointerdown", e=>aoPressionar(e));
 // SELECIONOU PARA EDITAR → a string é reexpressa com os MESMOS VÉRTICES da
 // linha desenhada (mais os cantos próprios dela, como o corte da rampa): os
 // pontos de densificação somem e editar uma string interna fica igual a
@@ -11731,7 +11860,8 @@ cv.addEventListener("pointermove", e=>{
     if(!(e.buttons&1)){cancelaArrasteCava(e);return;}
     if(!editando.arrastou && Math.hypot(e.offsetX-editando.sx,e.offsetY-editando.sy)<3)return;
     editando.arrastou=true;gestoPrimarioArrastou=true;
-    if(editando.tipo==="floco")return;
+    if(editando.tipo==="floco" && !(editando.inicio && pegaPorBaixoDoBotao(editando)))return;
+    editando.arrastou=true;
     vistaManual=true;
     if(editando.tipo==="linha"){
       const ex=editando.exclui||(editando.exclui=blocosQueAndamCom(editando.alvo));
@@ -12287,6 +12417,14 @@ window.__api={get gridVisible(){return mostraGrade;},get drawingInProgress(){ret
                 }else add(trechosLinhaBasePorCota(o.base,true,cotaTrabalhoDoObjeto(k)),"linha-base",0);
                 return out;
               },
+              /* fatia entre duas cotas: {zb,zt,pinta(momento,quadro)} ou null para ver tudo */
+              setSlice(v,redraw=true){
+                fatia=v&&typeof v.pinta==="function"&&v.zt>v.zb?{zb:+v.zb,zt:+v.zt,pinta:v.pinta,oculta:v.oculta,baixo:!!v.baixo}:null;
+                if(fatia&&sel&&!naFatia(cotaAbsolutaDoDesign(objs[sel.alvo]?.design?.aneis[sel.idx]?.z)))sel=null;
+                const antes=sel?.daFatia?sel.idx:null;linhaDaFatia();if((sel?.daFatia?sel.idx:null)!==antes)atualizaDicaSel();
+                if(redraw)redesenha();return !!fatia;
+              },
+              get slice(){return fatia?{zb:fatia.zb,zt:fatia.zt}:null;},
               beginDrawing(tipo){
                 tipo=tipo==="pilha"?"pilha":"cava";
                 const incorporado=window.frameElement&&window.frameElement.id==="cava2Frame";

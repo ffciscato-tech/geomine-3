@@ -418,6 +418,31 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   camada **dentro** do subgrupo usa o destino da árvore. Quem quiser o desenho
   em outro lugar arrasta o grupo depois (regra 1). Teste em
   `mining/cava2-grupos-do-desenho.browser.test.cjs`.
+- **Fatia da cava entre duas cotas, com estéril/minério ao vivo.** Pedido de
+  23/12/2026 ("eu quero ver as plantas cortadas … quando eu arrastar as linhas …
+  poder ver qual é a relação estéril-minério … tem que ser dinâmica"). O botão
+  "Fatia entre duas cotas" da aba Cava abre uma barra com **Topo** e **Base**
+  (passo de 1 m, régua e valor digitado). O Topo começa 10 m acima do ponto mais
+  alto do MDT e a Base 10 m abaixo do fundo do corpo (ou da cava, se mais funda),
+  arredondados para múltiplos de 5 para fora (363 → **375**). "De cima" mostra o
+  corte no Topo e "De baixo" o corte na Base; a planta **não é espelhada**. Na
+  fatia aparecem os blocos cortados, a projeção do corpo, a cava como casca e a
+  projeção dos furos. Contas em `mining/cava-slice-core.js`, tela em
+  `mining/cava-slice.js`; a escolha fica no desenho (`fatia`). Só existe na Cava
+  Bruta e desligada não muda nada. Testes: `validation/cava-slice-core.test.cjs`
+  e `validation/cava-slice.browser.cjs`.
+- **A fatia só muda o que se vê; o arrasto é sempre o da cava inteira.** Pedidos
+  de 23/12/2026 ("tem que respeitar a hierarquia … não pode nenhum ponto travado"
+  e "tem que sempre movimentar o resto que não está aparecendo"). Arrastar com a
+  fatia ligada dá, ponto por ponto, a mesma geometria que sem ela: linhas de cima
+  e de baixo, rampa e retorno acompanham. Três regras valem com ou sem fatia, na
+  cava e no DCE: (1) um arrasto que começa em cima de um botão da linha (❄, ✂, ⊙,
+  lixeira) pega o vértice que está por baixo — o toque continua sendo do botão;
+  (2) o limite desenhado anda junto com a linha de fora, nunca se solta dela;
+  (3) se um modo de arrasto deixa linhas inteiras paradas, os outros são tentados
+  e só trocam a solução se não criarem talude mais íngreme nem aresta invertida
+  (`linhasParadas` e `facesComDefeito`). Junto de retorno de rampa ainda há
+  arrastos em que parte das linhas não anda por falta de espaço.
 - **Na aba Cava, o MDT ligado na árvore aparece sobre o fundo, e a barra dos
   desenhos é baixa.** Pedido de 22/11/2026 (print IMG_0239: "DIMINUIR" sobre a
   barra "＋ Nova · abas · fundo" e a camada DEM, com o olho ligado, apontada com

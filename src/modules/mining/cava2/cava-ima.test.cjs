@@ -173,7 +173,7 @@ test('o anel do ímã marca onde grudou e some quando não gruda',()=>{
 });
 
 test('os toques da aba Cava passam pelo ímã: desenho do limite, R, seção e arrasto de vértices',()=>{
-  const i=fonte.indexOf('cv.addEventListener("pointerdown", e=>{'),f=fonte.indexOf('cv.addEventListener("pointermove"',i),down=fonte.slice(i,f);
+  const i=fonte.indexOf('function aoPressionar(e,semBotoes){'),f=fonte.indexOf('cv.addEventListener("pointermove"',i),down=fonte.slice(i,f);
   assert(/const gD=resolveEntrada\(e\.offsetX, e\.offsetY, \{ancora:desenho\.pts\[desenho\.pts\.length-1\]\|\|null, toque:foiToque\(e\), pontos:desenho\.pts\.slice\(0,-1\)\}\);\s*desenho\.pts\.push\(\{x:gD\.x, y:gD\.y\}\);/.test(down),'vértice do limite');
   assert(/const gR=encaixeNaLinhaBase\(melhor\.base, e\.offsetX, e\.offsetY, foiToque\(e\)\);\s*if\(gR\)\{ p=\{x:gR\.x, y:gR\.y\}; marcaEncaixe\(gR\); \}/.test(down),'início da rampa');
   assert(/const gS=resolveEntrada\(e\.offsetX, e\.offsetY, \{ancora:\(secA && !secB\) \? secA : null, toque:foiToque\(e\)\}\)/.test(down),'seção A–A′');

@@ -1,0 +1,36 @@
+/* Aba Cava — barra da fatia entre duas cotas, embaixo do desenho (cava-slice.js). */
+#cavaSlice{position:relative;flex:0 0 auto;display:flex;flex-direction:column;gap:5px;padding:6px 8px;background:var(--panel);color:var(--ink);border-top:1px solid var(--line);font:12px var(--font)}
+#cavaSlice[hidden],#cavaSlice [hidden]{display:none!important}
+#cavaSlice *{box-sizing:border-box}
+#cavaSlice .cs-levels{display:flex;gap:5px 16px;flex-wrap:wrap}
+#cavaSlice .cs-level{flex:1 1 235px;min-width:0;display:flex;align-items:center;gap:6px}
+#cavaSlice .cs-level b{width:32px;color:var(--ink-dim);font-weight:600}
+#cavaSlice button{min-height:32px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);color:var(--ink);font:600 12px var(--font);cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+#cavaSlice button:disabled{opacity:.4;cursor:default}
+#cavaSlice .cs-level button{width:36px;flex:none;padding:0;background:var(--amber);border-color:var(--amber);color:#1b2832;font:700 20px/1 Arial,sans-serif}
+#cavaSlice button[aria-pressed=true]{background:var(--amber);border-color:var(--amber);color:#1b2832}
+#cavaSlice :focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+#cavaSlice [type=range]{flex:1 1 60px;min-width:50px;height:30px;margin:0;accent-color:var(--amber);cursor:ew-resize;touch-action:none}
+#cavaSlice .cs-num{width:58px;height:30px;flex:none;padding:0 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink-bright);font:700 13px var(--font);text-align:center;font-variant-numeric:tabular-nums}
+#cavaSlice .cs-main{display:flex;flex-wrap:wrap;align-items:center;gap:5px 6px;min-width:0}
+#cavaSlice .cs-seg{display:flex;flex:none}
+#cavaSlice .cs-seg button:first-child{border-radius:6px 0 0 6px}
+#cavaSlice .cs-seg button:last-child{border-radius:0 6px 6px 0;border-left:0}
+#cavaSlice .cs-rem{flex:1 1 230px;min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px;padding:0 4px;line-height:1.25;font-variant-numeric:tabular-nums}
+#cavaSlice .cs-rem span{color:var(--ink-dim)}
+#cavaSlice .cs-value{font-size:20px;color:var(--ink-bright)}
+#cavaSlice .cs-value.live{color:var(--amber)}
+#cavaSlice .cs-part{font-style:normal}
+#cavaSlice .cs-info{flex:1 1 100%;color:var(--ink-dim);font-size:11px;overflow-wrap:anywhere}
+#cavaSlice .cs-ore,#cavaSlice .cs-close,#cavaSlice .cs-lock{flex:none}
+#cavaSlice .cs-close{padding:0;width:34px}
+#cavaSlice .cs-panel{position:absolute;right:8px;bottom:calc(100% + 6px);z-index:5;width:min(330px,calc(100% - 16px));max-height:min(62vh,430px);overflow:auto;display:grid;gap:7px;margin:0;padding:11px;border:1px solid var(--line);border-radius:9px;background:var(--panel);box-shadow:0 10px 30px #0006}
+#cavaSlice .cs-panel h3{margin:0;font:600 13px var(--font);color:var(--ink-bright)}
+#cavaSlice .cs-panel label{display:grid;grid-template-columns:1fr 150px;align-items:center;gap:8px;color:var(--ink-dim)}
+#cavaSlice .cs-panel :is(select,input){width:100%;min-width:0;height:31px;padding:0 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:12px var(--font)}
+#cavaSlice .cs-panel [aria-invalid=true]{border-color:#d2493a}
+#cavaSlice .cs-panel p{margin:0;color:var(--ink-dim);font-size:11px;line-height:1.35}
+body.light #cavaSlice{background:#edf3f7;color:#1d3343;border-top-color:#a8bac8}
+body.light #cavaSlice .cs-value.live{color:#a35f00}
+/* A tabela de atributos fechada deixa um fio na tela; aqui ele riscaria a barra. */
+body:has(#cavaSlice:not([hidden])) #attrPanel:not(.open){visibility:hidden}
