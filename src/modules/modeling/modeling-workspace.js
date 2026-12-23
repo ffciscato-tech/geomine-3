@@ -147,8 +147,10 @@ function sync(m,create){
 const closedMeshes=()=>(S.geology?.meshes||[]).filter(m=>(m.topology?.closedSolid??m.topology?.closed)===true&&geo().meshes.views?.(m)?.length!==0);
 const openMeshes=()=>(S.geology?.meshes||[]).filter(m=>!closedMeshes().includes(m));
 const terrains=()=>(S.rasters||[]).filter(r=>r.d&&root.GeoMineChannelDEM?.isElevation(r));
+/* Sólidos da Cubagem, das extrações e da Cava/DCE que têm geometria (solid-attributes.js). */
+const solids=()=>(S.solidos||[]).filter(s=>root.GeoMineSolidAttributes?.usable(s));
 const polygons=()=>(S.layers||[]).filter(L=>L.gtype==='polygon'&&L.features?.length&&!L._geology?.meshRole);
-function sources(){return [...terrains().map(r=>({key:'R:'+r.id,type:'surface',name:r.name})),...openMeshes().map(m=>({key:'M:'+m.id,type:'surface',name:m.name})),...closedMeshes().map(m=>({key:'M:'+m.id,type:'solid',name:m.name})),...polygons().map(L=>({key:'L:'+L.id,type:'polygon',name:L.name}))];}
+function sources(){return [...terrains().map(r=>({key:'R:'+r.id,type:'surface',name:r.name})),...openMeshes().map(m=>({key:'M:'+m.id,type:'surface',name:m.name})),...closedMeshes().map(m=>({key:'M:'+m.id,type:'solid',name:m.name})),...solids().map(s=>({key:'V:'+s.id,type:'solid',name:s.nome})),...polygons().map(L=>({key:'L:'+L.id,type:'polygon',name:L.name}))];}
 const MODES={surface:[['below','abaixo da superfície'],['above','acima da superfície']],solid:[['in','dentro do sólido'],['out','fora do sólido']],polygon:[['in','dentro do polígono'],['out','fora do polígono']]};
 function polygonRings(L){
   const conv=p=>{const q=reproj(L.crs||S.workCRS,S.workCRS,p[0],p[1]);return [q[0],q[1]];};
@@ -158,12 +160,14 @@ function resolve(r){
   const id=r.key.slice(2),gone=()=>{throw new Error('A restrição “'+r.name+'” não está mais no projeto. Retire-a da lista ou traga a camada de volta.');};
   if(r.key[0]==='R'){const t=terrains().find(t=>String(t.id)===id)||gone();return {...r,z:(x,y)=>sampleZbil(t.d,x,y)};}
   if(r.key[0]==='M'){if(!(S.geology?.meshes||[]).some(m=>m.id===id))gone();return {...r,mesh:geo().meshes.getWorkMesh(id)};}
+  if(r.key[0]==='V'){const s=solids().find(s=>String(s.id)===id)||gone(),mesh=root.GeoMineSolidAttributes.restriction(s);if(!mesh)throw new Error('A geometria do sólido “'+r.name+'” não está disponível. Abra a Visão 3D ou gere o sólido novamente.');return {...r,mesh};}
   const L=(S.layers||[]).find(L=>String(L.id)===id)||gone();return {...r,polygons:polygonRings(L)};
 }
 function applyRestrictions(m,list){const r=B.restrict(m,list.map(resolve));if(!r.active)throw new Error('Nenhum bloco passaria por esta combinação; nada foi alterado.');m.mask=r.mask;m.restrictions=list;note(fmt(r.active)+' de '+fmt(B.total(m))+' blocos passam nas restrições.'+(r.notes.length?' '+r.notes.join('; ')+'.':''),r.notes.length?'warn':'ok');}
 function extents(){
   const out=state().composites.map(c=>['C:'+c.id,'Compósito · '+c.name,c.bounds]);
   for(const m of closedMeshes().concat(openMeshes())){const b=m.bounds;if(b)out.push(['M:'+m.id,'Malha · '+m.name,{minX:b.min[0],maxX:b.max[0],minY:b.min[1],maxY:b.max[1],minZ:b.min[2],maxZ:b.max[2]}]);}
+  for(const s of solids()){const d=s.dom;if(d&&[d.x0,d.x1,d.y0,d.y1,s.zmin,s.zmax].every(Number.isFinite))out.push(['V:'+s.id,'Sólido · '+s.nome,{minX:d.x0,maxX:d.x1,minY:d.y0,maxY:d.y1,minZ:s.zmin,maxZ:s.zmax}]);}
   return out;
 }
 function blockForm(box,m){

@@ -43,6 +43,7 @@ function applyPolygon(m,mask,mode,polygons){
 /* Sólido fechado: cruza a vertical de cada coluna com os triângulos; dentro = número ímpar de
    faces acima do centro. O desvio mínimo em X/Y evita contar duas vezes arestas e vértices. */
 function solidColumns(m,mesh){
+  if(mesh.columns)return mesh.columns(m);
   const cols=new Map(),ex=m.dx*1.7e-6,ey=m.dy*2.3e-6;
   for(const f of mesh.faces){
     const [a,b,c]=f.map(i=>mesh.vertices[i]),det=(b[0]-a[0])*(c[1]-a[1])-(c[0]-a[0])*(b[1]-a[1]);if(!det)continue;

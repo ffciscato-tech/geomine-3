@@ -1943,6 +1943,9 @@ function trechoDaEdicao(k,linhas,lo,hi,extra={}){
     chave:[lo,hi,Object.keys(L).join(),Object.keys(presas).join()].join('/')};
 }
 function levaLinha(B,W,L){
+  // tudo se desloca junto: a linha acompanha tal e qual, sem ponto novo
+  const dx=W[0].x-B[0].x,dy=W[0].y-B[0].y;
+  if(W.length===B.length && W.every((q,i)=>Math.abs(q.x-B[i].x-dx)<1e-6&&Math.abs(q.y-B[i].y-dy)<1e-6))return L.map(q=>({...q,x:q.x+dx,y:q.y+dy}));
   const r=acompanhaParalelo(B,W,L),R=L.map((q,i)=>({...q,x:r.pos[i].x,y:r.pos[i].y}));
   let si=L.reduce((m,q)=>Math.max(m,Number.isFinite(q.si)?q.si:0),2999999);
   for(const v of r.novos.sort((a,b)=>b.i-a.i||b.s-a.s))R.splice(v.i+1,0,{x:v.x,y:v.y,si:++si});

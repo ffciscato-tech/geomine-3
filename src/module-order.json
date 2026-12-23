@@ -1761,7 +1761,9 @@
         "modules/modeling/modeling-blocks.js",
         "modules/modeling/modeling-views.js",
         "modules/modeling/modeling-geostat.js",
-        "modules/modeling/modeling-workspace.js"
+        "modules/modeling/modeling-workspace.js",
+        "modules/modeling/solid-attributes-core.js",
+        "modules/modeling/solid-attributes.js"
       ],
       "open_tag": "<script id=\"geomine-modeling\">",
       "close_tag": "</script>"

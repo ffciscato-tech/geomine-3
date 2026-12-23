@@ -931,7 +931,7 @@ function solVolumePorCota(sol,c){
    árvore e à cena 3D na posição real.
    =========================================================================== */
 const SOL_CAMPOS=['id','nome','groupId','tipo','modo','origem','recorteCava2','nomeDoRecorte','visible','nBlocos','volume','densidade','zmin','zmax','dom','res','fontes',
-  'cor','opa','regras','regrasSig','modeloBlocos','criado','atualizado','cotaCorte','fechado','concluido','iteracoes','altura','areaXY'];
+  'cor','opa','regras','regrasSig','modeloBlocos','criado','atualizado','cotaCorte','atributosBlocos','fechado','concluido','iteracoes','altura','areaXY'];
 const solGeoCache=new WeakMap();   // a geometria só é recodificada quando muda
 function solU8(b64){ const bin=atob(b64),u=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i); return u; }
 /* Malha em coordenadas reais → partes gravadas: vértices relativos a uma
@@ -1004,6 +1004,7 @@ function solGeoParaSalvar(s){
     const B=new Float32Array(6*s._blocos.length);
     s._blocos.forEach((b,i)=>{ B.set([b.x-ox,b.y-oy,b.z,b.dx,b.dy,b.dz],6*i); });
     geo.blocos={ox,oy,n:s._blocos.length,b:f32ToB64(B)};
+    const a=window.GeoMineSolidAttributes?.pack(s._blocos); if(a)geo.blocos.a=a;   // atributos do modelo importado
   }
   solGeoCache.set(fonte,geo);
   return geo;
@@ -1037,6 +1038,7 @@ function solGeoDoArquivo(s,g){
   if(g.colunas) s.colunas={area:g.colunas.area,zt:b64ToF32(g.colunas.zt),zb:b64ToF32(g.colunas.zb)};
   if(g.blocos){ const b=b64ToF32(g.blocos.b),L=new Array(g.blocos.n);
     for(let i=0;i<g.blocos.n;i++) L[i]={x:b[6*i]+g.blocos.ox,y:b[6*i+1]+g.blocos.oy,z:b[6*i+2],dx:b[6*i+3],dy:b[6*i+4],dz:b[6*i+5]};
+    window.GeoMineSolidAttributes?.unpack(L,g.blocos.a);
     s._blocos=L; }
   if(s.mesh) solGeoCache.set(s.mesh,g);
 }
@@ -2337,7 +2339,7 @@ function solProps(sol){
     `<input type="text" id="solCota" inputmode="decimal" placeholder="Cota em m — ex.: ${zmin!=null&&zmax!=null?solFmt((zmin+zmax)/2,2):'985,00'}" value="${sol.cotaCorte!=null?String(sol.cotaCorte).replace('.',','):''}" style="flex:1">`+
     '<button class="tbtn" id="solCotaCalc" style="justify-content:center">Calcular</button></div>'+
     '<div id="solCotaOut" class="hint" style="margin-top:6px"></div>';
-  body.innerHTML=html+cotaHtml+
+  body.innerHTML=html+'<div id="solAtributos" class="sol-attrs"></div>'+cotaHtml+
     '<label class="field" style="margin-top:10px">Renderização</label>'+
     '<div class="row2" style="grid-template-columns:46px 1fr;align-items:center;gap:10px">'+
     `<input type="color" id="solCor" value="${sol.cor||'#3b82c4'}" style="height:30px;padding:1px">`+
@@ -2349,6 +2351,7 @@ function solProps(sol){
     '<button class="tbtn" id="solRemover" style="justify-content:center">✕ Remover sólido</button>'+
     '</div>';
   bg.classList.add('on');
+  try{ window.GeoMineSolidAttributes?.render(document.getElementById('solAtributos'),sol,{density:dens}); }catch(e){ console.warn('atributos do sólido',e); }
   const fecha=()=>bg.classList.remove('on');
   const bc=document.getElementById('solModalClose'); if(bc)bc.onclick=fecha;
   bg.onclick=e=>{ if(e.target===bg)fecha(); };

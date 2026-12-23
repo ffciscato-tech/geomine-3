@@ -92,3 +92,22 @@ body.gm-modeling-open #attrPanel{visibility:hidden!important;pointer-events:none
 }
 /* Lista suspensa sem o desenho nativo: no Safari ele ignora o fundo do tema e o texto some. */
 #gmModel select{appearance:none;-webkit-appearance:none;padding-right:26px!important;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23889db0' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")!important;background-repeat:no-repeat!important;background-position:right 9px center!important;background-size:10px 6px!important}
+/* Propriedades do sólido › Atributos do modelo de blocos (solid-attributes.js). */
+.sol-attrs{margin-top:12px;padding-top:4px;border-top:1px solid var(--line);font-size:12.5px;color:var(--ink)}
+.sol-attrs [hidden]{display:none!important}
+.sol-attrs .sa-title{font-size:13px;color:var(--ink);font-weight:600}
+.sol-attrs .sa-form{display:grid;gap:6px;margin:4px 0 8px}
+.sol-attrs .sa-form>label{display:grid;grid-template-columns:92px minmax(0,1fr);align-items:center;gap:8px;color:var(--ink-dim)}
+.sol-attrs .sa-pair{display:flex;gap:6px;min-width:0}
+.sol-attrs select,.sol-attrs input{box-sizing:border-box;min-width:0;width:100%;min-height:32px;flex:1 1 0}
+.sol-attrs .sa-pair input{flex:0 1 112px}
+.sol-attrs .sa-sum{display:grid;grid-template-columns:minmax(0,1.2fr) auto auto;gap:0 14px;align-items:baseline;padding:6px 0;border-top:1px solid var(--line)}
+.sol-attrs .sa-sum b{text-align:right;font-variant-numeric:tabular-nums}
+.sol-attrs .sa-sum small{grid-column:1/-1;color:var(--ink-dim);font-size:11px}
+.sol-attrs .sa-scroll{overflow-x:auto;margin:6px 0 10px}
+.sol-attrs table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.sol-attrs th{padding:4px 5px;text-align:right;font-weight:600;color:var(--ink-dim);border-bottom:1px solid var(--line);white-space:nowrap}
+.sol-attrs td{padding:4px 5px;text-align:right;border-bottom:1px solid color-mix(in srgb,var(--line) 55%,transparent)}
+.sol-attrs th:first-child,.sol-attrs td:first-child{padding-left:0;text-align:left}
+.sol-attrs td:first-child{overflow-wrap:break-word;max-width:150px}
+.sol-attrs .sa-csv{margin-top:6px}
