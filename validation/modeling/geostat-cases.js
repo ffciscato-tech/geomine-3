@@ -41,3 +41,16 @@ t('gsSamples devolve o furo quando o mapa tem a coluna', function(){ var L={cols
 t('busca automática com pepita fixa (etapa ①) respeita o C0 dado', function(){ var res=gsAutoModel(PA,{lag:20,nlags:12,ltol:0.5,atol:22.5,band:60,searchDip:false,type:'sph',c0:0.2}); near(res.c0,0.2,1e-12); eq(res.omniFit.fixed,true); return 'az '+res.ang1+'° a1 '+res.st[0].a1.toFixed(0); });
 t('equação ao longo do eixo', function(){ var Mm={c0:0.1,st:[{type:'sph',c:0.5,a1:100,a2:50,a3:10},{type:'exp',c:0.2,a1:300,a2:200,a3:20}]}; var e=gsEqAlong(Mm,'semi'); eq(e,'γ(h) = 0.1000 + 0.5000·Sph(h / 50.0) + 0.2000·Exp(h / 200.0)'); });
 window.__RES={pass:RES.length-FAIL,total:RES.length,fails:RES.filter(function(r){return !r.ok;})};
+/* Corpo inclinado: os teores variam muito através da camada (mergulho de 30° para leste) e quase nada ao longo dela.
+   ang2 segue o GSLIB (negativo para baixo), e o eixo do modelo tem de ficar no plano da camada, não no espelho dele. */
+t('rodada automática com mergulhos: o eixo do modelo cai no plano da camada inclinada', function(){
+  var x=[],y=[],z=[],v=[],D=30*Math.PI/180,sem=7,rnd=function(){ sem=(sem*16807)%2147483647; return sem/2147483647; },nrm=[Math.sin(D),0,Math.cos(D)];
+  for(var i=0;i<14;i++) for(var j=0;j<7;j++) for(var k=0;k<12;k++){ var X=i*25+rnd()*6,Y=j*50+rnd()*6,Z=-k*12-rnd()*3,s=X*nrm[0]+Z*nrm[2]; x.push(X); y.push(Y); z.push(Z); v.push(Math.sin(s/14)+0.35*Math.sin(Y/160)+0.15*rnd()); }
+  var Q={n:x.length,x:Float64Array.from(x),y:Float64Array.from(y),z:Float64Array.from(z),v:Float64Array.from(v)};
+  var res=gsAutoModel(Q,{lag:25,nlags:10,ltol:0.5,atol:20,band:40,searchDip:true,type:'sph'}); if(!res) throw new Error('sem resultado');
+  var ax=gsAxes(res.ang1,res.ang2,res.ang3),fora=function(u){ return Math.asin(Math.min(1,Math.abs(u[0]*nrm[0]+u[1]*nrm[1]+u[2]*nrm[2])))*180/Math.PI; },b=gsDirVec(res.best.az,res.best.dip);
+  near(Math.abs(b[0]*ax.major[0]+b[1]*ax.major[1]+b[2]*ax.major[2]),1,1e-6,'eixo maior do modelo = direção achada na busca');
+  if(fora(ax.major)>12||fora(ax.semi)>12) throw new Error('eixos fora da camada: maior '+fora(ax.major).toFixed(0)+'°, semi '+fora(ax.semi).toFixed(0)+'° (az '+res.ang1+'°/'+res.ang2+'°/'+res.ang3+'°)');
+  return 'az '+res.ang1+'°/'+res.ang2+'°/'+res.ang3+'° · fora '+fora(ax.major).toFixed(0)+'° e '+fora(ax.semi).toFixed(0)+'°'; });
+t('gsAng2 leva a direção de gsAzDip para o modelo sem espelhar o mergulho', function(){ [[35,20],[200,45],[120,-30],[90,0]].forEach(function(q){ var d=gsDirVec(q[0],q[1]),ad=gsAzDip(d),u=gsAxes(ad.az,gsAng2(ad.dip),0).major; near(Math.abs(d[0]*u[0]+d[1]*u[1]+d[2]*u[2]),1,1e-6,'az '+q[0]+' mergulho '+q[1]); }); });
+window.__RES={pass:RES.length-FAIL,total:RES.length,fails:RES.filter(function(r){return !r.ok;})};

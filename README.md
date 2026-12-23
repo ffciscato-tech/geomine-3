@@ -475,6 +475,15 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   contas em `cava-slice-core.js`). Na fatia, o limite do minério aparece no Topo
   e na Base com traços diferentes, mais o maior alcance do intervalo, tracejado.
   Teste: `validation/cava-live.browser.cjs`.
+- **A cava segue num corpo só, e avisa quando se divide.** As bancadas de cada
+  desenho descem por um fundo único: quando um estreitamento separa a cava (ou a
+  pilha) em duas, ela continua na parte maior e a outra para naquela cota. Nesse
+  trecho a fatia, a seção e a Recortada usam regras diferentes para a parte
+  parada e os volumes não batem (cerca de 9 % no exemplo de Babbitt). O painel
+  da Cava avisa a cota e a área (`ladoQueAcabou`); a outra parte se desenha em
+  separado. Teste: `cava2/cava-se-divide-aviso.test.cjs`.
+- **A caixa de comandos não cobre a barra da fatia.** Aberta no rodapé, ela
+  empurra a barra para cima (`lift` em `mining/cava-slice.js`).
 - **Propriedades do sólido com os atributos do modelo de blocos.** Pedido de
   23/12/2026 ("aquele sólido tem que melhorar as propriedades, todos os
   atributos do modelo de blocos"). A janela do sólido da Cubagem mostra, para um
@@ -508,7 +517,8 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
     3D (prévia, que some ao fechar a janela), CSV. *Calcular não grava nada*:
     "Adicionar ao projeto" cria o contorno (com os números nos atributos), as
     curvas e o sólido entre o terreno e a cava; "Usar na Cava Paramétrica" leva a
-    boca, numa cota só, para um desenho novo, sem mexer em face, berma e altura.
+    boca, numa cota só, para um desenho novo, sem mexer em face, berma e altura
+    (avisa se aberturas separadas se juntaram nesse contorno ou ficaram de fora).
     O sólido é liso e tem o volume dos blocos, mas troca pedaços de bloco na
     parede: as toneladas dele nas Propriedades podem diferir um pouco da tabela
     (2% de minério no caso de teste). A tabela é a do cálculo.

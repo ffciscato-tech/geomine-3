@@ -299,7 +299,7 @@ function build(){
   bar.innerHTML='<form class="cs-panel" hidden></form><div class="cs-levels">'+row('zt','Topo')+row('zb','Base')+'</div><div class="cs-main"><div class="cs-seg" role="group" aria-label="Lado de onde se vê a fatia"><button type="button" data-side="cima">De cima</button><button type="button" data-side="baixo">De baixo</button></div>'+
     '<button type="button" class="cs-lock" title="Topo e base andam juntos, com a mesma espessura">Juntas</button><div class="cs-rem" role="status"><span>Estéril/minério</span><b class="cs-value">—</b><span class="cs-unit"></span><em class="cs-part"></em><small class="cs-info"></small></div>'+
     '<button type="button" class="cs-ore">Minério…</button><button type="button" class="cs-close" aria-label="Fechar a fatia" title="Fechar a fatia">✕</button></div>';
-  document.getElementById('cava2Workspace').append(bar);
+  document.getElementById('cava2Workspace').append(bar);watchCommands();
   for(const r of bar.querySelectorAll('.cs-level')){
     const k=r.dataset.k;r.querySelector('[type=range]').oninput=e=>setLevel(k,+e.target.value);
     const n=r.querySelector('.cs-num');n.onchange=()=>{const v=num(n.value);Number.isFinite(v)?setLevel(k,v):paintBar();};n.onkeydown=e=>{if(e.key==='Enter')n.blur();};
@@ -360,6 +360,22 @@ function sync(redraw=false){
     A.setLive?.(live?paintLive:null);if(redraw)A.redesenha();return;}
   live=liveView=null;A.setLive?.(null);build();const first=bar.hidden||!cur;cur=prepare(d);bar.hidden=false;if(first)shownKey='';paintBar();
   A.setSlice({zb:cur.zb,zt:cur.zt,baixo:cur.side==='baixo',oculta:cur.hidden,pinta},redraw);
+}
+/* A caixa de comandos fixa no rodapé passa por cima da área da Cava: a barra sobe o que ela cobre. */
+function lift(){
+  const box=document.getElementById('cmdBox'),host=bar?.parentElement;if(!bar||!box||!host)return;
+  let up=0;
+  if(!bar.hidden&&!box.style.top.endsWith('px')&&getComputedStyle(box).display!=='none'){
+    const h=host.getBoundingClientRect(),b=box.getBoundingClientRect();
+    if(b.width&&b.left<h.right&&b.right>h.left)up=Math.max(0,Math.round(h.bottom-b.top));
+    if(up&&h.height-up-bar.offsetHeight<180)up=0;                     // tela baixa: sem lugar para as duas
+  }
+  const v=up?up+'px':'';if(bar.style.marginBottom!==v)bar.style.marginBottom=v;
+}
+function watchCommands(){
+  const box=document.getElementById('cmdBox');if(!box)return;let t=0;const soon=()=>{cancelAnimationFrame(t);t=requestAnimationFrame(lift);};
+  new ResizeObserver(soon).observe(box);new ResizeObserver(soon).observe(bar.parentElement);
+  new MutationObserver(soon).observe(box,{attributes:true,attributeFilter:['style','class']});new MutationObserver(soon).observe(bar,{attributes:true,attributeFilter:['hidden']});
 }
 function toggle(v=!on){
   on=!!v;const d=design();if(on&&d?.variante==='recortada'&&!d.somenteRecortada)cava().selectVariant('bruta');

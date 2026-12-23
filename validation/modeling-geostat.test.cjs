@@ -19,7 +19,7 @@ function run(fixtures,cases,skip){
   return JSON.parse(vm.runInContext('JSON.stringify(RES)',box)).filter(r=>!skip.test(r.name));
 }
 for(const [title,fixtures,cases,skip,count] of [
-  ['estatística e variografia',['geostat_fixture.js','aniso_fixture.js'],'geostat-cases.js',/^render/,26],
+  ['estatística e variografia',['geostat_fixture.js','aniso_fixture.js'],'geostat-cases.js',/^render/,28],
   ['krigagem',['krig_fixture.js'],'krig-cases.js',/^worker/,7]
 ]){
   const results=run(fixtures,cases,skip);

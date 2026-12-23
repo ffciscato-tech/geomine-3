@@ -100,7 +100,7 @@ function boreholeForm(body,layers){
     if(!c.rows.length)throw new Error('Nenhum compósito atingiu a cobertura mínima. Reduza a cobertura ou o comprimento.');
     c.source={kind:'boreholes',layers:layers.map(L=>L.name),table:t.name,length,coverage:cover,lithology};
     addComposite(c,$('gmcName').value||(length?'Compósito '+fmt(length,length%1?2:0)+' m':'Intervalos originais')+(lithology.length?' · '+lithology.join(', '):''));listComposites($('gsView'));
-    note(fmt(c.n)+' compósitos de '+fmt(c.info.holes)+' furos'+(c.info.dropped?' · '+fmt(c.info.dropped)+' trechos abaixo da cobertura ficaram de fora':'')+(c.info.text?' · '+fmt(c.info.text)+' valores não numéricos ignorados':'')+(c.info.negative?' · '+fmt(c.info.negative)+' negativos ignorados':'')+(c.info.skipped.length?' · sem trajetória: '+c.info.skipped.join(', '):''),'ok');
+    note(fmt(c.n)+' compósitos de '+fmt(c.info.holes)+' furos'+(c.info.empty?' · '+fmt(c.info.empty)+' furos sem amostra com valor suficiente':'')+(c.info.dropped?' · '+fmt(c.info.dropped)+' trechos abaixo da cobertura ficaram de fora':'')+(c.info.text?' · '+fmt(c.info.text)+' valores não numéricos ignorados':'')+(c.info.negative?' · '+fmt(c.info.negative)+' negativos ignorados':'')+(c.info.skipped.length?' · sem trajetória: '+c.info.skipped.join(', '):''),'ok');
   });
 }
 function tableForm(body,table,name,ready){
@@ -145,7 +145,7 @@ function sync(m,create){
   drawLayer(L);refreshUI();if(typeof mina3DAuto==='function')mina3DAuto(false);return L;
 }
 const closedMeshes=()=>(S.geology?.meshes||[]).filter(m=>(m.topology?.closedSolid??m.topology?.closed)===true&&geo().meshes.views?.(m)?.length!==0);
-const openMeshes=()=>(S.geology?.meshes||[]).filter(m=>!closedMeshes().includes(m));
+const openMeshes=()=>{const closed=closedMeshes();return (S.geology?.meshes||[]).filter(m=>!closed.includes(m)&&geo().meshes.views?.(m)?.length!==0);};      // malha tirada das camadas não aparece nas listas
 const terrains=()=>(S.rasters||[]).filter(r=>r.d&&root.GeoMineChannelDEM?.isElevation(r));
 /* Sólidos da Cubagem, das extrações e da Cava/DCE que têm geometria (solid-attributes.js). */
 const solids=()=>(S.solidos||[]).filter(s=>root.GeoMineSolidAttributes?.usable(s));

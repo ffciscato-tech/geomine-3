@@ -17,6 +17,10 @@ test('trecho sem análise não vira zero e respeita a cobertura mínima',()=>{
   const any=C.composite([h],{table:'assay',columns:['AU'],length:2,coverage:.1});
   assert.deepEqual(plain(any.rows.map(r=>[r[4],r[7]])),[[4,1],[10,.4]]);
 });
+test('só conta como usado o furo que rendeu compósito',()=>{
+  const r=C.composite([vertical('F1',[['0','2','4','']]),vertical('F2',[['0','2','','']]),vertical('F3',[['0','10','',''],['10','10,1','3','']])],{table:'assay',columns:['AU'],length:2,coverage:.5});
+  assert.equal(r.rows.length,1);assert.equal(r.info.holes,1);assert.equal(r.info.empty,2);
+});
 test('furo desviado: o ponto acompanha a trajetória e a média confere por força bruta',()=>{
   const trace=c.GeoMineBoreholeReader.desurvey([{md:0,az:30,dip:60},{md:40,az:45,dip:50},{md:90,az:60,dip:35}],90,[500,900,300]);
   let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647,rows=[];let a=1.3;

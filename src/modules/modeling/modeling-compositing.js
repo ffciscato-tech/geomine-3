@@ -45,7 +45,7 @@ function composite(holes,o){
   const len=Number(o.length)||0,cover=Math.min(1,Math.max(0,Number(o.coverage??.5))),names=o.columns||[];
   if(!names.length)fail('Escolha pelo menos uma coluna de teor.');
   if(len<0||!Number.isFinite(len))fail('O comprimento do compósito deve ser positivo.');
-  const wanted=o.lithology?.length?new Set(o.lithology):null,rows=[],info={holes:0,skipped:[],intervals:0,composites:0,dropped:0,text:0,negative:0,columns:names.map(name=>({name,length:0,sum:0,cl:0,cs:0}))};
+  const wanted=o.lithology?.length?new Set(o.lithology):null,rows=[],info={holes:0,empty:0,skipped:[],intervals:0,composites:0,dropped:0,text:0,negative:0,columns:names.map(name=>({name,length:0,sum:0,cl:0,cs:0}))};
   const hasLitho=holes.some(h=>(h.geologyLog||[]).length);
   for(const h of holes){
     const t=(h.tables||[]).find(t=>t.name===o.table);if(!t?.rows?.length)continue;
@@ -61,7 +61,7 @@ function composite(holes,o){
     const parts=wanted?log.filter(g=>wanted.has(g.n)):null;
     // comprimento útil do intervalo em [a,b], limitado às litologias escolhidas
     const useful=(s,a,b)=>{const p=Math.max(s.a,a),q=Math.min(s.b,b);if(q<=p)return 0;return parts?parts.reduce((t,g)=>t+overlap(p,q,g.a,g.b),0):q-p;};
-    info.holes++;info.intervals+=segs.length;
+    info.intervals+=segs.length;const antes=rows.length;
     segs.forEach(s=>{const w=useful(s,s.a,s.b);s.v.forEach((v,i)=>{if(Number.isFinite(v)){info.columns[i].length+=w;info.columns[i].sum+=w*v;}});});
     const top=segs[0].a,end=segs.reduce((m,s)=>Math.max(m,s.b),0),windows=[];
     if(len)for(let k=0,a=top;a<end-1e-9;k++,a=top+k*len)windows.push([a,a+len]);else segs.forEach(s=>windows.push([s.a,s.b]));
@@ -83,6 +83,7 @@ function composite(holes,o){
         row.push([...by].sort((p,q)=>q[1]-p[1])[0]?.[0]||'');}
       rows.push(row);
     }
+    if(rows.length>antes)info.holes++;else info.empty++;      // furo sem nenhum compósito não conta como furo usado
   }
   info.composites=rows.length;
   info.columns=info.columns.map(c=>({name:c.name,original:c.length?c.sum/c.length:NaN,composite:c.cl?c.cs/c.cl:NaN,length:c.length}));

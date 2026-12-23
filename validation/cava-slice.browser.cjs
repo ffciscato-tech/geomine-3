@@ -109,6 +109,10 @@ try{
  const saved=await p.evaluate(()=>CCMGISCava2.snapshot().designs.map(d=>d.fatia));assert.equal(saved[0].corte,.5);
  await p.evaluate(()=>CCMGISCava2.newDesign('pilha'));await rest(500);assert.equal(await p.isVisible('#cavaSlice'),false);assert.equal(await p.evaluate(()=>CCMGISCava2.frame().contentWindow.__api.slice),null);
  await p.evaluate(()=>CCMGISCava2.selectDesign(CCMGISCava2.state.desenhos[0].id));await rest(600);assert.equal(await p.isVisible('#cavaSlice'),true);assert.equal((await state()).by,'blocos');
+ // a caixa de comandos aberta no rodapé não cobre a barra, e a barra desce quando ela fecha
+ const boxes=()=>p.evaluate(()=>{const r=q=>{const e=document.querySelector(q),b=e.getBoundingClientRect();return {top:Math.round(b.top),bottom:Math.round(b.bottom),h:b.height};};return {bar:r('#cavaSlice'),cmd:r('#cmdBox')};}),low=(await boxes()).bar.bottom,cmdWas=await p.evaluate(()=>{const e=document.getElementById('cmdBox').style.display;cmdToggle(true);return e;});
+ await rest(500);const up=await boxes();await shot('6_comandos');assert.ok(up.cmd.h>0&&up.bar.bottom<=up.cmd.top+1,'comandos cobrem a barra: '+JSON.stringify(up));
+ await p.evaluate(()=>cmdToggle(false));await rest(400);assert.equal((await boxes()).bar.bottom,low,'a barra não voltou ao lugar');if(cmdWas!=='none')await p.evaluate(()=>cmdToggle(true));
  // desligar devolve o desenho de antes, ponto por ponto
  await p.evaluate(()=>GeoMineCavaSlice.set({corte:undefined}));await press('.cs-close');await p.evaluate(()=>{const A=CCMGISCava2.frame().contentWindow.__api;A.setTool('mover');A.setView({...A.getView(),vistaManual:false});});await rest(700);
  assert.equal(await p.isVisible('#cavaSlice'),false);const back=await canvas();assert.equal(back[0],off[0]);if(back[1]!==off[1])await shot('6_diferente');assert.equal(back[1],off[1],'o desenho não voltou igual');

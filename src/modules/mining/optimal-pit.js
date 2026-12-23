@@ -271,11 +271,15 @@ function simplifica(P,tol,max){
   for(;;tol*=1.3){const fica=new Uint8Array(Q.length);fica[a]=fica[b]=1;const corta=(i,j)=>{let m=tol,k=-1;const n=Q.length,A=Q[i],B=Q[j%n],w=Math.hypot(B[0]-A[0],B[1]-A[1]);for(let q=i+1;q<j;q++){const p=Q[q%n],e=w>0?Math.abs((B[0]-A[0])*(A[1]-p[1])-(A[0]-p[0])*(B[1]-A[1]))/w:Math.hypot(p[0]-A[0],p[1]-A[1]);if(e>m){m=e;k=q;}}if(k>=0){fica[k%n]=1;corta(i,k);corta2(k,j);}},corta2=(i,j)=>{const n=Q.length;if(i>=n)corta(i-n,j-n);else corta(i,j);};
     corta(a,b);corta(b,Q.length+a);const out=Q.filter((_,i)=>fica[i]);if(out.length<=max)return out;}
 }
+const dentroAnel=(p,P)=>{let d=false;for(let a=0,b=P.length-1;a<P.length;b=a++)if((P[a][1]>p[1])!==(P[b][1]>p[1])&&p[0]<(P[b][0]-P[a][0])*(p[1]-P[a][1])/(P[b][1]-P[a][1])+P[a][0])d=!d;return d;};
 /* A boca vai para a Cava como limite de um desenho novo, numa cota só: a casca é prolongada acima do terreno onde ele é
    mais baixo, e a interseção com o MDT continua sendo a da cava ótima. Ângulo da face, berma e altura seguem os da Cava. */
 async function levarParaCava(o){
   const i=escolhe(o),c=casca(i),q=res.q,M=root.CCMGISCava2;if(!M)throw new Error('A Cava Paramétrica não está disponível.');if(!q.mdt)throw new Error('Para usar na Cava Paramétrica, calcule com um MDT.');
   const st=q.mdt._st||(q.mdt._st=rasterStats(q.mdt.d)),teto=Math.floor((+(st?.mxAbs??st?.mx)+1e-6)/5)*5,alto=Math.max(...c.aneis[0].pontos.map(p=>p[2])),z=Math.min(Math.ceil(alto-1e-6),Number.isFinite(teto)?teto:Infinity),boca=c.boca(z)[0]||c.aneis[0].pontos,P=simplifica(boca,Math.min(res.G.dx,res.G.dy)*.2,60);
+  /* aberturas no terreno: as que a boca abraça (duas podem virar uma só na cota dela) e as que ficam de fora */
+  const abertas=c.aneis.filter(a=>a.area>res.G.dx*res.G.dy),juntas=abertas.filter(a=>a.pontos.filter(p=>dentroAnel(p,P)).length*2>a.pontos.length).length,deFora=abertas.length-juntas;
+  const avisoAberturas=(juntas>1?' Nessa cota as '+juntas+' aberturas da cava se juntam num contorno só, que inclui a faixa entre elas.':'')+(deFora>0?' '+(deFora>1?deFora+' aberturas menores ficaram':'Uma abertura menor ficou')+' de fora: desenhe em separado, pelo contorno adicionado ao projeto.':'');
   switchView('cava2');await respira();M.openMiningMode();const t=Date.now();while(!(M.state.ready&&M.frame()?.contentWindow?.__api)){if(Date.now()-t>20000)throw new Error('A Cava Paramétrica não abriu a tempo.');await new Promise(r=>setTimeout(r,60));}
   if(!M.state.mdtTrabalhoId||!M.state.desenhos.length)M.chooseWorkMdt(q.mdt.id);
   /* aproveita a aba vazia, se for ela que está aberta; senão cria outra e não toca nas existentes */
@@ -285,8 +289,8 @@ async function levarParaCava(o){
   try{S.selFeat={layer:L,layerId:L.id,idx:0};M.importSelected();}finally{S.selFeat=antes;}
   if(!motor()?.base?.length)throw new Error('A Cava não aceitou o contorno. Escolha o MDT de trabalho na aba Cava e tente de novo.');
   d.fonte=null;M.openMiningMode();ribbonClose();limpaPrevia();
-  toast('Contorno levado para a Cava na cota '+fmt(z)+' m ('+P.length+' vértices). A cava ótima foi calculada com '+livre(q.angulo)+'° no talude geral: confira face, berma e altura do banco.'+(outro?' O MDT de trabalho da Cava é outro.':''));
-  return {desenho:d.id,nome:d.nome,cota:z,vertices:P.length};
+  toast('Contorno levado para a Cava na cota '+fmt(z)+' m ('+P.length+' vértices).'+avisoAberturas+' A cava ótima foi calculada com '+livre(q.angulo)+'° no talude geral: confira face, berma e altura do banco.'+(outro?' O MDT de trabalho da Cava é outro.':''));
+  return {desenho:d.id,nome:d.nome,cota:z,vertices:P.length,aberturas:juntas,aberturasDeFora:deFora};
 }
 
 /* ----------------------------------------------------------- abrir e fechar -- */

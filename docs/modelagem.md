@@ -27,7 +27,9 @@ geológica**, com estas etapas:
   compósito não é gerado. Texto não numérico (por exemplo `<0,01`) é ignorado e
   contado na mensagem.
 - Ângulos na convenção GSLIB: azimute a partir do Norte em sentido horário,
-  mergulho negativo para baixo e giro.
+  mergulho negativo para baixo e giro. As direções lidas nos gráficos e na busca
+  automática (`az/mergulho`) usam mergulho positivo para baixo; `gsAng2` troca o
+  sinal ao passar uma direção para o modelo.
 - Eficiência da krigagem: `KE = (C̄BB − σ²K) / C̄BB`. Classes: 1 medido,
   2 indicado, 3 inferido, pelos limites de KE e de furos informados na tela.
 - Bloco sem estimativa guarda "sem valor", nunca zero, e não entra na tonelagem.

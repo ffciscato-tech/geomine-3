@@ -158,6 +158,9 @@ root.GeoMineModelGeostat=function(host){
   }
   /* azimute em 0–180° e mergulho assinado (positivo = para baixo nesse azimute) */
   function gsAzDip(vec) { var dip = -Math.asin(Math.max(-1, Math.min(1, vec[2]))) * 180 / Math.PI, az = (Math.atan2(vec[0], vec[1]) * 180 / Math.PI + 360) % 360; if (az >= 180) { az -= 180; dip = -dip; } az = Math.round(az * 10) / 10; if (az >= 180) az = 0; return { az: az, dip: Math.round(dip * 10) / 10 }; }
+  /* gsDirVec e gsAzDip usam mergulho positivo para baixo; ang2 (GSLIB, e o que a krigagem lê) é negativo para baixo.
+     Toda passagem de uma direção para o modelo troca o sinal aqui. */
+  function gsAng2(dip) { return dip ? -dip : 0; }
   /* rake (ang3) que leva o eixo semi-maior de gsAxes(ang1, ang2, ·) para a direção d (busca em 0,1°) */
   function gsSolveRake(ang1, ang2, d) {
     var best = 0, bv = -1, t;
@@ -223,10 +226,10 @@ root.GeoMineModelGeostat=function(host){
     var E2 = gsVariograms(Q, p.lag, p.nlags, p.ltol, dirs2), semiBest = null, scan2 = [];
     E2.forEach(function (e, i) { var pairs = e.n.reduce(function (s, q) { return s + q; }, 0), lagsOk = e.n.filter(function (q) { return q >= 10; }).length; var f = pairs >= 60 && lagsOk >= Math.max(3, Math.ceil(p.nlags / 3)) ? gsFitRange(e, c0, c, p.type || 'sph', amin, amax) : null; var row = { rake: i * 15, az: dirs2[i].az, dip: dirs2[i].dip, a: f ? f.a : null, pairs: pairs }; scan2.push(row); if (f && (!semiBest || f.a > semiBest.a)) semiBest = { row: row, vec: vecs2[i] }; });
     var semi = semiBest ? semiBest.vec : pv, minor = [major[1] * semi[2] - major[2] * semi[1], major[2] * semi[0] - major[0] * semi[2], major[0] * semi[1] - major[1] * semi[0]];
-    var ang3 = gsSolveRake(M.az, M.dip, semi), ax = gsAxes(M.az, M.dip, ang3), dmn = gsAzDip(ax.minor);
+    var ang2 = gsAng2(M.dip), ang3 = gsSolveRake(M.az, ang2, semi), ax = gsAxes(M.az, ang2, ang3), dmn = gsAzDip(ax.minor);
     var E3 = gsVariograms(Q, p.lag, p.nlags, p.ltol, [{ az: dmn.az, dip: dmn.dip, atol: p.atol, band: p.band }])[0], f3 = gsFitRange(E3, c0, c, p.type || 'sph', amin, amax);
     var a1 = best.a, a2 = Math.min(semiBest ? semiBest.row.a : a1, a1), a3 = Math.min(f3.a, a2);
-    return { c0: c0, c: c, variance: variance, ang1: M.az, ang2: M.dip, ang3: ang3, st: [{ type: p.type || 'sph', c: c, a1: a1, a2: a2, a3: a3 }], omniFit: fo, scan: scan, scan2: scan2, best: best, semi: semiBest ? semiBest.row : null, minorFit: { az: dmn.az, dip: dmn.dip, a: f3.a }, n: Q.n, ms: performance.now() - t0 };
+    return { c0: c0, c: c, variance: variance, ang1: M.az, ang2: ang2, ang3: ang3, st: [{ type: p.type || 'sph', c: c, a1: a1, a2: a2, a3: a3 }], omniFit: fo, scan: scan, scan2: scan2, best: best, semi: semiBest ? semiBest.row : null, minorFit: { az: dmn.az, dip: dmn.dip, a: f3.a }, n: Q.n, ms: performance.now() - t0 };
   }
   /* ajuste por busca coordenada (mínimos quadrados ponderados por n/h) nas 3 direções principais */
   function gsFit(exp, model, opts) {
@@ -253,7 +256,7 @@ root.GeoMineModelGeostat=function(host){
     m.sse = best; return m;
   }
   function gsExportModel(model, varName) {
-    var lines = ['Modelo de variograma — ' + (varName || 'variável'), 'Eixo maior: azimute ' + model.ang1 + '°, mergulho ' + model.ang2 + '°, rake ' + model.ang3 + '°', 'Efeito pepita C0 = ' + model.c0.toFixed(5)];
+    var lines = ['Modelo de variograma — ' + (varName || 'variável'), 'Eixo maior: azimute ' + model.ang1 + '°, mergulho ' + model.ang2 + '° (negativo para baixo), rake ' + model.ang3 + '°', 'Efeito pepita C0 = ' + model.c0.toFixed(5)];
     var f = 'γ(h) = ' + model.c0.toFixed(5);
     model.st.forEach(function (s, i) {
       var nm = s.type === 'sph' ? 'Sph' : s.type === 'exp' ? 'Exp' : 'Gau';
@@ -461,7 +464,7 @@ root.GeoMineModelGeostat=function(host){
       gsRange('gsMapMax', 'Limite de busca (m) — zoom', Math.max(2, lag0), Math.round(ext), Math.max(1, Math.round(lag0 / 4)), Math.round(ext / 3), ' m') +
       '<div class="params2" style="margin-top:4px">' + gsInput('gsMapAz', 'Setores', '<input {id} type="number" min="8" max="72" value="36">') + gsInput('gsMapZ', 'Tol. ao plano (m)', '<input {id} type="number" step="any" min="0" value="' + Math.round((L.bounds.maxZ - L.bounds.minZ) / 6 || 5) + '">') + '</div>' +
       '<label class="row" style="margin-top:4px;font-size:12px"><input type="checkbox" id="gsMapSmooth" checked> Mancha interpolada (suavizada)</label>' +
-      '<div class="params2" style="margin-top:4px">' + gsRange('gsAz', 'Azimute do eixo maior', 0, 179, 1, M.ang1, '°') + gsRange('gsDip', 'Mergulho do eixo maior', -90, 90, 1, M.ang2, '°') + '</div>' + gsRange('gsRake', 'Giro do semi-maior (rake)', -90, 90, 1, M.ang3, '°') +
+      '<div class="params2" style="margin-top:4px">' + gsRange('gsAz', 'Azimute do eixo maior', 0, 179, 1, M.ang1, '°') + gsRange('gsDip', 'Mergulho do eixo maior (− para baixo)', -90, 90, 1, M.ang2, '°') + '</div>' + gsRange('gsRake', 'Giro do semi-maior (rake)', -90, 90, 1, M.ang3, '°') +
       '<div class="note" style="margin-top:2px">Clique nos mapas na faixa azul: maior/semi e maior/menor movem o eixo maior; semi/menor gira o semi-maior.</div>' +
       gsSec('③ Variogramas direcionais') +
       gsRange('gsLag', 'Lag (m)', Math.max(1, Math.round(lag0 / 10)), Math.round(ext / 4), Math.max(1, Math.round(lag0 / 20)), lag0, ' m') + gsRange('gsLtol', 'Tolerância do lag', 10, 100, 5, 50, '%') + gsRange('gsNlag', 'Nº de lags', 3, 40, 1, 15) +
@@ -603,9 +606,9 @@ root.GeoMineModelGeostat=function(host){
     }
     function clickAngle(cv, ev) { var r = cv.getBoundingClientRect(), x = (ev.clientX - r.left) * cv.width / r.width - cv.width / 2, y = (ev.clientY - r.top) * cv.height / r.height - cv.height / 2; return Math.atan2(x, -y); }
     function anyLocked() { var l = ['major', 'semi', 'minor'].filter(function (k) { return V.dir[k] && V.dir[k].locked; }); if (l.length) setFileNote('Eixo(s) travado(s): ' + l.map(function (k) { return GS_LBL[k].toLowerCase(); }).join(', ') + ' — mantêm a direção e o lag com que foram calculados; destrave para acompanhar.', 'warn'); }
-    function moveMajor(d, keepVec) { anyLocked(); var ad = gsAzDip(d), newMajor = gsDirVec(ad.az, ad.dip), newSemi = gsCross(keepVec, newMajor); setAngles(ad.az, ad.dip, gsSolveRake(ad.az, ad.dip, newSemi)); calcDir(); }
+    function moveMajor(d, keepVec) { anyLocked(); var ad = gsAzDip(d), newMajor = gsDirVec(ad.az, ad.dip), newSemi = gsCross(keepVec, newMajor); setAngles(ad.az, gsAng2(ad.dip), gsSolveRake(ad.az, gsAng2(ad.dip), newSemi)); calcDir(); }
     CV.gsMap1.addEventListener('click', function (ev) { var th = clickAngle(CV.gsMap1, ev), ax = gsAxes(M.ang1, M.ang2, M.ang3), u = ax.major, r = gsNeg(ax.semi); moveMajor([Math.cos(th) * u[0] + Math.sin(th) * r[0], Math.cos(th) * u[1] + Math.sin(th) * r[1], Math.cos(th) * u[2] + Math.sin(th) * r[2]], ax.minor); });
-    CV.gsMap2.addEventListener('click', function (ev) { var th = clickAngle(CV.gsMap2, ev), ax = gsAxes(M.ang1, M.ang2, M.ang3), u = ax.minor, r = ax.major, d = [Math.cos(th) * u[0] + Math.sin(th) * r[0], Math.cos(th) * u[1] + Math.sin(th) * r[1], Math.cos(th) * u[2] + Math.sin(th) * r[2]], ad = gsAzDip(d), nm = gsDirVec(ad.az, ad.dip); setAngles(ad.az, ad.dip, gsSolveRake(ad.az, ad.dip, ax.semi)); calcDir(); });
+    CV.gsMap2.addEventListener('click', function (ev) { var th = clickAngle(CV.gsMap2, ev), ax = gsAxes(M.ang1, M.ang2, M.ang3), u = ax.minor, r = ax.major, d = [Math.cos(th) * u[0] + Math.sin(th) * r[0], Math.cos(th) * u[1] + Math.sin(th) * r[1], Math.cos(th) * u[2] + Math.sin(th) * r[2]], ad = gsAzDip(d), ang2 = gsAng2(ad.dip); setAngles(ad.az, ang2, gsSolveRake(ad.az, ang2, ax.semi)); calcDir(); });
     CV.gsMap3.addEventListener('click', function (ev) { var th = clickAngle(CV.gsMap3, ev), ax = gsAxes(M.ang1, M.ang2, M.ang3), u = ax.minor, r = gsNeg(ax.semi), d = [Math.cos(th) * u[0] + Math.sin(th) * r[0], Math.cos(th) * u[1] + Math.sin(th) * r[1], Math.cos(th) * u[2] + Math.sin(th) * r[2]]; setAngles(M.ang1, M.ang2, gsSolveRake(M.ang1, M.ang2, d)); calcDir(); });
     ['gsOLag', 'gsONlag', 'gsOLtol'].forEach(function (id) { gsBindRange(id, id === 'gsOLag' ? ' m' : id === 'gsOLtol' ? '%' : '', function () { schedule('omni'); }); });
     ctl.querySelectorAll('input[name=gsNugMode]').forEach(function (e) { e.addEventListener('change', function () { var dh = e.value === 'dh' && e.checked, lg = dh && dhLag > 0 && dhLag < ext / 4 ? Math.round(dhLag * 10) / 10 : lag0; $('gsOLag').value = lg; $('gsOLagV').textContent = lg + ' m'; if (V.locked) return; calcOmni(); }); }); $('gsOCloud').addEventListener('change', function () { if (!V.locked) calcOmni(); });
@@ -632,7 +635,7 @@ root.GeoMineModelGeostat=function(host){
         /* No limite da busca o variograma não chegou ao patamar: o número é o teto, não um alcance medido. */
         var cap = p.lag * p.nlags * 3, reach = function (a) { return a >= cap * 0.98 ? 'acima de ' + cap.toFixed(0) + ' m (patamar não atingido)' : a.toFixed(0) + ' m'; };
         var top = res.scan.filter(function (r) { return r.a != null; }).sort(function (a, b) { return b.a - a.a; }).slice(0, 4).map(function (r) { return 'az ' + r.az + '°/' + r.dip + '° (' + (r.a >= cap * 0.98 ? '> ' + cap.toFixed(0) : r.a.toFixed(0)) + ' m)'; }).join(', ');
-        $('gsVInfo').textContent = 'Busca automática (' + res.n + ' amostras, ' + res.ms.toFixed(0) + ' ms): pepita C0 = ' + res.c0.toFixed(5) + (V.omni ? ' (da etapa ①)' : ' (ajustada no omni)') + ' · eixo maior az ' + res.ang1 + '°/' + res.ang2 + '° alcance ' + reach(res.best.a) + ' · semi-maior ' + (res.semi ? reach(res.semi.a) : '—') + ' (giro ' + res.ang3 + '°) · menor ' + (res.minorFit.a > res.st[0].a3 * 1.001 ? 'limitado ao semi-maior, ' : '') + reach(res.st[0].a3) + ' · alcances do modelo após o ajuste: ' + M.st[0].a1.toFixed(0) + ' / ' + M.st[0].a2.toFixed(0) + ' / ' + M.st[0].a3.toFixed(0) + ' m · direções mais contínuas: ' + top + ' · ajuste final SSE ' + fit.sse.toExponential(2);
+        $('gsVInfo').textContent = 'Busca automática (' + res.n + ' amostras, ' + res.ms.toFixed(0) + ' ms): pepita C0 = ' + res.c0.toFixed(5) + (V.omni ? ' (da etapa ①)' : ' (ajustada no omni)') + ' · eixo maior az ' + res.ang1 + '°/' + gsAng2(res.ang2) + '° alcance ' + reach(res.best.a) + ' · semi-maior ' + (res.semi ? reach(res.semi.a) : '—') + ' (giro ' + res.ang3 + '°) · menor ' + (res.minorFit.a > res.st[0].a3 * 1.001 ? 'limitado ao semi-maior, ' : '') + reach(res.st[0].a3) + ' · alcances do modelo após o ajuste: ' + M.st[0].a1.toFixed(0) + ' / ' + M.st[0].a2.toFixed(0) + ' / ' + M.st[0].a3.toFixed(0) + ' m · direções mais contínuas: ' + top + ' · ajuste final SSE ' + fit.sse.toExponential(2);
         var open = res.best.a >= cap * 0.98; setFileNote(open ? 'Busca automática concluída, mas o eixo maior não atinge o patamar dentro da distância analisada: aumente o lag ou confira a direção antes de estimar.' : 'Busca automática concluída — confira os cartões e refine à mão se precisar.', open ? 'warn' : 'ok');
       }, 30);
     });

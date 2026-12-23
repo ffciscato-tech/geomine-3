@@ -8884,6 +8884,24 @@ function geraDesign(base,p,tipo,anc,bermas,trava,retornos,externo=true,entrada=n
   return finaliza(d);
 }
 
+/* As linhas seguem num corpo só: quando a cava (ou a pilha) se divide, continua a parte maior, e a outra
+   fica sem as bancadas seguintes. Devolve o primeiro banco em que isso acontece e a área que ficou, para o
+   aviso. aneis de fora para dentro. */
+function ladoQueAcabou(aneis, p){
+  const wf=p.banco/Math.tan(rad(p.face)), wb=p.berma||0, L=p.rampaL||0, rampa=2*L*p.banco*100/Math.max(1,p.rampaG||10);
+  for(let g=1;g<aneis.length;g++){
+    const A=aneis[g-1].P,B=aneis[g].P,a=Math.abs(areaAssinada(A)),w=Math.abs(aneis[g].z-aneis[g-1].z)>1e-9?wf:wb,W=w+L;
+    // uma faixa de largura w tira no máximo perímetro × w; a pista tira a área dela. Só acima disso vale procurar
+    if(a-Math.abs(areaAssinada(B))<1.1*perimetro(A)*w+rampa)continue;
+    let x0=1e30,x1=-1e30,y0=1e30,y1=-1e30,n=0;for(const q of A){x0=Math.min(x0,q.x);x1=Math.max(x1,q.x);y0=Math.min(y0,q.y);y1=Math.max(y1,q.y);}
+    const N=36,sx=(x1-x0)/N,sy=(y1-y0)/N;
+    for(let i=0;i<N;i++)for(let j=0;j<N;j++){const q={x:x0+(i+.5)*sx,y:y0+(j+.5)*sy};
+      if(dentroDe(A,q) && !dentroDe(B,q) && distAoAnel(A,q)>1.1*W && distAoAnel(B,q)>1.5*W)n++;}
+    if(n*sx*sy>.01*a)return {z:aneis[g-1].z,area:n*sx*sy};
+  }
+  return null;
+}
+
 function geraDesignUnitario(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno=true, entradaHerdada=null,antesDaSaida=null){
   const d=geraDesignCompleto(base0,p,tipo,anc0,bermas,trava,retornos,acessoExterno,entradaHerdada);
   const faixaAntiga=!p.rampaOn && d.semEntradaDeRampa && bermas?._edicaoLivre && !d.bancadasSemRampa;
@@ -9765,6 +9783,11 @@ function geraDesignCompleto(base0, p, tipo, anc0, bermas, trava, retornos, acess
     avisos.push("a linha exterior comporta só "+fmt(Hef,0)+" m (de "+fmt(p.H,0)+" m)"
       + (gargalo ? " — a parede fecha com "+fmt(gargalo.d,0)+" m em E "+fmt(gargalo.x,0)+" / N "+fmt(gargalo.y,0)
                    +" (marcado no desenho): abra a crista ali" : " — amplie a linha para aprofundar"));
+  { // a cava se dividiu e um dos lados ficou sem as bancadas seguintes: isso não pode passar em silêncio
+    const lado=ladoQueAcabou(aneis,p);
+    if(lado) avisos.push("a "+fmt(Math.abs(lado.z),0)+" m do limite "+(tipo==="cava"?"a cava":"a pilha")+" se divide e as bancadas seguem só na parte maior: a outra (mais de "
+      +fmt(lado.area/1e4,1)+" ha) para nessa cota. Desenhe essa parte em separado; até lá, os volumes desse trecho (fatia, seção e Recortada) são aproximados");
+  }
   { // bermas editadas em bancos que NÃO foram gerados ficam latentes
     let orf=0;
     for(const k2 of Object.keys(bermas)) if(+k2>=aneis.length && (bermas[k2]||[]).length) orf++;
