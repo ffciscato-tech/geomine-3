@@ -787,7 +787,9 @@ function solGarantaGrupo(sol){
       for(let i=0;i<n;i++) loc(p.pos[3*i],p.pos[3*i+1],p.pos[3*i+2],L,3*i);
       const geo=new THREE.BufferGeometry();
       geo.setAttribute('position',new THREE.BufferAttribute(L,3));
-      if(p.idx) geo.setIndex(new THREE.BufferAttribute(p.idx,1));
+      /* cava ótima: a tampa é o próprio terreno; desenha só o fundo e as paredes (a malha guardada continua fechada) */
+      const faces=p.idx&&sol.origem==='cava-otima'&&window.GeoMineOptimalPit?GeoMineOptimalPit.semTampa(p.idx):p.idx;
+      if(faces) geo.setIndex(new THREE.BufferAttribute(faces,1));
       let porCota=false;
       if(p.cor==='cota'&&typeof solColor==='function'){
         let zmn=sol.zmin,zmx=sol.zmax;

@@ -2119,6 +2119,56 @@
           <button class="tbtn" id="btnPrAtualizar" style="width:100%;justify-content:center;margin-top:6px">↻ Atualizar listas</button>
           <div class="hout" id="prjOut" style="display:none"></div>
         </div>
+        <div class="hsec" id="secCavaOtima">
+          <h2>Cava ótima <span class="tag">pseudoflow</span></h2>
+          <label class="field" for="coModelo">Modelo de blocos</label>
+          <select id="coModelo"></select>
+          <div class="row2">
+            <div><label class="field" for="coTeor">Atributo do teor</label><select id="coTeor"></select></div>
+            <div><label class="field" for="coTeorUn">Unidade do teor</label><select id="coTeorUn"><option value="">— escolha —</option><option value="%">%</option><option value="g/t">g/t (ppm)</option><option value="kg/t">kg/t</option><option value="ppb">ppb</option></select></div>
+          </div>
+          <label class="field" for="coModo">Critério</label>
+          <select id="coModo"><option value="valor">Maior valor — com preço e custos</option><option value="recuperacao">Maior recuperação — sem preço</option></select>
+          <div id="coEco">
+            <div class="row2">
+              <div><label class="field" for="coPreco">Preço do metal</label><input id="coPreco" type="text" inputmode="decimal" autocomplete="off" placeholder="digite"></div>
+              <div><label class="field" for="coPrecoUn">Preço por</label><select id="coPrecoUn"><option value="">— unidade —</option><option value="t">tonelada</option><option value="kg">quilograma</option><option value="g">grama</option><option value="oz">onça troy</option><option value="lb">libra</option></select></div>
+            </div>
+            <div class="row2">
+              <div><label class="field" for="coLavra">Custo de lavra por t movida</label><input id="coLavra" type="text" inputmode="decimal" autocomplete="off" placeholder="digite"></div>
+              <div><label class="field" for="coProcesso">Custo de processo por t de minério</label><input id="coProcesso" type="text" inputmode="decimal" autocomplete="off" placeholder="digite"></div>
+            </div>
+          </div>
+          <div id="coRel"><label class="field" for="coRelacao">Relação estéril/minério máxima (t/t)</label><input id="coRelacao" type="text" inputmode="decimal" autocomplete="off" placeholder="digite"></div>
+          <div class="row2">
+            <div><label class="field" for="coRec">Recuperação no processo (%)</label><input id="coRec" type="text" inputmode="decimal" autocomplete="off" placeholder="digite"></div>
+            <div><label class="field" for="coCorte">Teor de corte</label><input id="coCorte" type="text" inputmode="decimal" autocomplete="off"></div>
+          </div>
+          <label class="field" for="coDensAttr">Densidade do minério</label>
+          <select id="coDensAttr"></select>
+          <div class="row2">
+            <div id="coDensMinBox"><label class="field" for="coDensMin">Minério (t/m³)</label><input id="coDensMin" type="text" inputmode="decimal" autocomplete="off" placeholder="digite"></div>
+            <div><label class="field" for="coDensEst">Estéril (t/m³)</label><input id="coDensEst" type="text" inputmode="decimal" autocomplete="off" placeholder="digite"></div>
+          </div>
+          <div class="row2" id="coTaludeLinha">
+            <div><label class="field" for="coAngulo">Ângulo de talude (°)</label><input id="coAngulo" type="text" inputmode="decimal" autocomplete="off" value="33"></div>
+            <div><label class="field" for="coFundo">Cota mínima do fundo (m)</label><input id="coFundo" type="text" inputmode="decimal" autocomplete="off" placeholder="sem limite"></div>
+          </div>
+          <label class="field" for="coTopo">Terreno (MDT)</label>
+          <select id="coTopo"></select>
+          <label class="field" for="coLimite">Limite da área (polígono, opcional)</label>
+          <select id="coLimite"></select>
+          <div class="row3" id="coFatores">
+            <div><label class="field" for="coF0">Fator de receita de</label><input id="coF0" type="text" inputmode="decimal" autocomplete="off" value="0,3"></div>
+            <div><label class="field" for="coF1">até</label><input id="coF1" type="text" inputmode="decimal" autocomplete="off" value="1"></div>
+            <div><label class="field" for="coFp">passo</label><input id="coFp" type="text" inputmode="decimal" autocomplete="off" value="0,1"></div>
+          </div>
+          <label class="field" for="coGrupo">Agrupar blocos no cálculo</label>
+          <select id="coGrupo"><option value="">Automático pelo tamanho do modelo</option><option value="1,1">Não agrupar</option><option value="2,1">2 × 2 × 1</option><option value="2,2">2 × 2 × 2</option><option value="3,2">3 × 3 × 2</option><option value="3,3">3 × 3 × 3</option><option value="4,4">4 × 4 × 4</option></select>
+          <button class="tbtn gm-card-primary" id="coCalcular" type="button">Calcular cava ótima</button>
+          <div id="coAndamento" role="status" aria-live="polite" hidden><progress id="coBarra" max="1" value="0"></progress><span id="coTexto"></span><button class="tbtn" id="coCancelar" type="button">Cancelar</button></div>
+          <div id="coOut"></div>
+        </div>
         <div class="hsec" id="secExtracaoSolidos">
           <h2>Extração de sólidos <span class="tag">automática</span></h2>
           <div class="hint" style="margin-bottom:7px">Compara superfícies <b>já carregadas em Camadas</b> para separar objetos elevados. Use para contêineres, edificações, pilhas e outros sólidos no pátio.</div>
@@ -4749,7 +4799,7 @@ SOFTWARE.
 const funcoesGeoMine=(()=>{
   const camada={type:'string',minLength:3,maxLength:256,description:'ID retornado por listar_camadas, por exemplo L:205 ou R:10.'};
   const indice={type:'integer',minimum:0,maximum:2147483647};
-  const positivo={type:'number',exclusiveMinimum:0};
+  const positivo={type:'number',exclusiveMinimum:0},naoNegativo={type:'number',minimum:0};
   const texto={type:'string',minLength:1,maxLength:160};
   const schema=(properties,required)=>({type:'object',properties,required,additionalProperties:false});
   const operacoes={
@@ -4766,11 +4816,20 @@ const funcoesGeoMine=(()=>{
         nome:texto,destino:{...camada,description:'Camada acima da qual inserir o novo perfil. O padrão é a seleção em Camadas.'},
         passo:{...positivo,description:'Passo em metros. Por padrão usa a resolução da fonte.'},
         exageroVertical:positivo,metodo:{type:'string',enum:['bilinear','vizinho']},
-        grade:{type:'string',enum:['nativa','projeto'],description:'Usa a grade nativa por padrão. projeto autoriza a grade disponível no projeto.'}},['eixo','fontes'])}
+        grade:{type:'string',enum:['nativa','projeto'],description:'Usa a grade nativa por padrão. projeto autoriza a grade disponível no projeto.'}},['eixo','fontes'])},
+    'mineracao.cava_otima':{descricao:'Calcula a cava ótima e as cavas aninhadas no painel MINERAÇÃO › Cava ótima e devolve a tabela. Preço, custos, recuperação, densidades e relação são os informados pela pessoa; nada é presumido. Só grava no projeto com adicionar ou usarNaCava.',
+      parametros:schema({modelo:{...texto,description:'Nome do modelo de blocos, como no painel. Opcional quando há um só.'},teor:{...texto,description:'Atributo do teor.'},unidadeTeor:{type:'string',enum:['%','g/t','kg/t','ppb']},
+        criterio:{type:'string',enum:['valor','recuperacao'],description:'valor usa preço e custos; recuperacao usa a relação estéril/minério máxima, sem preço.'},
+        preco:positivo,unidadePreco:{type:'string',enum:['t','kg','g','oz','lb']},custoLavra:{...naoNegativo,description:'Por tonelada movimentada.'},custoProcesso:{...naoNegativo,description:'Por tonelada de minério.'},
+        relacaoMaxima:naoNegativo,recuperacao:{...positivo,description:'Recuperação no processo, em %.'},corte:{...naoNegativo,description:'Teor de corte. No critério valor pode faltar: é calculado do preço e dos custos.'},
+        atributoDensidade:texto,densidadeMinerio:positivo,densidadeEsteril:{...positivo,description:'t/m³.'},angulo:{...positivo,description:'Ângulo de talude geral em graus. Padrão 33.'},cotaMinima:{type:'number'},
+        mdt:{...texto,description:'ID ou nome do MDT, ou modelo para usar o topo do modelo de blocos.'},limite:{...texto,description:'ID ou nome da camada de polígono que limita a cava.'},
+        fatorInicial:positivo,fatorFinal:positivo,passoFator:positivo,agrupar:{type:'string',enum:['1,1','2,1','2,2','3,2','3,3','4,4']},
+        adicionar:{type:'boolean',description:'Adiciona contorno, curvas e sólido ao projeto.'},usarNaCava:{type:'boolean',description:'Leva o contorno para um desenho novo da Cava Paramétrica.'},fator:{...positivo,description:'Cava a adicionar ou levar. Padrão: a ótima.'}},['teor','densidadeEsteril'])}
   };
   function validarValor(v,s){
     if(s.type==='integer')return Number.isSafeInteger(v)&&v>=s.minimum&&v<=s.maximum;
-    if(s.type==='number')return Number.isFinite(v)&&v>s.exclusiveMinimum;
+    if(s.type==='number')return Number.isFinite(v)&&(s.exclusiveMinimum===undefined||v>s.exclusiveMinimum)&&(s.minimum===undefined||v>=s.minimum);
     if(s.type==='boolean')return typeof v==='boolean';
     if(s.type==='string')return typeof v==='string'&&(s.enum?s.enum.includes(v):v.trim().length>=s.minLength&&v.length<=s.maxLength);
     return s.type==='array'&&Array.isArray(v)&&v.length>=s.minItems&&v.length<=s.maxItems&&new Set(v).size===v.length&&v.every(x=>validarValor(x,s.items));
@@ -4848,12 +4907,23 @@ async function gerarPerfilNativo(p,conferir){
       return {fonte:s.sourceKey,nome:s.name,minimo:Number.isFinite(min)?min:null,maximo:Number.isFinite(max)?max:null,grade:s.gridSource?.kind};
     })};
 }
+async function calcularCavaOtimaNativa({adicionar,usarNaCava,fator,...p},conferir){
+  const api=window.GeoMineOptimalPit,projeto=S.projectId;
+  if(!api)throw Error('A Cava ótima não está disponível nesta versão.');
+  const r=await api.calcular(p);
+  conferir();if(S.projectId!==projeto)throw Error('O projeto mudou durante o cálculo.');
+  if(r?.cancelado||!r?.cavas.length)return r;
+  if(adicionar)r.adicionada=api.adicionar({fator});
+  if(usarNaCava)r.cavaParametrica=await api.levarParaCava({fator});
+  return r;
+}
 function executarFuncaoGeoMine(nome,parametros,conferir){
   const p=funcoesGeoMine.validar(nome,parametros);
   conferir();
   switch(nome){
     case 'camadas.listar_feicoes':return listarFeicoesNativas(p);
     case 'topografia.gerar_perfil':return gerarPerfilNativo(p,conferir);
+    case 'mineracao.cava_otima':return calcularCavaOtimaNativa(p,conferir);
     case 'camadas.definir_visibilidade':{
       const n=camadaNativa(p.camada);
       treeSetDisplayVisibility(n,p.visivel);zApply();refreshUI();

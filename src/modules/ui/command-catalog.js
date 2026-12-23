@@ -229,6 +229,9 @@ function install(){
   replace('hidrologia',hydroGroups);
 
   const mining=original('mineracao').filter(g=>g.label!=='Geoestatística');
+  const pit=mining.flatMap(g=>g.it).find(c=>c.nome==='Cava ótima');
+  pit.desc='Cava final e cavas aninhadas por fluxo máximo, com o ângulo de talude, o preço e os custos que você digitar';
+  pit.aliases.push('Cava final','Cavas aninhadas','Pseudoflow','Lerchs-Grossmann','Otimização de cava','Pit ótimo','Optimal pit','Fator de receita','Whittle');
   mining.push(group('Pesquisa mineral',[research]));replace('mineracao',mining);
   const stats=take('mineracao','Estatísticas',{commandId:'analises:estatisticas',rotuloFaixa:'Esta\u00adtís\u00adticas'});
   alias(stats,'analises','Estatísticas');

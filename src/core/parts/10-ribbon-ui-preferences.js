@@ -747,7 +747,7 @@ const CATS=[
   set('mineracao',[
     G('Sólidos e volumes',[['volume-corte-aterro','Sólido'],['volume-superficies','Restrições'],['calculo-volume','Cubagem'],['balanco-massa','Balanço'],['modelo-blocos','Blocos']]),
     G('Pilhas de estoque',[['pilha','Desenhar Saia'],['estoque','Volume da Pilha']]),
-    G('Cava',[['cava-parametrica','Cava Paramétrica'],['congelar-cava','Congelar'],['crista-pe','Crista e Pé'],['banco','Banco'],['projecoes','Projeções']]),
+    G('Cava',[['cava-parametrica','Cava Paramétrica'],['cava-otima','Cava ótima'],['congelar-cava','Congelar'],['crista-pe','Crista e Pé'],['banco','Banco'],['projecoes','Projeções']]),
     G('Recursos',[['estimativa','Estimativa'],['reserva','Reserva'],['recursos','Recursos'],['teor','Teor']]),
     {label:'Geoestatística',it:[
       {ic:'estimativa',nome:'IDW²',act:()=>GeoMineGeostat.open('idw')},
@@ -1682,6 +1682,7 @@ const CATS=[
      cava2 permanece apenas para projetos/atalhos gravados por versões prévias. */
   comando('mineracao','cava-parametrica',abreCava2);
   comando('mineracao','cava2',abreCava2);
+  comando('mineracao','cava-otima',btn=>window.GeoMineOptimalPit?.open(btn));
   comando('mineracao','congelar-cava',btn=>{
     RIB_CAT_ATUAL='mineracao';
     switchView('map');
@@ -2706,6 +2707,12 @@ RIB_PNG['exportar-mcp']=RIB_PNG['compartilhar'];
 RIB_PNG['compartilhar-chatgpt']=RIB_PNG['compartilhar'];
 /* Compartilhar com Claude: o mesmo sinal de compartilhamento, com a centelha laranja no nó de origem.
    As cores vêm de variáveis para o ícone acompanhar o estado da sessão (styles/modules/claude-share.css). */
+/* Cava ótima: cavas aninhadas até o minério, com o creme, o laranja e o contorno marrom dos outros ícones da lavra. */
+RIB_SVG['cava-otima']='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+
+  '<path d="M24 7 45 20.5v7L24 41.5 3 27.5v-7Z" stroke="#fff3e2" stroke-width="3.4"/>'+
+  '<path d="M3 20.5 24 34v7.5L3 27.5Z" fill="#fff0dc"/><path d="M45 20.5 24 34v7.5l21-14Z" fill="#f0b878"/><path d="M24 7 45 20.5 24 34 3 20.5Z" fill="#fde2bd"/>'+
+  '<ellipse cx="24" cy="20" rx="14.6" ry="8.9" fill="#f7c78c"/><ellipse cx="24" cy="21.4" rx="10" ry="6" fill="#eda75f"/><ellipse cx="24" cy="22.8" rx="5.4" ry="3.1" fill="#c9702f"/>'+
+  '<g stroke="#a65f38" stroke-width="1.5"><path d="M24 7 45 20.5v7L24 41.5 3 27.5v-7Z"/><path d="M3 20.5 24 34 45 20.5M24 34v7.5"/><ellipse cx="24" cy="20" rx="14.6" ry="8.9"/><ellipse cx="24" cy="21.4" rx="10" ry="6" stroke-width="1.25"/><ellipse cx="24" cy="22.8" rx="5.4" ry="3.1" stroke-width="1.1"/></g></svg>';
 RIB_SVG['compartilhar-claude']='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+
   '<path d="M17 24 34 13.5M17 24l17 10.5" stroke="var(--gm-claude-traco,#8fb2d8)" stroke-width="2.6"/>'+
   '<circle cx="35" cy="13" r="5.4" fill="var(--gm-claude-no,#f4f8fc)" stroke="var(--gm-claude-traco,#5f8fc9)" stroke-width="2.6"/>'+
@@ -3314,6 +3321,7 @@ function ribbonClose(){
     cotAtributoEmAndamento=null;
   }
   if(RIB.sec?.id==='secDique')window.GeoMinePainelDique?.fechar();
+  if(RIB.sec?.id==='secCavaOtima')window.GeoMineOptimalPit?.fechar();
   if(RIB.sec?.id==='secBarragem'){ultimaGradeCompostaBarragem=null;window.GeoMinePainelBarragem?.fechar();}
   if(RIB.sec?.id==='secHydraulicStairs')queueMicrotask(()=>propRefresh());
   if(RIB.sec?.id==='secBacia'){

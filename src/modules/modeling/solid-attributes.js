@@ -137,5 +137,5 @@ function unpack(list,cols){
   if(!Array.isArray(cols))return;for(const b of list)b.attrs={};
   for(const c of cols){const v=c.t==='n'?b64ToF32(c.v):b64ToU32(c.v);for(let i=0;i<list.length;i++){const x=c.t==='n'?(Number.isFinite(v[i])?+v[i].toPrecision(7):''):c.dict[v[i]];if(c.extra)list[i][c.extra]=x;else list[i].attrs[c.name]=x;}}
 }
-root.GeoMineSolidAttributes=Object.freeze({render,summary,sources,shape,usable,restriction,pack,unpack});
+root.GeoMineSolidAttributes=Object.freeze({render,summary,sources,attributes,isDensity:n=>DENSITY.test(n),shape,usable,restriction,pack,unpack});
 })(window);

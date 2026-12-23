@@ -55,6 +55,7 @@ const schemas={
  secPointCatchment:[['Terreno e exutório']],
  secDrenagem:[['Traçado e dimensionamento']],
  secCAR:[['Localização'],['Temas','#carTemas'],['Baixar e importar','#carBaixar']],
+ secCavaOtima:[['Modelo e teor'],['Critério e economia','#coModo'],['Densidade','#coDensAttr'],['Talude e terreno','#coTaludeLinha'],['Cavas aninhadas','#coFatores']],
  secProjecoes:[['Linha e terreno'],['Bancadas','#prLado'],['Interseção e corte','#prCorte'],['Superfície e resultado','#prProduto']],
  secVecOps:[['Poligonizar raster','#opPolygonizeRaster'],['Diferença simétrica','#sdA'],['Mesclar camadas','#opMergeLayers'],['Poligonizar linhas','#opCloseLines'],['Dissolver polígonos','#opDissolve'],['Extrair limite','#opExtractBoundary']],
  lidarModal:[['Arquivo'],['Reamostragem','#lidarEsp'],['Classificação e propriedades','#lidarClasseFiltro']],

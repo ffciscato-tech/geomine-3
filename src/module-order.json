@@ -1748,6 +1748,10 @@
       "slot": "asset-167",
       "kind": "style",
       "path": "styles/modules/modeling.css",
+      "parts": [
+        "styles/modules/modeling.css",
+        "styles/modules/optimal-pit.css"
+      ],
       "open_tag": "<style id=\"geomine-modeling-style\">",
       "close_tag": "</style>"
     },
@@ -1763,7 +1767,9 @@
         "modules/modeling/modeling-geostat.js",
         "modules/modeling/modeling-workspace.js",
         "modules/modeling/solid-attributes-core.js",
-        "modules/modeling/solid-attributes.js"
+        "modules/modeling/solid-attributes.js",
+        "modules/mining/optimal-pit-core.js",
+        "modules/mining/optimal-pit.js"
       ],
       "open_tag": "<script id=\"geomine-modeling\">",
       "close_tag": "</script>"
