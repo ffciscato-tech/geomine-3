@@ -14,7 +14,7 @@ geológica**, com estas etapas:
 | Compósitos | Regulariza as análises dos furos do projeto num comprimento fixo; também lê camada de pontos ou CSV |
 | Estatística, Histograma, Dispersão, Correlação | Análise exploratória, com log, filtros e declusterização |
 | Variograma | Omnidirecional ou ao longo do furo (pepita), eixos, mapas e ajuste do modelo |
-| Modelo de blocos | Cria a grade, aplica restrições (superfície, sólido fechado, polígono) e controla cores e cortes |
+| Modelo de blocos | Cria a grade, aplica restrições (superfície, sólido fechado, sólido da Cubagem, polígono) e controla cores e cortes |
 | Estimativa | Krigagem ordinária, ID² ou vizinho mais próximo, com classificação |
 | Validação, Swath | Validação cruzada e comparação por fatias |
 | Recursos | Tonelagem e teor por corte e por classe |
@@ -46,6 +46,8 @@ avaliação de pessoa qualificada.
 | `modeling-geostat.js` | `GeoMineModelGeostat(host)`: estatística, variografia, krigagem, validação e relatório |
 | `modeling-blocks.js` | `GeoMineBlockModel`: grade, restrições, recursos, cores, faces, CSV e gravação |
 | `modeling-views.js` | Desenho na planta, na Visão 3D e no Layout; trajetória dos furos na Visão 3D |
+| `solid-attributes-core.js` | Interseção do sólido com os blocos: volume, massa, médias, classes e teor de corte |
+| `solid-attributes.js` | Seção "Atributos do modelo de blocos" nas Propriedades do sólido da Cubagem |
 | `modeling-workspace.js` | `GeoMineModeling`: painel, estado e ligação com o projeto |
 
 Os dados ficam em `geology.modeling` no `.ccmgis` (`composites`, `blocks`,
@@ -58,6 +60,8 @@ não puder ser lido é mantido como veio do arquivo e volta a ser gravado.
 ```
 node --test validation/modeling-geostat.test.cjs validation/modeling-core.test.cjs
 NODE_PATH=$(npm root -g) node validation/modeling/browser.cjs [desktop|ipad|retrato] [claro]
+node --test validation/solid-attributes-core.test.cjs
+NODE_PATH=$(npm root -g) node validation/solid-attributes.browser.cjs [desktop|ipad] [claro]
 ```
 
 O primeiro compara variografia e krigagem com as referências em Python de

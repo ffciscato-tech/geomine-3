@@ -443,6 +443,50 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   e só trocam a solução se não criarem talude mais íngreme nem aresta invertida
   (`linhasParadas` e `facesComDefeito`). Junto de retorno de rampa ainda há
   arrastos em que parte das linhas não anda por falta de espaço.
+- **O ângulo do talude só muda quando a pessoa muda o parâmetro.** Pedidos de
+  23/12/2026: "o talude não pode passar de 33°", "o ângulo de talude da rampa
+  nunca muda" e "não tem sentido mudar o ângulo de talude a não ser que eu
+  diga". Face, talude ao lado da rampa, largura e inclinação da pista são fixos
+  em qualquer arrasto, com ou sem linha congelada. Cada quadro do arrasto
+  redesenha as linhas pela receita do desenho (`planejaDeslocamento`,
+  `planejaPelaReceita`, `planejaLinhas`) e a medida é conferida em `naMedida` e
+  `rampaForaDaMedida`. Onde não há espaço, o vértice vai **até o último ponto
+  que cabe** e a barra diz quanto andou, em que cotas e por quê. Um projeto
+  gravado já fora da medida abre como está e não pode piorar (`faltaAceita`).
+- **Linha congelada anda sozinha; ao descongelar, tudo se refaz.** Pedido de
+  23/12/2026 (print IMG_1166): "quando congelar uma linha as demais não devem
+  ser arrastadas, porém quando eu descongelar sim, todas devem ser modificadas
+  respeitando a edição anterior". (1) Arrastar uma linha congelada move só ela e
+  a outra borda da **mesma face** (sem isso o talude mudaria); vale também com o
+  ❄ de um lado. (2) Arrastar uma linha livre leva as livres daquele lado e a
+  rampa, e a congelada não sai do lugar. (3) Descongelar (`descongelaLinhas` →
+  `refazAoDescongelar` → `refazTrecho`) refaz as outras linhas, a rampa e os
+  taludes a partir da linha editada, que fica onde foi deixada; o desfazer volta
+  a congelar. Se só a rampa não couber, o começo dela desliza até 3 m ao longo
+  da linha e a barra avisa. Esta regra substitui a de 28/11/2026 ("a
+  descongelada fica e só obedece à próxima linha movida"). Testes:
+  `cava2/cava-linha-congelada-sozinha.test.cjs` e
+  `cava2/cava-descongela.test.cjs`.
+- **A interseção acompanha o arrasto, com o MDT e com o minério.** Pedido de
+  23/12/2026: "sempre que arrastar a intersecção deve ser atualizada com o MDT e
+  com o corpo de minério/modelo de blocos". A cada quadro a tela mostra o
+  contato com o terreno e a linha **Cava × minério** (roxa) numa prévia mais
+  grossa; ao soltar entra a linha exata (`aoVivo` em `mining/cava-slice.js`,
+  contas em `cava-slice-core.js`). Na fatia, o limite do minério aparece no Topo
+  e na Base com traços diferentes, mais o maior alcance do intervalo, tracejado.
+  Teste: `validation/cava-live.browser.cjs`.
+- **Propriedades do sólido com os atributos do modelo de blocos.** Pedido de
+  23/12/2026 ("aquele sólido tem que melhorar as propriedades, todos os
+  atributos do modelo de blocos"). A janela do sólido da Cubagem mostra, para um
+  modelo da MODELAGEM ou um CSV importado em MINERAÇÃO › Blocos: volume, massa,
+  média, mínimo e máximo de cada atributo numérico, volume por classe dos
+  atributos de texto, teor de corte e exportação em CSV. Bloco cortado pela
+  borda do sólido conta só a parte de dentro. Os sólidos da Cubagem também
+  servem de restrição na MODELAGEM. Os atributos do CSV importado passam a ficar
+  no projeto. Contas em `modeling/solid-attributes-core.js`, tela em
+  `modeling/solid-attributes.js`. Testes:
+  `validation/solid-attributes-core.test.cjs` e
+  `validation/solid-attributes.browser.cjs`.
 - **Na aba Cava, o MDT ligado na árvore aparece sobre o fundo, e a barra dos
   desenhos é baixa.** Pedido de 22/11/2026 (print IMG_0239: "DIMINUIR" sobre a
   barra "＋ Nova · abas · fundo" e a camada DEM, com o olho ligado, apontada com
@@ -1439,7 +1483,9 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   lado que anda leva as juntas dele. Editar de novo a própria linha com ❄ volta
   a congelá-la. Uma junta ainda congelada entre a linha movida e a descongelada
   segura o movimento (é o que congelar significa). Teste em
-  `mining/cava2/cava-descongela.test.cjs`.
+  `mining/cava2/cava-descongela.test.cjs`. **Desde 23/12/2026 as outras linhas já
+  se refazem no momento em que se descongela** (ver "Linha congelada anda
+  sozinha").
 - **Aba Cava: descongelar à vista.** Pedido de 29/11/2026 (print IMG_0322):
   "tem que aparecer a opção de descongelamento das linhas que outrora foram
   congeladas quando clico no ícone de selecionar linhas". O ❄ riscado só
