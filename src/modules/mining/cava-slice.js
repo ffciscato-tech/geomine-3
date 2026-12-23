@@ -118,7 +118,7 @@ function picture(f,ds,sig){
   const far=convert(c.crs,c.R.crs||c.R.d.crs||S.workCRS),ground=memo('viewGround',[c.R.d,c.R.d.z,pose,px,c.crs],()=>K.sample(L,groundOf(c),far?8:1)),pit=K.surface(ds,L,+c.d.baseZ||0);
   const img=sheet('shell',L.nx,L.ny),g=img.getContext('2d'),z=plane(c);
   g.putImageData(new ImageData(K.shell(L,pit,ground,{from:fromTop(c)?'top':'bottom',zb:c.zb,zt:c.zt,light,exposed:exposure(c,L)}),L.nx,L.ny),0,0);
-  const edge=K.contours(pit,L,z+(fromTop(c)?.01:0),(q,p)=>!p.out&&ground[q]>z).map(smooth),cut=pit.map((v,i)=>v-ground[i]),
+  const edge=K.contours(pit,L,z+(fromTop(c)?.01:0),(q,p)=>!p.out&&ground[q]>z).map(smooth),cut=K.skirted(pit,ds,L,+c.d.baseZ||0).map((v,i)=>v-ground[i]),
     meet=K.contours(cut,L,0,(q,p)=>!p.out&&ground[q]<=c.zt&&ground[q]>=c.zb).map(smooth),
     ore=oreLines(c,L,pit,ground,z=>z<=c.zt+.01&&z>=c.zb-.01);
   view={key,pose,sig,at:now,fine:!moving,px,L,img,edge,meet,ore,g:c.R.d.z,src:c.by==='corpo'?c.mesh:c.blocks};
@@ -259,13 +259,13 @@ const removed=(c,P,tol)=>c.gone.some(G=>{let hit=0,n=0;for(let i=0;i<P.length;i+
    Devolve true quando o contato com o terreno já foi pintado aqui. */
 function paintLive(f){
   const c=live,d=design();if(!c||c.d!==d)return false;
-  const ds=pits(c.up?'pilha':'cava'),meet=f.novo&&c.style;if(!ds.length||!meet&&!c.by)return false;
+  const ds=pits(c.up?'pilha':'cava'),meet=f.novo&&c.style;if(!ds.length||!meet&&!c.by){liveView=null;return false;}
   const now=performance.now(),base=+d.baseZ||0,sig=K.signature(ds,base),pose=[f.W,f.H,f.escala,f.ox,f.oy].join('|'),key=[pose,sig,c.by,c.attr,c.cutoff,d.id,c.crs,!!meet].join('|');let v=liveView;
   if(!(v&&v.key===key&&v.g===c.R.d.z&&v.src===(c.mesh||c.blocks)&&(v.fine||now<busyUntil))){
     const moving=f.previa||v&&(v.pose!==pose||v.sig!==sig)&&now-v.at<SETTLE*2,px=moving?4:2,s=px/f.escala,
       L={x0:-f.ox/f.escala,y0:f.oy/f.escala,sx:s,sy:-s,nx:Math.max(2,Math.ceil(f.W/px)),ny:Math.max(2,Math.ceil(f.H/px))},
       far=convert(c.crs,c.R.crs||c.R.d.crs||S.workCRS),ground=memo('viewGround',[c.R.d,c.R.d.z,pose,px,c.crs],()=>K.sample(L,groundOf(c),far?8:1)),pit=K.surface(ds,L,base,c.up),
-      gap=meet&&pit.map((v,i)=>c.up?ground[i]-v:v-ground[i]),tol=Math.max(.5,3*s,.5*Math.abs(+c.R.d.cs||0));
+      gap=meet&&K.skirted(pit,ds,L,base,c.up).map((v,i)=>c.up?ground[i]-v:v-ground[i]),tol=Math.max(.5,3*s,.5*Math.abs(+c.R.d.cs||0));
     v=liveView={key,pose,sig,at:now,fine:!moving,g:c.R.d.z,src:c.mesh||c.blocks,ore:c.by?oreLines(c,L,pit,ground):[],
       meet:meet?K.contours(gap,L,0,(q,p)=>!p.out).filter(e=>!c.gone.length||!removed(c,e.points,tol)).map(smooth):[]};
     if(moving){busyUntil=now+SETTLE;clearTimeout(settle);settle=setTimeout(()=>{busyUntil=0;api()?.redesenha();},SETTLE+20);}
@@ -367,5 +367,5 @@ function toggle(v=!on){
 }
 /* Uma falha aqui nunca pode impedir a aba Cava de desenhar: a fatia se desliga e avisa no console. */
 function safeSync(redraw){try{sync(redraw);}catch(e){console.warn('Cava: fatia desligada',e);on=false;cur=null;if(bar)bar.hidden=true;try{api()?.setSlice(null,redraw);}catch(_){}}}
-root.GeoMineCavaSlice={toggle,sync:safeSync,setLevel,set:keep,get on(){return on;},get state(){return cur&&{zt:cur.zt,zb:cur.zb,side:cur.side,by:cur.by,result:world?.out||null};}};
+root.GeoMineCavaSlice={toggle,sync:safeSync,setLevel,set:keep,get on(){return on;},get live(){return liveView&&{ore:liveView.ore,meet:liveView.meet};},get state(){return cur&&{zt:cur.zt,zb:cur.zb,side:cur.side,by:cur.by,result:world?.out||null};}};
 })(typeof window!=='undefined'?window:globalThis);

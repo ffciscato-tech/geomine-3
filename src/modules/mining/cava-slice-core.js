@@ -82,6 +82,18 @@ function surface(designs,L,base=0,up=false){
   }
   return out;
 }
+/* A mesma superfície com uma célula a mais em volta do limite, na cota do próprio limite: sem ela o
+   contato com o terreno some onde passa a menos de uma célula da borda. */
+function skirted(pit,designs,L,base=0,up=false){
+  const out=pit.slice(),{nx,ny}=L,inside=new Uint8Array(nx*ny);
+  for(const d of designs){
+    const rim=d?.aneis?.at(-1);if(!rim)continue;const z=rim.z+base,put=c=>{if(pit[c]!==pit[c]&&(up?!(out[c]>=z):!(out[c]<=z)))out[c]=z;};
+    inside.fill(0);eachInside(rim.P,L,c=>{inside[c]=1;});
+    for(let j=0,c=0;j<ny;j++)for(let i=0;i<nx;i++,c++)if(inside[c])
+      for(let v=Math.max(0,j-1);v<=Math.min(ny-1,j+1);v++)for(let u=Math.max(0,i-1);u<=Math.min(nx-1,i+1);u++)if(!inside[u+v*nx])put(u+v*nx);
+  }
+  return out;
+}
 /* Marca barata da geometria: muda quando qualquer linha da cava muda. */
 function signature(designs,base=0){
   let h=base*7.3,n=0;const add=p=>{h=(h*1.0000019+p.x*.731+p.y*1.137+(p.z||0)*3.1)%1e9;n++;};
@@ -257,5 +269,5 @@ function holeWithin(trace,zb,zt){
     const at=t=>[a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t];if(!run.length)run.push(at(t0));run.push(at(t1));if(t1<1){out.push(run);run=[];}}
   if(run.length)out.push(run);return out;
 }
-root.GeoMineCavaSliceCore=Object.freeze({topLevel,bottomLevel,surface,signature,sample,blockOre,solidOre,volumes,ratio,contours,meshSection,oreEdge,maskOutline,blockSection,blockProjection,solidProjection,blockLevel,shell,holeAt,holeWithin});
+root.GeoMineCavaSliceCore=Object.freeze({topLevel,bottomLevel,surface,skirted,signature,sample,blockOre,solidOre,volumes,ratio,contours,meshSection,oreEdge,maskOutline,blockSection,blockProjection,solidProjection,blockLevel,shell,holeAt,holeWithin});
 })(typeof window!=='undefined'?window:globalThis);
