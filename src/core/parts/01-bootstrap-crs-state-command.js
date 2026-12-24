@@ -289,12 +289,15 @@ function guessCRSfromPRJ(prj){
   const p = prj.toUpperCase();
   const zoneM = p.match(/UTM ZONE (\d{1,2})/)||p.match(/ZONE[_ ](\d{1,2})/)||p.match(/UTM_(\d{1,2})/);
   const zone = zoneM?parseInt(zoneM[1]):null;
-  /* Norte: SIRGAS, SAD69 e WGS84, com os nomes do QGIS/ArcGIS (SAD_1969,
-     WGS_1984) e os do OGC. */
+  /* SAD69 e WGS84 com os nomes do OGC (SAD69, WGS 84) e os que o QGIS e o
+     ArcGIS gravam (SAD_1969, GCS_South_American_1969, WGS_1984). projetado: o
+     sistema está em metros; sem fuso UTM ele não é a geográfica do datum. */
+  const sad69=/SAD[_ ]?(19)?69|SOUTH[_ ]AMERICAN[_ ](DATUM[_ ])?1969/.test(p),
+    wgs84=/WGS[_ ]?(19)?84/.test(p), projetado=/PROJC(S|RS)\s*\[/.test(p);
   if(zone&&prjFusoNorte(p)){
     if(/SIRGAS/.test(p))return crsConhecido('EPSG:'+crsSirgasNorte(zone));
-    if(/SAD_?(19)?69|SOUTH[_ ]AMERICAN[_ ](DATUM[_ ])?1969/.test(p))return crsConhecido('EPSG:'+(29150+zone));
-    if(/WGS[_ ]?(19)?84/.test(p))return crsConhecido('EPSG:'+(32600+zone));
+    if(sad69)return crsConhecido('EPSG:'+(29150+zone));
+    if(wgs84)return crsConhecido('EPSG:'+(32600+zone));
   }
   /* O GeoMine gravava os fusos SIRGAS 18N a 22N como "12S" a "16S": 31960 + 12
      a 16 são justamente os códigos do norte, e esses arquivos seguem abrindo
@@ -303,14 +306,20 @@ function guessCRSfromPRJ(prj){
     if(zone) return 'EPSG:'+(31960+zone);
     return 'EPSG:4674';
   }
-  if(/SAD69|SAD_69/.test(p)){ if(zone) return 'EPSG:'+(29170+zone); return 'EPSG:4618'; }
+  if(sad69){
+    if(zone) return 'EPSG:'+(29170+zone);
+    if(!projetado) return 'EPSG:4618';
+    // Policônica do Brasil: meridiano central -54
+    return /POLYCONIC/.test(p)&&/CENTRAL[_ ]MERIDIAN"\s*,\s*-54(\.0*)?\s*\]/.test(p)?'EPSG:29101':null;
+  }
   if(/CORREGO|CÓRREGO/.test(p)){ if(zone) return 'EPSG:'+(22500+zone); }
-  if(/WGS[_ ]?84/.test(p)){
+  if(wgs84){
     if(zone){ // WGS84 UTM S
       const code = 32700+zone; proj4.defs('EPSG:'+code, `+proj=utm +zone=${zone} +south +datum=WGS84 +units=m +no_defs`);
       CRS_LABELS['EPSG:'+code]=`WGS84 / UTM ${zone}S`; return 'EPSG:'+code;
     }
-    return 'EPSG:4326';
+    if(!projetado) return 'EPSG:4326';
+    return /(PSEUDO[-_ ]|WEB[_ ])MERCATOR|MERCATOR_AUXILIARY_SPHERE/.test(p)?'EPSG:3857':null;
   }
   return null;
 }

@@ -3383,6 +3383,19 @@ Fusos UTM ao norte do Equador (Roraima, Amapá e norte do Pará; testes em
 - **Sistemas novos:** SIRGAS 11N a 17N, 23N (EPSG 6210) e 24N (6211) e SAD69 18N
   a 22N (29168 a 29172). Só entram nas listas quando um arquivo os usa.
 
+Shapefiles em WGS84 e SAD69 do QGIS e do ArcGIS (testes em
+`validation/prj-qgis-arcgis.browser.test.cjs`):
+
+- **Nomes do `.prj`.** Esses programas gravam `WGS_1984`, `SAD_1969` e
+  `GCS_South_American_1969`; `guessCRSfromPRJ` só conhecia `WGS 84` e `SAD69`, e
+  a camada entrava, sem aviso, com o sistema do projeto.
+- **Policônica do Brasil (SAD69) e Web Mercator** são lidas pelo que são, nos
+  dois formatos; antes viravam latitude/longitude. Uma projeção em metros que o
+  GeoMine não conhece nunca é lida como latitude/longitude.
+- **Conversão na entrada** (`addLayer`, parte 05): SAD69 geográfica sai do
+  próprio datum, e não do WGS84 (dezenas de metros de diferença); Web Mercator
+  entra no sistema do projeto, porque nela áreas e comprimentos são distorcidos.
+
 ## Uma única linha de código
 
 Este repositório mantém somente a versão publicada. As cópias antigas foram

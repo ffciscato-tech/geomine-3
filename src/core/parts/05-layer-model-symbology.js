@@ -23,10 +23,15 @@ function addLayer(o){
   /* Camada geográfica CONVERTE para o UTM de trabalho na entrada: shapefile
      oficial vem em SIRGAS geográfica, e mantê-la em graus deixava coordenada,
      tabela e exportação fora do padrão do projeto. A conversão é física — a
-     geometria passa a metros — e o rótulo da camada passa a dizer a verdade. */
-  if(/4326|4674|4618/.test(String(L.crs)) && !/4326|4674|4618/.test(String(S.workCRS))){
+     geometria passa a metros — e o rótulo da camada passa a dizer a verdade.
+     SAD69 geográfica sai do próprio datum (tratada como WGS84, ficava dezenas de
+     metros fora) e Web Mercator também entra no sistema do projeto, porque nela
+     áreas e comprimentos são distorcidos. */
+  const webMercator=L.crs==='EPSG:3857'&&S.workCRS!=='EPSG:3857';
+  if(webMercator || /4326|4674|4618/.test(String(L.crs)) && !/4326|4674|4618/.test(String(S.workCRS))){
     try{
-      const cv=p=>{ const c2=fromWGS(S.workCRS,p[0],p[1]); p[0]=c2[0]; p[1]=c2[1]; };
+      const deLa=webMercator||L.crs==='EPSG:4618'?proj4(L.crs,S.workCRS):null;
+      const cv=p=>{ const c2=deLa?deLa.forward([p[0],p[1]]):fromWGS(S.workCRS,p[0],p[1]); p[0]=c2[0]; p[1]=c2[1]; };
       (L.features||[]).forEach(f=>{ (function walk(g){ if(!Array.isArray(g)) return;
         if(typeof g[0]==='number'){ cv(g); return; } g.forEach(walk); })(f.geom); });
       L.crs=S.workCRS;
