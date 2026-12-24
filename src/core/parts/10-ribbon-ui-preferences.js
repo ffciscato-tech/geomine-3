@@ -747,7 +747,7 @@ const CATS=[
   set('mineracao',[
     G('Sólidos e volumes',[['volume-corte-aterro','Sólido'],['volume-superficies','Restrições'],['calculo-volume','Cubagem'],['balanco-massa','Balanço'],['modelo-blocos','Blocos']]),
     G('Pilhas de estoque',[['pilha','Desenhar Saia'],['estoque','Volume da Pilha']]),
-    G('Cava',[['cava-parametrica','Cava Paramétrica'],['cava-otima','Cava ótima'],['congelar-cava','Congelar'],['crista-pe','Crista e Pé'],['banco','Banco'],['projecoes','Projeções']]),
+    G('Cava',[['cava-otima','Cava ótima'],['congelar-cava','Congelar'],['crista-pe','Crista e Pé'],['banco','Banco'],['projecoes','Projeções']]),
     G('Recursos',[['estimativa','Estimativa'],['reserva','Reserva'],['recursos','Recursos'],['teor','Teor']]),
     {label:'Geoestatística',it:[
       {ic:'estimativa',nome:'IDW²',act:()=>GeoMineGeostat.open('idw')},
@@ -1680,7 +1680,6 @@ const CATS=[
   };
   /* O motor rápido da Área 2D substitui o fluxo paramétrico antigo. O alias
      cava2 permanece apenas para projetos/atalhos gravados por versões prévias. */
-  comando('mineracao','cava-parametrica',abreCava2);
   comando('mineracao','cava2',abreCava2);
   comando('mineracao','cava-otima',btn=>window.GeoMineOptimalPit?.open(btn));
   comando('mineracao','congelar-cava',btn=>{
@@ -2725,7 +2724,6 @@ RIB_PNG['mde-hidrologico']=RIB_PNG['declividade-hidrica'];
 RIB_PNG['crista-pe']=RIB_PNG['banco'];
 /* Mantém os novos comandos na mesma cartela pictórica da aba Mineração. */
 RIB_PNG['dce']=RIB_PNG['pilha'];
-RIB_PNG['cava-parametrica']=RIB_PNG['cava'];
 RIB_PNG['cava2']=RIB_PNG['cava'];
 /* Projeções usa o pictograma nativo de talude da própria cartela CCMGIS:
    mantém exatamente o mesmo acabamento, paleta e proporção dos demais

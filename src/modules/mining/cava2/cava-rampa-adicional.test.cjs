@@ -205,17 +205,25 @@ test('Cava: desenho gravado com o traçado antigo das rampas é refeito ao abrir
       const est=texto?JSON.parse(E):E,livre=est.bl?.[k]?.o?._edicaoLivre||est.bl?.[k]?.bermas?._edicaoLivre;
       if(!livre?.design)return {semFoto:true,ok:R.ok,chaves:Object.keys(est.bl?.[k]||{})};
       const versao=livre.design.concordanciasDePartida;
-      // estraga uma linha da fotografia, como o atalho antigo fazia
+      // uma linha de dentro mais recuada (talude mais suave que o do projeto): é edição, e fica como foi gravada
+      const boa=JSON.stringify(est),U=livre.design.aneis[0].P,m=U.reduce((r,q)=>({x:r.x+q.x/U.length,y:r.y+q.y/U.length}),{x:0,y:0});
+      const longe=U.reduce((r,q,j)=>Math.hypot(q.x-m.x,q.y-m.y)>Math.hypot(U[r].x-m.x,U[r].y-m.y)?j:r,0),lq=Math.hypot(U[longe].x-m.x,U[longe].y-m.y);
+      U[longe].x-=(U[longe].x-m.x)/lq*3;U[longe].y-=(U[longe].y-m.y)/lq*3;
+      const suave=JSON.stringify(livre.design.aneis[0].P);aplicaEstado(texto?JSON.stringify(est):JSON.parse(JSON.stringify(est)));regen();
+      const guardou=Math.max(...JSON.parse(suave).map(q=>distAoAnel(objs[k].design.aneis[0].P,q)));
+      livre.design.aneis[0].P=JSON.parse(boa).bl?.[k]?.o?._edicaoLivre?.design.aneis[0].P||JSON.parse(boa).bl[k].bermas._edicaoLivre.design.aneis[0].P;
+      // estraga uma linha da fotografia, como o atalho antigo fazia (o talude passa do ângulo do projeto)
       const i=livre.design.aneis.length-1-12,P=livre.design.aneis[i].P;P.splice(1,Math.max(1,Math.floor(P.length/3)));
       const abre=v=>{livre.design.concordanciasDePartida=v;aplicaEstado(texto?JSON.stringify(est):JSON.parse(JSON.stringify(est)));regen();return +Math.max(...T.linhas(k).map((L,n)=>T.afasta(L,certo[n]))).toFixed(3);};
-      return {ok:R.ok,versao,comVersaoAntiga:abre(11),comVersaoDe11h02:abre(15),comVersaoAtual:abre(versao),criada:c.ok};
+      return {ok:R.ok,versao,comVersaoAntiga:abre(11),comVersaoDe11h02:abre(15),comVersaoAtual:abre(versao),guardou:+guardou.toFixed(3),criada:c.ok};
     },[FORMAS.vale]);
     assert.equal(r.semFoto,undefined,'o arrasto grava o desenho: '+JSON.stringify(r));
     assert.ok(r.criada && r.ok,'rampa e arrasto: '+JSON.stringify(r));
     assert.ok(r.versao>=18,'versão do traçado gravada (duas rampas): '+JSON.stringify(r));
     assert.ok(r.comVersaoAntiga<=.5,'gravado com a versão antiga (11), o desenho é refeito ao abrir: '+JSON.stringify(r));
     assert.ok(r.comVersaoDe11h02<=.5,'gravado com a versão de 24/12 11h02 (15, duas rampas), o desenho é refeito ao abrir: '+JSON.stringify(r));
-    assert.ok(r.comVersaoAtual>1,'gravado com a versão atual, a abertura conserva o que foi gravado (não refaz à toa): '+JSON.stringify(r));
+    assert.ok(r.guardou<=.01,'gravado com a versão atual e na medida, a abertura conserva o que foi gravado (não refaz à toa): '+JSON.stringify(r));
+    assert.ok(r.comVersaoAtual<=.5,'gravado com a versão atual e com o talude acima do ângulo do projeto, o desenho é refeito ao abrir: '+JSON.stringify(r));
     assert.deepEqual(erros,[],'erros de script');
   }finally{await browser.close();}
 });

@@ -512,6 +512,41 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   leva a fonte embutida, porque abre sem internet. Ficam de fora os sinais que
   são ícone (×, +, ✓), os símbolos de mapa, o estilo da apresentação exportada e
   as listas de fonte que a pessoa escolhe. Teste: `styles/fonte-signika.test.cjs`.
+- **Nenhum talude acima do ângulo ao lado da boca da rampa.** Pedido de
+  24/12/2026 ("pode corrigir o talude da R3, não pode passar de 33°"). A reta
+  atrás da saída da rampa cortava o canto da linha de partida e a linha seguinte
+  ficava com o canto inteiro: a face entre as duas saía com 46° (até 61° em
+  formas de prova). Agora, no gerador: (1) `aplicaInicioInterno` escolhe a reta
+  que cabe no talude e `faixaCorredorInt` afasta a pista nas curvas — só quando o
+  traçado normal sai apertado (`retaNoTalude`, `pistaNoTalude`) e só se largura,
+  inclinação e número de lances não mudam; (2) `taludesDentroDoProjeto` confere o
+  desenho pronto: move o canto (`abreFacesFechadas`, `recuaDaPista`) ou, se é um
+  degrau inteiro fora do lugar, recua a linha de dentro pela paralela da de fora
+  (`recuaPeloContorno`). A face pode ficar centímetros mais suave e a berma ceder
+  até 20 cm num canto ao lado da pista; mais íngreme, não. Linha congelada não se
+  move, e a face congelada fora do trecho arrastado fica como está na tela
+  (`planejaLinhas`). Um desenho gravado com talude apertado é corrigido ao abrir;
+  o que está na medida abre exatamente como foi gravado. O corrigido passa a ser
+  o gravado: congelar ou descongelar depois não o refaz. O recorte sai com 2 mm de
+  folga: sem ela, um canto podia ficar onde estava. Continua só com o aviso na tela
+  a rampa que começa num lado curto demais para abrir a boca. Testes:
+  `cava2/cava-talude-na-boca-da-rampa.test.cjs` e
+  `cava2/cava-concordancia-da-partida.test.cjs`.
+- **Retorno da rampa em qualquer lance.** Pedido de 24/12/2026 ("em qualquer lance que eu clico ela não vira", com o
+  aviso "retorno fora do alcance da rampa"). A curva nova inverte a rampa dali em diante e deixava os retornos antigos
+  longe da pista; o comando contava as curvas, via a mesma quantidade e desfazia tudo. `marcaRetornoNoLance` guarda cada
+  retorno que existe no lance dele e traça tudo junto; se algum não cabe mais no caminho novo, ele sai e a nota diz qual.
+  No desenho editado à mão (`_edicaoLivre`) ou com a marca de uma linha descongelada, a rampa é traçada de novo sobre as
+  linhas da tela sem o recorte antigo (`linhasDaTela`, a mesma receita do arrasto). O toque no patamar vira ali; no lance
+  que já vira, a nota manda tocar na curva para tirar; a marca de um retorno só responde no lance dela e até 15 m (visto
+  de longe, o toque ao lado tirava o retorno do outro). O retorno que deixaria um talude acima do ângulo do projeto, ou
+  tiraria uma bancada, é recusado com as cotas — e, se há linha congelada no caminho, com o nome dela — sem mudar nada
+  nem deixar um Desfazer vazio; o retorno na chegada de um bloco segue as mesmas regras (`alternaRetornoNaChegada`).
+  Num desenho dividido (✂), marcar ou tirar um retorno também confere os blocos de cima (`blocosDeCima`): a rampa e os
+  retornos de lá continuam, o que não couber sai com aviso, e a recusa devolve tudo ao lugar.
+  Teste: `cava2/cava-retorno-em-qualquer-lance.browser.test.cjs`.
+- **MINERAÇÃO › Cava sem o comando "Cava Paramétrica".** Pedido de 24/12/2026: ele só abria a aba Cava. O atalho `cava2`
+  continua registrado para projetos antigos, e a Cava ótima passa a dizer "Usar na aba Cava".
 - **Segunda rampa numa bancada, em qualquer forma.** Pedidos de 24/12/2026
   ("quando eu clico em editar vértice ou berma, ele cria uma rampa"; "tem que
   ser resolvido para todos os demais problemas da rampa… para todas as outras
@@ -604,7 +639,7 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   - **Resultado.** Tabela por fator, contorno e curvas da parede na planta e no
     3D (prévia, que some ao fechar a janela), CSV. *Calcular não grava nada*:
     "Adicionar ao projeto" cria o contorno (com os números nos atributos), as
-    curvas e o sólido entre o terreno e a cava; "Usar na Cava Paramétrica" leva a
+    curvas e o sólido entre o terreno e a cava; "Usar na aba Cava" leva a
     boca, numa cota só, para um desenho novo, sem mexer em face, berma e altura
     (avisa se aberturas separadas se juntaram nesse contorno ou ficaram de fora).
     O sólido é liso e tem o volume dos blocos, mas troca pedaços de bloco na

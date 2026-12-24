@@ -8507,7 +8507,7 @@ function rb31RampasRender(){
   let st=null;try{st=rb31EstadoVivo();}catch(e){}
   if(!st||!st.banco){
     tb.innerHTML='';
-    if(info)info.textContent='Gere a pilha/cava (Cava Paramétrica) — as rampas aparecem aqui.';
+    if(info)info.textContent='Gere a pilha/cava (aba Cava) — as rampas aparecem aqui.';
     return;
   }
   const ras=rb31RampasDoEstado(st),up=(st.travaUp!==false);
@@ -8566,7 +8566,7 @@ function rb31CorteFinalPrepara(){
     nome.value=uni?((uni.name||'Cava')+' — corte final'):'';
   if(info)info.textContent=uni?
     ('Pilha/cava "'+(uni.name||'')+'" — o corte usa os anéis atuais e a topografia escolhida.'):
-    'Gere a pilha/cava primeiro (Cava Paramétrica).';
+    'Gere a pilha/cava primeiro (aba Cava).';
 }
 function rb31CorteFinalExecuta(){
   let st=null;try{st=rb31EstadoVivo();}catch(e){}

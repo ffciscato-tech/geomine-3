@@ -2,7 +2,7 @@
    Paramétrica, e os mesmos comandos por código (GeoMineOptimalPit e a função nativa mineracao.cava_otima).
    A conta fica em optimal-pit-core.js e roda num Worker, com andamento e cancelar.
    Preço, custos, recuperação, densidades e relação são sempre digitados: sem eles o cálculo não começa.
-   Calcular não grava nada: o projeto só muda em "Adicionar ao projeto" e em "Usar na Cava Paramétrica". */
+   Calcular não grava nada: o projeto só muda em "Adicionar ao projeto" e em "Usar na aba Cava". */
 (function(root){
 'use strict';
 if(!root.document)return;
@@ -177,7 +177,7 @@ function desenha(){
   const maior=Math.max(...grupos.map(g=>R.cavas[g.i].total)),[et,ut]=escala(maior,'t'),[ev,uv]=(v=>v>=1e6?[1e6,'milhões']:v>=1e3?[1e3,'mil']:[1,''])(Math.max(...grupos.map(g=>Math.abs(R.cavas[g.i].valor)))),dt=et>1?2:0;
   out.innerHTML='<div class="co-rolar"><table class="co-tabela"><thead><tr><th>Fator</th><th>Minério ('+ut+')</th><th>Estéril ('+ut+')</th><th>E/M</th><th>Teor ('+esc(q.e.teorUn)+')</th><th>Metal contido</th><th title="Parte do metal do modelo, dentro do terreno e acima do corte, que sai nesta cava">Recup.</th>'+(val?'<th title="Na moeda dos preços digitados, com fator 1">Valor'+(uv?' ('+uv+')':'')+'</th>':'')+'<th>Volume (m³)</th></tr></thead><tbody>'+
     grupos.map(g=>{const c=R.cavas[g.i],o=g.de<=1&&g.ate>=1;return '<tr data-i="'+g.i+'" tabindex="0" role="button"'+(o?' class="co-otima"':'')+'><th scope="row">'+nomeFator(g)+(o?' <small>'+(val?'ótima':'limite')+'</small>':'')+'</th><td>'+fmt(c.minerio/et,dt)+'</td><td>'+fmt(c.esteril/et,dt)+'</td><td>'+fmt(c.relacao,2)+'</td><td>'+livre(c.teor)+'</td><td>'+metalTexto(c.metal)+'</td><td>'+fmt(c.parcela*100,1)+'%</td>'+(val?'<td>'+fmt(c.valor/ev,ev>1?2:0)+'</td>':'')+'<td>'+fmt(c.volume)+'</td></tr>';}).join('')+'</tbody></table></div>'+
-    '<div class="co-detalhe" id="coDetalhe"></div><div class="co-botoes"><button class="tbtn gm-card-primary" type="button" data-a="projeto">Adicionar ao projeto</button><button class="tbtn" type="button" data-a="cava">Usar na Cava Paramétrica</button><button class="tbtn" type="button" data-a="planta">Ver na planta</button><button class="tbtn" type="button" data-a="3d">Ver em 3D</button><button class="tbtn" type="button" data-a="csv">Baixar CSV</button></div>'+
+    '<div class="co-detalhe" id="coDetalhe"></div><div class="co-botoes"><button class="tbtn gm-card-primary" type="button" data-a="projeto">Adicionar ao projeto</button><button class="tbtn" type="button" data-a="cava">Usar na aba Cava</button><button class="tbtn" type="button" data-a="planta">Ver na planta</button><button class="tbtn" type="button" data-a="3d">Ver em 3D</button><button class="tbtn" type="button" data-a="csv">Baixar CSV</button></div>'+
     '<label class="co-check"><input type="checkbox" id="coFurar"> Abrir a cava no MDT da Visão 3D ao adicionar</label>'+notas(avisos());
   if(q.semMdt)$('coFurar').closest('label').remove();
   out.querySelectorAll('tr[data-i]').forEach(r=>{r.onclick=()=>selecionar(+r.dataset.i);r.onkeydown=k=>{if(k.key==='Enter'||k.key===' '){k.preventDefault();selecionar(+r.dataset.i);}};});
@@ -275,12 +275,12 @@ const dentroAnel=(p,P)=>{let d=false;for(let a=0,b=P.length-1;a<P.length;b=a++)i
 /* A boca vai para a Cava como limite de um desenho novo, numa cota só: a casca é prolongada acima do terreno onde ele é
    mais baixo, e a interseção com o MDT continua sendo a da cava ótima. Ângulo da face, berma e altura seguem os da Cava. */
 async function levarParaCava(o){
-  const i=escolhe(o),c=casca(i),q=res.q,M=root.CCMGISCava2;if(!M)throw new Error('A Cava Paramétrica não está disponível.');if(!q.mdt)throw new Error('Para usar na Cava Paramétrica, calcule com um MDT.');
+  const i=escolhe(o),c=casca(i),q=res.q,M=root.CCMGISCava2;if(!M)throw new Error('A aba Cava não está disponível.');if(!q.mdt)throw new Error('Para usar na aba Cava, calcule com um MDT.');
   const st=q.mdt._st||(q.mdt._st=rasterStats(q.mdt.d)),teto=Math.floor((+(st?.mxAbs??st?.mx)+1e-6)/5)*5,alto=Math.max(...c.aneis[0].pontos.map(p=>p[2])),z=Math.min(Math.ceil(alto-1e-6),Number.isFinite(teto)?teto:Infinity),boca=c.boca(z)[0]||c.aneis[0].pontos,P=simplifica(boca,Math.min(res.G.dx,res.G.dy)*.2,60);
   /* aberturas no terreno: as que a boca abraça (duas podem virar uma só na cota dela) e as que ficam de fora */
   const abertas=c.aneis.filter(a=>a.area>res.G.dx*res.G.dy),juntas=abertas.filter(a=>a.pontos.filter(p=>dentroAnel(p,P)).length*2>a.pontos.length).length,deFora=abertas.length-juntas;
   const avisoAberturas=(juntas>1?' Nessa cota as '+juntas+' aberturas da cava se juntam num contorno só, que inclui a faixa entre elas.':'')+(deFora>0?' '+(deFora>1?deFora+' aberturas menores ficaram':'Uma abertura menor ficou')+' de fora: desenhe em separado, pelo contorno adicionado ao projeto.':'');
-  switchView('cava2');await respira();M.openMiningMode();const t=Date.now();while(!(M.state.ready&&M.frame()?.contentWindow?.__api)){if(Date.now()-t>20000)throw new Error('A Cava Paramétrica não abriu a tempo.');await new Promise(r=>setTimeout(r,60));}
+  switchView('cava2');await respira();M.openMiningMode();const t=Date.now();while(!(M.state.ready&&M.frame()?.contentWindow?.__api)){if(Date.now()-t>20000)throw new Error('A aba Cava não abriu a tempo.');await new Promise(r=>setTimeout(r,60));}
   if(!M.state.mdtTrabalhoId||!M.state.desenhos.length)M.chooseWorkMdt(q.mdt.id);
   /* aproveita a aba vazia, se for ela que está aberta; senão cria outra e não toca nas existentes */
   const outro=String(M.state.mdtTrabalhoId)!==String(q.mdt.id),motor=()=>M.frame().contentWindow.__api.objs?.cava,at=M.state.desenhos.find(x=>x.id===M.state.desenhoId),vazia=at?.tipo==='cava'&&!at.somenteRecortada&&!motor()?.base?.length,d=vazia?at:M.newDesign('cava');if(!d)throw new Error('A Cava está ocupada. Tente de novo em instantes.');

@@ -4825,7 +4825,7 @@ const funcoesGeoMine=(()=>{
         atributoDensidade:texto,densidadeMinerio:positivo,densidadeEsteril:{...positivo,description:'t/m³.'},angulo:{...positivo,description:'Ângulo de talude geral em graus. Padrão 33.'},cotaMinima:{type:'number'},
         mdt:{...texto,description:'ID ou nome do MDT, ou modelo para usar o topo do modelo de blocos.'},limite:{...texto,description:'ID ou nome da camada de polígono que limita a cava.'},
         fatorInicial:positivo,fatorFinal:positivo,passoFator:positivo,agrupar:{type:'string',enum:['1,1','2,1','2,2','3,2','3,3','4,4']},
-        adicionar:{type:'boolean',description:'Adiciona contorno, curvas e sólido ao projeto.'},usarNaCava:{type:'boolean',description:'Leva o contorno para um desenho novo da Cava Paramétrica.'},fator:{...positivo,description:'Cava a adicionar ou levar. Padrão: a ótima.'}},['teor','densidadeEsteril'])}
+        adicionar:{type:'boolean',description:'Adiciona contorno, curvas e sólido ao projeto.'},usarNaCava:{type:'boolean',description:'Leva o contorno para um desenho novo da aba Cava.'},fator:{...positivo,description:'Cava a adicionar ou levar. Padrão: a ótima.'}},['teor','densidadeEsteril'])}
   };
   function validarValor(v,s){
     if(s.type==='integer')return Number.isSafeInteger(v)&&v>=s.minimum&&v<=s.maximum;

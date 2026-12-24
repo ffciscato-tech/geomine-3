@@ -585,7 +585,8 @@ function recalculaEdicaoLivre(d){
       const h=Math.hypot(P[i].x-P[i-1].x,P[i].y-P[i-1].y),z=(+P[i].z||0)-(+P[i-1].z||0);
       L+=Math.hypot(h,z);if(!c.gancho&&!c.entrada&&!c.boca){H+=h;Z+=Math.abs(z);}
     }
-    c.eixoL=P.slice(1).reduce((n,q,i)=>n+Math.hypot(q.x-P[i].x,q.y-P[i].y),0);
+    const E=P.slice(c.entradaExterna?.indiceJuncao||0);     // o acesso de fora do limite não entra no comprimento do lance
+    c.eixoL=E.slice(1).reduce((n,q,i)=>n+Math.hypot(q.x-E[i].x,q.y-E[i].y),0);
     if(Number.isFinite(c.gradEfetivo) && !c.gancho && c.eixoL>0)c.gradEfetivo=100*Math.abs(c.zFim-c.zIni)/c.eixoL;
   }
   d.rampaDesenv=L;d.gradEfetivo=H>0?100*Z/H:0;
@@ -869,6 +870,158 @@ function prendeMarcasAosLances(x,d){
   }
   return {x:copia,fracoes};
 }
+/* O RETORNO NOVO E OS QUE JÁ EXISTEM (24/12/2026, IMG_1185: "Retorno fora do alcance da rampa" em todo lance antes de um
+   retorno já marcado). A curva nova inverte a rampa dali em diante e a marca antiga ficava longe da pista: o comando contava
+   as curvas, via a mesma quantidade e desfazia tudo, com o aviso de outra marca. Agora cada retorno que existe fica no lance
+   dele (o 3º continua no 3º); só se um deles deixar de caber no caminho novo é que ele sai, e a nota diz qual. */
+function lanceDoRetorno(hit,q){
+  // toque no patamar entre dois lances: é ali que a rampa vira, no fim do lance que chega nele
+  if(!hit || hit.dentro || hit.c.gancho)return hit;
+  const p=parametrosDe(hit.k),perto=(+p.rampaL||0)+(+p.berma||0),d=v=>Math.hypot(v.x-q.x,v.y-q.y),
+    C=objs[hit.k].design.corredores.filter(c=>!c.gancho && (c.idPartida??null)===(hit.c.idPartida??null)),i=C.indexOf(hit.c);
+  return i>0 && d(hit.c.centro[0])<d(hit.c.centro.at(-1)) && d(C[i-1].centro.at(-1))<=perto && Math.abs(C[i-1].zFim-hit.c.zIni)<1e-6 ? {...hit,c:C[i-1]} : hit;
+}
+function jaViraNoFim(hit){
+  const C=objs[hit.k].design.corredores.filter(c=>(c.idPartida??null)===(hit.c.idPartida??null)),i=C.indexOf(hit.c);
+  return !hit.c.gancho && !!C[i+1]?.gancho;
+}
+/* O desenho mexido à mão é gravado como está na tela, já com o recorte da rampa antiga, e a linha descongelada deixa uma
+   marca: por cima disso a rampa que vira não cabia em lance nenhum. Esta é a receita do arrasto: as linhas da tela sem a
+   rampa (linhasDaTela), com a edição da pessoa, e a rampa traçada de novo nelas. */
+function receitaSemRecorte(k){
+  const bermas=objs[k].bermas||{};if(!bermas._edicaoLivre && !bermas._travas?.some(t=>t.solta))return null;
+  const b={...bermas,_travas:(bermas._travas||[]).filter(t=>!t.solta)};if(!b._travas.length)delete b._travas;
+  let tela=null;try{tela=linhasDaTela(k);}catch(_){}
+  if(tela){
+    delete b._edicaoLivre;const S=bermas._sementes||{};
+    if(Object.keys(tela.linhas).length)b._sementes={...sementesDasLinhas(tela.linhas,S.presas,S.fontes),...(S.finais?{finais:S.finais}:{})};else delete b._sementes;
+  }
+  return b;
+}
+const medidaDoBloco=k=>{const p=parametrosDe(k),d=objs[k].design;return {f:d&&faltaNasFaces(d,p),r:d?rampaForaDaMedida(d,p,tipoDe(k)):{falta:0}};};
+// o talude (ou a berma) do bloco que passou do que já faltava antes (m0), ou null
+function apertoDoBloco(k,m0){
+  const {f,r}=medidaDoBloco(k),face=(f?.falta||0)>faltaAceita(k,m0.f?.falta||0);
+  if(!face && r.falta<=faltaAceita(k,m0.r.falta))return null;
+  const [a,b]=(face?[f.z,f.com]:[r.c.zIni,r.c.zFim]).sort((x,y)=>x-y),cota=z=>fmt(cotaAbsolutaDoDesign(z),0),t=face||r.talude;
+  return (t?'o talude'+(face?'':' ao lado da rampa'):'a berma ao lado da rampa')+' entre as cotas '+cota(a)+' e '+cota(b)+(t?' passaria de '+fmt(parametrosDe(k).face,0)+'°':' ficaria menor que a do projeto');
+}
+/* OS BLOCOS DE CIMA (depois do ✂) seguem a rampa: quando ela vira num bloco, chega ao seguinte por outro lado e as marcas
+   de retorno dele ficavam longe da pista. Cada retorno de lá também continua no lance dele, e o talude, as bancadas e a
+   rampa de lá também contam. O bloco descongelado anda junto com a linha em que se apoia: cada tentativa parte do lugar em
+   que ele estava, e a recusa devolve tudo. (propria: o bloco em que se marca ou se tira o retorno da chegada) */
+const blocosDeCima={
+  guarda(k,propria=null){
+    const L=[];(function sobe(a){for(const f of continuacoesDe(a))if(objs[f].design){L.push(f);sobe(f);}})(k);
+    return L.map(f=>{const o=objs[f],d=o.design,{base,anc,_apoio,design,retornos,bermas,retornoDaChegada,prm}=o;return {f,propria:f===propria,m0:medidaDoBloco(f),sairam:[],
+      era:{base,anc,_apoio,design,retornos,bermas,retornoDaChegada,prm},linhas:d.aneis.length,lances:d.corredores.filter(c=>!c.gancho).length,chegada:d.corredores.some(c=>c.retornoNaChegada),
+      cotas:new Map(marcasDasRampas(o).map(q=>[q.id+'/'+q.i,lanceDaMarca(d,q)]).filter(([,l])=>l).map(([c,l])=>[c,cotaAbsolutaDoDesign(l.c.zFim)])),P:prendeMarcasAosLances({...o,k:f},d)};});
+  },
+  repoe(g){
+    const o=objs[g.f],{retornoDaChegada,prm,...resto}=g.era;Object.assign(o,resto);
+    if(!g.propria && (o.retornoDaChegada!==retornoDaChegada || o.prm!==prm)){o.retornoDaChegada=retornoDaChegada;o.prm=prm;if(g.f===blocoAtivo)blocoParaPainel();}
+  },
+  prende(G){for(const g of G){
+    this.repoe(g);const o=objs[g.f],c=g.P.x,b={...c.bermas};for(const n of ['_rampas','_travas'])if(b[n])b[n]=JSON.parse(JSON.stringify(b[n]));
+    o.retornos=c.retornos?.map(q=>({...q}));o.bermas=b;g.sairam=[];
+    // (a marca que hoje não vira a rampa em lugar nenhum não cria uma curva no caminho novo)
+    for(const q of marcasDasRampas(o))if(!q.m.lance)Object.assign(q.m,{lance:-1,fora:1});}},
+  solta(G){for(const g of G){this.repoe(g);g.sairam=[];}},
+  aperto(g){
+    const d=objs[g.f].design;if(!d)return 'o bloco seguinte não cabe mais';
+    if(!g.propria && (d.corredores.filter(c=>!c.gancho).length<g.lances || (g.chegada && objs[g.f].retornoDaChegada && !d.corredores.some(c=>c.retornoNaChegada))))return 'a rampa não continuaria até o fim do bloco seguinte';
+    if(d.aneis.length<g.linhas)return 'a última bancada do bloco seguinte não cabe mais';
+    return apertoDoBloco(g.f,g.m0);
+  },
+  /* já com o desenho refeito: o motivo da recusa, ou null. Se os retornos de lá não cabem todos no caminho novo, sai um só
+     (de cima para baixo, o primeiro que resolve; o da chegada é o último); se um não basta, saem a partir do mais adiante.
+     (A marca que sai fica na lista, longe de qualquer lance, até conclui: a numeração das outras não muda.) */
+  confere(G){
+    for(const g of G){
+      let aperto=this.aperto(g);if(!aperto)continue;
+      const o=objs[g.f],M=marcasDasRampas(o).filter(q=>q.m.lance>0).sort((a,b)=>b.m.lance-a.m.lance).map(q=>{const era=q.m.lance;
+        return {cota:g.cotas.get(q.id+'/'+q.i),tira(){Object.assign(q.m,{lance:-1,fora:1});},poe(){q.m.lance=era;delete q.m.fora;}};});
+      if(g.chegada && !g.propria && o.retornoDaChegada){
+        const {retornoDaChegada,prm}=o,painel=()=>{if(g.f===blocoAtivo)blocoParaPainel();};
+        M.push({cota:cotaAbsolutaDoDesign(+o.z0||0),tira(){o.retornoDaChegada=null;o.prm={...(prm||parametrosDe(g.f)),rampaOn:retornoDaChegada.ligadaAntes};painel();},poe(){o.retornoDaChegada=retornoDaChegada;o.prm=prm;painel();}});
+      }
+      let saiu=null;
+      for(const q of M){q.tira();regen();if(!this.aperto(g)){saiu=q;break;}q.poe();}
+      if(saiu){g.sairam.push(saiu.cota);continue;}
+      for(const q of M){q.tira();g.sairam.push(q.cota);regen();aperto=this.aperto(g);if(!aperto)break;}
+      if(aperto)return aperto;
+    }
+    return null;
+  },
+  // as marcas voltam a ser pontos do lance em que estão; se por elas o desenho sair outro, ficam com o número do lance
+  conclui(G){
+    if(!G.length)return;
+    const listas=o=>[o.retornos,...(o.bermas?._rampas?.itens||[]).map(r=>r.retornos)].filter(Array.isArray),
+      foto=()=>JSON.stringify(G.map(g=>[objs[g.f].retornos,objs[g.f].bermas._rampas])),ganchos=()=>G.map(g=>(objs[g.f].design?.corredores||[]).map(c=>c.gancho?'G':'L').join('')).join('|');
+    for(const g of G)for(const L of listas(objs[g.f]))for(let i=L.length-1;i>=0;i--)if(L[i].fora)L.splice(i,1);
+    regen();const presas=JSON.parse(foto()),quer=ganchos();
+    for(const g of G){const o=objs[g.f],F=marcasDasRampas(o).map(q=>({q,l:lanceDaMarca(o.design,q)}));
+      for(const {q,l} of F){if(!l||!q.m.lance)continue;const c=l.c.centro,m=c[c.length>>1];q.m.x=m.x;q.m.y=m.y;delete q.m.lance;}}
+    regen();
+    if(ganchos()!==quer || G.some(g=>this.aperto(g))){G.forEach((g,i)=>{if(presas[i][0])objs[g.f].retornos=presas[i][0];if(presas[i][1])objs[g.f].bermas._rampas=presas[i][1];});regen();}
+  }
+};
+// marca o retorno no fim do lance; com tira (o número da marca), tira aquele — nos dois casos a rampa inverte dali em diante
+function marcaRetornoNoLance(k,id,lance,q,tira=null){
+  const o=objs[k],lista=()=>id==null?(o.retornos??=[]):(o.bermas._rampas.itens.find(r=>r.id===id).retornos??=[]),
+    poe=L=>{const P=lista();P.splice(0,P.length,...L.map(m=>({...m})));},antes=lista().map(m=>({...m})),
+    C=o.design.corredores.filter(c=>(c.idPartida??null)===id && !c.gancho),ordem=C.indexOf(lance)+1,
+    nova=tira!=null?null:lance.centro.reduce((a,b)=>Math.hypot(b.x-q.x,b.y-q.y)<Math.hypot(a.x-q.x,a.y-q.y)?b:a),
+    // as marcas que hoje não viram a rampa em lugar nenhum não seguem: no caminho novo elas criariam uma curva que ninguém pediu
+    usadas=antes.map((m,i)=>({m,l:lanceDaMarca(o.design,{i,id})})).filter(x=>x.l && x.l.ordem!==ordem),z=x=>cotaAbsolutaDoDesign(x.l.c.zFim),
+    fracao=(c,v)=>{const cum=cumulativoAberto(c.centro);let m=Infinity,f=.5;c.centro.forEach((a,i)=>{const h=Math.hypot(a.x-v.x,a.y-v.y);if(h<m){m=h;f=cum[i]/(cum.at(-1)||1);}});return clamp(f,.05,.95);};
+  let motivo=null;
+  const m0=medidaDoBloco(k),deCima=blocosDeCima.guarda(k),
+    cota=z=>fmt(cotaAbsolutaDoDesign(z),0),bermas=o.bermas,linhas0=o.design.aneis.length,receitas=[bermas],
+    presa=travasFixas(k).filter(t=>!t.solta && !t.nova).map(t=>o.design.aneis.at(-1-t.g)).filter(a=>a && Math.abs(a.z)>Math.abs(lance.zFim)-1e-6).sort((a,b)=>Math.abs(a.z)-Math.abs(b.z))[0];
+  const limpa=receitaSemRecorte(k);if(limpa)receitas.push(limpa);
+  const serve=(L,b=bermas)=>{
+    o.bermas=b;poe(L);blocosDeCima.prende(deCima);regen();
+    const d=o.design,viram=L.map((m,i)=>lanceDaMarca(d,{i,id}));
+    if(viram.every((l,i)=>l && l.ordem===L[i].lance)){
+      // nenhum talude passa do ângulo do projeto por causa do retorno
+      if(nova && d.aneis.length<linhas0){motivo??='não aplicado — com ele a última bancada não cabe mais';return null;}
+      const aperto=apertoDoBloco(k,m0)||blocosDeCima.confere(deCima);
+      if(!aperto)return viram;
+      motivo??='não aplicado — com ele '+aperto;
+      return null;
+    }
+    const n=L.length>1?' '+L.length:'',a=(d?.avisos||[]).find(s=>new RegExp('(^|· )retorno'+n+' (não aplicado|fora do alcance)').test(s));
+    if(nova && (!viram.at(-1) || viram.at(-1).ordem!==ordem) && a)motivo=a.replace(/^.*?retorno( \d+)? /,'');
+    return null;
+  };
+  for(let n=usadas.length;n>=0;n--){
+    // a curva mais adiante é a primeira a sair: quem está antes da nova não muda de lugar
+    const ficam=[...usadas].sort((a,b)=>a.l.ordem-b.l.ordem).slice(0,n);
+    if(n<usadas.length && ficam.length<usadas.filter(x=>x.l.ordem<ordem).length)break;
+    const L=[...ficam.map(x=>({...x.m,lance:x.l.ordem})),...(nova?[{x:nova.x,y:nova.y,lance:ordem}]:[])],viram=receitas.reduce((r,b)=>r||serve(L,b),null);
+    if(!viram)continue;
+    // a marca passa a ser o ponto do lance novo; se por ela o desenho sair outro, fica o número do lance
+    const f=[...ficam.map(x=>fracao(x.l.c,x.m)),...(nova?[fracao(lance,nova)]:[])],P=L.map((m,i)=>{const c=viram[i].c.centro,cum=cumulativoAberto(c),s=f[i]*cum.at(-1);
+        let j=1;while(j<c.length-1 && cum[j]<s)j++;const w=cum[j]>cum[j-1]?(s-cum[j-1])/(cum[j]-cum[j-1]):0;return {x:c[j-1].x+(c[j].x-c[j-1].x)*w,y:c[j-1].y+(c[j].y-c[j-1].y)*w};}),
+      quer=JSON.stringify(viram.map(l=>l.ordem));
+    poe(P);regen();
+    if(JSON.stringify(P.map((m,i)=>lanceDaMarca(o.design,{i,id})?.ordem))!==quer)serve(P.map((m,i)=>({...m,lance:L[i].lance})),o.bermas);
+    blocosDeCima.conclui(deCima);
+    const raio=(o.design.avisos||[]).find(s=>s.includes('retorno') && s.includes('raio interno de'));
+    return {ok:true,ordem,porque:ficam.length<usadas.length?motivo:null,raio:raio?raio.replace(/^R\d+ · /,'').replace(/^retorno( \d+)?: r/,'R'):null,
+      sairam:[...usadas.filter(x=>!ficam.includes(x)).map(z),...deCima.flatMap(g=>g.sairam)]};
+  }
+  o.bermas=bermas;blocosDeCima.solta(deCima);
+  if(tira!=null){poe(antes.filter((_,i)=>i!==tira));regen();return {ok:true,sairam:[]};}      // tirar sempre tira
+  poe(antes);regen();
+  if(presa && !/congelada/.test(motivo||''))motivo=(motivo||'não aplicado')+'. A linha da cota '+cota(presa.z)+' está congelada e não acompanha o caminho novo da rampa: descongele-a para marcar este retorno.';
+  else if(/ao lado da rampa/.test(motivo||''))motivo+='. Mova um pouco o início da rampa ou diminua a largura dela e marque de novo.';
+  return {ok:false,motivo};
+}
+const sairamRetornos=Z=>!Z.length?'':'<br>'+(Z.length>1 ? 'Os retornos das cotas '+Z.map(z=>fmt(z,0)).join(', ')+' não servem mais no caminho novo e saíram' :
+  'O retorno da cota '+fmt(Z[0],0)+' não serve mais no caminho novo e saiu')+'. Desfazer volta como estava.';
+const cumulativoAberto=L=>{const c=[0];for(let i=1;i<L.length;i++)c.push(c[i-1]+Math.hypot(L[i].x-L[i-1].x,L[i].y-L[i-1].y));return c;};
 function recolocaMarcasNosLances(x,fracoes,d){
   const L=marcasDasRampas(x);
   for(const {q,f} of fracoes){
@@ -1459,11 +1612,11 @@ function taludeMaisIngreme(antes,depois,faixa,parametros){
    parte, a crista podia ficar a 11 m do pé em vez de 15,4 (41° no lugar de 33°), e o fim de um lance uns 70 cm
    mais perto. Aqui a linha de cima recua só nesse trecho, até a medida exata da face, e as bermas de dentro
    recuam com ela; o fim do lance vai junto, com a mesma largura. Nada avança para fora nem por cima de outra. */
-function abreFacesFechadas(d,p,faixa,paradas=null){   // paradas: linhas que têm de ficar exatamente como estão
+function abreFacesFechadas(d,p,faixa,paradas=null,ja=null){   // paradas: linhas que têm de ficar exatamente como estão; ja: linhas que já recuaram (recuaDaPista) e como eram
   const tangente=Math.tan(rad(p.face)),aneis=d.aneis.slice().reverse();
   if(!(tangente>0))return false;
   const chave=(z,q)=>Math.round(z*1e4)+'/'+Math.round(q.x*1e4)+','+Math.round(q.y*1e4);
-  const antes=aneis.map(a=>a.P.map(q=>({...q}))),mexidos=new Set(),passos=new Map();
+  const antes=ja?.antes||aneis.map(a=>a.P.map(q=>({...q}))),mexidos=new Set(ja?.mexidos),passos=new Map();
   const apoio=(P,q)=>{
     let m=Infinity,r=null;
     for(let i=0;i<P.length;i++){
@@ -1481,7 +1634,10 @@ function abreFacesFechadas(d,p,faixa,paradas=null){   // paradas: linhas que tê
     const O=aneis[g-1],I=aneis[g],dh=Math.abs(I.z-O.z),face=dh>1e-7,movel=g>=faixa.lo&&g<=faixa.hi;
     if(!face && !mexidos.has(g-1) || paradas?.has(g) && paradas.has(g-1))continue;
     const medida=face?dh/tangente:Math.max(0,+p.berma||0),P=I.P;
-    const pede=q=>face?medida:Math.min(medida,distAoAnel(antes[g-1],q));
+    /* Onde a crista recuou por causa da pista, a berma cede até 20 cm naquele canto antes de empurrar o pé seguinte: o pé
+       é a base do lance de cima, e empurrado ele só passava o aperto de um talude para o outro. */
+    const cede=ja?.mexidos.has(g-1)?.2:0;
+    const pede=q=>face?medida:Math.min(medida-cede,distAoAnel(antes[g-1],q));
     let limpo=false;
     for(let volta=0;volta<6 && !limpo;volta++){
       limpo=true;
@@ -1528,7 +1684,7 @@ function abreFacesFechadas(d,p,faixa,paradas=null){   // paradas: linhas que tê
   if(!mexidos.size)return true;
   for(const g of mexidos){const a=aneis[g];if(a.handles)a.handles=a.P.filter(q=>q.si!=null);}
   atualizaMedidasDasBancadas(d);
-  for(const c of d.corredores||[])if(c.centro)c.eixoL=c.centro.slice(1).reduce((n,q,i)=>n+Math.hypot(q.x-c.centro[i].x,q.y-c.centro[i].y),0);
+  for(const c of d.corredores||[])if(c.centro){const E=c.centro.slice(c.entradaExterna?.indiceJuncao||0);c.eixoL=E.slice(1).reduce((n,q,i)=>n+Math.hypot(q.x-E[i].x,q.y-E[i].y),0);}
   return linhasDeBancadaValidas(d);
 }
 let trocasDasFaces=[];      // (misto) trechos de gerações em que a berma parada passou a acompanhar a vizinha
@@ -2061,7 +2217,12 @@ function naMedida(d,D,k,F={}){
   if(!abreFacesFechadas(d,p,{lo:0,hi:d.aneis.length-1},paradas)){const [P,c]=JSON.parse(cru);P.forEach((L,i)=>{const a=d.aneis[i];a.P=L;if(a.handles)a.handles=L.filter(q=>q.si!=null);});d.corredores=c;atualizaMedidasDasBancadas(d);}
   // a boca da rampa de um bloco é concordada a cada geração: aqui também, para o desenho não mudar ao recalcular
   else if(objs[k]?.paiDe && p.rampaOn)concordaSaidaDaRampa(d,p,objs[k].bermas,travasFixas(k));
-  const faces=faltaNasFaces(d,p,paradas),f0=F.f0||(F.f0=faltaNasFaces(D,p,paradas));
+  let faces=faltaNasFaces(d,p,paradas);const f0=F.f0||(F.f0=faltaNasFaces(D,p,paradas));
+  // o que sobrou apertado recebe já aqui o acerto que o recálculo faria: o desenho do arrasto é o que reabre
+  if(faces?.falta>.05 && faces.falta<=faltaAceita(k,f0?.falta||0) && objs[k]?.bermas?._edicaoLivre?.parametrico!==false){
+    const q=taludesDentroDoProjeto(d,p,tipoDe(k),[...travasFixas(k),...[...paradas].map(g=>({g,P:true}))],continuacoesDe(k).length?()=>false:null,true);
+    if(q!==d){Object.assign(d,q);faces=faltaNasFaces(d,p,paradas);}
+  }
   naMedida.causa=null;
   if(faces && faces.falta>faltaAceita(k,f0?.falta||0)){naMedida.causa={causa:'faces',faces};return false;}
   if(d.corredores?.length){
@@ -2230,6 +2391,15 @@ function planejaLinhas(k,F,W,previa=false){
     return falha('rampa',{retorno:!!c?.gancho,z:c?.zIni||0,com:c?.zFim||0});
   }
   if(presas?.fracoes.length && !recolocaMarcasNosLances(x,presas.fracoes,d))return falha('rampa',{retorno:true,z:0,com:0});
+  /* A linha congelada fica exatamente como está na tela, também no recorte da rampa: enquanto os lances da face dela não
+     mudam, vale o recorte que ela já tem (o da receita de hoje pode ter outra reta atrás da saída, ver retaNoTalude). */
+  if(F.faces?.size && !F.livre)for(const f of F.faces){
+    if(f>=lo && f<=hi || 2*f+1>=n)continue;
+    const a=n-1-2*f,b=a-1,z0=Math.min(D.aneis[a].z,D.aneis[b].z)-1e-6,z1=Math.max(D.aneis[a].z,D.aneis[b].z)+1e-6,
+      lances=q=>(q.corredores||[]).filter(c=>Math.min(c.zIni,c.zFim)>=z0 && Math.max(c.zIni,c.zFim)<=z1 && !c.gancho),X=lances(d),Y=lances(D);
+    if(X.length!==Y.length || X.some((c,i)=>desvioEntreLinhas(c.poly,Y[i].poly)>.05))continue;
+    for(const i of [a,b])if(desvioEntreLinhas(d.aneis[i].P,D.aneis[i].P)>.05)d.aneis[i]=JSON.parse(JSON.stringify(D.aneis[i]));
+  }
   const novos=d.aneis.slice().reverse(),velhos=D.aneis.slice().reverse();
   /* O que não é do trecho sai igual, e a fonte sai como foi pedida: se a berma entre dois trechos acaba, o gerador
      empurraria uma das duas linhas. (A passagem da rampa nas linhas paradas acompanha a rampa.) */
@@ -4811,6 +4981,9 @@ function fotoDosBlocosSoltos(){
 }
 
 /* ================= geometria de polígonos ================= */
+/* Segunda tentativa do traçado, só no desenho que saiu com talude acima do ângulo (ver geraDesignUnitario):
+   retaNoTalude — a reta atrás da saída da rampa também tem de caber no talude (aplicaInicioInterno);
+   pistaNoTalude — nas curvas a pista é afastada até o talude que a cota de cada seção pede (faixaCorredorInt). */
 function dedup(P){
   const out=[];
   for(const p of P){
@@ -4825,6 +4998,7 @@ function dedup(P){
   }
   return out;
 }
+let retaNoTalude=false,pistaNoTalude=false;
 function areaAssinada(P){
   let s=0;
   for(let i=0;i<P.length;i++){const a=P[i],b=P[(i+1)%P.length]; s+=a.x*b.y-b.x*a.y;}
@@ -5828,6 +6002,20 @@ function faixaCorredorInt(S, wideIn, dh, W, s0, L, dir, zIni, zFim, costura, LtA
     const pos=mescla(W+extra, dh+W+extra, t, prog);
     return {x:pre.x+(pos.x-pre.x)*f, y:pre.y+(pos.y-pre.y)*f};
   };
+  /* …E NAS CURVAS TAMBÉM (24/12/2026: "não pode passar de 33°"). Os dois pontos ligados por mescla estão à mesma fração
+     do comprimento das duas linhas; perto de um canto eles não ficam um de frente para o outro, e o ponto entre os dois
+     sai mais perto da linha de fora do que a cota da seção pede (até 0,9 m: 36° ao lado da pista). A seção recua então
+     na normal da linha até o afastamento da cota dela. */
+  const afastaDaLinha=(p1,p2,t,prog)=>{
+    const f=cf(t);if(!(prog>1e-6 && prog<1-1e-6) || f>1e-9 && f<1-1e-9)return;
+    const L0=f>.5?tier(W).R:S,quer=dh*prog;
+    for(let i=0;i<4;i++){
+      const c=f>.5?tier(W).cumR:cum,m=arcoMaisProximo(L0,c,p1),e=m.d,falta=quer-e,a=pontoNoArco(L0,c,m.s);
+      if(!(falta>.01) || falta>Math.max(1.5,.35*W) || e<1e-3)return;
+      const x=(p1.x-a.x)/e*falta,y=(p1.y-a.y)/e*falta;
+      p1.x+=x;p1.y+=y;p2.x+=x;p2.y+=y;
+    }
+  };
   const alinhamentoAnterior=niIni;
   let chegada=null;
   if(guiaChegada){
@@ -5856,6 +6044,7 @@ function faixaCorredorInt(S, wideIn, dh, W, s0, L, dir, zIni, zFim, costura, LtA
   for(const [k,tk] of ts.entries()){
     const prog=tk/L, z=zIni+(zFim-zIni)*prog, naFace=passoAnterior?.fracoes[k];
     const p1=bordaEm(0,tk,naFace), p2=bordaEm(W,tk,naFace);
+    if(pistaNoTalude && !chegada)afastaDaLinha(p1,p2,tk,naFace??prog);
     if(chegada){
       const s=chegada.ini+dir*chegada.extensao*prog,q=pontoNoArco(guiaChegada.P,guiaChegada.cum,s);
       const normal=pontoNoArco(guiaChegada.normais,guiaChegada.cum,s);
@@ -6427,7 +6616,26 @@ function aplicaInicioInterno(aneis,corredores,guiaDoInicio,primeirasBocas,gParti
     return novas;
   };
   let novas=null,base=null;
+  /* A RETA TAMBÉM TEM DE CABER NO TALUDE (24/12/2026: "pode corrigir o talude da R3, não pode passar de 33°"). Perto de
+     um canto a reta comprida corta o canto da linha de partida, e a linha seguinte, que só recebe a reta dela do degrau
+     para a frente, ficava com o canto inteiro: a face entre as duas saía com 46° onde são 33°. Só se conferia se uma
+     linha cabia dentro da outra. Quando o desenho sai com um talude acima do ângulo (geraDesignUnitario), a saída é
+     refeita com esta conferência: vale a primeira reta que não aperta nenhuma face; se todas apertam, a que aperta menos.
+     O desenho que já sai na medida continua com a reta de sempre. */
+  const tg=Math.tan(rad(p.face)),aperto=em=>{
+    let m=0;if(!retaNoTalude)return 0;
+    for(let g=1;g<aneis.length;g++){
+      const dh=Math.abs(aneis[g].z-aneis[g-1].z),A=em(g-1),B=em(g);
+      if(dh<1e-7 || !(tg>0) || A===aneis[g-1].P && B===aneis[g].P)continue;
+      for(const [X,Y] of [[A,B],[B,A]])for(let i=0;i<X.length;i++){
+        const q=X[i],r=X[(i+1)%X.length];
+        m=Math.max(m,dh/tg-distAoAnel(Y,q),dh/tg-distAoAnel(Y,{x:(q.x+r.x)/2,y:(q.y+r.y)/2}));
+      }
+    }
+    return m;
+  };
   if(pode(gPartida)){
+    let menor=null;
     // a reta da linha de partida só vale se a linha seguinte a acompanhar (ou couber nela como está)
     const a=aneis[gPartida], q=partidaDoNovoBloco(a.P,corredores[0],guiaDoInicio,null,(out,de,ate)=>{
       // (sem reta — a saída cai sobre a própria linha, num canto —, as linhas de dentro ficam como estão)
@@ -6440,8 +6648,10 @@ function aplicaInicioInterno(aneis,corredores,guiaDoInicio,primeirasBocas,gParti
          — a mesma extensão medida ao longo da linha, em torno do canto —, que todas acompanham. */
       if(l>=1e-6 && primeirasBocas.has(seguinte) && aneis[seguinte] && pode(seguinte) && !tentativa.has(seguinte))return false;
       if(dentro && !bancadaContida(dentro,out))return false;
+      const falta=aperto(g=>g===gPartida?out:tentativa.get(g)||aneis[g].P);
+      if(falta>.05){if(!menor || falta<menor.falta-.01)menor={falta,out,tentativa};return false;}
       novas=tentativa;return true;
-    });
+    })||(menor && (novas=menor.tentativa,menor.out));
     if(q){a.P=q;if(gPartida===0)base=q;}
   }else novas=cadeia(guiaDoInicio.canto,guiaDoInicio.v,null);
   for(const [g,q] of novas||[]){aneis[g].P=q;relato?.aplicadas.add(g);}
@@ -9379,9 +9589,143 @@ function principalSobreAsPartidas(d,medida0,C){
   d.avisos=[...(d2.avisos||[]).filter(m=>!daPartida(m)),...(d.avisos||[]).filter(daPartida)];
   return new Map(pistas.map((c,i)=>[c,medida0.get(principais[i])||{falta:0,q:null}]));
 }
+/* NENHUM TALUDE DO DESENHO PRONTO PASSA DO ÂNGULO DO PROJETO (24/12/2026: "não pode passar de 33°"). O canto da boca de
+   uma rampa podia ficar uns decímetros mais perto da linha de dentro do que o talude pede (0,2 a 0,6 m; 33,4° a 34° onde
+   são 33°). O arrasto já abria essas faces; o desenho recém-gerado ou reaberto, não. A linha de dentro recua o que falta
+   e as seguintes acompanham. Só se troca o desenho quando nada piora: o limite e as linhas congeladas ficam exatamente
+   onde estão, a rampa continua na medida e a última linha ainda contém o bloco de cima. */
+function taludesDentroDoProjeto(d,p,tipo,fixas,antesDaSaida,gravado=false){
+  if(!d.corredores?.length || !(Math.tan(rad(p.face))>0))return d;
+  const n=d.aneis.length,igual=(a,b)=>desvioEntreLinhas(a.P,b.P)<1e-6,firmes=new Set([0]);
+  for(const t of fixas)if(t?.P && !t.solta && t.g<n)firmes.add(t.g);
+  // (o desenho gravado que já está na medida nas faces abre exatamente como foi gravado)
+  const face0=faltaNasFaces(d,p)?.falta||0;if(gravado && face0<=.05)return d;
+  const naPista=recuaDaPista(d,p,tipo,firmes,true);
+  if(!face0 && !naPista)return d;
+  const pista0=rampaForaDaMedida(d,p,tipo).falta;
+  for(const comPista of naPista?[true,false]:[false]){
+    const q=JSON.parse(JSON.stringify(d)),ja=comPista?recuaDaPista(q,p,tipo,firmes):null;
+    if(comPista?!ja:!face0 || !abreFacesFechadas(q,p,{lo:1,hi:n-1}))continue;
+    if(ja && !abreFacesFechadas(q,p,{lo:1,hi:n-1},null,ja))continue;
+    if([...firmes].some(g=>!igual(q.aneis[n-1-g],d.aneis[n-1-g])))continue;
+    // nenhuma das duas medidas piora além do que a outra ganhou, e a pior das duas não cresce
+    const face=faltaNasFaces(q,p)?.falta||0,pista=rampaForaDaMedida(q,p,tipo).falta,menos=(a,b)=>a<=b+.02;
+    if(!menos(face,face0) || !(menos(pista,pista0) || pista<face0) || face+pista>face0+pista0-.01 && !(comPista && ja.ganho>.02))continue;
+    if(!igual(q.aneis[0],d.aneis[0]) && antesDaSaida && antesDaSaida(d,q.aneis[0].P)===false)continue;   // (d: o bloco de cima, solto, segue a linha a partir de onde ela estava)
+    return q;
+  }
+  // o canto não resolve (é um degrau inteiro fora do lugar): as linhas de dentro recuam pelo contorno
+  if(face0>.3 && gravado!=='abrir'){
+    const q=JSON.parse(JSON.stringify(d));
+    if(recuaPeloContorno(q,p,firmes) && linhasDeBancadaValidas(q) && ![...firmes].some(g=>!igual(q.aneis[n-1-g],d.aneis[n-1-g]))){
+      const face=faltaNasFaces(q,p)?.falta||0,pista=rampaForaDaMedida(q,p,tipo).falta;
+      if(face<face0-.05 && pista<=pista0+.05 &&
+         (igual(q.aneis[0],d.aneis[0]) || !antesDaSaida || antesDaSaida(d,q.aneis[0].P)!==false))return q;
+    }
+  }
+  return d;
+}
+/* Um degrau inteiro fora do lugar (a linha de fora recebeu a reta atrás da saída da rampa e a de dentro ficou com o canto):
+   cada linha é cortada pela paralela da de fora, na distância que o talude pede, só nos pedaços em que ela passa dessa
+   paralela. De uma linha para a seguinte pela berma, só onde a de fora recuou. A linha congelada (firmes) e a que tem a ponta
+   de um lance em cima do pedaço cortado ficam como estão. */
+function recuaPeloContorno(d,p,firmes){
+  const C=window.ClipperLib||window.parent.ClipperLib,tg=Math.tan(rad(p.face)),A=d.aneis.slice().reverse(),esc=1e4;
+  if(!C?.ClipperOffset || !(tg>0))return false;
+  const o=A[0].P[0],para=P=>P.map(q=>({X:Math.round((q.x-o.x)*esc),Y:Math.round((q.y-o.y)*esc)})),de=P=>P.map(q=>({x:o.x+q.X/esc,y:o.y+q.Y/esc}));
+  const corta=(S,K)=>{const c=new C.Clipper(),r=[];c.AddPaths(S,C.PolyType.ptSubject,true);c.AddPaths(K,C.PolyType.ptClip,true);
+    c.Execute(C.ClipType.ctDifference,r,C.PolyFillType.pftNonZero,C.PolyFillType.pftNonZero);return r;};
+  const pontas=[];for(const c of d.corredores)if(!c.gancho && c.borda1?.length && c.borda2?.length)
+    pontas.push({z:c.zIni,L:[c.borda1[0],c.borda2[0]]},{z:c.zFim,L:[c.borda1.at(-1),c.borda2.at(-1)]});
+  // a borda de metro em metro: o ponto mais fundo de um pedaço pode estar no meio de um lado reto
+  const aoLongo=P=>P.flatMap((a,i)=>{const b=P[(i+1)%P.length],n=Math.max(1,Math.min(40,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y))));
+    return Array.from({length:n},(_,j)=>({x:a.x+(b.x-a.x)*j/n,y:a.y+(b.y-a.y)*j/n}));});
+  /* O pedaço sai com 2 mm de folga em volta: as pontas dele caem na linha arredondadas a 0,1 mm e, sem a folga, sobrava um
+     fiapo em volta — o recorte devolvia a linha inteira com um furo encostado no canto, e o canto ficava onde estava. */
+  const cresce=K=>{const f=new C.ClipperOffset(8,1),r=[];f.AddPaths(K,C.JoinType.jtMiter,C.EndType.etClosedPolygon);f.Execute(r,.002*esc);return r;};
+  // resto sem largura do recorte: a linha vai e volta sobre ela mesma
+  const semFios=P=>{
+    for(let i=0,semNada=0;P.length>3 && semNada<P.length;){
+      const n=P.length;i%=n;const a=P[(i+n-1)%n],b=P[i],c=P[(i+1)%n],x=b.x-a.x,y=b.y-a.y,u=c.x-b.x,v=c.y-b.y,L=Math.hypot(x,y),M=Math.hypot(u,v);
+      if(L<1e-6 || M<1e-6 || x*u+y*v<0 && Math.abs(x*v-y*u)<=.02*Math.max(L,M)){P.splice(i,1);i=Math.max(0,i-2);semNada=0;}else{i++;semNada++;}
+    }
+    return P;
+  };
+  let mexeu=false,antes=null;      // antes: a linha de fora como era, quando recuou
+  for(let g=1;g<A.length;g++){
+    const O=A[g-1],I=A[g],dh=Math.abs(I.z-O.z),face=dh>1e-7,era=antes;antes=null;
+    if(firmes.has(g) || !face && !era)continue;
+    const medida=face?dh/tg:Math.max(0,+p.berma||0);if(!(medida>0))continue;
+    const f=new C.ClipperOffset(8,1);f.AddPath(para(quinasDoContorno(O.P)),C.JoinType.jtMiter,C.EndType.etClosedPolygon);
+    const dentro=[];f.Execute(dentro,-Math.round((medida-.004)*esc));if(!dentro.length)return mexeu;
+    const nos=pontas.filter(k=>Math.abs(k.z-I.z)<1e-6).flatMap(k=>k.L).filter(q=>distAoAnel(I.P,q)<.01);
+    const linha=[para(quinasDoContorno(I.P))],folga=q=>(dentroDe(O.P,q)?1:-1)*distAoAnel(O.P,q);      // (para fora da linha de fora, negativa)
+    const pedacos=corta(linha,dentro).filter(K=>{
+      if(!(C.Clipper.Area(K)>0))return false;
+      const L=aoLongo(de(K)),fundo=Math.max(...L.map(q=>medida-folga(q)));
+      if(fundo<(face?.05:.02))return false;
+      if(!face && !L.some(q=>distAoAnel(era,q)>folga(q)+.02))return false;   // berma que já era assim
+      return true;
+    });
+    // primeiro com todos os pedaços; se a ponta de um lance sairia da linha, só com os que não encostam nela
+    for(const tira of [pedacos,pedacos.filter(K=>{const L=de(K);return !nos.some(q=>distAoAnel(L,q)<.01 || dentroDe(L,q));})]){
+      if(!tira.length)break;
+      const R=corta(linha,cresce(tira)).filter(K=>C.Clipper.Area(K)>0).sort((a,b)=>C.Clipper.Area(b)-C.Clipper.Area(a));
+      if(!R.length)continue;
+      const Q=semFios(quinasDoContorno(de(R[0])).map(q=>({x:q.x,y:q.y})));
+      // os vértices que ficaram conservam o ponto exato e o número; o que saiu vai para o ponto mais próximo da linha nova
+      for(const q of Q){const v=I.P.find(w=>Math.hypot(w.x-q.x,w.y-q.y)<3e-4);if(v){q.x=v.x;q.y=v.y;}}
+      const novo=combinaBancada(I.P,I.P,Q);
+      if(!anelDeBancadaValido(novo) || areaAssinada(novo)<=0 || !bancadaContida(novo,O.P) || nos.some(q=>distAoAnel(novo,q)>.01))continue;
+      antes=I.P;I.P=novo;if(I.handles)I.handles=novo.filter(q=>q.si!=null);mexeu=true;break;
+    }
+  }
+  if(mexeu)atualizaMedidasDasBancadas(d);
+  return mexeu;
+}
+/* O talude entre a pista e a linha de dentro (a crista da pilha, o pé da cava): na curva a pista pode ficar mais perto do
+   canto dessa linha do que a cota da seção pede. O canto recua o que falta; as linhas seguintes acompanham depois, em
+   abreFacesFechadas. Devolve as linhas mexidas e como elas eram, ou null se não havia o que fazer. */
+function recuaDaPista(d,p,tipo,firmes,soVer=false){   // soVer: só diz se há o que recuar
+  const tg=Math.tan(rad(p.face)),A=d.aneis.slice().reverse(),antes=soVer?null:A.map(a=>a.P.map(q=>({...q}))),mexidos=new Set();
+  const area=a=>Math.abs(areaAssinada(a.P));let ganho=0;
+  for(const c of d.corredores){
+    if(c.gancho || !c.borda1?.length || !c.borda2?.length || !c.centro?.length)continue;
+    const z=tipo==='cava'?Math.min(c.zIni,c.zFim):Math.max(c.zIni,c.zFim),T=A.filter(a=>Math.abs(a.z-z)<1e-6).sort((a,b)=>area(b)-area(a))[0],g=A.indexOf(T);
+    if(g<1 || firmes.has(g) || Math.abs(c.zFim-c.zIni)<1e-6)continue;
+    const m=Math.min(c.borda1.length,c.borda2.length,c.centro.length);
+    for(let volta=0;volta<4;volta++){
+      const passo=new Map(),P=T.P;
+      for(let i=0;i<m;i++){
+        const dh=Math.abs(z-c.centro[i].z);if(!(dh>=.3))continue;
+        for(const u of [c.borda1[i],c.borda2[i]]){
+          let e=Infinity,k=-1;for(let j=0;j<P.length;j++){const x=Math.hypot(P[j].x-u.x,P[j].y-u.y);if(x<e){e=x;k=j;}}
+          const falta=dh/tg-e;
+          if(falta>(soVer?.15:.02) && falta<1.5 && e>.5 && falta>(passo.get(k)?.falta||0))passo.set(k,{falta,x:(P[k].x-u.x)/e,y:(P[k].y-u.y)/e});
+        }
+      }
+      if(!passo.size)break;
+      if(soVer)return true;
+      for(const [k,v] of passo){
+        const q=P[k];ganho=Math.max(ganho,v.falta);
+        for(const w of P)if(w!==q && Math.hypot(w.x-q.x,w.y-q.y)<1e-6){w.x+=v.x*(v.falta+.003);w.y+=v.y*(v.falta+.003);}
+        q.x+=v.x*(v.falta+.003);q.y+=v.y*(v.falta+.003);
+      }
+      mexidos.add(g);
+    }
+  }
+  if(!mexidos.size)return soVer?false:null;
+  for(const g of mexidos){const a=A[g];if(a.handles)a.handles=a.P.filter(q=>q.si!=null);}
+  return {antes,mexidos,ganho};
+}
 function geraDesign(base,p,tipo,anc,bermas,trava,retornos,externo=true,entrada=null,antesDaSaida=null,destinoDoFilho=null){
   const config=bermas?._rampas;
-  const finaliza=d=>ligaPesEntreLances(d,p,tipo,trava,externo);
+  const finaliza=(d,gravado=false)=>{
+    const pronto=ligaPesEntreLances(d,p,tipo,trava,externo);
+    if(bermas?._edicaoLivre?.parametrico===false)return pronto;      // o desenho editado à mão continua como foi gravado
+    const certo=taludesDentroDoProjeto(pronto,p,tipo,Array.isArray(trava)?trava:(trava?[trava]:[]),antesDaSaida,gravado&&'abrir');
+    return certo===pronto?pronto:Object.assign(pronto,certo);
+  };
   if(!config)return finaliza(geraComLinhasEditadas(base,p,tipo,anc,bermas,trava,retornos,externo,entrada,antesDaSaida));
   const chave=JSON.stringify(config),livre=bermas._edicaoLivre;
   /* A versão sobe quando o traçado das partidas muda: o desenho gravado com a versão antiga é refeito ao
@@ -9408,7 +9752,21 @@ function geraDesign(base,p,tipo,anc,bermas,trava,retornos,externo=true,entrada=n
   if(livre && mesmaPrincipal && [chaveAtual,chaveBase,chaveAlternada].includes(livre.chave)){
     if(p.rampaOn && livre.chave===chaveAtual && livre.design.chavePartidas===chave && (livre.design.concordanciasDePartida===versaoPartidas ||
        livre.parametrico && VERSOES_DA_RECEITA.includes(livre.design.concordanciasDePartida) && VERSOES_DA_RECEITA.includes(versaoPartidas)))   // congelar ou descongelar não refaz o desenho
-      return finaliza(JSON.parse(JSON.stringify(livre.design)));
+    {
+      const gravado=finaliza(JSON.parse(JSON.stringify(livre.design)),true),falta=livre.parametrico && faltaNasFaces(gravado,p)?.falta||0;
+      if(falta<=.35)return gravado;      // (até aí o arrasto aceita, ver faltaAceita)
+      /* O desenho gravado tem um talude acima do ângulo do projeto (a reta atrás da saída cortava o canto da linha de
+         partida, ver aplicaInicioInterno): ele é refeito dos mesmos dados, e fica o refeito quando aperta menos. O que
+         já está na medida abre exatamente como foi gravado. */
+      const {_edicaoLivre,...dados}=bermas;let refeito=null;
+      try{refeito=geraDesign(base,p,tipo,anc,dados,trava,retornos,externo,entrada,antesDaSaida,destinoDoFilho);}catch(e){refeito=null;}
+      if(refeito?.aneis?.length!==gravado.aneis.length || (faltaNasFaces(refeito,p)?.falta||0)>=falta-.05 ||
+        rampaForaDaMedida(refeito,p,tipo).falta>rampaForaDaMedida(gravado,p,tipo).falta+.02)
+        return taludesDentroDoProjeto(gravado,p,tipo,Array.isArray(trava)?trava:(trava?[trava]:[]),antesDaSaida,true);      // (o refeito não serve: recua só o degrau apertado)
+      // o refeito passa a ser o gravado: congelar ou descongelar depois não o refaz de outro jeito
+      if(refeito.chavePartidas===chave && refeito.concordanciasDePartida===versaoPartidas)livre.design=JSON.parse(JSON.stringify(refeito));
+      return refeito;
+    }
     const fundo=separaPartidasDoModelo(JSON.parse(JSON.stringify(livre.design)));
     if(!prm.rampaOn && fundo.corredores.length){
       restauraBancadasSemRampa(fundo,[{de:0,ate:Infinity}],base,prm,tipo,anc,ajustes,trava,externo);
@@ -9524,7 +9882,26 @@ function tetoDoArcoDoLance(P,cum,per,s0,dir,Lalvo,D){
   return teto;
 }
 function geraDesignUnitario(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno=true, entradaHerdada=null,antesDaSaida=null){
-  const d=geraDesignCompleto(base0,p,tipo,anc0,bermas,trava,retornos,acessoExterno,entradaHerdada);
+  let d=geraDesignCompleto(base0,p,tipo,anc0,bermas,trava,retornos,acessoExterno,entradaHerdada);
+  /* Um talude acima do ângulo do projeto: o traçado é tentado de novo com a reta que cabe no talude (aplicaInicioInterno) e
+     com a pista afastada nas curvas (faixaCorredorInt). Só fica o que melhora o talude sem mudar largura nem inclinação da
+     rampa; o desenho que já sai na medida não passa por aqui. */
+  if(p.rampaOn && d.corredores?.length && !retaNoTalude && !pistaNoTalude){
+    const mede=x=>{const m={faces:faltaNasFaces(x,p)?.falta||0,pista:rampaForaDaMedida(x,p,tipo).falta,largura:0,greide:0};
+      for(const c of medidaDosLances(x))if(c){m.largura=Math.max(m.largura,p.rampaL-c.lo);m.greide=Math.max(m.greide,Math.abs(c.greide-p.rampaG));}return m;};
+    const refaz=()=>{try{return geraDesignCompleto(base0,p,tipo,anc0,bermas,trava,retornos,acessoExterno,entradaHerdada);}catch(e){return null;}};
+    let m=mede(d);
+    const fica=(x,qual)=>{
+      if(x?.aneis?.length!==d.aneis.length || x.corredores?.length!==d.corredores.length)return false;
+      const n=mede(x),outra=qual==='faces'?'pista':'faces';
+      if(n[qual]>m[qual]-.05 || n[outra]>m[outra]+.05 || n.largura>m.largura+.05 || n.greide>m.greide+.05)return false;
+      d=x;m=n;return true;
+    };
+    try{
+      if(m.faces>.3){retaNoTalude=true;if(!fica(refaz(),'faces'))retaNoTalude=false;}
+      if(m.pista>.05){pistaNoTalude=true;fica(refaz(),'pista');}
+    }finally{retaNoTalude=pistaNoTalude=false;}
+  }
   const faixaAntiga=!p.rampaOn && d.semEntradaDeRampa && bermas?._edicaoLivre && !d.bancadasSemRampa;
   const faixas=faixaAntiga?[{de:0,ate:Infinity}]:bermas?._semRampa;
   const resultado=aplicaFaixasSemRampa(d,faixas,p,retornos,(design,intervalos)=>{
@@ -10876,22 +11253,37 @@ function alternaRetornoNaChegada(hit){
   if(!filho)return false;
   const o=objs[filho],numero=numeroDaPista(hit.c);
   const remover=o.retornoDaChegada?.numero===numero;
+  // como nos outros lances: quem tira o retorno é o toque na curva
+  if(remover && !hit.c.gancho){mostraNota('A rampa já vira no fim deste lance. Para tirar o retorno, toque na curva.');return true;}
   const prm=o.prm||parametrosDe(filho);
   if(!remover){
     const ensaio=patamarNaChegada(filho,numero,prm.raioMin);
     if(ensaio.erro){mostraNota('Retorno: '+ensaio.erro,true);return true;}
   }
-  const anterior=o.retornoDaChegada,ativo=blocoAtivo;
+  const anterior=o.retornoDaChegada,ativo=blocoAtivo,refazer=histRedo.slice(),bermas=o.bermas;
+  // nenhum talude passa do ângulo do projeto por causa do retorno, aqui também, e os retornos de cima ficam nos lances deles
+  const deCima=blocosDeCima.guarda(o.paiDe,filho),limpa=remover?null:receitaSemRecorte(filho);
   marcaHistorico();
   o.retornoDaChegada=remover?null:{numero,ligadaAntes:anterior?.ligadaAntes??prm.rampaOn};
   o.prm={...prm,rampaOn:remover?anterior.ligadaAntes:true};
-  blocoAtivo=filho;blocoParaPainel();regen();
-  if(!remover && !o.design?.corredores.some(c=>c.retornoNaChegada)){
-    const motivo=o.erro||'A curva não cabe nesta bancada.';
-    o.retornoDaChegada=anterior;o.prm=prm;blocoAtivo=ativo;blocoParaPainel();regen();mostraNota(motivo,true);return true;
+  blocosDeCima.prende(deCima);blocoAtivo=filho;blocoParaPainel();regen();
+  const virou=()=>!!o.design?.corredores.some(c=>c.retornoNaChegada);
+  let falta=remover||virou()?blocosDeCima.confere(deCima):null;
+  if(limpa && (falta || !virou())){
+    blocosDeCima.prende(deCima);const r=o.bermas._rampas;o.bermas={...limpa,...(r?{_rampas:r}:{})};regen();falta=virou()?blocosDeCima.confere(deCima):null;
   }
-  mostraNota(remover?'Retorno removido.':'Retorno na chegada de R'+numero+
-    (parametrosDe(filho).H>0?' · a rampa continua pela saída da curva.':' · aumente o nº de bancadas para continuar da saída.'));
+  if(remover && falta){      // tirar sempre tira
+    blocosDeCima.solta(deCima);regen();mostraNota('Retorno removido.');return true;
+  }
+  if(!remover && (falta || !virou())){
+    const motivo=falta?'Retorno não aplicado — com ele '+falta+(/bloco seguinte/.test(falta)?'.':' no bloco seguinte.'):o.erro||'A curva não cabe nesta bancada.';
+    blocosDeCima.solta(deCima);
+    o.bermas=bermas;o.retornoDaChegada=anterior;o.prm=prm;blocoAtivo=ativo;blocoParaPainel();regen();
+    histUndo.pop();histRedo.push(...refazer);atualizaBotoesHist();mostraNota(motivo,true,falta?9000:0);return true;
+  }
+  blocosDeCima.conclui(deCima);const sairam=deCima.flatMap(g=>g.sairam);
+  mostraNota((remover?'Retorno removido.':'Retorno na chegada de R'+numero+
+    (parametrosDe(filho).H>0?' · a rampa continua pela saída da curva.':' · aumente o nº de bancadas para continuar da saída.'))+sairamRetornos(sairam),sairam.length>0,sairam.length?12000:0);
   return true;
 }
 function entradaHerdadaDoBloco(k,pk,D=objs[objs[k]?.paiDe]?.design){
@@ -12899,31 +13291,28 @@ function aoPressionar(e,semBotoes){
   }else if(ferramenta==="retorno"){
     /* RETORNO (20/12/2026): toca-se no LANCE em que a rampa deve retornar. Ela vira no fim desse lance, no
        patamar da bancada, e dali para cima (para baixo, na cava) segue no sentido contrário. Tocar no gancho —
-       ou de novo no ponto marcado — remove o retorno. Vale para a rampa principal e para cada rota (R1, R2…). */
-    const hit=rampaNoPonto(q,foiToque(e)?15:9),o=hit && objs[hit.k],rota=o?.bermas?._rampas?.itens.find(r=>r.id===hit.c.idPartida);
+       ou de novo no ponto marcado — remove o retorno. Vale para a rampa principal e para cada rota (R1, R2…).
+       (o lance de volta passa ao lado da marca do anterior: tocar nele marca nele, não tira o retorno do outro;
+       com o desenho visto de longe, 14 px cobriam o lance inteiro: a marca vale até 15 m) */
+    const hit=lanceDoRetorno(rampaNoPonto(q,foiToque(e)?15:9),q),o=hit && objs[hit.k],rota=o?.bermas?._rampas?.itens.find(r=>r.id===hit.c.idPartida);
     if(alternaRetornoNaChegada(hit))return;
     if(hit && (rota || hit.c.idPartida==null)){
       const pontos=rota ? (rota.retornos??=[]) : (o.retornos??=[]), nome=rota ? ' de R'+rota.id : '';
-      const daRampa=c=>c.gancho && (rota ? c.idPartida===rota.id : c.idPartida==null);
-      const ganchos=()=>(objs[hit.k].design?.corredores||[]).filter(daRampa).length;
       let i=hit.c.gancho && pontos[hit.c.indiceDoRetorno] ? hit.c.indiceDoRetorno : -1;
-      if(i<0) i=pontos.findIndex(p=>Math.hypot(p.x-q.x,p.y-q.y)*escala<14);
-      marcaHistorico();
+      if(i<0) i=pontos.findIndex((p,j)=>Math.hypot(p.x-q.x,p.y-q.y)<Math.min(14/escala,15) && lanceDaMarca(o.design,{i:j,id:rota?rota.id:null})?.c===hit.c);
+      if(i>=0){ marcaHistorico(); if(rota) o.idPartidaAtiva=rota.id;
+        const l=lanceDaMarca(o.design,{i,id:rota?rota.id:null}),r=l?marcaRetornoNoLance(hit.k,rota?rota.id:null,l.c,q,i):(pontos.splice(i,1),regen(),{sairam:[]});
+        mostraNota('Retorno'+nome+' removido.'+sairamRetornos(r.sairam),r.sairam.length>0,r.sairam.length?12000:0); return; }
+      if(jaViraNoFim(hit)){ mostraNota('A rampa já vira no fim deste lance. Para tirar o retorno, toque na curva.'); return; }
+      const refazer=histRedo.slice();marcaHistorico();
       if(rota) o.idPartidaAtiva=rota.id;
-      if(i>=0){ pontos.splice(i,1); regen(); mostraNota('Retorno'+nome+' removido.'); return; }
-      const antes=ganchos(), ce=hit.c.centro,
-        trilha=ce.reduce((a,b)=>Math.hypot(b.x-q.x,b.y-q.y)<Math.hypot(a.x-q.x,a.y-q.y)?b:a);
-      pontos.push({x:trilha.x,y:trilha.y});
-      regen();
-      if(ganchos()>antes){
-        const raio=(objs[hit.k].design.avisos||[]).find(s=>s.includes('retorno') && s.includes('raio interno de'));
-        mostraNota('Retorno'+nome+' marcado: a rampa vira no fim deste lance e segue no sentido contrário.'+
-          (raio ? '<br>'+raio.replace(/^R\d+ · /,'').replace(/^retorno( \d+)?: r/,'R') : ''));
+      const r=marcaRetornoNoLance(hit.k, rota?rota.id:null, hit.c, q);
+      if(r.ok){
+        mostraNota('Retorno'+nome+' marcado: a rampa vira no fim deste lance e segue no sentido contrário.'+(r.raio ? '<br>'+r.raio : '')+
+          sairamRetornos(r.sairam), r.sairam.length>0, r.sairam.length?12000:0);
       }else{
-        // não coube: a marca não fica (deixaria um aviso permanente sem nada desenhado)
-        const motivo=(objs[hit.k].design?.avisos||[]).find(s=>s.includes('retorno') && (s.includes('não aplicado') || s.includes('fora do alcance')));
-        pontos.pop(); regen();
-        mostraNota(motivo ? motivo.replace(/^R\d+ · /,'').replace(/^retorno( \d+)? /,'Retorno ') : 'Retorno não aplicado neste lance.', true, 9000);
+        histUndo.pop();histRedo.push(...refazer);atualizaBotoesHist();      // nada mudou: não há o que desfazer
+        mostraNota(r.motivo ? 'Retorno '+r.motivo : 'Retorno não aplicado neste lance.', true, 9000);
       }
       return;
     }

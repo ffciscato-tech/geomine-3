@@ -18,8 +18,8 @@ const ctx={window:{ClipperLib:require('../../../vendor/clipper.js')}};vm.createC
 vm.runInContext('const cv={addEventListener(){},classList:{add(){},remove(){}},setPointerCapture(){}};'
   +'const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));const rad=g=>g*Math.PI/180;const fmt=(n,c=1)=>(isFinite(n)?n:0).toFixed(c);'
   +'const anelDaGeracao=(d,g)=>(d && d.aneis && d.aneis[d.aneis.length-1-g]) || null;'
-  +linhaDe('travaExplicita')
-  +['anelDeBancadaValido','contornoSeCruza','bancadaContida','deslocaCotaEdicaoLivre','atualizaMedidasDasBancadas','chaveEdicaoLivre','linhaDePartida'].map(corpoDe).join('')
+  +linhaDe('travaExplicita')+linhaDe('distAoTracado')
+  +['anelDeBancadaValido','contornoSeCruza','bancadaContida','deslocaCotaEdicaoLivre','atualizaMedidasDasBancadas','chaveEdicaoLivre','linhaDePartida','faltaNasFaces','abreFacesFechadas','rampaForaDaMedida','medidaDosLances','desvioEntreLinhas','linhasDeBancadaValidas'].map(corpoDe).join('')
   +fonte.slice(i0,f0+3)+';this.api={geraDesign,distAoAnel,dentroDe};',ctx,{filename:'motor-da-cava.js'});
 const G=ctx.api;
 
