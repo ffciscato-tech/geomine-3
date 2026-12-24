@@ -19,7 +19,7 @@ const GM_BATCH_FORMATS={
   png:{label:'PNG da prévia + PGW',ext:'png',family:'image',crs:'source'}
 };
 const GM_BATCH_DEFAULT_FORMAT={vector:'shp',raster:'tif',image:'png'};
-const GM_BATCH_SAFE_SHP_CRS=['EPSG:4326','EPSG:4674','EPSG:4618','EPSG:3857','EPSG:29101'];
+const GM_BATCH_SAFE_SHP_CRS=['EPSG:4326','EPSG:4674','EPSG:4618','EPSG:3857','EPSG:29101','EPSG:5880'];
 for(let zone=18;zone<=25;zone++)GM_BATCH_SAFE_SHP_CRS.push('EPSG:'+(31960+zone),'EPSG:'+(29170+zone),'EPSG:'+(22500+zone),'EPSG:'+(32600+zone),'EPSG:'+(32700+zone));
 for(let zone=18;zone<=22;zone++)GM_BATCH_SAFE_SHP_CRS.push('EPSG:'+(31954+zone));
 const GM_BATCH_WEB_MERCATOR_WKT='PROJCS["WGS 84 / Pseudo-Mercator",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Mercator_1SP"],PARAMETER["central_meridian",0],PARAMETER["scale_factor",1],PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["metre",1],AXIS["Easting",EAST],AXIS["Northing",NORTH]]';
@@ -358,7 +358,7 @@ function gmBatchPrjText(crs){
   if(code>=22518&&code<=22525)return gmBatchUtmWKT('Corrego Alegre 1970-72',GM_BATCH_CORREGO_WKT,code-22500,true);
   if(code>=32601&&code<=32660)return gmBatchUtmWKT('WGS 84',GM_BATCH_WGS84_WKT,code-32600,false);
   if(code>=32701&&code<=32760)return gmBatchUtmWKT('WGS 84',GM_BATCH_WGS84_WKT,code-32700,true);
-  if(normalized==='EPSG:29101')return `PROJCS["SAD69 / Brazil Polyconic",${GM_BATCH_SAD69_WKT},PROJECTION["Polyconic"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",-54],PARAMETER["false_easting",5000000],PARAMETER["false_northing",10000000],UNIT["metre",1]]`;
+  if(normalized==='EPSG:29101'||normalized==='EPSG:5880')return `PROJCS["${code===5880?'SIRGAS 2000':'SAD69'} / Brazil Polyconic",${code===5880?GM_BATCH_SIRGAS_WKT:GM_BATCH_SAD69_WKT},PROJECTION["Polyconic"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",-54],PARAMETER["false_easting",5000000],PARAMETER["false_northing",10000000],UNIT["metre",1]]`;
   throw Object.assign(new Error('Não há definição WKT segura para '+(normalized||'o CRS da camada')),{code:'UNSUPPORTED_CRS_WKT'});
 }
 function gmBatchMercatorPoint(lng,lat){

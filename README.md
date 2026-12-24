@@ -3392,6 +3392,10 @@ Shapefiles em WGS84 e SAD69 do QGIS e do ArcGIS (testes em
 - **Policônica do Brasil (SAD69) e Web Mercator** são lidas pelo que são, nos
   dois formatos; antes viravam latitude/longitude. Uma projeção em metros que o
   GeoMine não conhece nunca é lida como latitude/longitude.
+- **Policônica do Brasil em SIRGAS 2000 (EPSG:5880)**, das bases atuais do IBGE:
+  não existia no GeoMine e era lida como SIRGAS geográfica, a milhares de
+  quilômetros. Agora é lida, gravada (avulsa, em lote e no projeto do QGIS) e está
+  na lista de sistemas, como a de SAD69 (EPSG:29101).
 - **Conversão na entrada** (`addLayer`, parte 05): SAD69 geográfica sai do
   próprio datum, e não do WGS84 (dezenas de metros de diferença); Web Mercator
   entra no sistema do projeto, porque nela áreas e comprimentos são distorcidos.

@@ -214,6 +214,9 @@ for(let z=18; z<=22; z++){
    UTM produz o clássico deslocamento de quilômetros com a forma preservada. */
 CRS_LABELS['EPSG:29101']='SAD69 / Policônica (IBGE)';
 CRS_DEFS['EPSG:29101']='+proj=poly +lat_0=0 +lon_0=-54 +x_0=5000000 +y_0=10000000 +ellps=aust_SA +towgs84=-66.87,4.37,-38.52,0,0,0,0 +units=m +no_defs';
+// A mesma projeção em SIRGAS 2000, das bases atuais do IBGE.
+CRS_LABELS['EPSG:5880']='SIRGAS 2000 / Policônica (IBGE)';
+CRS_DEFS['EPSG:5880']='+proj=poly +lat_0=0 +lon_0=-54 +x_0=5000000 +y_0=10000000 +ellps=GRS80 +units=m +no_defs';
 /* Arquivos reabertos podem trazer o EPSG WGS84/UTM no TIFF, sem um .prj
    importado nesta sessão. Registrar as definições EPSG antes de montar a
    cena; não trocar o CRS da fonte pelo CRS do projeto. Ficam em CRS_DEFS, que
@@ -293,7 +296,9 @@ function guessCRSfromPRJ(prj){
      ArcGIS gravam (SAD_1969, GCS_South_American_1969, WGS_1984). projetado: o
      sistema está em metros; sem fuso UTM ele não é a geográfica do datum. */
   const sad69=/SAD[_ ]?(19)?69|SOUTH[_ ]AMERICAN[_ ](DATUM[_ ])?1969/.test(p),
-    wgs84=/WGS[_ ]?(19)?84/.test(p), projetado=/PROJC(S|RS)\s*\[/.test(p);
+    wgs84=/WGS[_ ]?(19)?84/.test(p), projetado=/PROJC(S|RS)\s*\[/.test(p),
+    // Policônica do Brasil: meridiano central -54
+    policonica=/POLYCONIC/.test(p)&&/CENTRAL[_ ]MERIDIAN"\s*,\s*-54(\.0*)?\s*\]/.test(p);
   if(zone&&prjFusoNorte(p)){
     if(/SIRGAS/.test(p))return crsConhecido('EPSG:'+crsSirgasNorte(zone));
     if(sad69)return crsConhecido('EPSG:'+(29150+zone));
@@ -304,13 +309,13 @@ function guessCRSfromPRJ(prj){
      no lugar certo. */
   if(/SIRGAS/.test(p)){
     if(zone) return 'EPSG:'+(31960+zone);
-    return 'EPSG:4674';
+    if(!projetado) return 'EPSG:4674';
+    return policonica?'EPSG:5880':null;
   }
   if(sad69){
     if(zone) return 'EPSG:'+(29170+zone);
     if(!projetado) return 'EPSG:4618';
-    // Policônica do Brasil: meridiano central -54
-    return /POLYCONIC/.test(p)&&/CENTRAL[_ ]MERIDIAN"\s*,\s*-54(\.0*)?\s*\]/.test(p)?'EPSG:29101':null;
+    return policonica?'EPSG:29101':null;
   }
   if(/CORREGO|CÓRREGO/.test(p)){ if(zone) return 'EPSG:'+(22500+zone); }
   if(wgs84){

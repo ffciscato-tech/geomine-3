@@ -4387,7 +4387,7 @@ window.alagisDiagnosticaCRS=function(L){
   } else if(x0>2800000&&x1<7300000&&y0>6000000&&y1<10600000){
     /* Brasil inteiro na Policônica: E 2,8–7,3 mi (lon_0 −54, x_0 5 mi) e
        N 6,0–10,6 mi (y_0 10 mi). A faixa não colide com UTM (E < 0,9 mi). */
-    d.sugest.push('faixa da POLICÔNICA do IBGE — experimente EPSG:29101 (SAD69 / Policônica)');
+    d.sugest.push('faixa da POLICÔNICA do IBGE — experimente EPSG:5880 (SIRGAS 2000 / Policônica) ou EPSG:29101 (SAD69 / Policônica)');
   } else if(x0>100000&&x1<900000){
     /* E de UTM não diz o fuso — qualquer zona tem a mesma faixa. Quem diz é a
        REGIÃO do trabalho: o fuso é sugerido pelo centro do mapa atual. */

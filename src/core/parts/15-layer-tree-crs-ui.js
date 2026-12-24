@@ -6,7 +6,7 @@ function fillCRSSelect(sel, current){
   const groups={'Geográficas':[],'SIRGAS 2000 / UTM':[],'SAD69 / UTM':[],'Córrego Alegre / UTM':[],'WGS84 / UTM':[]};
   Object.keys(CRS_LABELS).forEach(code=>{
     const lb=CRS_LABELS[code];
-    const g = lb.includes('SIRGAS 2000 / UTM')?'SIRGAS 2000 / UTM'
+    const g = lb.includes('SIRGAS 2000 /')?'SIRGAS 2000 / UTM'
       :lb.includes('SAD69')?'SAD69 / UTM':lb.includes('Córrego')?'Córrego Alegre / UTM'
       :lb.includes('WGS84 / UTM')?'WGS84 / UTM':'Geográficas';
     groups[g].push([code,lb]);
