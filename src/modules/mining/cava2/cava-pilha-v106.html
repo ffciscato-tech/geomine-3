@@ -1953,7 +1953,7 @@ function linhasDaTela(k){
       if(vale() && naMedida(d,D,k)){r={linhas:L,desvio:e,adotado:true,semRetornos:sumiu};break;}
     }
   }
-  if(!r){const q=linhasDoTorto(k,c)||manual&&linhasDoLimite(k,c);if(q){d=q.d;e=desvio(d);r={linhas:q.linhas,desvio:e,adotado:true,refeito:q.t,desenho:d};}}
+  if(!r){const q=linhasDoTorto(k,c)||manual&&dividido(k)&&linhasDoLimite(k,c);if(q){d=q.d;e=desvio(d);r={linhas:q.linhas,desvio:e,adotado:true,refeito:q.t,desenho:d};}}
   if(r && (r.refeito || rampaPrincipal(p,o.bermas)))anotaSemRampa(D.aneis,d.aneis.map(linhaSemRampa));
   linhasDaTela.ultimo=r?(r.adotado?'adotado ':'receita ')+e.toFixed(2):'não reproduz '+e.toFixed(2);
   linhasDoDesenho.set(k,{D,ass,pai,r});
@@ -1981,7 +1981,8 @@ function editaNaReceita(D,S,R,N,t){
 }
 /* DO LIMITE (24/12/2026, DCE dividido). O arrasto antigo de um desenho dividido deixava para trás a passagem da rampa, ou
    dentes ao lado da chegada dela com o talude mais íngreme que o do projeto. Se tudo o que difere está ali (ou o desenho
-   da tela já estava fora da medida), as linhas são as que a receita tira do limite, que é a linha que a pessoa desenhou. */
+   da tela já estava fora da medida), as linhas são as que a receita tira do limite, que é a linha que a pessoa desenhou.
+   Vale só para o desenho dividido: o desenho inteiro continua como era. */
 function linhasDoLimite(k,{o,D,n,p}){
   const A=D.aneis.slice().reverse(),faces=facesCongeladas(k),d=geraDasLinhas(k,o,{});
   if(!d || !mesmasBancadas(d,D) || !linhasDeBancadaValidas(d) || assinaturaDaPista(d).join('|')!==assinaturaDaPista(D).join('|') || !naMedida(d,D,k))return null;
