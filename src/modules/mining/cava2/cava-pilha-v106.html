@@ -6119,6 +6119,27 @@ function apoioAtrasDoCanto(P,C,B,v){
   }
   return apoio;
 }
+/* A RETA SÓ TIRA DA LINHA A CUNHA QUE A LARGURA DA PISTA EXPLICA (24/12/2026: "tem que ser resolvido para
+   todos os demais problemas da rampa … para todas as outras possíveis configurações, não somente para essa").
+   Atrás da saída a linha pode abrir-se para fora — um canto reentrante, a boca de um lobo do desenho. A reta
+   deixa então de reencontrá-la ali e só a cruza do outro lado da reentrância: um atalho de dezenas ou centenas
+   de metros que cortava o desenho (pé 70 de uma DCE com a 2ª rampa: 68 m fora do traçado, e as linhas de dentro
+   iam atrás; um arrasto de centímetros fazia o atalho aparecer e sumir). O trecho da linha que a reta substitui
+   (do arco s1 ao arco s2, no sentido `dir`) tem de ficar a até `lim` do caminho novo; senão a reta não serve e
+   vale a tentativa seguinte, medida ao longo da linha. Num contorno convexo isso é sempre verdade. */
+function retaJuntoDaLinha(P,C,dir,s1,s2,caminho,lim){
+  const per=C.at(-1),arco=s=>((dir*(s-s1))%per+per)%per,trecho=arco(s2);
+  if(trecho>=per/2)return false;
+  const L=[pontoNoArco(P,C,s1),...caminho,pontoNoArco(P,C,s2)];
+  // (distância de um ponto ao caminho aberto; o gerador não depende de nada de fora dele)
+  const longe=q=>{let m=Infinity;
+    for(let i=0;i+1<L.length;i++){
+      const a=L[i],b=L[i+1],x=b.x-a.x,y=b.y-a.y,l=x*x+y*y,t=l?clamp(((q.x-a.x)*x+(q.y-a.y)*y)/l,0,1):0;
+      m=Math.min(m,Math.hypot(a.x+t*x-q.x,a.y+t*y-q.y));
+    }
+    return m;};
+  return P.every((q,i)=>arco(C[i])>trecho+1e-6 || longe(q)<=lim);
+}
 function partidaDoNovoBloco(P,corredor,guia,interior,aceita=null){
   if(!guia)return null;
   const {v,dir}=guia,A=corredor.borda1[0],C=cumulativo(P),per=C.at(-1),
@@ -6145,7 +6166,9 @@ function partidaDoNovoBloco(P,corredor,guia,interior,aceita=null){
     noLimite=distAoAnel(P,B)<.001 ? arcoMaisProximo(P,C,B).s : null;
   // `aceita` recebe o anel e a reta usada (do ponto em que ela começa até o canto de dentro da saída): quem
   // chama monta com ela as linhas de dentro e só fica com uma reta que todas acompanham
+  const folga=1.05*Math.max(w,Math.hypot(A.x-B.x,A.y-B.y))+.05;
   const tenta=s=>{
+    if(!retaJuntoDaLinha(P,C,dir,s,sA,[B,A],folga))return null;
     const out=anelAteSecaoDaPista(P,dir,s,sA,B,A);
     if(!out || !bancadaContida(out,P) || (interior && !bancadaContida(interior,out)))return null;
     return !aceita || aceita(out,pontoNoArco(P,C,s),B) ? out : null;
@@ -6204,6 +6227,8 @@ function abreBancadaNoInicio(P,boca,dir,W,tolInicio=.05){
   function liga(origem,s){
     const lo=Math.min(delta(s),0);
     if(hi<=lo || hi-lo>=per/2 || (sChegada>=lo-.01 && sChegada<=hi+.01))return null;
+    // (a mesma medida da linha de partida: a reta não atravessa uma reentrância da linha)
+    if(!retaJuntoDaLinha(P,C,dir,inicio.s+dir*lo,inicio.s+dir*hi,[origem,fimDaReta],1.05*W+.05))return null;
     return anelAteSecaoDaPista(P,dir,inicio.s+dir*lo,inicio.s+dir*hi,origem,fimDaReta);
   }
   // Ao contornar um canto, a paralela da bancada superior intercepta o
@@ -8172,7 +8197,7 @@ function editaPartidaNoPonto(q,tol,novaSobreMarca=false){
   const nome=tipoDe(k)==='cava'?'crista':'pé';
   ultimaEdicao='R'+id+(mover?' reposicionada':' iniciada')+(apoio.sobrePista?' na pista':nome==='pé'?' no pé':' na crista')+' da cota '+fmt(cotaAbsolutaDoDesign(z),2)+' m.';
   if(Number.isFinite(nova.cotaChegada))ultimaEdicao+=' Chegada na linha congelada da cota '+fmt(cotaAbsolutaDoDesign(nova.cotaChegada+(o.z0||0)),2)+' m.';
-  atualizaDicaSel();mostraNota(ultimaEdicao+(nova.pendente?(nova.motivo||' Aumente o número de bancadas para gerar a pista.'):' Toque em outra linha para adicionar uma rampa.'));
+  atualizaDicaSel();mostraNota(ultimaEdicao+(nova.pendente?(nova.motivo||' Aumente o número de bancadas para gerar a pista.'):' Para iniciar outra rampa, toque de novo na ferramenta de rampa.'));
   return true;
 }
 function previaDasPartidas(k,conf,prm=parametrosDe(k)){
@@ -8288,8 +8313,15 @@ cv.addEventListener('pointerup',e=>{
   if(!t || t.id!==e.pointerId)return;
   gestoPartida=null;
   if(ferramenta!=='rampa' || Math.hypot(e.offsetX-t.x,e.offsetY-t.y)>9)return;
-  editaPartidaNoPonto(S2W(e.offsetX,e.offsetY),(foiToque(e)?15:9)/escala,e.shiftKey || e.timeStamp-t.inicio>=550);
+  if(editaPartidaNoPonto(S2W(e.offsetX,e.offsetY),(foiToque(e)?15:9)/escala,e.shiftKey || e.timeStamp-t.inicio>=550))voltaAEditarDepoisDaRampa();
 });
+/* UMA RAMPA POR TOQUE NA FERRAMENTA (24/12/2026: "quando eu clico em editar vértice ou berma, ele cria uma rampa").
+   A ferramenta de rampa mostra as mesmas alças do Editar e ficava ligada depois de iniciar a rampa: o toque
+   seguinte, dado para arrastar um vértice ou uma berma, iniciava outra rampa naquele ponto. Agora, iniciada ou
+   movida a rampa, a ferramenta volta para Editar; para outra rampa, toca-se de novo na ferramenta. */
+function voltaAEditarDepoisDaRampa(){
+  if(ferramenta==='rampa')defineTool('editar');   // (a nota "R2 iniciada…" continua na tela)
+}
 cv.addEventListener('pointercancel',()=>{gestoPartida=null;});
 let toqueApagarRampa=null;
 
@@ -8522,8 +8554,8 @@ function combinaBancada(atual,nominal,pista,nucleo=null){
   }
   if(!nucleo&&mesmoTracado(atual,nominal))return alcas(pista);
   if(!C?.Clipper)throw Error('O cálculo dos contornos das rampas está indisponível.');
-  const diferenca=(s,c)=>{
-    const op=new C.Clipper(),out=[];op.PreserveCollinear=true;op.StrictlySimple=true;
+  const diferenca=(s,c,simples=true)=>{
+    const op=new C.Clipper(),out=[];op.PreserveCollinear=true;op.StrictlySimple=simples;
     op.AddPaths(s,C.PolyType.ptSubject,true);op.AddPaths(c,C.PolyType.ptClip,true);
     if(!op.Execute(C.ClipType.ctDifference,out,C.PolyFillType.pftNonZero,C.PolyFillType.pftNonZero))
       throw Error('Não foi possível combinar as bordas das rampas nesta bancada.');
@@ -8532,20 +8564,88 @@ function combinaBancada(atual,nominal,pista,nucleo=null){
   // Quantizar só depois de remover alças colineares. Na grade inteira, a
   // mesma reta com uma alça a mais poderia fechar uma segunda ilha estreita.
   const N=inteiro(quinasDoContorno(nominal)),S=inteiro(quinasDoContorno(pista)),A=inteiro(quinasDoContorno(atual));
-  let recorte=diferenca([N],[S]);
-  if(nucleo&&recorte.length)recorte=diferenca(recorte,[inteiro(nucleo)]);
-  if(!recorte.length)return atual;
-  const res=diferenca([A],recorte).filter(P=>{
-    // Duas arestas coincidentes podem fechar uma lasca de um passo ao
-    // arredondar coordenadas UTM. Medir a espessura na grade inteira.
+  const recorta=(A,N,S,simples=true)=>{
+    let recorte=diferenca([N],[S]);
+    if(nucleo&&recorte.length)recorte=diferenca(recorte,[inteiro(nucleo)]);
+    if(!recorte.length)return null;
+    return diferenca([A],recorte,simples).filter(P=>{
+      // Duas arestas coincidentes podem fechar uma lasca de um passo ao
+      // arredondar coordenadas UTM. Medir a espessura na grade inteira.
+      const per=P.reduce((l,a,i)=>{const b=P[(i+1)%P.length];return l+Math.hypot(b.X-a.X,b.Y-a.Y);},0);
+      return per>0 && 2*Math.abs(C.Clipper.Area(P))>2*per;
+    });
+  };
+  let res=recorta(A,N,S);
+  if(!res)return atual;
+  /* O RECORTE QUE VIRAVA FURO (24/12/2026: "tem que ser resolvido para todos os demais problemas da
+     rampa… para todas as outras possíveis configurações"). A pista sai da parede num ponto do MEIO de um
+     lado; arredondado para a grade, esse ponto fica um passo para dentro ou para fora da reta. Com as duas
+     pontas do recorte um passo para dentro, o recorte deixava de tocar a linha do desenho: em vez de um
+     entalhe, a diferença devolvia a linha inteira com um furo colado nela — duas peças —, e a bancada
+     ficava sem recortar, com a pista passando por cima da crista e o talude ao lado dela uma largura de
+     pista mais íngreme. Caía ao acaso (a sorte do arredondamento): quase metade das posições de uma
+     segunda rampa, até num octógono. Só quando o recorte não sai numa peça só, os três contornos são
+     costurados (passam pelos MESMOS pontos da grade onde correm sobre a mesma reta, com 4 passos =
+     0,04 mm de tolerância) e o recorte é refeito; o que já saía certo continua saindo igual.
+     Com os lados coincidindo ponto a ponto, a passada "estritamente simples" da biblioteca ainda separa
+     a linha e o entalhe em duas peças que se tocam ao longo do lado; sem ela sai o entalhe numa peça só.
+     Essa peça só vale se não passar duas vezes pelo mesmo ponto (aí o desenho fica como estava).
+     A outra sobra é a LASCA: onde a linha do desenho e a linha nominal correm a centímetros uma da outra,
+     ficava do lado de fora do recorte uma tira da bancada com um ou dois centímetros de espessura e dezenas
+     de metros de comprimento — outra "segunda peça" que deixava a bancada sem recortar. Peça com menos de
+     5 cm de espessura média não é bancada nem furo: sai da conta, nas três tentativas. */
+  const costurados=new Set();
+  const semLascas=R=>R.filter(P=>{
     const per=P.reduce((l,a,i)=>{const b=P[(i+1)%P.length];return l+Math.hypot(b.X-a.X,b.Y-a.Y);},0);
-    return per>0 && 2*Math.abs(C.Clipper.Area(P))>2*per;
+    return 2*Math.abs(C.Clipper.Area(P))>=.05*esc*per;
   });
+  const umaPeca=R=>{const L=R&&semLascas(R);
+    return L?.length===1 && C.Clipper.Area(L[0])*C.Clipper.Area(A)>0 && new Set(L[0].map(q=>chave(q.X,q.Y))).size===L[0].length?L:null;};
+  if(res.length!==1 && umaPeca(res))res=umaPeca(res);
+  if(res.length!==1){
+    const tol=4,todos=[],rep=q=>{
+      let r=todos.find(t=>Math.abs(t.X-q.X)<=tol && Math.abs(t.Y-q.Y)<=tol);
+      if(!r){r={X:q.X,Y:q.Y};todos.push(r);}
+      return r;
+    };
+    const polis=[A,N,S].map(P=>P.map(rep).filter((q,i,L)=>q!==L[(i+L.length-1)%L.length]));
+    const [A2,N2,S2]=polis.map((P,k)=>{
+      const out=[];
+      for(let i=0;i<P.length;i++){
+        const a=P[i],b=P[(i+1)%P.length],dx=b.X-a.X,dy=b.Y-a.Y,l=Math.hypot(dx,dy),entre=[];
+        out.push(a);
+        for(const q of todos){
+          if(q===a || q===b || !(l>2*tol))continue;
+          const t=((q.X-a.X)*dx+(q.Y-a.Y)*dy)/l;
+          if(t>tol && t<l-tol && Math.abs((q.X-a.X)*dy-(q.Y-a.Y)*dx)/l<=tol)entre.push({t,q});
+        }
+        for(const {q} of entre.sort((u,v)=>u.t-v.t)){out.push(q);if(!k)costurados.add(chave(q.X,q.Y));}
+      }
+      return out;
+    });
+    if(A2.length>=3 && N2.length>=3 && S2.length>=3)res=umaPeca(recorta(A2,N2,S2))||umaPeca(recorta(A2,N2,S2,false))||res;
+  }
   // A interseção de pistas pode dividir o recorte em ilhas. Esta bancada
   // conserva o último contorno contínuo; as duas pistas possuem eixos próprios.
   if(res.length!==1)return atual;
-  let P=res[0].map(({X,Y})=>fontes.get(chave(X,Y))||{x:origem.x+X/esc,y:origem.y+Y/esc});
+  // (os pontos postos pela costura num lado do desenho só ficam onde viraram canto)
+  const reto=(a,b,c)=>{const ux=b.X-a.X,uy=b.Y-a.Y,vx=c.X-b.X,vy=c.Y-b.Y;
+    return ux*vx+uy*vy>0 && Math.abs(ux*vy-uy*vx)<=4*Math.max(Math.hypot(ux,uy),Math.hypot(vx,vy));};
+  const limpo=costurados.size?res[0].filter((q,i,L)=>!(costurados.has(chave(q.X,q.Y)) && reto(L[(i+L.length-1)%L.length],q,L[(i+1)%L.length]))):res[0];
+  let P=limpo.map(({X,Y})=>fontes.get(chave(X,Y))||{x:origem.x+X/esc,y:origem.y+Y/esc});
+  if(P.length<3)return atual;
   P=garanteCCW(P);
+  /* PONTA DE RETRAÇO NO RECORTE (24/12/2026: "tem que ser resolvido para todos os demais problemas da
+     rampa… para todas as outras possíveis configurações"). Onde a pista nova sai da parede em cima de um
+     canto que já era do desenho, o recorte na grade inteira deixava a aresta antiga inteira, ida e volta
+     sobre a mesma reta (uma ponta sem largura, de até um lado do desenho de comprimento). Não delimita
+     superfície, mas a linha continuava passando ali: o talude media uma largura de pista a menos na ponta
+     e a crista aparecia com um risco atravessando a pista — com duas rampas na mesma bancada isso caía em
+     quase metade das posições, até num octógono. Quando a ponta era justamente uma alça do desenho,
+     removeRetracosDaConcordancia a pulava; aqui ela sai antes de as alças serem repostas, e a alça vai
+     para o ponto mais próximo da linha, como as outras que a pista cobre. */
+  P=removeRetracosDaConcordancia(P.map(q=>({x:q.x,y:q.y})));
+  if(P.length<3)return atual;
   if(mesmoTracado(atual,P))return atual;
   return alcas(P);
 }
@@ -9048,6 +9148,59 @@ function geraComLinhasEditadas(base,p,tipo,anc,bermas,...resto){
   cadeiaSemRampa(base,p,tipo,anc,L);
   return geraDesignUnitario(base,{...p,sementesDaPartida:L},tipo,anc,bermas,...resto);
 }
+/* UMA RAMPA LOGO ACIMA (OU ABAIXO) DE OUTRA (24/12/2026: "para todas as outras possíveis configurações").
+   Cada rampa empurra para dentro, uma largura de pista, as linhas das bancadas seguintes no trecho por onde
+   passa. Quando um lance de OUTRA rampa corre nesse mesmo trecho, na bancada vizinha, ele foi traçado sem
+   contar com esse empurrão: a pista fica fora do lugar e o talude ao lado dela, mais íngreme (até uma largura
+   de pista). O desenho não esconde isso: diz qual rampa, em que cotas e quanto, para o início de uma delas
+   ser reposicionado. A medida é a mesma de rampaForaDaMedida (talude dos dois lados, estação por estação).
+   O mesmo aviso, sem falar de outra rampa, quando a rampa posta deixa o talude ao lado da própria pista mais
+   de 1 m apertado por outro motivo (topo ou bico estreito demais para a pista, por exemplo). */
+function taludeAoLadoDasPistas(d,p,tipo){
+  const tg=Math.tan(rad(p.face)),falta=new Map();if(!(tg>0))return falta;
+  const piso=tipo==='cava'?d.aneis[0]?.z:NaN,area=a=>Math.abs(areaAssinada(a.P)),nivel=z=>d.aneis.filter(a=>Math.abs(a.z-z)<1e-6);
+  for(const c of d.corredores||[]){
+    if(c.gancho || !c.borda1?.length || !c.borda2?.length || !c.centro?.length)continue;
+    const lo=Math.min(c.zIni,c.zFim),hi=Math.max(c.zIni,c.zFim),m=Math.min(c.borda1.length,c.borda2.length,c.centro.length);
+    if(hi-lo<1e-6 || Math.abs(lo-piso)<1e-6 || !nivel(lo).length || !nivel(hi).length)continue;
+    const zFora=tipo==='cava'?hi:lo,zDentro=tipo==='cava'?lo:hi;
+    const f=nivel(zFora).sort((a,b)=>area(a)-area(b))[0],t=nivel(zDentro).sort((a,b)=>area(b)-area(a))[0];
+    let pior={falta:0,q:null};
+    for(let i=0;i<m;i++){
+      const u=c.borda1[i],v=c.borda2[i],q=c.centro[i];if(!Number.isFinite(q.z))continue;
+      for(const [A,dh] of [[f,Math.abs(q.z-zFora)],[t,Math.abs(zDentro-q.z)]]){
+        if(dh<.3)continue;
+        const e=dh/tg-Math.min(distAoAnel(A.P,u),distAoAnel(A.P,v));if(e>pior.falta)pior={falta:e,q};
+      }
+    }
+    falta.set(c,pior);
+  }
+  return falta;
+}
+function avisoDeRampaSobreRampa(d,p,tipo,id,antes){
+  const depois=taludeAoLadoDasPistas(d,p,tipo),numero=c=>c.idPartida??c.numeroRampa??1,W=c=>c.larguraProjeto||p.rampaL;
+  const alcance=Math.abs(p.banco||0)/Math.tan(rad(p.face))+(p.berma||0);
+  let pior=null;
+  for(const [c,m] of depois){
+    const cresceu=m.falta-(antes.get(c)?.falta||0);
+    if(!(m.falta>1) || (antes.has(c)?cresceu<.5:numero(c)!==id))continue;
+    // só conta quando há mesmo um lance de outra rampa do lado de fora (bancadas de baixo na pilha, de cima
+    // na cava), nesse trecho: é dali que vem o empurrão, e ele vale para todas as bancadas seguintes
+    const lo=Math.min(c.zIni,c.zFim),hi=Math.max(c.zIni,c.zFim);
+    const outra=(d.corredores||[]).find(x=>{
+      if(x.gancho || !(x.poly?.length>=3) || numero(x)===numero(c) || (antes.has(c)?numero(x)!==id:numero(c)!==id))return false;
+      const salto=tipo==='cava'?Math.min(x.zIni,x.zFim)-hi:lo-Math.max(x.zIni,x.zFim);
+      return salto>-1e-6 && distAoAnel(x.poly,m.q)<(1+salto/Math.max(1e-6,Math.abs(p.banco||hi-lo)))*alcance+2.5*W(c);
+    });
+    if(!pior || Number(!!outra)-Number(!!pior.outra)>0 || !!outra===!!pior.outra && m.falta>pior.falta)pior={falta:m.falta,c,outra,lo,hi};
+  }
+  if(!pior)return null;
+  const a=numero(pior.c),quanto=fmt(pior.falta,1).replace('.',','),cotas='entre as cotas '+fmt(pior.lo,0)+' e '+fmt(pior.hi,0);
+  if(!pior.outra)return 'R'+id+' · '+cotas+' o talude ao lado da '+(a===id?'pista':'R'+a)+' fica '+quanto+
+    ' m mais apertado que o do desenho nesse trecho. Mova o início da rampa (ou diminua a largura dela) até este aviso sumir.';
+  return 'R'+id+' · um lance da R'+a+' corre no mesmo trecho de um lance da R'+numero(pior.outra)+', em outra bancada: '+cotas+
+    ' o talude ao lado da R'+a+' fica '+quanto+' m mais apertado que o do desenho. Mova o início de uma das duas rampas para os lances não ficarem um sobre o outro.';
+}
 function geraDesign(base,p,tipo,anc,bermas,trava,retornos,externo=true,entrada=null,antesDaSaida=null,destinoDoFilho=null){
   const config=bermas?._rampas;
   const finaliza=d=>ligaPesEntreLances(d,p,tipo,trava,externo);
@@ -9055,9 +9208,13 @@ function geraDesign(base,p,tipo,anc,bermas,trava,retornos,externo=true,entrada=n
   const chave=JSON.stringify(config),livre=bermas._edicaoLivre;
   /* A versão sobe quando o traçado das partidas muda: o desenho gravado com a versão antiga é refeito ao
      abrir. 20/12/2026 (9/8/7/6 → 13/12/11/10): a reta de concordância atrás da saída passou a ser a
-     mesma em todas as linhas — os desenhos gravados tinham ali talude e berma fora da medida. */
-  const versaoPartidas=livre?.parametrico===false && config.itens.length ? VERSAO_PARTIDAS_MANUAL : trava || destinoDoFilho || config.itens.some(r=>r.chegadaCongelada) ? 12 :
-    config.itens.length+Number(!!config.principal)>1 ? 11 : 10;
+     mesma em todas as linhas — os desenhos gravados tinham ali talude e berma fora da medida.
+     24/12/2026 (12/11/10 → 16/15/14): a reta não atravessa mais uma reentrância da linha e o lance completa o
+     comprimento em volta de um bico — os desenhos gravados com a rampa numa bancada podiam trazer o atalho reto
+     ou o lance encurtado. O desenho editado à mão (VERSAO_PARTIDAS_MANUAL) continua como foi gravado. */
+  const VERSOES_DA_RECEITA=[14,15,16];
+  const versaoPartidas=livre?.parametrico===false && config.itens.length ? VERSAO_PARTIDAS_MANUAL : trava || destinoDoFilho || config.itens.some(r=>r.chegadaCongelada) ? 16 :
+    config.itens.length+Number(!!config.principal)>1 ? 15 : 14;
   const prm={...p,...(config.opcoesPrincipal||{}),...(p.saidaDeRetorno?opcoesDaPista(p):{}),rampaOn:p.rampaOn && (config.principal||!!p.saidaDeRetorno)};
   const ajustes={...bermas};delete ajustes._rampas;
   const fixas=Array.isArray(trava)?trava:(trava?[trava]:[]);
@@ -9069,7 +9226,7 @@ function geraDesign(base,p,tipo,anc,bermas,trava,retornos,externo=true,entrada=n
   const chaveAlternada=chaveEdicaoLivre(base,{...p,rampaOn:!p.rampaOn},tipo,anc,retornos);
   if(livre && mesmaPrincipal && [chaveAtual,chaveBase,chaveAlternada].includes(livre.chave)){
     if(p.rampaOn && livre.chave===chaveAtual && livre.design.chavePartidas===chave && (livre.design.concordanciasDePartida===versaoPartidas ||
-       livre.parametrico && [10,11,12].includes(livre.design.concordanciasDePartida) && [10,11,12].includes(versaoPartidas)))   // congelar ou descongelar não refaz o desenho
+       livre.parametrico && VERSOES_DA_RECEITA.includes(livre.design.concordanciasDePartida) && VERSOES_DA_RECEITA.includes(versaoPartidas)))   // congelar ou descongelar não refaz o desenho
       return finaliza(JSON.parse(JSON.stringify(livre.design)));
     const fundo=separaPartidasDoModelo(JSON.parse(JSON.stringify(livre.design)));
     if(!prm.rampaOn && fundo.corredores.length){
@@ -9101,9 +9258,12 @@ function geraDesign(base,p,tipo,anc,bermas,trava,retornos,externo=true,entrada=n
         if(chegada)item.chegadaCongelada=guardaChegadaDaRampa(chegada);
       }
       try{
+        const antes=d.corredores.length?taludeAoLadoDasPistas(d,p,tipo):null;
         const marca=geraPartidaNaBancada(d,item,p,tipo,fixas,externo,antesDaSaida,true,ajustes._edicaoLivre?.parametrico===false);
         if(marca)d.partidasRampa.push(marca);
         else d.avisos.push('R'+item.id+' · A bancada de partida não tem lance disponível com estes parâmetros.');
+        const sobre=marca && antes && avisoDeRampaSobreRampa(d,p,tipo,item.id,antes);
+        if(sobre)d.avisos.push(sobre);
       }catch(e){d.avisos.push('R'+item.id+' · '+e.message);}
     }
   }
@@ -9140,6 +9300,26 @@ function ladoQueAcabou(aneis, p){
   return null;
 }
 
+/* QUANTO ARCO DA LINHA DE BASE UM LANCE PODE PEDIR (24/12/2026: "o ângulo, a largura e a inclinação da rampa nunca
+   mudam" · "para todas as outras possíveis configurações"). O greide vale no eixo da pista, que corre por dentro da
+   linha de base: em volta de um canto saliente (o bico de um lobo do desenho) o eixo é mais curto que a base — cada
+   canto tira dele 2·D·tan(θ/2), com D o afastamento da pista e θ o giro do canto. O teto era fixo, 1,35 × o comprimento
+   do lance: num bico que pedia 1,37 o lance parava antes e saía com 10,7 % numa rampa de 10 % ("rampa não cabe no
+   perímetro"), e daí em diante todo arrasto ao lado dela era recusado. Agora o teto soma o que os cantos salientes do
+   próprio arco tiram do eixo (com 10 % de folga), nunca menos que os 1,35 de antes nem mais que o dobro do lance. */
+function tetoDoArcoDoLance(P,cum,per,s0,dir,Lalvo,D){
+  const n=P.length,sg=areaAssinada(P)>=0?1:-1;
+  const tirado=ate=>{let f=0;
+    for(let i=0;i<n;i++){
+      const a=(((dir*(cum[i]-s0))%per)+per)%per;if(a<1e-6 || a>ate)continue;
+      const p0=P[(i+n-1)%n],p1=P[i],p2=P[(i+1)%n],ux=p1.x-p0.x,uy=p1.y-p0.y,vx=p2.x-p1.x,vy=p2.y-p1.y,cr=sg*(ux*vy-uy*vx);
+      if(cr>1e-12)f+=2*D*Math.tan(Math.min(Math.atan2(cr,ux*vx+uy*vy),2.6)/2);   // (canto reentrante: o eixo ganha, não perde)
+    }
+    return f;};
+  let teto=1.35*Lalvo;
+  for(let k=0;k<4;k++){const t=Math.min(2*Lalvo,Math.max(1.35*Lalvo,Lalvo+1.1*tirado(teto)));if(t<=teto+1e-6)break;teto=t;}
+  return teto;
+}
 function geraDesignUnitario(base0, p, tipo, anc0, bermas, trava, retornos, acessoExterno=true, entradaHerdada=null,antesDaSaida=null){
   const d=geraDesignCompleto(base0,p,tipo,anc0,bermas,trava,retornos,acessoExterno,entradaHerdada);
   const faixaAntiga=!p.rampaOn && d.semEntradaDeRampa && bermas?._edicaoLivre && !d.bancadasSemRampa;
@@ -9663,20 +9843,29 @@ function geraDesignCompleto(base0, p, tipo, anc0, bermas, trava, retornos, acess
          o trecho saía 6 % mais comprido (9,4 % numa rampa de 10 %) ou batia no teto sem precisar
          (13 % numa de 12 %). Tolerância de 0,1 % no comprimento: 12 % fica entre 11,99 e 12,01. */
       const compTrecho=q=>(q.corr.eixoL>0 ? q.corr.eixoL : compEixo(q.corr.centro));
+      const tetoL=tetoDoArcoDoLance(Sbase,cum,per,s0,dirAtual,Lalvo,dh+p.rampaL);
       {
         let melhorL=L, melhorF=f, melhorErr=Math.abs(compTrecho(f)-Lalvo);
-        for(let it=0; it<10; it++){
+        let aquem=null, alem=null;   // o maior arco que ainda mede menos que o pedido e o menor que já mede mais
+        for(let it=0; it<14; it++){
           const Lc=compTrecho(f);
           if(!(Lc>1)) break;
           const err=Math.abs(Lc-Lalvo);
           if(err<melhorErr){ melhorErr=err; melhorL=L; melhorF=f; }
           if(err/Lalvo<=(guiaChegada ? .00001 : .001)) break;
+          if(Lc<Lalvo){ if(!aquem || L>aquem.L) aquem={L,Lc}; }else if(!alem || L<alem.L) alem={L,Lc};
           // teto duplo: o arco disponível E um limite sobre o comprimento
           // nominal. Descontar o salto da costura deixou a correção alongar o
           // trecho sem freio e, em cava pequena, ele invadia a região pinçada
           // (24 cruzamentos na suíte). Se precisa de mais que isso, a rampa
           // realmente não cabe — e é o aviso que tem de aparecer, não o alongamento.
-          const L2=Math.min(L*Lalvo/Lc, 0.9*per, 1.35*Lalvo);
+          let L2=Math.min(L*Lalvo/Lc, 0.9*per, tetoL);
+          /* Em volta de um bico o eixo cresce mais depressa que o arco da base e o passo proporcional fica
+             pulando de um lado para o outro do pedido (139 → 135 → 138 → 136 m…): dez passos e o lance ainda
+             saía com 99 m. Depois do terceiro passo, com o pedido já cercado dos dois lados, o passo seguinte
+             cai entre os dois, na proporção do que falta. */
+          if(it>=3 && aquem && alem && aquem.L<alem.L && alem.Lc-aquem.Lc>1e-9)
+            L2=aquem.L+clamp((Lalvo-aquem.Lc)/(alem.Lc-aquem.Lc),.1,.9)*(alem.L-aquem.L);
           if(Math.abs(L2-L)<=(guiaChegada ? .0001 : .01)) break;
           L=L2;
           f=faixaCorredorInt(Sbase, wideIn, dh, p.rampaL, s0, L, dirAtual, z, zB, costura, LtA, niIni, null, guiaChegada);
@@ -9685,7 +9874,7 @@ function geraDesignCompleto(base0, p, tipo, anc0, bermas, trava, retornos, acess
           // Na chegada o comprimento de arco pertence à linha congelada.
           // Procurar a estação pelo comprimento real do eixo, inclusive
           // quando a próxima amostra passa para o outro lado de uma quina.
-          let baixo=Math.max(.01,melhorL*.9),alto=Math.min(.9*per,1.35*Lalvo,melhorL*1.1);
+          let baixo=Math.max(.01,melhorL*.9),alto=Math.min(.9*per,tetoL,melhorL*1.1);
           const ensaio=s=>faixaCorredorInt(Sbase,wideIn,dh,p.rampaL,s0,s,dirAtual,z,zB,costura,LtA,niIni,null,guiaChegada);
           for(let i=0;i<24 && alto-baixo>.00001;i++){
             const s=(baixo+alto)/2,q=ensaio(s),lc=compTrecho(q),err=Math.abs(lc-Lalvo);
@@ -9699,7 +9888,7 @@ function geraDesignCompleto(base0, p, tipo, anc0, bermas, trava, retornos, acess
            — o lance saía com 9,3 % ou 10,7 % numa rampa de 10 %. O fim agora para no meio desse trecho, onde o eixo
            mede o que tem de medir. */
         if(!guiaChegada && melhorErr>.002*Lalvo && voltas===0 && !(costura>=0 && costura<=1.4*Lalvo)){
-          const arcos=cum.slice(0,-1).map(s=>(((dirAtual*(s-s0))%per)+per)%per).filter(a=>a>.6*Lalvo && a<Math.min(.9*per,1.35*Lalvo));
+          const arcos=cum.slice(0,-1).map(s=>(((dirAtual*(s-s0))%per)+per)%per).filter(a=>a>.6*Lalvo && a<Math.min(.9*per,tetoL));
           for(const a of arcos){
             const ensaio=(s,canto)=>faixaCorredorInt(Sbase,wideIn,dh,p.rampaL,s0,s,dirAtual,z,zB,costura,LtA,niIni,null,null,canto==null?null:{canto,fracoes:[],it:0});
             if(!(compTrecho(ensaio(a-.002))<Lalvo && compTrecho(ensaio(a+.002))>Lalvo))continue;
@@ -11934,7 +12123,7 @@ const DICAS={
   cava:"clique para digitalizar o LIMITE EXTERIOR da cava (crista do topo) · clique no 1º ponto ou Enter para fechar · Backspace desfaz · Esc cancela",
   pilha:"clique para digitalizar o LIMITE EXTERIOR da pilha (pé no terreno) · clique no 1º ponto ou Enter para fechar · Backspace desfaz · Esc cancela",
   editar:"Arraste um vértice para movê-lo. Dois cliques ou toques no vértice apagam o ponto. O + insere um vértice. Para deslocar um limite congelado ou novo, arraste pelo segmento. Ctrl+Z desfaz.",
-  rampa:"toque em qualquer ponto de um pé da DCE ou de uma crista da cava ou sobre uma pista para adicionar uma rampa. Para criar outra no mesmo marcador, mantenha pressionado. Para mover uma partida, toque no R e depois na linha",
+  rampa:"toque em qualquer ponto de um pé da DCE ou de uma crista da cava ou sobre uma pista para iniciar uma rampa; iniciada a rampa, a ferramenta volta para Editar (para outra rampa, toque de novo nesta ferramenta). Para criar outra no mesmo marcador, mantenha pressionado. Para mover uma partida, toque no R e depois na linha",
   apagarRampa:"Toque na pista para apagar a rampa até as linhas congeladas mais próximas. Sem linha intermediária congelada, será apagada a rampa deste bloco.",
   retorno:"toque no lance, inclusive na chegada de um trecho encerrado · ela vira no fim desse lance (gancho plano) e segue no sentido contrário · o raio do painel é o raio INTERNO da curva · toque no gancho para remover",
   medir:"toque nos pontos para medir a distância · ↺ no painel Régua desfaz o último · Esc limpa · ✕ fecha a régua",
@@ -13685,7 +13874,7 @@ function finish(e){
   if(!known||pen!==null||e.type!=='pointerup'||!s||s.drag||s.multi||ferramenta==='mover')return;
   if(ferramenta==='rampa' && !maoTemp){
     const q=position(e);
-    editaPartidaNoPonto(S2W(q.x,q.y),15/escala,e.timeStamp-s.inicio>=550);
+    if(editaPartidaNoPonto(S2W(q.x,q.y),15/escala,e.timeStamp-s.inicio>=550))voltaAEditarDepoisDaRampa();
     return;
   }
   // Apenas o adaptador de entrada: desenho/seleção continuam nos comandos

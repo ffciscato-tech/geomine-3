@@ -481,6 +481,30 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   mexer num bloco não move o anterior; (4) o desenho que o arrasto antigo deixou
   deformado é refeito do limite no primeiro arrasto (`linhasDoLimite`), e o
   desfazer devolve. Teste: `cava2/cava-dividido-arrasto.test.cjs`.
+- **Segunda rampa numa bancada, em qualquer forma.** Pedidos de 24/12/2026
+  ("quando eu clico em editar vértice ou berma, ele cria uma rampa"; "tem que
+  ser resolvido para todos os demais problemas da rampa… para todas as outras
+  possíveis configurações, não somente para essa"). (1) A ferramenta de rampa
+  vale para UMA rampa: iniciada a rampa, volta para Editar
+  (`voltaAEditarDepoisDaRampa`); antes ficava ligada, com as mesmas alças do
+  Editar, e cada toque numa linha iniciava outra. (2) Atrás da saída, a reta de
+  concordância só tira a cunha que a largura da pista explica
+  (`retaJuntoDaLinha`): não atravessa mais uma reentrância do contorno com um
+  lado reto de dezenas ou centenas de metros. (3) O lance completa o comprimento
+  em volta de um bico: o teto do arco cresce com o giro dos cantos
+  (`tetoDoArcoDoLance`) e o passo do ajuste não oscila mais. (4) A bancada é
+  recortada pela pista em toda posição (`combinaBancada`): sai a ponta de linha
+  sem largura, o recorte que virava furo é refeito com os contornos costurados e
+  a lasca de centímetros não conta como segunda peça — antes, quase metade das
+  posições ficava com o talude uma largura de pista mais íngreme, ao acaso do
+  arredondamento. (5) O que ainda não cabe é dito (`avisoDeRampaSobreRampa`):
+  quando um lance de uma rampa corre no mesmo trecho de um lance da outra, em
+  outra bancada, o desenho avisa a rampa, as cotas e quantos metros o talude ao
+  lado da pista ficou apertado. **Pendente:** traçar as duas rampas juntas,
+  bancada por bancada, para esse caso sair na medida em vez de avisado. A versão
+  do traçado das partidas subiu (14/15/16): o desenho gravado com a antiga é
+  refeito ao abrir. Teste: `cava2/cava-rampa-adicional.test.cjs` (falha na
+  versão de 24/12 08h51).
 - **A interseção acompanha o arrasto, com o MDT e com o minério.** Pedido de
   23/12/2026: "sempre que arrastar a intersecção deve ser atualizada com o MDT e
   com o corpo de minério/modelo de blocos". A cada quadro a tela mostra o
