@@ -3369,6 +3369,20 @@ Mais duas, achadas durante essas correções e pedidas em seguida (testes em
   árvore foi rearrumada nesse meio-tempo, a arrumação nova é mantida. Um comando
   que exclua por conta própria (`undoPush({t:'layer'…})`) deve gravar `arvore`.
 
+Fusos UTM ao norte do Equador (Roraima, Amapá e norte do Pará; testes em
+`validation/fusos-do-norte.browser.test.cjs`):
+
+- **Leitura do `.prj`.** `guessCRSfromPRJ` (parte 01) lia todo fuso como do sul.
+  `prjFusoNorte` decide pelo "false northing" (0 no norte, 10.000.000 no sul) e
+  pela letra do fuso; sem nenhum dos dois, vale o sul. Reconhece SIRGAS 2000,
+  SAD69 e WGS84 nos nomes do OGC e nos do QGIS/ArcGIS.
+- **Gravação.** `prjText` escrevia SIRGAS 18N a 22N como "12S" a "16S". Agora sai
+  o fuso certo, também no projeto do QGIS. Os arquivos antigos continuam abrindo
+  no GeoMine no lugar certo, porque 31960 + 12 a 16 são os códigos do norte; em
+  outros programas eles precisam ser exportados de novo.
+- **Sistemas novos:** SIRGAS 11N a 17N, 23N (EPSG 6210) e 24N (6211) e SAD69 18N
+  a 22N (29168 a 29172). Só entram nas listas quando um arquivo os usa.
+
 ## Uma única linha de código
 
 Este repositório mantém somente a versão publicada. As cópias antigas foram

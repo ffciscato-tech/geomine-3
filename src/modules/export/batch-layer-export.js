@@ -350,7 +350,9 @@ function gmBatchPrjText(crs){
   if(normalized==='EPSG:4674')return GM_BATCH_SIRGAS_WKT;
   if(normalized==='EPSG:4618')return GM_BATCH_SAD69_WKT;
   if(normalized==='EPSG:3857')return GM_BATCH_WEB_MERCATOR_WKT;
-  if(code>=31972&&code<=31976)return gmBatchUtmWKT('SIRGAS 2000',GM_BATCH_SIRGAS_WKT,code-31954,false);
+  if(code>=31965&&code<=31976)return gmBatchUtmWKT('SIRGAS 2000',GM_BATCH_SIRGAS_WKT,code-31954,false);
+  if(code===6210||code===6211)return gmBatchUtmWKT('SIRGAS 2000',GM_BATCH_SIRGAS_WKT,code-6187,false);
+  if(code>=29168&&code<=29172)return gmBatchUtmWKT('SAD69',GM_BATCH_SAD69_WKT,code-29150,false);
   if(code>=31978&&code<=31985)return gmBatchUtmWKT('SIRGAS 2000',GM_BATCH_SIRGAS_WKT,code-31960,true);
   if(code>=29188&&code<=29195)return gmBatchUtmWKT('SAD69',GM_BATCH_SAD69_WKT,code-29170,true);
   if(code>=22518&&code<=22525)return gmBatchUtmWKT('Corrego Alegre 1970-72',GM_BATCH_CORREGO_WKT,code-22500,true);

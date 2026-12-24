@@ -4393,7 +4393,8 @@ window.alagisDiagnosticaCRS=function(L){
        REGIÃO do trabalho: o fuso é sugerido pelo centro do mapa atual. */
     let dica='';
     try{ const cc=map.getCenter(); const z=Math.floor((cc.lng+180)/6)+1;
-      dica=` — para a região em tela o fuso é ${z}S: SIRGAS EPSG:${31960+z}, SAD69 EPSG:${29170+z}`; }catch(e){}
+      const n=cc.lat>=0;
+      dica=` — para a região em tela o fuso é ${z}${n?'N':'S'}: SIRGAS EPSG:${n?crsSirgasNorte(z):31960+z}, SAD69 EPSG:${(n?29150:29170)+z}`; }catch(e){}
     d.sugest.push('faixa de UTM'+dica+'. Se o desvio persistir, o fuso do arquivo é o vizinho.');
   } else d.sugest.push('faixa fora dos sistemas usuais — coordenadas locais de CAD?');
   return d;

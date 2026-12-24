@@ -179,9 +179,15 @@ for(let z=18; z<=25; z++){
   CRS_DEFS['EPSG:'+(31960+z)] = `+proj=utm +zone=${z} +south +ellps=GRS80 +units=m +no_defs`;
 }
 // Faixa brasileira ao norte do Equador (RR, AP e extremo norte do AM/PA).
-// Os códigos SIRGAS 2000 / UTM N seguem EPSG 31954 + fuso.
+// Os códigos SIRGAS 2000 / UTM N seguem EPSG 31954 + fuso (11 a 22) e, nos
+// fusos 23 e 24, 6187 + fuso.
+const crsSirgasNorte=z=>(z>=23?6187:31954)+z;
+for(let z=11; z<=24; z++){
+  CRS_DEFS['EPSG:'+crsSirgasNorte(z)] = `+proj=utm +zone=${z} +ellps=GRS80 +units=m +no_defs`;
+}
+// SAD69 / UTM N (EPSG 29168..29172 => zonas 18..22)
 for(let z=18; z<=22; z++){
-  CRS_DEFS['EPSG:'+(31954+z)] = `+proj=utm +zone=${z} +ellps=GRS80 +units=m +no_defs`;
+  CRS_DEFS['EPSG:'+(29150+z)] = `+proj=utm +zone=${z} +ellps=aust_SA +towgs84=-66.87,4.37,-38.52,0,0,0,0 +units=m +no_defs`;
 }
 // SAD69 / UTM S (EPSG 29188..29195 => zonas 18..25, aprox p/ compat)
 for(let z=18; z<=25; z++){
@@ -220,13 +226,18 @@ for(let zone=1;zone<=60;zone++){
 Object.entries(CRS_DEFS).forEach(([k,v])=>proj4.defs(k,v));
 proj4.defs('WGS84', CRS_DEFS['EPSG:4326']);
 /* CRS lido de um projeto: devolve o próprio código se ele é conhecido (e lhe dá
-   nome nas listas — os 120 fusos WGS84 só entram nelas quando são usados) ou
-   null, para quem chama decidir e avisar. */
+   nome nas listas — os 120 fusos WGS84 e os do norte menos comuns só entram
+   nelas quando são usados) ou null, para quem chama decidir e avisar. */
 function crsConhecido(code){
   code=String(code||'');
   if(!CRS_DEFS[code]&&!proj4.defs(code))return null;
-  const m=/^EPSG:32([67])(\d\d)$/.exec(code);
-  if(m&&!CRS_LABELS[code])CRS_LABELS[code]=`WGS84 / UTM ${+m[2]}${m[1]==='7'?'S':'N'}`;
+  const m=/^EPSG:32([67])(\d\d)$/.exec(code),n=+code.slice(5);
+  if(!CRS_LABELS[code]){
+    if(m)CRS_LABELS[code]=`WGS84 / UTM ${+m[2]}${m[1]==='7'?'S':'N'}`;
+    else if(n>=31965&&n<=31976)CRS_LABELS[code]=`SIRGAS 2000 / UTM ${n-31954}N`;
+    else if(n===6210||n===6211)CRS_LABELS[code]=`SIRGAS 2000 / UTM ${n-6187}N`;
+    else if(n>=29168&&n<=29172)CRS_LABELS[code]=`SAD69 / UTM ${n-29150}N`;
+  }
   return code;
 }
 
@@ -263,13 +274,31 @@ function toWGS(crs, x, y){ if(crs==='EPSG:4326') return [x,y];
 function fromWGS(crs, lng, lat){ if(crs==='EPSG:4326') return [lng,lat]; try{return proj4('EPSG:4326',crs,[lng,lat]);}catch(e){return [lng,lat];} }
 function reproj(from,to,x,y){ if(from===to) return [x,y]; try{return proj4(from,to,[x,y]);}catch(e){return [x,y];} }
 
+/* O fuso do .prj é do hemisfério norte? Decide o "false northing" (10.000.000
+   no sul, 0 no norte), que é o que as coordenadas seguem, e a letra do fuso.
+   Sem nenhum dos dois, vale o sul, como sempre foi. p: texto em maiúsculas. */
+function prjFusoNorte(p){
+  const letra=(p.match(/(?:ZONE|UTM)[_ ]?\d{1,2}[_ ]?([NS])\b/)||[])[1],
+    fn=(p.match(/FALSE[_ ]NORTHING"\s*,\s*([-+\d.E]+)/)||[])[1];
+  if(letra==='S'||(fn!=null&&+fn!==0))return false;
+  return letra==='N'||fn!=null||/NORTHERN HEMISPHERE/.test(p);
+}
 /* Reconhecer CRS a partir do texto do .prj (heurística) */
 function guessCRSfromPRJ(prj){
   if(!prj) return null;
   const p = prj.toUpperCase();
   const zoneM = p.match(/UTM ZONE (\d{1,2})/)||p.match(/ZONE[_ ](\d{1,2})/)||p.match(/UTM_(\d{1,2})/);
   const zone = zoneM?parseInt(zoneM[1]):null;
-  const south = /SOUTH/.test(p)||/-10000000|_S\b/.test(p)|| /SIRGAS/.test(p);
+  /* Norte: SIRGAS, SAD69 e WGS84, com os nomes do QGIS/ArcGIS (SAD_1969,
+     WGS_1984) e os do OGC. */
+  if(zone&&prjFusoNorte(p)){
+    if(/SIRGAS/.test(p))return crsConhecido('EPSG:'+crsSirgasNorte(zone));
+    if(/SAD_?(19)?69|SOUTH[_ ]AMERICAN[_ ](DATUM[_ ])?1969/.test(p))return crsConhecido('EPSG:'+(29150+zone));
+    if(/WGS[_ ]?(19)?84/.test(p))return crsConhecido('EPSG:'+(32600+zone));
+  }
+  /* O GeoMine gravava os fusos SIRGAS 18N a 22N como "12S" a "16S": 31960 + 12
+     a 16 são justamente os códigos do norte, e esses arquivos seguem abrindo
+     no lugar certo. */
   if(/SIRGAS/.test(p)){
     if(zone) return 'EPSG:'+(31960+zone);
     return 'EPSG:4674';
