@@ -597,7 +597,15 @@ function gravaEdicaoLivre(k,validada=false,parametrico=false){
   const o=objs[k],d=JSON.parse(JSON.stringify(o.design));
   deslocaCotaEdicaoLivre(d,-(+o.z0||0));
   o.bermas=o.bermas||{};
-  o.bermas._edicaoLivre={v:1,versaoOffset:2,validada,parametrico,chave:chaveEdicaoLivre(o.base,parametrosDe(k),tipoDe(k),o.anc,o.retornos),design:d};
+  /* Com o retorno na chegada o gerador recebe o contorno com o arco: a chave é a dele, senão o desenho editado era
+     refeito ao recalcular e saía até 0,9 m diferente do que ficou na tela. O arco é posto de novo a cada geração. */
+  d.corredores=(d.corredores||[]).filter(c=>!c.retornoNaChegada);
+  o.bermas._edicaoLivre={v:1,versaoOffset:2,validada,parametrico,chave:chaveDoDesenho(k),design:d};
+}
+// a chave do desenho gravado do bloco: a dos dados com que o gerador é chamado
+function chaveDoDesenho(k,x=objs[k]){
+  const p=parametrosDe(k),e=entradaComRetornoNaChegada(k,p,x);
+  return e?.base?chaveEdicaoLivre(e.base,e.p,tipoDe(k),e.anc,x.retornos):chaveEdicaoLivre(x.base,p,tipoDe(k),x.anc,x.retornos);
 }
 function linhaIndependente(k,g){
   return (g===0 && ehContinuacao(k)) || (travaSk?.alvo===k && travaSk.g===g) ||
@@ -825,8 +833,10 @@ function validaCoorteDeEdicao(planos, origemIndependente=null) {
 
 function modeloDaReceita(k, x, pai) {
   const p=parametrosDe(k);
-  const d=geraDesign(x.base,p,tipoDe(k),x.anc,x.bermas,x.bermas._travas||null,x.retornos,
-    !pai?.base?.length,entradaHerdadaDoBloco(k,p,pai?.design));
+  /* O bloco que começa com o retorno na chegada da rampa sai do mesmo gerador da tela (24/12/2026): sem ele a receita
+     dava outro desenho, e nenhum vértice deste bloco nem do bloco em que ele se apoia andava. */
+  const d=desenhoComRetornoNaChegada(k,p,(base,q,anc)=>geraDesign(base,q,tipoDe(k),anc,x.bermas,x.bermas._travas||null,x.retornos,
+    !pai?.base?.length,q.saidaDeRetorno?null:entradaHerdadaDoBloco(k,p,pai?.design)),x,pai);
   return deslocaCotaEdicaoLivre(d,+x.z0||0);
 }
 /* A MARCA DO RETORNO É DO LANCE DELA (23/12/2026, "também do retorno da rampa, que a rampa tem que ser movimentada").
@@ -979,7 +989,7 @@ function precisaRepararBancadas(k) {
   const o=objs[k],d=o.design,livre=o.bermas?._edicaoLivre;
   if(!d||!livre)return false;
   if(!diagnosticoDeBancadas.has(d))diagnosticoDeBancadas.set(d,
-    livre.chave===chaveEdicaoLivre(o.base,parametrosDe(k),tipoDe(k),o.anc,o.retornos) &&
+    livre.chave===chaveDoDesenho(k) &&
     ((!livre.validada && !linhasDeBancadaValidas(d)) || afastamentoDeArrasteAntigo(k,o,livre)));
   return diagnosticoDeBancadas.get(d);
 }
@@ -1443,7 +1453,7 @@ function taludeMaisIngreme(antes,depois,faixa,parametros){
    parte, a crista podia ficar a 11 m do pé em vez de 15,4 (41° no lugar de 33°), e o fim de um lance uns 70 cm
    mais perto. Aqui a linha de cima recua só nesse trecho, até a medida exata da face, e as bermas de dentro
    recuam com ela; o fim do lance vai junto, com a mesma largura. Nada avança para fora nem por cima de outra. */
-function abreFacesFechadas(d,p,faixa){
+function abreFacesFechadas(d,p,faixa,paradas=null){   // paradas: linhas que têm de ficar exatamente como estão
   const tangente=Math.tan(rad(p.face)),aneis=d.aneis.slice().reverse();
   if(!(tangente>0))return false;
   const chave=(z,q)=>Math.round(z*1e4)+'/'+Math.round(q.x*1e4)+','+Math.round(q.y*1e4);
@@ -1463,7 +1473,7 @@ function abreFacesFechadas(d,p,faixa){
     for(const [z,i,j] of [[c.zIni,0,0],[c.zFim,c.borda1.length-1,c.borda2.length-1]])pontas.push({c,z,par:[c.borda1[i],c.borda2[j]].map(q=>chave(z,q))});
   for(let g=1;g<aneis.length;g++){
     const O=aneis[g-1],I=aneis[g],dh=Math.abs(I.z-O.z),face=dh>1e-7,movel=g>=faixa.lo&&g<=faixa.hi;
-    if(!face && !mexidos.has(g-1))continue;
+    if(!face && !mexidos.has(g-1) || paradas?.has(g) && paradas.has(g-1))continue;
     const medida=face?dh/tangente:Math.max(0,+p.berma||0),P=I.P;
     const pede=q=>face?medida:Math.min(medida,distAoAnel(antes[g-1],q));
     let limpo=false;
@@ -1593,7 +1603,7 @@ function guardaFormaDoArraste(k,campos){
   // O cache só vale como "forma de antes do arrasto" quando é o desenho que está na tela. Um cache com
   // o traçado das partidas de outra versão é refeito a cada regen: a tela mostra o refeito, e voltar ao
   // cache num segundo arrasto do mesmo vértice trocava as linhas congeladas pelas do traçado antigo.
-  if(cache?.chave===chaveEdicaoLivre(base,parametrosDe(k),tipoDe(k),anc,retornos) &&
+  if(cache?.chave===chaveDoDesenho(k,{base,anc,retornos}) &&
      cache.design?.concordanciasDePartida===design?.concordanciasDePartida){
     return {base,anc,retornos,bermas}; // o cache já contém toda a geometria, em cota local
   }
@@ -1630,7 +1640,7 @@ function referenciaDoVertice(k,g,lado,base,vi,rot,de){
   if(!chaves.every(b=>{
     const o=objs[b],cache=o?.bermas?._edicaoLivre;
     return o?.design && cache?.marcaArraste===r.marca &&
-      cache.chave===chaveEdicaoLivre(o.base,parametrosDe(b),tipoDe(b),o.anc,o.retornos);
+      cache.chave===chaveDoDesenho(b);
   }))return null;
   return limitesDoArraste(chaves)===r.limites?r:null;
 }
@@ -1875,7 +1885,9 @@ function facesCongeladas(k){
    editadas (geraComLinhasEditadas), e cada linha sabe como seria sem a rampa (semRampa, só durante o uso). */
 const linhaSemRampa=a=>a.semRampa||a.antesDasPartidas?.P||a.P;
 const rampaPrincipal=(p,b)=>!!p.rampaOn && (!b?._rampas || !!b._rampas.principal);
-function anotaSemRampa(aneis,linhas){
+// O retorno na última cota dá ao desenho uma linha a mais por dentro (a berma do patamar), que a cadeia sem rampa não tem.
+function anotaSemRampa(aneis,linhas,berma=0,ultima=null){
+  if(aneis.length===linhas.length+1 && Math.abs(aneis[0].z-aneis[1].z)<1e-6){const L=ultima?.length>=3?ultima:offsetU(linhas[0],-berma);if(L?.length<3)return;linhas=[L,...linhas];}
   if(aneis.length===linhas.length)aneis.forEach((a,i)=>Object.defineProperty(a,'semRampa',{value:linhas[i],enumerable:false,configurable:true}));
 }
 /* DESENHO DIVIDIDO EM BLOCOS (24/12/2026, "veja os erros de arraste"). Com o ✂ (ou "Encerrar nesta bancada") a linha
@@ -1910,7 +1922,7 @@ function geraDasLinhas(k,x,linhas,pai=objs[objs[k].paiDe]||null){
   if(!Object.keys(linhas).length)delete y.bermas._sementes;
   try{
     const d=modeloDaReceita(k,y,pai),p=parametrosDe(k);if(!d?.aneis?.length)return null;
-    if(rampaPrincipal(p,y.bermas))anotaSemRampa(d.aneis,cadeiaSemRampa(x.base,p,tipoDe(k),x.anc,linhasComoSementes(y.bermas._sementes)).aneis.map(a=>a.P));
+    if(rampaPrincipal(p,y.bermas))anotaSemRampa(d.aneis,cadeiaSemRampa(x.base,p,tipoDe(k),x.anc,linhasComoSementes(y.bermas._sementes)).aneis.map(a=>a.P),p.berma,linhas[d.aneis.length-1]);
     return d;
   }catch(e){return null;}
 }
@@ -1932,7 +1944,8 @@ function linhasDaTela(k){
   const vale=()=>e<=Math.max(2,2.5*(+p.rampaL||0)) && d.aneis.every((a,i)=>desvioEntreLinhas(linhaSemRampa(a),linhaSemRampa(D.aneis[i]))<=3);
   if(!manual && !Object.keys(S?.finais||{}).length){d=geraDasLinhas(k,o,proprias);e=desvio(d);
     // o que está na tela já passou pela abertura das faces fechadas junto da rampa: compara-se com ela também
-    if(e>.05 && e<3 && naMedida(d,D,k))e=desvio(d);
+    // (linha a linha: a que estava congelada pode ter ficado como a receita a deu)
+    if(e>.05 && e<3){const cru=d.aneis.map(a=>a.P.map(q=>({x:q.x,y:q.y})));if(naMedida(d,D,k))e=d.aneis.reduce((m,a,i)=>Math.max(m,Math.min(desvioEntreLinhas(a.P,D.aneis[i].P),desvioEntreLinhas(cru[i],D.aneis[i].P))),0);}
     if(e<=.05)r={linhas:proprias,desvio:e};}
   if(!r){
     /* A linha que o arrasto antigo entortou por centímetros pode tirar a pista do lugar: se com todas as linhas o
@@ -2024,15 +2037,25 @@ function linhasDoTorto(k,{o,D,n,p}){
 /* Quanto pode faltar num desenho refeito: o que a própria receita já deixava faltar, mais 10 cm. Um desenho deformado por
    arrastos antigos (manual) não serve de referência acima de 1,5 m. */
 const faltaAceita=(k,f0)=>Math.max(.35,(objs[k]?.bermas?._edicaoLivre && !objs[k].bermas._edicaoLivre.parametrico?Math.min(f0,1.5):f0)+.1);
+/* CONGELADA É CONGELADA (24/12/2026, sessão HE52SC). O desenho da tela já podia ter um talude apertado ao lado da boca da
+   rampa: o primeiro arrasto de uma linha de dentro abria-o e mexia 5,8 m na linha congelada. A face que está fora do
+   trecho arrastado e sai da receita igual à da tela fica como está, e a folga dela não vale para as que andam. */
+function facesParadas(d,D,F){
+  const S=new Set();if(!F.faces?.size || F.lo==null || F.desenho)return S;
+  const n=d.aneis.length,igual=g=>desvioEntreLinhas(d.aneis[n-1-g].P,D.aneis[n-1-g].P)<=.05;
+  for(let f=0;2*f+1<n;f++)if((f<F.lo || f>F.hi) && igual(2*f) && igual(2*f+1)){S.add(2*f);S.add(2*f+1);}
+  return S;
+}
 function naMedida(d,D,k,F={}){
-  const p=parametrosDe(k);D=F.desenho||D;   // o desenho refeito é a referência, não o deformado da tela
+  const p=parametrosDe(k),paradas=facesParadas(d,D,F),sinal=[...paradas].join();D=F.desenho||D;   // o desenho refeito é a referência, não o deformado da tela
+  if(F.paradas!==sinal){F.paradas=sinal;F.f0=null;}
   /* Faltas de centímetros junto da pista são abertas; se a abertura não fecha, o desenho fica como a receita o deu e
      vale a medida: nenhum talude pode faltar mais que o do desenho da tela. */
   const cru=JSON.stringify([d.aneis.map(a=>a.P),d.corredores]);
-  if(!abreFacesFechadas(d,p,{lo:0,hi:d.aneis.length-1})){const [P,c]=JSON.parse(cru);P.forEach((L,i)=>{const a=d.aneis[i];a.P=L;if(a.handles)a.handles=L.filter(q=>q.si!=null);});d.corredores=c;atualizaMedidasDasBancadas(d);}
+  if(!abreFacesFechadas(d,p,{lo:0,hi:d.aneis.length-1},paradas)){const [P,c]=JSON.parse(cru);P.forEach((L,i)=>{const a=d.aneis[i];a.P=L;if(a.handles)a.handles=L.filter(q=>q.si!=null);});d.corredores=c;atualizaMedidasDasBancadas(d);}
   // a boca da rampa de um bloco é concordada a cada geração: aqui também, para o desenho não mudar ao recalcular
   else if(objs[k]?.paiDe && p.rampaOn)concordaSaidaDaRampa(d,p,objs[k].bermas,travasFixas(k));
-  const faces=faltaNasFaces(d,p),f0=F.f0||(F.f0=faltaNasFaces(D,p));
+  const faces=faltaNasFaces(d,p,paradas),f0=F.f0||(F.f0=faltaNasFaces(D,p,paradas));
   naMedida.causa=null;
   if(faces && faces.falta>faltaAceita(k,f0?.falta||0)){naMedida.causa={causa:'faces',faces};return false;}
   if(d.corredores?.length){
@@ -2112,10 +2135,10 @@ function rampaForaDaMedida(d,p,tipo){
   return pior;
 }
 // o pior lugar em que uma face está mais íngreme que o parâmetro, em metros de afastamento que faltam
-function faltaNasFaces(d,p){
+function faltaNasFaces(d,p,paradas=null){
   const tg=Math.tan(rad(p.face)),A=d.aneis.slice().reverse();let pior=null;if(!(tg>0))return null;
   for(let g=1;g<A.length;g++){
-    const dh=Math.abs(A[g].z-A[g-1].z);if(dh<=1e-7)continue;
+    const dh=Math.abs(A[g].z-A[g-1].z);if(dh<=1e-7 || paradas?.has(g) && paradas.has(g-1))continue;
     for(const [a,b] of [[g,g-1],[g-1,g]]){const X=A[a].P,Y=A[b].P;
       for(let i=0;i<X.length;i++){const q=X[i],r=X[(i+1)%X.length];for(const m of [q,{x:(q.x+r.x)/2,y:(q.y+r.y)/2}]){
         const falta=dh/tg-distAoAnel(Y,m);if(falta>(pior?.falta||.02))pior={falta,g:a,z:A[a].z,tp:A[a].tp,tipo:'íngreme',com:A[b].z};}}}
@@ -2446,6 +2469,8 @@ function planejaPelaReceita(k,idx,de,para,faixa,previa=false,soBom=false,F=null)
     }
     delete c.J;motivos.push(c.nome+': '+(porque||'não chegou '+erro.toFixed(2)));
   }
+  // (o ponto da curva do retorno que não leva nada consigo: diz-se de quem ele é, em vez de "movido" sem nada andar)
+  if(quase && F && desvioEntreLinhas(quase.r.planos.get(k).design.aneis[idx].P,P)<Math.min(.02,.2*pedido)){planejaPelaReceita.recusa={causa:'pista'};return nada('da pista | '+motivos.join(' ; '));}
   if(quase){
     G.bom=quase.c;G.daRampa=true;quase.c.prox=quase.prox;planejaPelaReceita.ultimo='perto '+quase.c.nome+' '+quase.erro.toFixed(2)+' | '+motivos.join(' ; ');
     return {...quase.r,naRampa:quase.erro};
@@ -2477,6 +2502,7 @@ function planejaDeslocamento(k,idx,lado,rot,de,para,baseWork=null,ringWork=null,
       if(r?.ok)return r;
       if(ringWork && !r)return {ok:false,andou:0,podeLimitar:false,linhas:true,causa:'pista',motivo:motivoDoLimite({causa:'pista'})};
       const q=baseWork||ringWork?r:planejaPelaReceita.recusa||{causa:'faces',faces:null};
+      if(q.causa==='pista')return {ok:false,andou:0,podeLimitar:false,linhas:true,causa:'pista',motivo:motivoDoLimite(q)};
       return {ok:false,andou:0,podeLimitar:true,linhas:true,causa:q.causa,faces:q.faces||null,noRetorno:q.noRetorno,continuacao:q.continuacao,congelada:q.congelada,sozinha:q.sozinha,retorno:q.retorno,z:q.z,com:q.com,talude:q.talude,
         motivo:'não há espaço para manter o ângulo e a continuidade das bancadas neste destino'};
     }
@@ -7987,7 +8013,7 @@ function preparaApoiosDaRampaApagada(k,p){
   const o=objs[k],livre=o.bermas?._edicaoLivre,antigo=livre?.design;
   if(!antigo?.aneis?.length || antigo.bancadasSemRampa ||
      !(o.bermas._semRampa?.length || (!p.rampaOn && antigo.semEntradaDeRampa)) ||
-     livre.chave!==chaveEdicaoLivre(o.base,p,tipoDe(k),o.anc,o.retornos))return;
+     livre.chave!==chaveDoDesenho(k))return;
   preparaApoiosSoltos(k,antigo);
 }
 function preparaApoiosSoltos(k,antigo){
@@ -8919,6 +8945,7 @@ function geraPartidaNaBancada(d,rota,p,tipo,travas,externo,antesDaSaida,usarApoi
   let ancora=pontoDaLinha(base,rota.ponto);
   const ext=false;
   delete prm.saidaDeRetorno; // a saída herdada pertence apenas à pista que continua o retorno
+  delete prm.limiteComRetorno;
   const geraLocal=()=>geraDesignUnitario(base,prm,tipo,ancora,{},null,rota.retornos||[],ext);
   /* As linhas editadas (d.sementesDasLinhas, postas por geraDesign) entram também na cadeia desta rampa: sem
      isso a pista era traçada sobre os afastamentos nominais da linha de partida e, onde a pessoa alargou uma
@@ -9148,8 +9175,11 @@ function cadeiaSemRampa(base,p,tipo,anc,L){
 }
 function geraComLinhasEditadas(base,p,tipo,anc,bermas,...resto){
   const L=p.rampaOn?linhasComoSementes(bermas?._sementes):[];
-  if(!L.length)return geraDesignUnitario(base,p,tipo,anc,bermas,...resto);
-  cadeiaSemRampa(base,p,tipo,anc,L);
+  // o desenho já gravado destes mesmos dados vale como está (refeito, saía até 0,6 m diferente do que ficou na tela)
+  if(!L.length || bermas._edicaoLivre?.v===1 && bermas._edicaoLivre.chave===chaveEdicaoLivre(base,p,tipo,anc,resto[1]))return geraDesignUnitario(base,p,tipo,anc,bermas,...resto);
+  // (o arco do retorno na chegada é da rampa: a linha sem a rampa nasce do limite desenhado, sem ele)
+  const {limiteComRetorno,saidaDeRetorno,...semRetorno}=p;
+  cadeiaSemRampa(limiteComRetorno?.limite||base,semRetorno,tipo,anc,L);
   return geraDesignUnitario(base,{...p,sementesDaPartida:L},tipo,anc,bermas,...resto);
 }
 /* UMA RAMPA LOGO ACIMA (OU ABAIXO) DE OUTRA (24/12/2026: "para todas as outras possíveis configurações").
@@ -9559,7 +9589,9 @@ function geraDesignCompleto(base0, p, tipo, anc0, bermas, trava, retornos, acess
   // índice (si). Como o offset é miter puro, esse si viaja intacto para TODAS
   // as strings — e arrastar o vértice de qualquer string vira mexer no vértice
   // correspondente da linha desenhada, sem projeção nenhuma.
-  let E=garanteCCW(dedup(base0.map((q,i)=>({x:q.x, y:q.y, si:i}))));
+  // (com o retorno na chegada o contorno ganha os pontos do arco: cada vértice guarda o número que tem no limite desenhado)
+  const numeros=p.limiteComRetorno?.numeros.length===base0.length?p.limiteComRetorno.numeros:null;
+  let E=garanteCCW(dedup(base0.map((q,i)=>({x:q.x, y:q.y, si:numeros?numeros[i]:i}))));
   if(E.length<3) throw new Error("linha-base inválida");
   // ADERÊNCIA: a linha do usuário entra exatamente como foi digitalizada,
   // sem nenhum ponto de densificação
@@ -10779,8 +10811,9 @@ function limitaPaisNasContinuacoes(){
 }
 // A referência gravada é à pista do pai. O gancho é reconstruído sobre
 // a aresta de chegada atual, inclusive ao reabrir ou deslocar o projeto.
-function patamarNaChegada(k,numero,raio){
-  const o=objs[k],pai=objs[o.paiDe],d=pai?.design;
+// (x e pai: o bloco e o anterior como ficam num arrasto que ainda está sendo planejado)
+function patamarNaChegada(k,numero,raio,x=objs[k],pai=objs[objs[k].paiDe]){
+  const o={...objs[k],base:x.base},d=pai?.design;
   const pista=d?.corredores.findLast(c=>!c.gancho && numeroDaPista(c)===numero && Math.abs(c.zFim-o.z0)<1e-5);
   if(!pista)return {erro:'Esta pista já não chega à cota da linha de continuação.'};
   const limite=d.aneis.find(a=>Math.abs(a.z-o.z0)<1e-5 && a.tp===(tipoDe(k)==='pilha'?'crista':'pe'));
@@ -10802,16 +10835,23 @@ function patamarNaChegada(k,numero,raio){
   if(volta.erro)return volta;
   return {...volta,dir:-dir};
 }
-function desenhoComRetornoNaChegada(k,p,gerar){
-  const o=objs[k],ligacao=o.retornoDaChegada;
-  if(!ligacao || !p.rampaOn)return gerar(o.base,p,o.anc);
-  const numero=ligacao.numero,volta=patamarNaChegada(k,numero,p.raioMin);
+// O contorno, os parâmetros e o início com que o bloco é gerado quando a rampa dele sai do retorno na chegada.
+function entradaComRetornoNaChegada(k,p,x=objs[k],pai=objs[objs[k].paiDe]){
+  const numero=objs[k].retornoDaChegada?.numero;if(numero==null || !p.rampaOn)return null;
+  const volta=patamarNaChegada(k,numero,p.raioMin,x,pai);if(volta.erro)return {numero,volta};
+  const saida=volta.g.retorno,limite=x.base.map(q=>({x:q.x,y:q.y}));
+  const numeros=volta.P.map(q=>{const i=limite.findIndex(v=>Math.hypot(v.x-q.x,v.y-q.y)<1e-4);return i<0?null:i;});
+  return {numero,volta,base:volta.P,anc:saida.P0,p:{...p,dir:volta.dir,saidaDeRetorno:saida,limiteComRetorno:{numeros,limite}}};
+}
+function desenhoComRetornoNaChegada(k,p,gerar,x=objs[k],pai=objs[objs[k].paiDe]){
+  const entrada=entradaComRetornoNaChegada(k,p,x,pai);
+  if(!entrada)return gerar(x.base,p,x.anc);
+  const {numero,volta}=entrada;
   if(volta.erro){
-    const d=gerar(o.base,{...p,rampaOn:false},o.anc);
+    const d=gerar(x.base,{...p,rampaOn:false},x.anc);
     d.avisos.push('Retorno na chegada: '+volta.erro);return d;
   }
-  const saida=volta.g.retorno;
-  const d=gerar(volta.P,{...p,dir:volta.dir,saidaDeRetorno:saida},saida.P0);
+  const d=gerar(entrada.base,entrada.p,entrada.anc);
   for(const c of d.corredores)if(c.idPartida==null)c.numeroRampa=numero;
   volta.g.retornoNaChegada=true;volta.g.numeroRampa=numero;
   d.corredores.unshift(volta.g);
@@ -10867,7 +10907,7 @@ function entradaHerdadaDoBloco(k,pk,D=objs[objs[k]?.paiDe]?.design){
 function edicaoAntigaDoLimite(k) {
   const o=objs[k],cache=o.bermas?._edicaoLivre;
   if(cache?.versaoOffset!==1 || cache.parametrico || !cache.design?.corredores?.length ||
-     cache.chave!==chaveEdicaoLivre(o.base,parametrosDe(k),tipoDe(k),o.anc,o.retornos) ||
+     cache.chave!==chaveDoDesenho(k) ||
      blocoCongelado(k) || travaSk?.alvo===k || travasFixas(k).some(t=>!t.solta))return false;
   if(cache.design.aneis.some(a=>a.larguraManual || a.ov))return false;
   return !Object.entries(o.bermas).some(([g,janelas])=>!g.startsWith('_') && janelas?.length);
@@ -10879,7 +10919,7 @@ function recuperaReceitaDeEdicoesDoLimite() {
   // Só as representações em memória participam desta atualização.
   for(const k of alvos()){
     const o=objs[k],cache=o.bermas?._edicaoLivre;
-    if(!o.design && cache?.design && cache.chave===chaveEdicaoLivre(o.base,parametrosDe(k),tipoDe(k),o.anc,o.retornos))
+    if(!o.design && cache?.design && cache.chave===chaveDoDesenho(k))
       o.design=deslocaCotaEdicaoLivre(JSON.parse(JSON.stringify(cache.design)),+o.z0||0);
   }
   for(const raiz of pendentes){

@@ -481,6 +481,21 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   mexer num bloco não move o anterior; (4) o desenho que o arrasto antigo deixou
   deformado é refeito do limite no primeiro arrasto (`linhasDoLimite`), e o
   desfazer devolve. Teste: `cava2/cava-dividido-arrasto.test.cjs`.
+- **Linha congelada não trava as de dentro quando o bloco começa com o retorno na
+  chegada da rampa.** Pedido de 24/12/2026 ("depois que eu congelo uma linha, eu
+  não consigo movimentar mais nenhum vértice no interior dela"). O arrasto refaz
+  o desenho pela receita e só segue se ela devolver o que está na tela; (1) a
+  receita esquecia o retorno na chegada (`entradaComRetornoNaChegada`), e todo
+  vértice daquele bloco e do anterior era recusado; (2) os pontos do arco mudavam
+  o número dos vértices (`limiteComRetorno`), e andava um vértice trocado; (3) com
+  retorno na última cota, a linha do topo não aceitava posição própria
+  (`anotaSemRampa`); (4) o primeiro arrasto de uma linha de dentro abria um
+  talude apertado ao lado da boca da rampa e mexia até 6 m na linha congelada:
+  a face fora do trecho arrastado fica exatamente como está (`facesParadas`);
+  (5) o ponto da curva da rampa, que não leva nada consigo, diz de quem é em vez
+  de "vértice movido"; (6) o desenho gravado depois do arrasto é o que vale ao
+  recalcular e reabrir (`chaveDoDesenho`). Teste:
+  `cava2/cava-retorno-na-chegada-arrasto.test.cjs`.
 - **Segunda rampa numa bancada, em qualquer forma.** Pedidos de 24/12/2026
   ("quando eu clico em editar vértice ou berma, ele cria uma rampa"; "tem que
   ser resolvido para todos os demais problemas da rampa… para todas as outras
