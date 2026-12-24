@@ -8655,6 +8655,8 @@ function separaPartidasDoModelo(d){
   for(const a of d.aneis){
     if(!a.antesDasPartidas)continue;
     a.P=a.antesDasPartidas.P;a.bocaInterna=a.antesDasPartidas.boca;
+    // (a principal traçada de novo sobre outra rampa mudou o canto da saída: volta o de antes)
+    if(a.antesDasPartidas.canto!==undefined){if(a.antesDasPartidas.canto==null)delete a.cantoDaSaida;else a.cantoDaSaida=a.antesDasPartidas.canto;}
     if(a.handles)a.handles=a.P.filter(q=>q.si!=null);
     delete a.antesDasPartidas;delete a.bocasDeRampas;delete a.saidasDasPartidas;
   }
@@ -8664,6 +8666,8 @@ function separaPartidasDoModelo(d){
     delete d.exteriorAntesDasPartidas;
   }
   d.corredores=d.corredores.filter(c=>!c.idPartida);
+  for(const {i,c} of d.principalSemPartidas||[])if(d.corredores[i])d.corredores[i]=c;   // (o lance da principal traçado de novo sobre outra rampa volta a ser o de antes)
+  delete d.principalSemPartidas;
   d.avisos=(d.avisos||[]).filter(m=>!/^R\d+ · /.test(m));
   delete d.chavePartidas;delete d.partidasRampa;
   return d;
@@ -9201,6 +9205,144 @@ function avisoDeRampaSobreRampa(d,p,tipo,id,antes){
   return 'R'+id+' · um lance da R'+a+' corre no mesmo trecho de um lance da R'+numero(pior.outra)+', em outra bancada: '+cotas+
     ' o talude ao lado da R'+a+' fica '+quanto+' m mais apertado que o do desenho. Mova o início de uma das duas rampas para os lances não ficarem um sobre o outro.';
 }
+/* A RAMPA DE ANTES POR CIMA DA RAMPA NOVA (24/12/2026: "tem que ser resolvido para todos os demais problemas da
+   rampa… para todas as outras possíveis configurações"). A rampa posta numa bancada é traçada sobre o desenho que
+   já existe: onde ela passa POR CIMA de um lance da rampa principal, cada lance dela usa a linha da sua cota e as
+   larguras se somam (usaParedeDeOutraRampa). O contrário não acontecia: quando é a rampa principal que passa por
+   cima de um lance da rampa nova, numa bancada seguinte, a pista dela ficava onde estava — uma largura de pista
+   fora do lugar, com o talude ao lado até 10 m apertado (uma em cada quatro posições de uma segunda rampa).
+   Agora a ordem se inverte nesse caso: o desenho é montado sem a rampa principal, com as outras rampas, e a
+   principal é traçada de novo sobre ele, lance a lance, somando as larguras. Só vale quando as outras rampas não
+   nascem de um trecho que a principal empurrou e quando a medida do talude ao lado das pistas melhora de fato;
+   senão fica o desenho de antes, com o aviso. Só mudam as linhas e os lances que o traçado novo muda de fato: as
+   outras rampas e as linhas de fora da linha de partida ficam ponto por ponto. As linhas de antes das partidas e
+   os lances de antes ficam guardados (antesDasPartidas, principalSemPartidas) para o desenho poder ser separado
+   de novo — apagar a segunda rampa devolve o desenho exato. */
+function principalSobreAsPartidas(d,medida0,C){
+  const {base,prm,p,tipo,anc,ajustes,sementes,retornos,externo,entrada,antesDaSaida,fixas,config,finais}=C;
+  if(!medida0 || !externo || entrada || prm.saidaDeRetorno || prm.apoiosDaRampa || ajustes._edicaoLivre?.parametrico===false)return false;
+  const principais=d.corredores.filter(c=>!c.idPartida),outras=d.corredores.filter(c=>c.idPartida);
+  if(!principais.length || !outras.length)return false;
+  const agora=taludeAoLadoDasPistas(d,p,tipo);
+  // (o aperto entre um lance da principal e um lance de outra rampa aparece na medida de uma pista ou da outra)
+  if(!d.corredores.some(c=>{const m=agora.get(c);return m && m.falta>1 && m.falta-(medida0.get(c)?.falta||0)>=.5;}))return false;
+  const semFoto={...ajustes};delete semFoto._edicaoLivre;
+  const gera=q=>geraComLinhasEditadas(base,q,tipo,anc,semFoto,sementes,retornos,externo,entrada,antesDaSaida);
+  const mesmoLance=(a,b)=>!!a.gancho===!!b.gancho && Math.abs(a.zIni-b.zIni)<1e-6 && Math.abs(a.zFim-b.zFim)<1e-6;
+  const PERTO=.25;     // (o mesmo ponto nos dois desenhos, a menos do que o arrasto e o arredondamento das paralelas deixam)
+  // 1. o mesmo desenho sem a rampa principal, com as outras rampas
+  const E=gera({...prm,rampaOn:false}),n=d.aneis.length;
+  if(E.aneis.length!==n || E.corredores.length || E.aneis.some((a,i)=>a.tp!==d.aneis[i].tp || Math.abs(a.z-d.aneis[i].z)>1e-6))return false;
+  const editadas=linhasParaAsPartidas(semFoto,fixas,E);
+  if(editadas){Object.defineProperty(E,'sementesDasLinhas',{value:editadas,enumerable:false,configurable:true});
+    Object.defineProperty(E,'finaisDasLinhas',{value:finais||null,enumerable:false,configurable:true});}
+  E.partidasRampa=[];
+  for(const item of config.itens){
+    /* A partida guarda a linha em que nasceu quando o ponto não cai na linha lisa (item.apoio) — e a linha
+       desenhada fica a milímetros da lisa mesmo longe de qualquer rampa. Aqui ela nasce da linha deste desenho;
+       se o ponto está de fato num trecho que a principal empurrou, a ordem das duas não pode ser trocada. */
+    const copia=JSON.parse(JSON.stringify(item)),linha=E.aneis[n-1-copia.g];
+    if(copia.apoio){
+      // (o início de verdade é o ponto levado à linha guardada; depois de um arrasto ela fica a centímetros da linha desenhada)
+      if(!linha || !copia.ponto || !(copia.apoio.length>=3) || distAoAnel(linha.P,pontoDaLinha(copia.apoio,copia.ponto))>PERTO)return false;
+      delete copia.apoio;
+    }
+    const marca=geraPartidaNaBancada(E,copia,p,tipo,fixas,externo,antesDaSaida,true,false);
+    if(marca)E.partidasRampa.push(marca);
+  }
+  if(outras.length!==E.corredores.length || outras.some((c,i)=>c.idPartida!==E.corredores[i].idPartida || !mesmoLance(c,E.corredores[i])))return false;
+  // 2. a rampa principal traçada sobre esse desenho: cada lance na linha da sua cota
+  const d2=gera({...prm,apoiosDaRampa:E.aneis.slice().reverse().map(a=>quinasDoContorno(a.P).map(q=>({x:q.x,y:q.y}))),
+    pistasDeApoio:E.corredores.map(c=>({poly:c.poly,zIni:c.zIni,zFim:c.zFim}))});
+  if(d2.aneis.length!==n || d2.corredores.length!==principais.length || !d2.corredores.every((c,i)=>mesmoLance(c,principais[i])))return false;
+  const encurtou=s=>s.startsWith('rampa não cabe') || s.startsWith('rampa fora da inclinação');
+  if((d2.avisos||[]).some(s=>encurtou(s) && !(d.avisos||[]).includes(s)))return false;
+  // 3. as linhas do desenho novo; a congelada fica onde está
+  const presa=i=>fixas.find(t=>t?.P && !t.solta && !t.nova && t.g===n-1-i);
+  /* A boca de uma rampa é a aresta em que a pista dela chega à linha. A da rampa principal muda de lugar com o
+     traçado novo: vale a do desenho novo. As das outras rampas são as do desenho sem a principal (passo 1), no
+     ponto exato em que já estavam quando coincidem: a linha nova passa a centímetros dos dois cantos e é levada
+     até eles, para a pista continuar encostada na linha. */
+  const par=(u,v,tol=1e-5)=>!!u && !!v && [[0,1],[1,0]].some(o=>o.every((k,j)=>Math.hypot(u[j].x-v[k].x,u[j].y-v[k].y)<tol));
+  const bocaDeAntes=a=>{const t=a.antesDasPartidas,b=a.bocasDeRampas?t?.boca:a.bocaInterna,P=a.bocasDeRampas?t?.P:a.P;
+    return b && P && b.n===P.length?[P[b.ate],P[b.de]]:null;};
+  const dasOutras=a=>{const v=bocaDeAntes(a);return (a.bocasDeRampas||[]).filter(ab=>!par(ab,v));};
+  // (o ponto do desenho sem a principal, levado ao ponto igual que a linha de agora já tem)
+  const noLugar=(a,q)=>{let m=PERTO,r=q;for(const ab of dasOutras(a))for(const u of ab){const e=Math.hypot(u.x-q.x,u.y-q.y);if(e<m){m=e;r=u;}}return r;};
+  const bocasDasOutras=i=>(E.aneis[i].bocasDeRampas||[]).map(ab=>ab.map(q=>noLugar(d.aneis[i],q)));
+  const comBocas=(i,P)=>{
+    const secoes=bocasDasOutras(i);
+    if(!secoes.length)return P;
+    const Q=P.map(q=>({...q}));
+    for(const ab of secoes)for(const q of ab){
+      let k=-1,m=PERTO;
+      Q.forEach((r,j)=>{const e=Math.hypot(r.x-q.x,r.y-q.y);if(e<m){m=e;k=j;}});
+      if(k<0)return null;
+      Q[k].x=q.x;Q[k].y=q.y;
+    }
+    return secoes.every(ab=>trechoAbertoDaSecao(Q,...ab))?Q:null;
+  };
+  // (a mesma boca da principal nos dois desenhos: as duas no mesmo lugar, ou nenhuma)
+  const mesmaBoca=(a,b)=>{const u=bocaDeAntes(a),v=intervaloDeBoca(b);return !u && !v || par(u,v,.5);};
+  /* Só muda a linha que a rampa refeita mudou de fato. O traçado sobre as linhas da cota repete as outras a
+     menos de 30 cm (a emenda entre dois lances cai uns centímetros para o lado): essas ficam como estavam,
+     ponto por ponto — inclusive as de fora da linha de partida, que nenhuma rampa posta depois pode mexer. */
+  const perto=(P,Q)=>[[P,Q],[Q,P]].every(([X,Y])=>X.every((q,i)=>{const r=X[(i+1)%X.length];
+    return distAoAnel(Y,q)<=.5 && distAoAnel(Y,{x:(q.x+r.x)/2,y:(q.y+r.y)/2})<=.5;}));
+  // (a linha do limite não nasce de nenhuma rampa: fica a do desenho, com a entrada das rampas que partem dela)
+  const linhas=d.aneis.map((a,i)=>i===n-1 || presa(i) || perto(a.P,d2.aneis[i].P) && mesmaBoca(a,d2.aneis[i]) ? a.P : comBocas(i,d2.aneis[i].P));
+  if(linhas.some(P=>!P))return false;
+  // (o lance que saiu igual continua sendo o mesmo objeto: só os que mudaram ficam guardados para a volta)
+  const pistas=d2.corredores.map((c,i)=>mesmoTracado(c.poly,principais[i].poly)?principais[i]:c);
+  for(let i=0;i<n;i++){
+    const a=d.aneis[i],P=linhas[i];
+    if(Math.abs(d2.aneis[i].z-a.z)>1e-6 || d2.aneis[i].tp!==a.tp)return false;
+    if(P!==a.P && (!anelDeBancadaValido(P) || areaAssinada(P)<=0))return false;
+    if(i && (P!==a.P || linhas[i-1]!==d.aneis[i-1].P) && !bancadaContida(linhas[i-1],P))return false;
+    if(P!==a.P && d2.aneis[i].bocaInterna && d2.aneis[i].bocaInterna.n!==P.length)return false;
+    if(P===a.P && !mesmaBoca(a,d2.aneis[i]))return false;      // (linha que fica — a congelada — com a boca da principal noutro lugar)
+  }
+  // 4. só fica se o talude ao lado das pistas e o das faces melhorarem de fato
+  const pior=M=>{let m=0;for(const v of M.values())if(v.falta>m)m=v.falta;return m;},acima=M=>[...M.values()].filter(v=>v.falta>1).length;
+  const novo={aneis:d.aneis.map((a,i)=>({P:linhas[i],z:a.z,tp:a.tp})),corredores:[...pistas,...outras]};
+  const depois=taludeAoLadoDasPistas(novo,p,tipo);
+  if(!(pior(depois)<pior(agora)-.5) || acima(depois)>acima(agora))return false;
+  const tg=Math.tan(rad(p.face)),faces=L=>{let m=0;
+    for(let i=1;i<n;i++){
+      const dh=Math.abs(d.aneis[i].z-d.aneis[i-1].z);if(dh<=1e-7)continue;
+      for(const [X,Y] of [[L[i],L[i-1]],[L[i-1],L[i]]])for(let k=0;k<X.length;k++){
+        const q=X[k],r=X[(k+1)%X.length];
+        for(const u of [q,{x:(q.x+r.x)/2,y:(q.y+r.y)/2}]){const f=dh/tg-distAoAnel(Y,u);if(f>m)m=f;}
+      }
+    }
+    return m;};
+  if(faces(linhas)>Math.max(.5,faces(d.aneis.map(a=>a.P))+.05))return false;
+  // 5. troca: as linhas, as pistas da principal e os avisos dela
+  for(let i=0;i<n;i++){
+    const a=d.aneis[i],P=linhas[i];if(P===a.P)continue;
+    const novo=d2.aneis[i],semP=E.aneis[i],bocas=bocasDasOutras(i),
+      saidasDasOutras=(semP.saidasDasPartidas||[]).map(ab=>ab.map(q=>noLugar(a,q)));
+    a.antesDasPartidas??={P:a.P,boca:a.bocaInterna};
+    if(a.antesDasPartidas.canto===undefined)a.antesDasPartidas.canto=a.cantoDaSaida??null;
+    a.P=P;a.cantoDaSaida=novo.cantoDaSaida;
+    delete a.bocaInterna;delete a.bocasDeRampas;delete a.saidasDasPartidas;
+    if(semP.bocasDeRampas){
+      // (linha com a boca de outra rampa: as bocas ficam em pares de pontos, a da principal primeiro)
+      const nova={P,bocaInterna:novo.bocaInterna,cantoDaSaida:novo.cantoDaSaida},
+        todas=[intervaloDeBoca(nova),...bocas].filter(Boolean),saidas=[secaoDeSaidaDoAnel(nova),...saidasDasOutras].filter(Boolean);
+      if(todas.length)a.bocasDeRampas=todas;
+      if(saidas.length)a.saidasDasPartidas=saidas;
+    }else if(novo.bocaInterna)a.bocaInterna=novo.bocaInterna;
+    if(a.cantoDaSaida===undefined)delete a.cantoDaSaida;
+    if(a.handles)a.handles=P.filter(q=>q.si!=null);
+  }
+  for(const c of pistas){c.numeroRampa=config.idPrincipal||1;c.raioMinProjeto=prm.raioMin;}
+  d.principalSemPartidas=pistas.map((c,i)=>c===principais[i]?null:{i,c:principais[i]}).filter(Boolean);
+  d.corredores=[...pistas,...outras];
+  const daPartida=m=>/^R\d+ · /.test(m);
+  d.avisos=[...(d2.avisos||[]).filter(m=>!daPartida(m)),...(d.avisos||[]).filter(daPartida)];
+  return new Map(pistas.map((c,i)=>[c,medida0.get(principais[i])||{falta:0,q:null}]));
+}
 function geraDesign(base,p,tipo,anc,bermas,trava,retornos,externo=true,entrada=null,antesDaSaida=null,destinoDoFilho=null){
   const config=bermas?._rampas;
   const finaliza=d=>ligaPesEntreLances(d,p,tipo,trava,externo);
@@ -9211,10 +9353,13 @@ function geraDesign(base,p,tipo,anc,bermas,trava,retornos,externo=true,entrada=n
      mesma em todas as linhas — os desenhos gravados tinham ali talude e berma fora da medida.
      24/12/2026 (12/11/10 → 16/15/14): a reta não atravessa mais uma reentrância da linha e o lance completa o
      comprimento em volta de um bico — os desenhos gravados com a rampa numa bancada podiam trazer o atalho reto
-     ou o lance encurtado. O desenho editado à mão (VERSAO_PARTIDAS_MANUAL) continua como foi gravado. */
-  const VERSOES_DA_RECEITA=[14,15,16];
-  const versaoPartidas=livre?.parametrico===false && config.itens.length ? VERSAO_PARTIDAS_MANUAL : trava || destinoDoFilho || config.itens.some(r=>r.chegadaCongelada) ? 16 :
-    config.itens.length+Number(!!config.principal)>1 ? 15 : 14;
+     ou o lance encurtado. Ainda 24/12/2026 (16/15 → 19/18): com mais de uma rampa, a principal é traçada de
+     novo sobre as outras onde um lance dela passa por cima de um lance delas (principalSobreAsPartidas) — o
+     desenho de uma rampa só (14) não muda. O desenho editado à mão (VERSAO_PARTIDAS_MANUAL) continua como foi
+     gravado. */
+  const VERSOES_DA_RECEITA=[14,18,19];
+  const versaoPartidas=livre?.parametrico===false && config.itens.length ? VERSAO_PARTIDAS_MANUAL : trava || destinoDoFilho || config.itens.some(r=>r.chegadaCongelada) ? 19 :
+    config.itens.length+Number(!!config.principal)>1 ? 18 : 14;
   const prm={...p,...(config.opcoesPrincipal||{}),...(p.saidaDeRetorno?opcoesDaPista(p):{}),rampaOn:p.rampaOn && (config.principal||!!p.saidaDeRetorno)};
   const ajustes={...bermas};delete ajustes._rampas;
   const fixas=Array.isArray(trava)?trava:(trava?[trava]:[]);
@@ -9239,12 +9384,14 @@ function geraDesign(base,p,tipo,anc,bermas,trava,retornos,externo=true,entrada=n
   d.partidasRampa=prm.rampaOn && d.corredores.length?[{...d.ancInicial,id:config.idPrincipal||1,g:d.aneis.at(-1).tp===(tipo==='cava'?'crista':'pe')?0:1,semBoca:!!d.semEntradaDeRampa}]:[];
   for(const c of d.corredores){c.numeroRampa=config.idPrincipal||1;c.raioMinProjeto=prm.raioMin;}
   d.chavePartidas=chave;d.concordanciasDePartida=versaoPartidas;
+  let antesDasRampas=null;
   if(p.rampaOn){
     const filho=destinoDoFilho?.(d,p,tipo);
     const foto=livre?.design;
     const linhasEditadas=linhasParaAsPartidas(ajustes,fixas,d);
     if(linhasEditadas){Object.defineProperty(d,'sementesDasLinhas',{value:linhasEditadas,enumerable:false,configurable:true});
       Object.defineProperty(d,'finaisDasLinhas',{value:bermas._sementes?.finais||null,enumerable:false,configurable:true});}
+    const medida0=config.principal && config.itens.length && d.corredores.length?taludeAoLadoDasPistas(d,p,tipo):null,sobres=[];
     for(const item of config.itens){
       // A fotografia gravada no congelamento permite distinguir uma pista
       // já existente de outra criada depois, inclusive em arquivos antigos.
@@ -9263,9 +9410,20 @@ function geraDesign(base,p,tipo,anc,bermas,trava,retornos,externo=true,entrada=n
         if(marca)d.partidasRampa.push(marca);
         else d.avisos.push('R'+item.id+' · A bancada de partida não tem lance disponível com estes parâmetros.');
         const sobre=marca && antes && avisoDeRampaSobreRampa(d,p,tipo,item.id,antes);
-        if(sobre)d.avisos.push(sobre);
+        if(sobre){d.avisos.push(sobre);sobres.push(sobre);}
       }catch(e){d.avisos.push('R'+item.id+' · '+e.message);}
     }
+    // a rampa principal por cima de um lance de outra rampa: é ela que é traçada de novo (principalSobreAsPartidas)
+    let refeita=null;
+    try{refeita=principalSobreAsPartidas(d,medida0,{base,prm,p,tipo,anc,ajustes,sementes,retornos,externo,entrada,antesDaSaida,fixas,config,finais:bermas._sementes?.finais});}catch(e){refeita=null;}
+    if(refeita){
+      d.avisos=d.avisos.filter(m=>!sobres.includes(m));
+      for(const item of config.itens){
+        const sobre=avisoDeRampaSobreRampa(d,p,tipo,item.id,refeita);
+        if(sobre && !d.avisos.some(m=>m.slice(m.indexOf(' · '))===sobre.slice(sobre.indexOf(' · '))))d.avisos.push(sobre);
+      }
+    }
+    antesDasRampas=refeita||medida0||new Map();
   }
   delete d.sementesDasLinhas;delete d.finaisDasLinhas;
   for(const t of fixas){
@@ -9279,7 +9437,16 @@ function geraDesign(base,p,tipo,anc,bermas,trava,retornos,externo=true,entrada=n
   d.avisos=d.avisos.filter(m=>!m.startsWith('nos cantos a borda') && !m.startsWith('curva fechada demais'));
   Object.assign(d,medidasDaRampa(d.corredores,p,d.avisos));
   d.chavePartidas=JSON.stringify(config);
-  return finaliza(d);
+  const pronto=finaliza(d);
+  /* O que ainda não cabe é dito no desenho PRONTO. A conferência feita rampa a rampa vem antes da ligação dos
+     pés entre os lances (ligaPesEntreLances), que ainda mexe nas linhas: o talude ao lado de uma pista podia
+     ficar 1 a 2 m apertado sem aviso nenhum. */
+  if(antesDasRampas)for(const item of config.itens){
+    if(pronto.avisos.some(m=>m.startsWith('R'+item.id+' · ') && m.includes('talude ao lado')))continue;
+    let sobre=null;try{sobre=avisoDeRampaSobreRampa(pronto,p,tipo,item.id,antesDasRampas);}catch(e){sobre=null;}
+    if(sobre && !pronto.avisos.some(m=>m.slice(m.indexOf(' · '))===sobre.slice(sobre.indexOf(' · '))))pronto.avisos.push(sobre);
+  }
+  return pronto;
 }
 
 /* As linhas seguem num corpo só: quando a cava (ou a pilha) se divide, continua a parte maior, e a outra

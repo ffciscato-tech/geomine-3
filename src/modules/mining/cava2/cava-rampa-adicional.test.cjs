@@ -13,6 +13,10 @@
        mais íngreme, ao acaso do arredondamento);
      · o que ainda não cabe é DITO: quando o talude ao lado de uma pista fica mais de 1 m apertado (um lance de
        uma rampa no mesmo trecho de um lance da outra, em outra bancada), o desenho traz o aviso com as cotas;
+     · UM LANCE DA RAMPA PRINCIPAL POR CIMA DE UM LANCE DA SEGUNDA RAMPA, em outra bancada: a principal é traçada
+       de novo sobre a segunda e as larguras se somam (antes a pista dela ficava uma largura fora do lugar, com
+       o talude ao lado 4 a 10 m apertado — uma em cada quatro posições); as linhas de fora da linha de partida
+       não mudam; apagar a segunda rampa e desfazer devolvem exatamente o desenho de antes;
      · recalcular e reabrir devolvem o mesmo desenho; o desenho gravado com o traçado antigo é refeito ao abrir.
    Motor isolado no Chromium pelo Playwright; sem Playwright o teste é pulado. Só formas sintéticas. */
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
@@ -57,6 +61,18 @@ const NA_PAGINA=`(()=>{
     c.versao=d.concordanciasDePartida;
     if(confere){regen();c.recalcula=+Math.max(...T.linhas(k).map((L,i)=>T.afasta(L,D1[i]))).toFixed(3);
       const E=estadoAtual();aplicaEstado(E);regen();c.reabre=+Math.max(...T.linhas(k).map((L,i)=>T.afasta(L,D1[i]))).toFixed(3);}
+    return c;};
+  // a segunda rampa na linha g e o que acontece com a principal; depois apaga a segunda e desfaz
+  T.sobre=(F,k,g,j)=>{T.monta(F,k);const D0=T.linhas(k),n=D0.length,c=T.poe(F,k,g,j,6,true);if(!c.ok)return c;
+    const d=objs[k].design,D1=T.linhas(k),id=objs[k].bermas._rampas.itens.at(-1).id;
+    c.principal=d.corredores.filter(x=>!x.idPartida&&!x.gancho).map(x=>+(x.eixoL||0).toFixed(1));
+    c.refeitos=d.principalSemPartidas?.length||0;
+    c.fora=+Math.max(0,...D1.map((L,i)=>n-1-i<g?T.afasta(L,D0[i]):0)).toFixed(3);
+    c.todos=(d.avisos||[]).filter(s=>/talude ao lado|não cabe|fora da inclina/.test(s));
+    const r2=d.corredores.find(x=>x.idPartida===id&&!x.gancho),q=r2.centro[Math.floor(r2.centro.length/2)];
+    c.apagou=apagaRampaNoPonto({x:q.x,y:q.y},15/escala);c.restam=objs[k].design.corredores.filter(x=>x.idPartida).length;
+    c.semSegunda=+Math.max(...T.linhas(k).map((L,i)=>T.afasta(L,D0[i]))).toFixed(3);
+    desfaz();c.desfez=+Math.max(...T.linhas(k).map((L,i)=>T.afasta(L,D1[i]))).toFixed(3);
     return c;};
   T.pes=k=>{const an=objs[k].design.aneis,tp=k==='pilha'?'pe':'crista',r=[];for(let g=0;g<an.length-3;g++)if(an[an.length-1-g].tp===tp)r.push(g);return r;};
 })()`;
@@ -140,7 +156,37 @@ for(const k of ['pilha','cava'])test('Cava: segunda rampa em toda linha e posiç
       if(j%2===0){assert.ok(c.recalcula<=.01,'recalcular devolve o mesmo desenho: '+onde);assert.ok(c.reabre<=.01,'reabrir devolve o mesmo desenho: '+onde);}
     }
     assert.ok(casos>=36,'casos: '+casos);
-    assert.ok(avisados<=casos/3,'o aviso é a exceção ('+avisados+' de '+casos+')');
+    assert.ok(avisados<=casos/20,'o aviso é a exceção — no octógono, nenhuma posição precisa dele ('+avisados+' de '+casos+')');
+    assert.deepEqual(erros,[],'erros de script');
+  }finally{await browser.close();}
+});
+
+test('Cava: lance da rampa principal por cima de um lance da segunda rampa — a principal é traçada de novo e os dois ficam na medida',pula,async()=>{
+  const browser=await playwright.chromium.launch();
+  try{
+    const {page,erros}=await abre(browser);await page.evaluate(NA_PAGINA);
+    /* posições em que a versão de 24/12 11h02 deixava o talude ao lado da principal 4 a 10 m apertado, com aviso
+       (a segunda rampa no limite e em linhas de dentro — nestas a partida guarda a linha em que nasceu) */
+    const SOBRE=[['oct','pilha',0,0],['oct','pilha',8,0],['oct','cava',0,0],['oct','cava',4,0],['oct','cava',10,0],['ele','pilha',0,0],['ele','cava',4,0],['vale','cava',6,0]];
+    for(const [f,k,g,j] of SOBRE){
+      const c=await page.evaluate(([F,k,g,j])=>T.sobre(F,k,g,j),[FORMAS[f],k,g,j]),onde=[f,k,'linha '+g,'posição '+j].join(' ')+' — '+JSON.stringify(c);
+      assert.equal(c.ok,true,'a rampa nasce: '+onde);
+      assert.equal(c.invalido,false,'linhas válidas: '+onde);
+      assert.equal(c.atalho,0,'sem atalho: '+onde);
+      assert.ok(c.refeitos>0,'a principal foi traçada de novo sobre a segunda rampa: '+onde);
+      assert.ok(c.rampa<=.5,'o talude ao lado das pistas fica na medida (antes, 4 a 10 m apertado): '+onde);
+      assert.ok(c.faces<=.5,'nenhuma face mais íngreme que a do desenho: '+onde);
+      assert.deepEqual(c.todos,[],'sem aviso de talude apertado nem de rampa que não cabe: '+onde);
+      assert.ok(c.principal.length>0 && c.principal.every(L=>Math.abs(L-100)<=.5),'todo lance da principal com 100 m no eixo (10 m a 10 %): '+onde);
+      assert.ok(c.lances.length>0 && c.lances.every(L=>Math.abs(L-100)<=.5),'todo lance da segunda rampa com 100 m no eixo: '+onde);
+      assert.ok(c.fora<=.01,'as linhas de fora da linha de partida não mudam: '+onde);
+      assert.ok(c.recalcula<=.01,'recalcular devolve o mesmo desenho: '+onde);
+      assert.ok(c.reabre<=.01,'reabrir devolve o mesmo desenho: '+onde);
+      assert.equal(c.apagou,true,'a segunda rampa é apagada: '+onde);
+      assert.equal(c.restam,0,'sem pista da segunda rampa depois de apagar: '+onde);
+      assert.ok(c.semSegunda<=.01,'apagada a segunda rampa, volta o desenho só com a principal: '+onde);
+      assert.ok(c.desfez<=.01,'desfazer devolve o desenho com as duas rampas: '+onde);
+    }
     assert.deepEqual(erros,[],'erros de script');
   }finally{await browser.close();}
 });
@@ -162,12 +208,13 @@ test('Cava: desenho gravado com o traçado antigo das rampas é refeito ao abrir
       // estraga uma linha da fotografia, como o atalho antigo fazia
       const i=livre.design.aneis.length-1-12,P=livre.design.aneis[i].P;P.splice(1,Math.max(1,Math.floor(P.length/3)));
       const abre=v=>{livre.design.concordanciasDePartida=v;aplicaEstado(texto?JSON.stringify(est):JSON.parse(JSON.stringify(est)));regen();return +Math.max(...T.linhas(k).map((L,n)=>T.afasta(L,certo[n]))).toFixed(3);};
-      return {ok:R.ok,versao,comVersaoAntiga:abre(11),comVersaoAtual:abre(versao),criada:c.ok};
+      return {ok:R.ok,versao,comVersaoAntiga:abre(11),comVersaoDe11h02:abre(15),comVersaoAtual:abre(versao),criada:c.ok};
     },[FORMAS.vale]);
     assert.equal(r.semFoto,undefined,'o arrasto grava o desenho: '+JSON.stringify(r));
     assert.ok(r.criada && r.ok,'rampa e arrasto: '+JSON.stringify(r));
-    assert.ok(r.versao>=14,'versão do traçado gravada: '+JSON.stringify(r));
+    assert.ok(r.versao>=18,'versão do traçado gravada (duas rampas): '+JSON.stringify(r));
     assert.ok(r.comVersaoAntiga<=.5,'gravado com a versão antiga (11), o desenho é refeito ao abrir: '+JSON.stringify(r));
+    assert.ok(r.comVersaoDe11h02<=.5,'gravado com a versão de 24/12 11h02 (15, duas rampas), o desenho é refeito ao abrir: '+JSON.stringify(r));
     assert.ok(r.comVersaoAtual>1,'gravado com a versão atual, a abertura conserva o que foi gravado (não refaz à toa): '+JSON.stringify(r));
     assert.deepEqual(erros,[],'erros de script');
   }finally{await browser.close();}

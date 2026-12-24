@@ -500,11 +500,30 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   arredondamento. (5) O que ainda não cabe é dito (`avisoDeRampaSobreRampa`):
   quando um lance de uma rampa corre no mesmo trecho de um lance da outra, em
   outra bancada, o desenho avisa a rampa, as cotas e quantos metros o talude ao
-  lado da pista ficou apertado. **Pendente:** traçar as duas rampas juntas,
-  bancada por bancada, para esse caso sair na medida em vez de avisado. A versão
-  do traçado das partidas subiu (14/15/16): o desenho gravado com a antiga é
-  refeito ao abrir. Teste: `cava2/cava-rampa-adicional.test.cjs` (falha na
-  versão de 24/12 08h51).
+  lado da pista ficou apertado. (6) Um lance da rampa principal por cima de um
+  lance da segunda rampa, em outra bancada (`principalSobreAsPartidas`): a
+  segunda rampa já usava a linha da cota quando passava por cima da principal; o
+  contrário deixava a pista da principal uma largura fora do lugar, com o talude
+  4 a 10 m apertado (uma em cada quatro posições). Agora a ordem se inverte
+  nesse caso: o desenho é montado sem a principal, com as outras rampas, e a
+  principal é traçada de novo sobre ele, somando as larguras. Só troca as linhas
+  e os lances que mudam de fato (as linhas de fora da linha de partida ficam
+  ponto por ponto), só quando a medida melhora, e guarda o de antes
+  (`antesDasPartidas`, `principalSemPartidas`) para apagar a segunda rampa
+  devolver o desenho exato. A partida guarda a linha em que nasceu mesmo longe
+  de qualquer rampa (`item.apoio`, a milímetros da linha lisa): no desenho sem a
+  principal ela nasce da linha dele. (7) O aviso é conferido também no desenho
+  pronto, depois da ligação dos pés entre lances — antes o talude ao lado de uma
+  pista podia ficar 1 a 2 m apertado sem aviso. Varredura de 420 posições (5
+  formas, pilha e cava): talude ao lado da pista mais de 1 m apertado em 225 na
+  versão de 08h51, 111 na de 11h02 e 25 agora, todas com aviso (octógono e
+  redondo: nenhuma). **Pendente:** os 25 casos avisados — a segunda rampa por
+  cima da principal com sobra de 1 a 3 m, o topo que não comporta as duas
+  rampas e a ponta estreita de um bico; pedem o traçado das rampas juntas,
+  bancada por bancada. A versão do traçado das partidas subiu (14 para uma
+  rampa; 18/19 com mais de uma): o desenho gravado com a antiga é refeito ao
+  abrir. Teste: `cava2/cava-rampa-adicional.test.cjs` (falha nas versões de
+  24/12 08h51 e 11h02).
 - **A interseção acompanha o arrasto, com o MDT e com o minério.** Pedido de
   23/12/2026: "sempre que arrastar a intersecção deve ser atualizada com o MDT e
   com o corpo de minério/modelo de blocos". A cada quadro a tela mostra o
