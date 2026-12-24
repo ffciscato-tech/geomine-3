@@ -362,7 +362,7 @@ root.GeoMineModelGeostat=function(host){
   }
   /* --- histograma --- */
   function gsAxes2D(ctx, W, H, pad, xr, yr, xl, yl, logx) {
-    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H); ctx.strokeStyle = '#333a44'; ctx.fillStyle = '#333a44'; ctx.font = '11px system-ui'; ctx.lineWidth = 1;
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H); ctx.strokeStyle = '#333a44'; ctx.fillStyle = '#333a44'; ctx.font = '11px Signika, sans-serif'; ctx.lineWidth = 1;
     var X = function (v) { var a = logx ? Math.log10(xr[0]) : xr[0], b = logx ? Math.log10(xr[1]) : xr[1], t = logx ? Math.log10(v) : v; return pad.l + (t - a) / (b - a) * (W - pad.l - pad.r); };
     var Y = function (v) { return H - pad.b - (v - yr[0]) / (yr[1] - yr[0]) * (H - pad.t - pad.b); };
     ctx.strokeStyle = '#333a44'; ctx.beginPath(); ctx.moveTo(pad.l, pad.t); ctx.lineTo(pad.l, H - pad.b); ctx.lineTo(W - pad.r, H - pad.b); ctx.stroke();
@@ -532,7 +532,7 @@ root.GeoMineModelGeostat=function(host){
     }
     function schedule(which) { if (!$('gsAuto').checked) return; clearTimeout(tm[which]); tm[which] = setTimeout(which === 'omni' ? calcOmni : calcDir, 180); }
     function drawMap(cv, mp, upLbl, rightLbl, aUp, aRight) {
-      var c = cv.getContext('2d'), W = cv.width, cx = W / 2, cy = W / 2, R = W / 2 - 26; c.fillStyle = '#fff'; c.fillRect(0, 0, W, W); c.font = '11px system-ui';
+      var c = cv.getContext('2d'), W = cv.width, cx = W / 2, cy = W / 2, R = W / 2 - 26; c.fillStyle = '#fff'; c.fillRect(0, 0, W, W); c.font = '11px Signika, sans-serif';
       if (!mp) { c.fillStyle = '#556'; c.textAlign = 'center'; c.fillText('clique em Calcular', cx, cy); return; }
       var ref = Math.max(V.variance * 1.5, 1e-12), img = c.createImageData(W, W), px = img.data, sw = 180 / mp.naz, rk = R / mp.nlags;
       var gs = new Array(mp.naz * mp.nlags), sm = $('gsMapSmooth').checked;
@@ -553,10 +553,10 @@ root.GeoMineModelGeostat=function(host){
       c.strokeStyle = '#111'; c.lineWidth = 2; c.beginPath(); c.moveTo(cx, cy - R); c.lineTo(cx, cy + R); c.stroke();
       c.strokeStyle = '#444'; c.lineWidth = 1; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(cx - R, cy); c.lineTo(cx + R, cy); c.stroke(); c.setLineDash([]);
       c.fillStyle = '#111'; c.textAlign = 'center'; c.fillText(upLbl, cx, 11); c.textAlign = 'right'; c.fillText(rightLbl, cx + R + 22, cy - 5);
-      c.fillStyle = '#556'; c.font = '10px system-ui'; c.textAlign = 'left'; c.fillText('raio ' + (mp.nlags * mp.lag).toFixed(0) + ' m (anéis de ' + (mp.nlags * mp.lag / 4).toFixed(0) + ' m) · azul = γ baixo · elipse = alcances da est. 1', 4, W - 4);
+      c.fillStyle = '#556'; c.font = '10px Signika, sans-serif'; c.textAlign = 'left'; c.fillText('raio ' + (mp.nlags * mp.lag).toFixed(0) + ' m (anéis de ' + (mp.nlags * mp.lag / 4).toFixed(0) + ' m) · azul = γ baixo · elipse = alcances da est. 1', 4, W - 4);
     }
     function drawScan(cv) {
-      var c = cv.getContext('2d'), W = cv.width, H = cv.height, S = gsState.scan; c.fillStyle = '#fff'; c.fillRect(0, 0, W, H); c.font = '11px system-ui'; c.textAlign = 'center';
+      var c = cv.getContext('2d'), W = cv.width, H = cv.height, S = gsState.scan; c.fillStyle = '#fff'; c.fillRect(0, 0, W, H); c.font = '11px Signika, sans-serif'; c.textAlign = 'center';
       if (!S) { c.fillStyle = '#556'; c.fillText('rode a busca automática (etapa ③)', W / 2, H / 2); return; }
       var pad = { l: 40, r: 10, t: 16, b: 30 }, dips = [], azs = [], coarse = S.scan.filter(function (r) { return !r.fine; }); coarse.forEach(function (r) { if (dips.indexOf(r.dip) < 0) dips.push(r.dip); if (azs.indexOf(r.az) < 0) azs.push(r.az); }); dips.sort(function (a, b) { return a - b; }); azs.sort(function (a, b) { return a - b; });
       var amax = 0; coarse.forEach(function (r) { if (r.a != null && r.a > amax) amax = r.a; });
@@ -566,7 +566,7 @@ root.GeoMineModelGeostat=function(host){
       c.fillStyle = '#111'; c.textAlign = 'center'; azs.forEach(function (az, i) { if (i % 3 === 0) c.fillText(az + '°', pad.l + (i + 0.5) * cw, H - pad.b + 12); }); c.fillText('azimute', (pad.l + W - pad.r) / 2, H - 4);
       c.textAlign = 'right'; dips.forEach(function (d, i) { c.fillText(d + '°', pad.l - 4, pad.t + (dips.length - 1 - i + 0.5) * ch + 4); });
       c.save(); c.translate(10, (pad.t + H - pad.b) / 2); c.rotate(-Math.PI / 2); c.textAlign = 'center'; c.fillText('mergulho', 0, 0); c.restore();
-      c.fillStyle = '#556'; c.font = '10px system-ui'; c.textAlign = 'left'; c.fillText('azul = maior alcance · ○ eixo maior escolhido', pad.l, pad.t - 4);
+      c.fillStyle = '#556'; c.font = '10px Signika, sans-serif'; c.textAlign = 'left'; c.fillText('azul = maior alcance · ○ eixo maior escolhido', pad.l, pad.t - 4);
     }
     function drawCloud(c, A, cloud, gm, hmax) {
       if (!cloud) return; var cw = (A.X(cloud.hmax) - A.X(0)) / cloud.nh, chh = (A.Y(0) - A.Y(cloud.gmax)) / cloud.ng;
@@ -578,10 +578,10 @@ root.GeoMineModelGeostat=function(host){
       var hmax = O ? O.lag * O.nlags * 1.05 : lag0 * 15, gm = (O ? O.variance : s.var) * 1.6, A = gsAxes2D(c, W, H, pad, [0, hmax], [0, gm], 'h (m)', 'γ(h)', false);
       if (!O) { c.fillStyle = '#556'; c.textAlign = 'center'; c.fillText('clique em “Desenvolver o omni”', W / 2, H / 2); $('gsV_omniSub').textContent = ''; return; }
       if (O.E.cloud) drawCloud(c, A, O.E.cloud, gm, hmax);
-      c.strokeStyle = '#888'; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(pad.l, A.Y(O.variance)); c.lineTo(W - pad.r, A.Y(O.variance)); c.stroke(); c.setLineDash([]); c.fillStyle = '#666'; c.textAlign = 'right'; c.font = '10px system-ui'; c.fillText('variância ' + gsFmt(O.variance, 4), W - pad.r - 2, A.Y(O.variance) - 3);
+      c.strokeStyle = '#888'; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(pad.l, A.Y(O.variance)); c.lineTo(W - pad.r, A.Y(O.variance)); c.stroke(); c.setLineDash([]); c.fillStyle = '#666'; c.textAlign = 'right'; c.font = '10px Signika, sans-serif'; c.fillText('variância ' + gsFmt(O.variance, 4), W - pad.r - 2, A.Y(O.variance) - 3);
       var f = O.fit; c.strokeStyle = GS_COL.omni; c.lineWidth = 2; c.beginPath(); for (var h = 0; h <= hmax; h += hmax / 120) { var y = A.Y(Math.min(f.c0 + f.c * gsStruct(f.type, h / f.a), gm)); if (h === 0) c.moveTo(A.X(h), y); else c.lineTo(A.X(h), y); } c.stroke(); c.lineWidth = 1;
-      c.fillStyle = '#e0561f'; c.beginPath(); c.arc(A.X(0), A.Y(Math.min(f.c0, gm)), 4, 0, 6.283); c.fill(); c.textAlign = 'left'; c.font = '10px system-ui'; c.fillText('C0 ' + f.c0.toFixed(4), A.X(0) + 6, A.Y(f.c0) - 6);
-      var pairs = 0; for (var k = 0; k < O.E.h.length; k++) { if (O.E.g[k] == null) continue; pairs += O.E.n[k]; var px = A.X(O.E.h[k]), py = A.Y(Math.min(O.E.g[k], gm)); c.fillStyle = GS_COL.omni; c.beginPath(); c.arc(px, py, 3.5, 0, 6.283); c.fill(); c.fillStyle = '#334'; c.font = '9px system-ui'; c.textAlign = 'center'; c.fillText(O.E.n[k], px, py - 7); }
+      c.fillStyle = '#e0561f'; c.beginPath(); c.arc(A.X(0), A.Y(Math.min(f.c0, gm)), 4, 0, 6.283); c.fill(); c.textAlign = 'left'; c.font = '10px Signika, sans-serif'; c.fillText('C0 ' + f.c0.toFixed(4), A.X(0) + 6, A.Y(f.c0) - 6);
+      var pairs = 0; for (var k = 0; k < O.E.h.length; k++) { if (O.E.g[k] == null) continue; pairs += O.E.n[k]; var px = A.X(O.E.h[k]), py = A.Y(Math.min(O.E.g[k], gm)); c.fillStyle = GS_COL.omni; c.beginPath(); c.arc(px, py, 3.5, 0, 6.283); c.fill(); c.fillStyle = '#334'; c.font = '9px Signika, sans-serif'; c.textAlign = 'center'; c.fillText(O.E.n[k], px, py - 7); }
       $('gsV_omniSub').textContent = (O.mode === 'dh' ? 'downhole (pares do mesmo furo)' : 'omnidirecional, tolerância 90°') + ' · lag ' + O.lag + ' m · ' + pairs + ' pares\nγ(h) = ' + f.c0.toFixed(4) + ' + ' + f.c.toFixed(4) + '·' + gsStName(f.type) + '(h / ' + f.a.toFixed(1) + ')';
     }
     function drawV(cv, key) {
@@ -589,10 +589,10 @@ root.GeoMineModelGeostat=function(host){
       var Dk = V.dir[key], hmax = Dk ? Dk.lag * Dk.nlags * 1.05 : (M.st[0].a1 * 1.5), gm = (E ? E.variance : s.var) * 1.6;
       var A = gsAxes2D(c, W, H, pad, [0, hmax], [0, gm], 'h (m)', 'γ(h)', false), colr = GS_COL[key], X = E && E[key];
       if (X && X.cloud) drawCloud(c, A, X.cloud, gm, hmax);
-      if (E) { c.strokeStyle = '#888'; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(pad.l, A.Y(E.variance)); c.lineTo(W - pad.r, A.Y(E.variance)); c.stroke(); c.setLineDash([]); c.fillStyle = '#666'; c.textAlign = 'right'; c.font = '10px system-ui'; c.fillText('variância ' + gsFmt(E.variance, 4), W - pad.r - 2, A.Y(E.variance) - 3); }
+      if (E) { c.strokeStyle = '#888'; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(pad.l, A.Y(E.variance)); c.lineTo(W - pad.r, A.Y(E.variance)); c.stroke(); c.setLineDash([]); c.fillStyle = '#666'; c.textAlign = 'right'; c.font = '10px Signika, sans-serif'; c.fillText('variância ' + gsFmt(E.variance, 4), W - pad.r - 2, A.Y(E.variance) - 3); }
       c.strokeStyle = colr; c.lineWidth = 2; c.beginPath(); for (var h = 0; h <= hmax; h += hmax / 120) { var y = A.Y(Math.min(gsModelAlong(M, key, h), gm)); if (h === 0) c.moveTo(A.X(h), y); else c.lineTo(A.X(h), y); } c.stroke(); c.lineWidth = 1;
       var pairs = 0;
-      if (X) { for (var k = 0; k < X.h.length; k++) { if (X.g[k] == null) continue; pairs += X.n[k]; var px = A.X(X.h[k]), py = A.Y(Math.min(X.g[k], gm)); c.fillStyle = colr; c.beginPath(); c.arc(px, py, 3.5, 0, 6.283); c.fill(); c.fillStyle = '#334'; c.font = '9px system-ui'; c.textAlign = 'center'; c.fillText(X.n[k], px, py - 7); } }
+      if (X) { for (var k = 0; k < X.h.length; k++) { if (X.g[k] == null) continue; pairs += X.n[k]; var px = A.X(X.h[k]), py = A.Y(Math.min(X.g[k], gm)); c.fillStyle = colr; c.beginPath(); c.arc(px, py, 3.5, 0, 6.283); c.fill(); c.fillStyle = '#334'; c.font = '9px Signika, sans-serif'; c.textAlign = 'center'; c.fillText(X.n[k], px, py - 7); } }
       var d = Dk && Dk.d; $(cv.id + 'Sub').textContent = (d ? 'az ' + d.az + '° / mergulho ' + d.dip + '° · lag ' + Dk.lag + ' m × ' + Dk.nlags + ' · tol. ' + Dk.atol + '° · ' + pairs + ' pares' : 'sem cálculo') + '\n' + gsEqAlong(M, key);
     }
     function draw() {
@@ -645,7 +645,7 @@ root.GeoMineModelGeostat=function(host){
     $('gsExp').addEventListener('click', function () { var ex = gsExportModel(M, gsState.var + (V.PPlog ? ' (log)' : '')); gsSaveText(ex.text + '\n\n--- GSLIB (kt3d) ---\n' + ex.gslib + '\n\n--- JSON ---\n' + ex.json, projectSlug() + '_variograma_' + surpacSlug(gsState.var) + '.txt', 'text/plain', '.txt'); gsCopy(ex.text); });
     $('gsExpCsv').addEventListener('click', function () { var E = gsState.exp; if (!E) return; var t = 'direcao;azimute;mergulho;lag_m;n_lag;h_medio;gamma;pares\n'; ['omni', 'major', 'semi', 'minor'].forEach(function (k) { if (!E[k]) return; var d = k === 'omni' ? { az: '', dip: '' } : E.dirs[k], lg = k === 'omni' ? (V.omni ? V.omni.lag : '') : (V.dir[k] ? V.dir[k].lag : ''); E[k].h.forEach(function (h, i) { if (h != null) t += (k === 'omni' && V.omni && V.omni.mode === 'dh' ? 'downhole' : k) + ';' + d.az + ';' + d.dip + ';' + String(lg).replace('.', ',') + ';' + (i + 1) + ';' + String(h.toFixed(3)).replace('.', ',') + ';' + String(E[k].g[i].toFixed(6)).replace('.', ',') + ';' + E[k].n[i] + '\n'; }); }); gsSaveText(t, projectSlug() + '_variogramas_' + surpacSlug(gsState.var) + '.csv', 'text/csv', '.csv'); });
     view.querySelectorAll('.gsPng').forEach(function (b) { b.addEventListener('click', function () { gsSavePng($(b.getAttribute('data-cv')), projectSlug() + '_' + b.getAttribute('data-cv').replace('gs', 'variograma_').toLowerCase() + '_' + surpacSlug(gsState.var) + '.png'); }); });
-    $('gsVPng').addEventListener('click', function () { var rows = [[CV.gsV_omni, CV.gsScan], [CV.gsMap1, CV.gsMap2, CV.gsMap3], [CV.gsV_major, CV.gsV_semi, CV.gsV_minor]], HD = 20, SUB = 30, rowH = function (r) { return HD + Math.max.apply(null, r.map(function (cv) { return cv.height; })) + SUB + 12; }, out = document.createElement('canvas'); out.width = 3 * 450; out.height = rows.reduce(function (q, r) { return q + rowH(r); }, 0); var c = out.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, out.width, out.height); var y = 0; rows.forEach(function (r) { var x = 0; r.forEach(function (cv) { var card = cv.closest('.gsCard'), t = card ? card.querySelector('b').textContent : '', sub = ($(cv.id + 'Sub') ? $(cv.id + 'Sub').textContent : '').split('\n'); c.fillStyle = '#111'; c.font = 'bold 12px system-ui'; c.textAlign = 'left'; c.fillText(t, x + 2, y + 14); c.drawImage(cv, x, y + HD); c.fillStyle = '#334'; c.font = '10px monospace'; sub.forEach(function (ln, li) { c.fillText(ln, x + 2, y + HD + cv.height + 12 + li * 12); }); x += cv.width + 10; }); y += rowH(r); }); gsSavePng(out, projectSlug() + '_variograma_' + surpacSlug(gsState.var) + '.png', 'Variografia — ' + gsState.var + ' (omni, busca, mapas e direcionais)'); });
+    $('gsVPng').addEventListener('click', function () { var rows = [[CV.gsV_omni, CV.gsScan], [CV.gsMap1, CV.gsMap2, CV.gsMap3], [CV.gsV_major, CV.gsV_semi, CV.gsV_minor]], HD = 20, SUB = 30, rowH = function (r) { return HD + Math.max.apply(null, r.map(function (cv) { return cv.height; })) + SUB + 12; }, out = document.createElement('canvas'); out.width = 3 * 450; out.height = rows.reduce(function (q, r) { return q + rowH(r); }, 0); var c = out.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, out.width, out.height); var y = 0; rows.forEach(function (r) { var x = 0; r.forEach(function (cv) { var card = cv.closest('.gsCard'), t = card ? card.querySelector('b').textContent : '', sub = ($(cv.id + 'Sub') ? $(cv.id + 'Sub').textContent : '').split('\n'); c.fillStyle = '#111'; c.font = 'bold 12px Signika, sans-serif'; c.textAlign = 'left'; c.fillText(t, x + 2, y + 14); c.drawImage(cv, x, y + HD); c.fillStyle = '#334'; c.font = '10px Signika, sans-serif'; sub.forEach(function (ln, li) { c.fillText(ln, x + 2, y + HD + cv.height + 12 + li * 12); }); x += cv.width + 10; }); y += rowH(r); }); gsSavePng(out, projectSlug() + '_variograma_' + surpacSlug(gsState.var) + '.png', 'Variografia — ' + gsState.var + ' (omni, busca, mapas e direcionais)'); });
     renderSt(); if (autoOk) { calcOmni(); calcDir(); } else draw();
   }
   /* --- matriz de correlação (v2.04): histogramas na diagonal, scatterplots abaixo, r acima --- */
@@ -675,12 +675,12 @@ root.GeoMineModelGeostat=function(host){
     function draw() {
       var cols = Array.prototype.map.call(view.ownerDocument.querySelectorAll('.gsMxV:checked'), function (e) { return +e.value; }); if (cols.length < 1) { $('gsMxInfo').textContent = 'Marque ao menos uma variável.'; return; }
       var log = $('gsMxLog').checked, bins = +$('gsMxBins').value, pt = +$('gsMxPt').value, cell = +$('gsMxCell').value, reg = $('gsMxReg').checked, m = cols.length, lab = 64, W = lab + m * cell, H = lab + m * cell;
-      D = gsMatrixData(L, cols, { noNeg: noNeg, log: log }); cv.width = W; cv.height = H; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.font = '11px system-ui';
+      D = gsMatrixData(L, cols, { noNeg: noNeg, log: log }); cv.width = W; cv.height = H; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.font = '11px Signika, sans-serif';
       for (var i = 0; i < m; i++) {
         var yi = lab + i * cell, si = D.stats[i];
         ctx.save(); ctx.translate(12, yi + cell / 2); ctx.rotate(-Math.PI / 2); ctx.fillStyle = '#111'; ctx.textAlign = 'center'; ctx.fillText(D.names[i] + (log ? ' (log10)' : ''), 0, 0); ctx.restore();
         ctx.fillStyle = '#111'; ctx.textAlign = 'center'; ctx.fillText(D.names[i] + (log ? ' (log10)' : ''), lab + i * cell + cell / 2, 14);
-        if (si) { ctx.fillStyle = '#556'; ctx.font = '9px system-ui'; ctx.fillText('n ' + si.n + ' · μ ' + gsFmt(si.mean, 3) + ' · σ ' + gsFmt(si.sd, 3), lab + i * cell + cell / 2, 26); ctx.font = '11px system-ui'; }
+        if (si) { ctx.fillStyle = '#556'; ctx.font = '9px Signika, sans-serif'; ctx.fillText('n ' + si.n + ' · μ ' + gsFmt(si.mean, 3) + ' · σ ' + gsFmt(si.sd, 3), lab + i * cell + cell / 2, 26); ctx.font = '11px Signika, sans-serif'; }
         for (var j = 0; j < m; j++) {
           var xj = lab + j * cell, sj = D.stats[j], inner = 8, x0 = xj + inner, y0 = yi + inner, w = cell - 2 * inner, h = cell - 2 * inner;
           ctx.strokeStyle = '#d5dbe3'; ctx.strokeRect(xj + 0.5, yi + 0.5, cell, cell);
@@ -688,14 +688,14 @@ root.GeoMineModelGeostat=function(host){
           if (i === j) {
             var Hh = gsHistogram(D.vals[i], bins, si.min, si.max, false), mx = Math.max.apply(null, Hh.counts) || 1;
             ctx.fillStyle = '#43a9bf'; for (var k = 0; k < bins; k++) { var bh = Hh.counts[k] / mx * h; ctx.fillRect(x0 + k * w / bins + 0.5, y0 + h - bh, w / bins - 1, bh); }
-            ctx.fillStyle = '#333'; ctx.textAlign = 'left'; ctx.font = '9px system-ui'; ctx.fillText(gsFmt(si.min, 2), x0, y0 + h + 8); ctx.textAlign = 'right'; ctx.fillText(gsFmt(si.max, 2), x0 + w, y0 + h + 8); ctx.font = '11px system-ui';
+            ctx.fillStyle = '#333'; ctx.textAlign = 'left'; ctx.font = '9px Signika, sans-serif'; ctx.fillText(gsFmt(si.min, 2), x0, y0 + h + 8); ctx.textAlign = 'right'; ctx.fillText(gsFmt(si.max, 2), x0 + w, y0 + h + 8); ctx.font = '11px Signika, sans-serif';
           } else if (i > j) {
             var xs = D.vals[j], ys = D.vals[i], sxr = sj.max - sj.min || 1, syr = si.max - si.min || 1; ctx.fillStyle = 'rgba(31,119,180,.55)';
             for (var q = 0; q < xs.length; q++) { if (!isFinite(xs[q]) || !isFinite(ys[q])) continue; ctx.beginPath(); ctx.arc(x0 + (xs[q] - sj.min) / sxr * w, y0 + h - (ys[q] - si.min) / syr * h, pt, 0, 6.283); ctx.fill(); }
             var F = D.R[i][j]; if (reg && isFinite(F.slope)) { ctx.strokeStyle = '#e0561f'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x0, y0 + h - (F.intercept + F.slope * sj.min - si.min) / syr * h); ctx.lineTo(x0 + w, y0 + h - (F.intercept + F.slope * sj.max - si.min) / syr * h); ctx.stroke(); ctx.lineWidth = 1; }
           } else {
             var r = D.R[i][j].r; ctx.fillStyle = gsCorrColor(r); ctx.fillRect(xj + 1, yi + 1, cell - 1, cell - 1);
-            ctx.fillStyle = '#111'; ctx.textAlign = 'center'; ctx.font = 'bold ' + Math.max(12, Math.min(22, cell / 6)) + 'px system-ui'; ctx.fillText(isFinite(r) ? r.toFixed(2) : '—', xj + cell / 2, yi + cell / 2 + 6); ctx.font = '9px system-ui'; ctx.fillStyle = '#334'; ctx.fillText('n = ' + D.R[i][j].n, xj + cell / 2, yi + cell / 2 + 20); ctx.font = '11px system-ui';
+            ctx.fillStyle = '#111'; ctx.textAlign = 'center'; ctx.font = 'bold ' + Math.max(12, Math.min(22, cell / 6)) + 'px Signika, sans-serif'; ctx.fillText(isFinite(r) ? r.toFixed(2) : '—', xj + cell / 2, yi + cell / 2 + 6); ctx.font = '9px Signika, sans-serif'; ctx.fillStyle = '#334'; ctx.fillText('n = ' + D.R[i][j].n, xj + cell / 2, yi + cell / 2 + 20); ctx.font = '11px Signika, sans-serif';
           }
         }
       }
@@ -934,7 +934,7 @@ root.GeoMineModelGeostat=function(host){
       c.strokeStyle = '#999'; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(A.X(lo), A.Y(lo)); c.lineTo(A.X(hi), A.Y(hi)); c.stroke(); c.setLineDash([]);
       c.fillStyle = 'rgba(31,119,180,.6)'; for (var i = 0; i < R.n; i++) { if (!isFinite(R.est[i])) continue; c.beginPath(); c.arc(A.X(R.est[i]), A.Y(R.tru[i]), 2.5, 0, 6.283); c.fill(); }
       c.strokeStyle = '#e0561f'; c.lineWidth = 2; c.beginPath(); c.moveTo(A.X(lo), A.Y(R.fit.intercept + R.fit.slope * lo)); c.lineTo(A.X(hi), A.Y(R.fit.intercept + R.fit.slope * hi)); c.stroke(); c.lineWidth = 1;
-      c.fillStyle = '#111'; c.textAlign = 'left'; c.font = '11px system-ui'; c.fillText('n = ' + R.stats.nEst + ' · r = ' + R.fit.r.toFixed(3) + ' · real = ' + R.fit.slope.toFixed(3) + '·est + ' + R.fit.intercept.toFixed(3), pad.l + 8, pad.t + 14);
+      c.fillStyle = '#111'; c.textAlign = 'left'; c.font = '11px Signika, sans-serif'; c.fillText('n = ' + R.stats.nEst + ' · r = ' + R.fit.r.toFixed(3) + ' · real = ' + R.fit.slope.toFixed(3) + '·est + ' + R.fit.intercept.toFixed(3), pad.l + 8, pad.t + 14);
       $('gsCV_scSub').textContent = 'reta laranja = regressão do real sobre o estimado (inclinação ≈ 1 = sem viés condicional) · tracejado = 1:1';
       function hist(id, vals, label, xlabel) { var cv2 = $(id), c2 = cv2.getContext('2d'), s = gsStats(vals); if (!s) return; var lim = Math.max(Math.abs(s.min), Math.abs(s.max)), Hh = gsHistogram(vals, 30, -lim, lim, false), mx = Math.max.apply(null, Hh.counts) || 1; var A2 = gsAxes2D(c2, cv2.width, cv2.height, { l: 50, r: 12, t: 14, b: 36 }, [-lim, lim], [0, mx * 1.08], xlabel, 'contagem', false); c2.fillStyle = '#43a9bf'; for (var k = 0; k < 30; k++) { var x0 = A2.X(Hh.edges[k]), x1 = A2.X(Hh.edges[k + 1]); c2.fillRect(x0 + 0.5, A2.Y(Hh.counts[k]), x1 - x0 - 1, A2.Y(0) - A2.Y(Hh.counts[k])); } c2.strokeStyle = '#e0561f'; c2.setLineDash([5, 4]); c2.beginPath(); c2.moveTo(A2.X(0), A2.Y(0)); c2.lineTo(A2.X(0), 14); c2.stroke(); c2.setLineDash([]); $(id + 'Sub').textContent = label + ': média ' + s.mean.toFixed(4) + ' · desvio ' + s.sd.toFixed(4) + ' · variância ' + s.var.toFixed(4); }
       hist('gsCV_h', R.err, 'erro', 'estimado − real'); hist('gsCV_z', R.z, 'erro padronizado', 'erro / √variância de krigagem');
@@ -987,8 +987,8 @@ root.GeoMineModelGeostat=function(host){
       if (!rows.length) return; var lo = rows[0].c - R.w / 2, hi = rows[rows.length - 1].c + R.w / 2, vmax = 0, nmax = 0; rows.forEach(function (r) { if (isFinite(r.mb) && r.mb > vmax) vmax = r.mb; if (isFinite(r.ms) && r.ms > vmax) vmax = r.ms; if (r.ns > nmax) nmax = r.ns; });
       var A = gsAxes2D(c, W, H, pad, [lo, hi], [0, vmax * 1.15 || 1], R.axis.toUpperCase() + ' (m) — fatias de ' + R.w + ' m', 'teor médio', false);
       c.fillStyle = 'rgba(160,170,185,.35)'; rows.forEach(function (r) { if (!r.ns) return; var hh = r.ns / (nmax || 1) * (H - pad.t - pad.b) * 0.5; c.fillRect(A.X(r.c - R.w / 2) + 1, H - pad.b - hh, Math.max(1, A.X(r.c + R.w / 2) - A.X(r.c - R.w / 2) - 2), hh); });
-      [['mb', '#d62839', 'blocos (' + R.attr + ')'], ['ms', '#1f77b4', 'amostras (' + R.variable + ')']].forEach(function (S, si) { c.strokeStyle = S[1]; c.fillStyle = S[1]; c.lineWidth = 2; c.beginPath(); var started = false; rows.forEach(function (r) { var v = r[S[0]]; if (!isFinite(v)) { started = false; return; } if (!started) { c.moveTo(A.X(r.c), A.Y(v)); started = true; } else c.lineTo(A.X(r.c), A.Y(v)); }); c.stroke(); c.lineWidth = 1; rows.forEach(function (r) { var v = r[S[0]]; if (!isFinite(v)) return; c.beginPath(); c.arc(A.X(r.c), A.Y(v), 3, 0, 6.283); c.fill(); }); c.textAlign = 'left'; c.font = '11px system-ui'; c.fillText('● ' + S[2], pad.l + 8 + si * 190, pad.t + 12); });
-      c.fillStyle = '#667'; c.textAlign = 'right'; c.font = '10px system-ui'; c.fillText('barras cinza = nº de amostras por fatia (máx ' + nmax + ')', W - pad.r - 2, H - pad.b - 4);
+      [['mb', '#d62839', 'blocos (' + R.attr + ')'], ['ms', '#1f77b4', 'amostras (' + R.variable + ')']].forEach(function (S, si) { c.strokeStyle = S[1]; c.fillStyle = S[1]; c.lineWidth = 2; c.beginPath(); var started = false; rows.forEach(function (r) { var v = r[S[0]]; if (!isFinite(v)) { started = false; return; } if (!started) { c.moveTo(A.X(r.c), A.Y(v)); started = true; } else c.lineTo(A.X(r.c), A.Y(v)); }); c.stroke(); c.lineWidth = 1; rows.forEach(function (r) { var v = r[S[0]]; if (!isFinite(v)) return; c.beginPath(); c.arc(A.X(r.c), A.Y(v), 3, 0, 6.283); c.fill(); }); c.textAlign = 'left'; c.font = '11px Signika, sans-serif'; c.fillText('● ' + S[2], pad.l + 8 + si * 190, pad.t + 12); });
+      c.fillStyle = '#667'; c.textAlign = 'right'; c.font = '10px Signika, sans-serif'; c.fillText('barras cinza = nº de amostras por fatia (máx ' + nmax + ')', W - pad.r - 2, H - pad.b - 4);
       var mb = 0, ms = 0, nb = 0, ns = 0; rows.forEach(function (r) { if (isFinite(r.mb) && isFinite(r.ms)) { mb += r.mb; ms += r.ms; nb++; } }); $('gsSw_' + R.axis + 'Sub').textContent = rows.length + ' fatias · média das fatias com blocos e amostras: blocos ' + (nb ? (mb / nb).toFixed(4) : '—') + ' · amostras ' + (nb ? (ms / nb).toFixed(4) : '—');
     }
     $('gsSwRun').addEventListener('click', function () { if (!hasBm) return; var out = {}; ['x', 'y', 'z'].forEach(function (ax) { var R = compute(ax); if (R) { out[ax] = R; drawSw(R); } }); gsState.swath = { layer: L.id, layerName: L.name, attr: $('gsSwAttr').value, variable: L.cols[parseInt($('gsSwVar').value, 10)], w: +$('gsSwW').value, res: out }; $('gsSwInfo').textContent = 'Swath plots de ' + gsState.swath.attr + ' × ' + gsState.swath.variable + ' (fatias de ' + gsState.swath.w + ' m).'; });

@@ -131,7 +131,7 @@ body.light .cava2-design-tab.on{background:#0f69c5;color:#fff;border-color:#0f69
 .cava2-design-nav>#cava2RestoreDeleted[hidden]{display:none}
 /* Copiar linha de outro desenho (01/12/2026) */
 #cava2CopiaLinha{position:fixed;inset:0;z-index:12000;display:flex;align-items:center;justify-content:center;padding:10px;background:#0009}
-#cava2CopiaLinha .c2cp-box{display:flex;flex-direction:column;width:min(430px,100%);max-height:calc(100dvh - 20px);border:1px solid var(--line,#627c90);border-radius:10px;background:var(--bg,#0f1c27);color:var(--ink,#edf4fa);box-shadow:0 10px 34px #000a;font:13px var(--sans,sans-serif)}
+#cava2CopiaLinha .c2cp-box{display:flex;flex-direction:column;width:min(430px,100%);max-height:calc(100dvh - 20px);border:1px solid var(--line,#627c90);border-radius:10px;background:var(--bg,#0f1c27);color:var(--ink,#edf4fa);box-shadow:0 10px 34px #000a;font:13px var(--font)}
 #cava2CopiaLinha header,#cava2CopiaLinha footer{display:flex;align-items:center;gap:8px;padding:9px 12px;flex:none}
 #cava2CopiaLinha header{justify-content:space-between;border-bottom:1px solid var(--line,#627c90);font-size:14px}
 #cava2CopiaLinha footer{border-top:1px solid var(--line,#627c90)}#cava2CopiaLinha .c2cp-msg{flex:1;min-width:0;font-size:12px;opacity:.85}

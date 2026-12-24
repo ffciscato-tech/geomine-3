@@ -47,7 +47,7 @@ function paint(ctx,m,project,alpha,scale){
     ctx.globalAlpha=alpha*.55;ctx.strokeStyle='#10202c';ctx.lineWidth=.6*scale;ctx.beginPath();
     for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){if(top[i+j*m.nx]<0)continue;const p=[at(i,j),at(i+1,j),at(i+1,j+1),at(i,j+1)];ctx.moveTo(...p[0]);ctx.lineTo(...p[1]);ctx.lineTo(...p[2]);ctx.lineTo(...p[3]);ctx.closePath();}
     ctx.stroke();
-    if(text){ctx.globalAlpha=1;ctx.font=11*scale+'px system-ui, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineWidth=3*scale;ctx.strokeStyle='#ffffffcc';ctx.fillStyle='#101820';
+    if(text){ctx.globalAlpha=1;ctx.font=11*scale+'px Signika, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineWidth=3*scale;ctx.strokeStyle='#ffffffcc';ctx.fillStyle='#101820';
       for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){const l=top[i+j*m.nx];if(l<0||!Number.isFinite(v[l]))continue;const p=at(i+.5,j+.5),s=v[l].toLocaleString('pt-BR',{maximumFractionDigits:attr?.type==='int'?0:Math.abs(v[l])<10?2:1});ctx.strokeText(s,...p);ctx.fillText(s,...p);}}
   }
   ctx.restore();

@@ -321,7 +321,7 @@ function grafico(m){
   let zmin=Infinity, zmax=-Infinity; r.series.forEach(s=>{ zmin=Math.min(zmin,s.zmin); zmax=Math.max(zmax,s.zmax); });
   if(zmax-zmin<0.5){ const c=(zmin+zmax)/2; zmin=c-0.25; zmax=c+0.25; }
   const e=44, t=8, dW=w-e-8, dH=h-t-18, X=d=>e+d/r.dh*dW, Y=z=>t+(zmax-z)/(zmax-zmin)*dH;
-  x.font='10px system-ui,Arial,sans-serif'; x.fillStyle=corCSS('--fraca'); x.strokeStyle=corCSS('--linha'); x.lineWidth=1;
+  x.font='10px Signika, sans-serif'; x.fillStyle=corCSS('--fraca'); x.strokeStyle=corCSS('--linha'); x.lineWidth=1;
   x.strokeRect(e,t,dW,dH); x.textAlign='right'; x.textBaseline='middle';
   x.fillText(f(zmax,1),e-4,t+4); x.fillText(f(zmin,1),e-4,t+dH-4); x.textAlign='left'; x.textBaseline='top'; x.fillText('0',e,t+dH+4);
   x.textAlign='right'; x.fillText(f(r.dh,1)+' m',e+dW,t+dH+4);

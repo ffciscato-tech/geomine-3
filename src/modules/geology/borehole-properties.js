@@ -107,12 +107,12 @@
     canvas.width=480;canvas.height=720;const w=480,h=720,top=58,bottom=654,left=70,bar=94;
     const rawDepth=api.fieldMapping?.fieldValue?.(layer,feature,'PROF_M')??feature?.props?.PROF_M;
     const depth=Number(rawDepth),validDepth=rawDepth!==null&&rawDepth!==''&&Number.isFinite(depth)&&depth>0;
-    ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);ctx.fillStyle='#18334c';ctx.font='bold 17px sans-serif';ctx.fillText(name(feature,0).slice(0,36),20,25);
-    ctx.font='12px sans-serif';ctx.fillText('Profundidade medida ao longo do furo (MD)',20,44);
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);ctx.fillStyle='#18334c';ctx.font='bold 17px Signika, sans-serif';ctx.fillText(name(feature,0).slice(0,36),20,25);
+    ctx.font='12px Signika, sans-serif';ctx.fillText('Profundidade medida ao longo do furo (MD)',20,44);
     if(!validDepth){ctx.fillText('Informe a profundidade do furo para exibir a escala.',20,90);return;}
     const y=md=>top+(bottom-top)*md/depth;
     ctx.strokeStyle='#c6d1db';ctx.fillStyle='#fff';ctx.fillRect(left,top,bar,bottom-top);ctx.strokeRect(left,top,bar,bottom-top);
-    ctx.font='11px sans-serif';ctx.textAlign='right';ctx.fillStyle='#18334c';
+    ctx.font='11px Signika, sans-serif';ctx.textAlign='right';ctx.fillStyle='#18334c';
     for(let i=0;i<=10;i++){const md=i*depth/10,at=y(md);ctx.fillText(md.toLocaleString('pt-BR',{maximumFractionDigits:2})+' m',left-8,at+4);ctx.beginPath();ctx.moveTo(left,at);ctx.lineTo(left+bar,at);ctx.stroke();}
     ctx.textAlign='left';let lastLabel=-Infinity,count=0;
     const color=api.__sectionTest?.lithologyColor||(()=> '#6cb9bc');
@@ -120,11 +120,11 @@
       if(row.DE_M==null||row.ATE_M==null||row.DE_M===''||row.ATE_M===''||!Number.isFinite(from)||!Number.isFinite(to)||from<0||to<=from||to>depth+1e-8)continue;
       const lith=String(row.LITOLOGIA||'').trim(),y1=y(from),y2=y(to);count++;
       ctx.fillStyle=lith?color(lith):'#e5e9ed';ctx.fillRect(left+1,y1+1,bar-2,Math.max(1,y2-y1-1));ctx.strokeStyle='#8a9dad';ctx.strokeRect(left,y1,bar,y2-y1);
-      const middle=(y1+y2)/2;if(middle-lastLabel>=24){ctx.fillStyle='#18334c';ctx.font='12px sans-serif';const label=lith||'Sem litologia informada',max=isCore?23:35;ctx.fillText(label.length>max?label.slice(0,max-1)+'…':label,left+bar+12,middle+3);ctx.font='10px sans-serif';ctx.fillText(from+'–'+to+' m',left+bar+12,middle+16);lastLabel=middle;}
+      const middle=(y1+y2)/2;if(middle-lastLabel>=24){ctx.fillStyle='#18334c';ctx.font='12px Signika, sans-serif';const label=lith||'Sem litologia informada',max=isCore?23:35;ctx.fillText(label.length>max?label.slice(0,max-1)+'…':label,left+bar+12,middle+3);ctx.font='10px Signika, sans-serif';ctx.fillText(from+'–'+to+' m',left+bar+12,middle+16);lastLabel=middle;}
       if(isCore){for(const [key,x,c] of [['REC_PCT',365,'#29799a'],['RQD_PCT',414,'#579545']]){const v=row[key];if(v!=null&&v!==''&&Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=100){ctx.fillStyle=c;ctx.fillRect(x,y1,Number(v)*.4,Math.max(1,y2-y1));}}}
     }
-    if(isCore){ctx.font='10px sans-serif';ctx.fillStyle='#18334c';ctx.fillText('Rec. %',365,top-7);ctx.fillText('RQD %',414,top-7);}
-    ctx.font='12px sans-serif';ctx.fillStyle='#18334c';ctx.fillText(count?count+' intervalo(s). Espaços sem dados ficam em branco.':'Sem intervalos. Adicione litologia / descrição na tabela.',20,h-36);
+    if(isCore){ctx.font='10px Signika, sans-serif';ctx.fillStyle='#18334c';ctx.fillText('Rec. %',365,top-7);ctx.fillText('RQD %',414,top-7);}
+    ctx.font='12px Signika, sans-serif';ctx.fillStyle='#18334c';ctx.fillText(count?count+' intervalo(s). Espaços sem dados ficam em branco.':'Sem intervalos. Adicione litologia / descrição na tabela.',20,h-36);
     if(feature?.boreholeSource?.depthBasis==='string-length')ctx.fillText('STR: MD calculada pelo comprimento da string original.',20,h-16);
     else ctx.fillText('A escala mostra MD, não cota ou espessura vertical.',20,h-16);
   }

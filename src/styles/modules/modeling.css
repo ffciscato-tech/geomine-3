@@ -1,6 +1,6 @@
 /* Modelagem geológica — janela única sobre a área de trabalho. Os nomes curtos (--text, --dim…)
    são os do módulo de geoestatística e apontam para as cores do tema do GeoMine. */
-#gmModel{--text:var(--ink);--dim:var(--ink-dim);--panel-2:var(--panel2);--line-soft:var(--line);--accent:var(--amber);--accent-soft:color-mix(in srgb,var(--amber) 22%,transparent);--warn:#d98a1f;--sans:var(--font);--mono:ui-monospace,Menlo,Consolas,monospace;
+#gmModel{--text:var(--ink);--dim:var(--ink-dim);--panel-2:var(--panel2);--line-soft:var(--line);--accent:var(--amber);--accent-soft:color-mix(in srgb,var(--amber) 22%,transparent);--warn:#d98a1f;--sans:var(--font);
   position:fixed;inset:0;z-index:2600;display:none;padding:calc(10px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left));background:#000a;color:var(--ink);font-size:13px;outline:0}
 body.light #gmModel{background:#0006;--warn:#a35f00}
 #gmModel.on{display:block}

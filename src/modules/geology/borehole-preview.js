@@ -49,7 +49,7 @@
     function makeLabels(){
       disposeLabels();labels=new THREE.Group();
       if($('[data-bhpv-labels]').checked)for(const h of visible.slice(0,200)){
-        const canvas=document.createElement('canvas');canvas.width=256;canvas.height=64;const c=canvas.getContext('2d');c.fillStyle='rgba(255,255,255,.9)';c.fillRect(0,0,256,64);c.font='bold 28px sans-serif';c.fillStyle='#173348';c.textAlign='center';c.textBaseline='middle';c.fillText(h.id.length>22?h.id.slice(0,21)+'…':h.id,128,32,245);
+        const canvas=document.createElement('canvas');canvas.width=256;canvas.height=64;const c=canvas.getContext('2d');c.fillStyle='rgba(255,255,255,.9)';c.fillRect(0,0,256,64);c.font='bold 28px Signika, sans-serif';c.fillStyle='#173348';c.textAlign='center';c.textBaseline='middle';c.fillText(h.id.length>22?h.id.slice(0,21)+'…':h.id,128,32,245);
         const texture=new THREE.CanvasTexture(canvas),sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,depthTest:false,transparent:true}));sprite.userData.anchor=cv(h.collar);sprite.userData.holeIndex=h.index;labels.add(sprite);
       }scene.add(labels);
     }

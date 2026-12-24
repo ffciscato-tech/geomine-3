@@ -7,7 +7,7 @@
 .gmcl-badge.connected .gmcl-dot,.gmcl-badge[data-status="connected"] .gmcl-dot{background:#24a064;box-shadow:0 0 0 3px #24a06422}
 .gmcl-badge[data-status="syncing"] .gmcl-dot,.gmcl-badge[data-status="connecting"] .gmcl-dot{background:#1789d3;animation:gmclPulse 1.15s infinite}
 .gmcl-badge[data-status="offline"] .gmcl-dot{background:#e09425}.gmcl-badge[data-status="conflict"] .gmcl-dot,.gmcl-badge[data-status="error"] .gmcl-dot{background:#c84642}
-.gmcl-badge-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.gmcl-queue-badge{min-width:17px;height:17px;border-radius:9px;padding:0 4px;background:#e09425;color:#fff;font:700 10px/17px sans-serif;text-align:center}
+.gmcl-badge-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.gmcl-queue-badge{min-width:17px;height:17px;border-radius:9px;padding:0 4px;background:#e09425;color:#fff;font:700 10px/17px Signika, sans-serif;text-align:center}
 @keyframes gmclPulse{50%{opacity:.35;transform:scale(.8)}}
 
 .gmcl-shell{position:fixed;inset:0;z-index:7200;font-family:'Signika',sans-serif;color:var(--ink,#18334c)}.gmcl-shell[hidden]{display:none!important}

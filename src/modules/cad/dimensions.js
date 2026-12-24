@@ -64,7 +64,7 @@ function start(input={}){
  const marker=L2.circleMarker(map.getCenter(),{renderer,pane:'alagis_desenho',radius:5,color:'#37c0aa',weight:2,fill:false,opacity:0,interactive:false}).addTo(group);
  current={...m,settings:o,snap:input.snap!==false,points:[],work:S.workCRS,project:S.projectId,generation:window.GeoMineSessionAutosave?.state.generation,projection:proj4(m.crs,'EPSG:4326'),group,renderer,line,marker,label,dragging:map.dragging.enabled(),hover:null,style:{...style,arrowSize:size}};
  current.line.setStyle({color:current.style.color,weight:current.style.weight});map.dragging.disable();cont.style.cursor='crosshair';
- const el=document.createElement('div');el.id='gmDimHint';el.setAttribute('role','status');el.style.cssText='position:absolute;bottom:56px;left:50%;transform:translateX(-50%);max-width:90%;padding:10px 14px;z-index:1000;background:#142334;color:white;border:1px solid #f5a524;border-radius:7px;pointer-events:none;font:13px sans-serif';cont.appendChild(el);instruction();
+ const el=document.createElement('div');el.id='gmDimHint';el.setAttribute('role','status');el.style.cssText='position:absolute;bottom:56px;left:50%;transform:translateX(-50%);max-width:90%;padding:10px 14px;z-index:1000;background:#142334;color:white;border:1px solid #f5a524;border-radius:7px;pointer-events:none;font:13px Signika, sans-serif';cont.appendChild(el);instruction();
 }
 function resolve(ll,endpoint=true){
  const a=current,hit=endpoint&&a.snap?snapLatLng(ll,destination(a),{flash:false,force:true,verticesOnly:true,allLayers:true,ignoreLayer:true}):{latlng:ll,snapped:false};

@@ -32,6 +32,8 @@
   html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);
     font-family:var(--font);font-size:14px;user-select:none}
   button,input,select,textarea{font-family:var(--font);color:inherit}
+  /* o Safari não passa a fonte do campo ao botão "Escolher arquivo": saía em Arial (24/12/2026, IMG_1183) */
+  ::file-selector-button{font-family:var(--font)}
   .leaflet-container{font-family:var(--font)}
   #app{display:flex;flex-direction:column;height:100%}
 

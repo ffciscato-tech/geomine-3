@@ -1297,25 +1297,65 @@ function limitesCotaRedonda(R){
 function normalizaCotaDesenho(d,R){
   const lim=limitesCotaRedonda(R);if(!d||!lim)return null;
   let z=+d.baseZ;
-  if(!Number.isFinite(z)||z<lim.min||z>lim.max)z=d.tipo==='pilha'?lim.min:lim.max;
-  z=Math.round(Math.max(lim.min,Math.min(lim.max,z)));
-  z=Math.max(lim.min,Math.min(lim.max,z));d.baseZ=z;estado.baseZ=z;
+  /* Ligar o MDT não muda a cota de um desenho pronto (24/12/2026): só ganha cota quem ainda não tem — o desenho novo, que
+     nasce em 0 fora do terreno. A cota que a pessoa deu fica como está, mesmo quebrada ou fora do MDT; quem muda é a barra. */
+  if(!Number.isFinite(z)||z===0&&(z<lim.min||z>lim.max)){z=d.tipo==='pilha'?lim.min:lim.max;d.baseZ=z;}
+  estado.baseZ=z;
   return {...lim,value:z};
+}
+/* O MDT DO DESENHO QUE SAIU DO PROJETO (24/12/2026, IMG_1184: "não vi mais a barra onde podia alterar o z… e a interseção ir
+   se ajustando"). O desenho guarda o número do MDT; quando o MDT era importado de novo, o número antigo não existia mais: a
+   barra da cota sumia, a interseção parava e escolher o mesmo MDT de trabalho não religava (só religava quem estava sem
+   número nenhum). Agora ele passa para o MDT de trabalho — ou para o que os outros desenhos usam, ou para o único que cobre
+   o desenho —, com a cota que tinha. Se o MDT só foi apagado, o número fica guardado e o Desfazer traz a ligação de volta. */
+function leitorDoMdt(d,R){
+  const g=R.d,origem=d.crs||S.workCRS,destino=R.crs||g.crs||S.workCRS;
+  return (x,y)=>{
+    try{
+      let px=+x,py=+y;
+      if(origem&&destino&&String(origem)!==String(destino)){const w=toWGS(origem,px,py),q=fromWGS(destino,w[0],w[1]);px=q[0];py=q[1];}
+      return Number.isFinite(px)&&Number.isFinite(py)?sampleZbil(g,px,py):NaN;
+    }catch(_){return NaN;}
+  };
+}
+function mdtCobreDesenho(d,R){
+  const P=(camadaDoDesenho(d.id)?.features||[]).flatMap(f=>f.multi?[]:f.geom||[]);if(!P.length)return true;
+  const le=leitorDoMdt(d,R),passo=Math.max(1,Math.floor(P.length/60));
+  for(let i=0;i<P.length;i+=passo)if(Number.isFinite(le(P[i][0],P[i][1])))return true;
+  return false;
+}
+function religaMdtPerdido(d){
+  if(!d||d.mdtId==null||typeof S==='undefined'||(S.rasters||[]).some(r=>String(r.id)===String(d.mdtId)))return null;
+  const validos=listaMdtsValidos(),acha=id=>id==null?null:validos.find(r=>String(r.id)===String(id)),serve=R=>R&&mdtCobreDesenho(d,R)?R:null;
+  const originais=validos.filter(r=>!cava2RasterGerado(r)&&mdtCobreDesenho(d,r));
+  const R=serve(acha(estado.mdtTrabalhoId))||estado.desenhos.map(x=>acha(x.mdtId)).find(serve)||(originais.length===1?originais[0]:null);
+  if(!R)return null;
+  d.mdtId=R.id;estado.cutHashes[d.id]=null;if(acha(estado.mdtTrabalhoId)==null)estado.mdtTrabalhoId=R.id;
+  salvaRegistroLocal();
+  const aviso=`${d.nome}: o MDT que ele usava saiu do projeto; ligado a “${R.name||R.id}”, com a mesma cota (${formataCota(d.baseZ)} m).`;
+  status(aviso);if(typeof toast==='function')toast(aviso);
+  return R;
 }
 function configuraCotaTrabalho(d,R){
   const D=doc2D(),box=D&&D.getElementById('ccmgisCotaCommand'),range=D&&D.getElementById('ccmgis_cota_trabalho'),
     minEl=D&&D.getElementById('ccmgis_cota_min'),maxEl=D&&D.getElementById('ccmgis_cota_max'),out=D&&D.getElementById('ccmgis_cota_valor');
   if(!box||!range||!minEl||!maxEl||!out)return false;
   d=d||desenhoAtual();R=R||rasterDoDesenho(d);const c=normalizaCotaDesenho(d,R);
-  box.hidden=!c;range.disabled=!c;
+  // sem MDT a barra continua no lugar, apagada: ela diz o que falta e abre a escolha
+  const sem=!c&&!!d&&!d.somenteRecortada;
+  box.hidden=!c&&!sem;range.disabled=!c;box.classList.toggle('sem-mdt',sem);
   const menos=D.getElementById('ccmgis_cota_menos'),mais=D.getElementById('ccmgis_cota_mais');
   if(menos)menos.disabled=!c||c.value<=c.min;
   if(mais)mais.disabled=!c||c.value>=c.max;
-  if(!c){minEl.textContent=maxEl.textContent=out.textContent='—';return false;}
+  if(!c){
+    minEl.textContent=maxEl.textContent='';out.textContent=sem?'Escolher MDT':'—';
+    box.title=sem?'Sem MDT ligado, a cota não muda e a interseção não é calculada. Toque para escolher o MDT.':'Cota de trabalho';return false;
+  }
   const passo=1;
   range.min=String(c.min);range.max=String(c.max);range.step=String(passo);range.value=String(c.value);
   minEl.textContent=formataCota(c.min);maxEl.textContent=formataCota(c.max);out.value=out.textContent=formataCota(c.value);
-  box.title=`Cota de trabalho · mínima ${formataCota(c.min)} m · máxima ${formataCota(c.max)} m`;
+  const fora=c.value<c.min||c.value>c.max;
+  box.title=`Cota de trabalho · mínima ${formataCota(c.min)} m · máxima ${formataCota(c.max)} m`+(fora?` · a cota do desenho (${formataCota(c.value)} m) está fora do MDT`:'');
   const externo=document.getElementById('cava2BaseZ');if(externo)externo.value=String(c.value);return true;
 }
 function sincronizaSuperficieTrabalhoNoMotor(d,R,redraw=true,forcar=false){
@@ -1374,6 +1414,7 @@ function populaMdts(d){
 function sincronizaSeletorMdtMotor(d,rasters,options={}){
   const D=doc2D(),el=D&&D.getElementById('ccmgis_mdt');if(!el)return false;
   d=d||desenhoAtual();rasters=rasters||listaMdtsValidos();
+  const religado=religaMdtPerdido(d);
   const valor=String(d?.mdtId??estado.mdtTrabalhoId??'');
   el.innerHTML='<option value="">Escolher MDT de trabalho</option>'+rasters.map(r=>
     `<option value="${esc(r.id)}">${esc(r.name||`MDT ${r.id}`)}</option>`).join('');
@@ -1393,6 +1434,7 @@ function sincronizaSeletorMdtMotor(d,rasters,options={}){
   }
   try{api()?.setDrawingEnabled?.(ok,el.value);}catch(e){}
   const externo=document.getElementById('cava2Mdt');if(externo)externo.value=ok?el.value:'';
+  if(religado)agendarSincronizacao();
   return ok;
 }
 function temLinhaParaContinuar(d){
@@ -1414,7 +1456,7 @@ function abreSeletorMdt(){
   if(anterior){anterior._close?.();return;}
   const rasters=populaMdts(),current=D.getElementById('ccmgis_mdt').value;
   const panel=D.createElement('div');panel.id='ccmgisMdtPicker';panel.setAttribute('role','dialog');panel.setAttribute('aria-label','MDT de trabalho');
-  panel.style.cssText='position:fixed;z-index:10000;box-sizing:border-box;width:min(360px,calc(100vw - 16px));max-height:70vh;overflow:auto;padding:14px;border:1px solid #627c90;border-radius:8px;background:var(--painel,#152532);color:var(--texto,#edf4fa);box-shadow:0 8px 28px #0008;font:13px Segoe UI,Arial,sans-serif';
+  panel.style.cssText='position:fixed;z-index:10000;box-sizing:border-box;width:min(360px,calc(100vw - 16px));max-height:70vh;overflow:auto;padding:14px;border:1px solid #627c90;border-radius:8px;background:var(--painel,#152532);color:var(--texto,#edf4fa);box-shadow:0 8px 28px #0008;font:13px Signika, sans-serif';
   panel.innerHTML='<strong>Escolher MDT de trabalho</strong><p style="line-height:1.5">'+(rasters.length?'Selecione uma superfície de elevação carregada no projeto.':'Nenhum MDT disponível. Importe um raster de elevação no mapa 2D e volte ao modo Cava para selecioná-lo.')+'</p>';
   const close=(focus=true)=>{panel.remove();button.setAttribute('aria-expanded','false');D.removeEventListener('pointerdown',outside,true);if(focus)button.focus();};
   const outside=e=>{if(!panel.contains(e.target)&&!button.contains(e.target))close(false);};
@@ -1445,7 +1487,7 @@ function selecionaMdtTrabalho(id){
       const C=camadaCorteDoDesenho(d.id),CF=camadaPreenchimentoCorteDoDesenho(d.id);if(C)removeCamadaGerada(C);if(CF)removeCamadaGerada(CF);
       cava2DefineContatos(camadaDoDesenho(d.id),[],null);mostraBrutaSemCorte(d);
     }
-  }else for(const d of estado.desenhos)if(!d.mdtId)d.mdtId=R?.id||null;
+  }else for(const d of estado.desenhos)if(!rasterDoDesenho(d)){d.mdtId=R?.id??null;estado.cutHashes[d.id]=null;}
   // escolher o MDT de trabalho (mesmo o que já estava) é pedir a interseção: a camada apagada volta
   if(R)for(const d of estado.desenhos)if(cava2SoltaIntersecao(d))estado.cutHashes[d.id]=null;
   cava2AtualizaBotaoApagadas();
@@ -1466,6 +1508,7 @@ function configuraMdtNoMotor(){
     el.addEventListener('change',()=>selecionaMdtTrabalho(el.value));
     cota.addEventListener('input',()=>defineCotaTrabalho(cota.value,true));
     cota.addEventListener('change',()=>defineCotaTrabalho(cota.value,false));
+    D.getElementById('ccmgisCotaCommand')?.addEventListener('click',e=>{if(e.currentTarget.classList.contains('sem-mdt'))abreSeletorMdt();});
     D.getElementById('ccmgis_cota_menos')?.addEventListener('click',()=>defineCotaTrabalho(Number(cota.value)-1,false));
     D.getElementById('ccmgis_cota_mais')?.addEventListener('click',()=>defineCotaTrabalho(Number(cota.value)+1,false));
     cut.addEventListener('click',()=>rasterDoDesenho(desenhoAtual())?cortaMdtAtual(true):exigeMdt());

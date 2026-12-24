@@ -236,7 +236,7 @@ function abre(base,center){
  if(current.handles)current.handles.style.visibility='hidden';
  cont.appendChild(canvas);
  const el=document.createElement('div');el.id='gmRotationHint';el.setAttribute('role','status');
- el.style.cssText='position:absolute;bottom:30px;left:50%;transform:translateX(-50%);z-index:1000;max-width:90%;padding:9px 14px;border:1px solid #f5a524;border-radius:7px;background:#142334;color:white;pointer-events:none;font:13px sans-serif';
+ el.style.cssText='position:absolute;bottom:30px;left:50%;transform:translateX(-50%);z-index:1000;max-width:90%;padding:9px 14px;border:1px solid #f5a524;border-radius:7px;background:#142334;color:white;pointer-events:none;font:13px Signika, sans-serif';
  cont.appendChild(el);schedule();
  hint(center?(base.grupo?base.grupo.length+' feições · centro do conjunto marcado':'Centroide marcado')+' · Mova o mouse e clique para confirmar · R: definir referência · Esc: cancelar':'Clique no ponto-base; depois mova o mouse e clique para confirmar · Esc: cancelar');
 }

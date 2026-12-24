@@ -496,6 +496,22 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   de "vértice movido"; (6) o desenho gravado depois do arrasto é o que vale ao
   recalcular e reabrir (`chaveDoDesenho`). Teste:
   `cava2/cava-retorno-na-chegada-arrasto.test.cjs`.
+- **A barra da cota e a interseção de um desenho que perdeu o MDT.** 24/12/2026, print do iPad com o DCE Final: "não vi
+  mais a barra onde podia alterar o z da cava ou dce e a intersecção ir se ajustando automaticamente". O desenho guarda o
+  número do MDT; importado de novo, o MDT ganha outro número, a barra sumia, a interseção parava e escolher o mesmo MDT de
+  trabalho não religava. Agora `religaMdtPerdido` (`cava2-workspace.js`) passa o desenho para o MDT de trabalho, para o que
+  os outros desenhos usam ou para o único que o cobre, avisando na tela; o MDT só apagado continua anotado, e o
+  Desfazer traz a ligação de volta. Ligar um MDT não muda a cota de um desenho pronto (nem para arredondar): só ganha cota
+  o que nunca teve. Sem MDT nenhum a barra fica no lugar, apagada, com "Escolher MDT". E com a barra em movimento a
+  interseção é refeita a cada quadro (`setWorkElevation` liga o contato ao vivo), não só quando ela para. Teste:
+  `cava2-mdt-religado.browser.test.cjs`.
+- **Signika em todo o GeoMine.** Pedido de 24/12/2026 (print IMG_1183: "as
+  caixas de comando estão em Arial"). O Safari não passa a fonte do campo para o
+  botão "Escolher Arquivo" (`::file-selector-button` em `app.css`), e módulos
+  soltos escreviam Arial, system-ui ou monospace no código. O mapa publicado
+  leva a fonte embutida, porque abre sem internet. Ficam de fora os sinais que
+  são ícone (×, +, ✓), os símbolos de mapa, o estilo da apresentação exportada e
+  as listas de fonte que a pessoa escolhe. Teste: `styles/fonte-signika.test.cjs`.
 - **Segunda rampa numa bancada, em qualquer forma.** Pedidos de 24/12/2026
   ("quando eu clico em editar vértice ou berma, ele cria uma rampa"; "tem que
   ser resolvido para todos os demais problemas da rampa… para todas as outras

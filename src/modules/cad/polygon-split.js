@@ -328,7 +328,7 @@ function inicia(modo,volta){
   const linha=traco([],grupo);
   const marca=L2.circleMarker(map.getCenter(),{renderer:renderer(),pane:'alagis_desenho',radius:5,color:'#37c0aa',weight:2,fill:false,opacity:0,interactive:false}).addTo(grupo);
   const el=document.createElement('div');el.id='gmPsplitHint';el.setAttribute('role','status');
-  el.style.cssText='position:absolute;bottom:56px;left:50%;transform:translateX(-50%);max-width:90%;padding:10px 14px;z-index:1000;background:#142334;color:white;border:1px solid #f5a524;border-radius:7px;pointer-events:none;font:13px sans-serif';
+  el.style.cssText='position:absolute;bottom:56px;left:50%;transform:translateX(-50%);max-width:90%;padding:10px 14px;z-index:1000;background:#142334;color:white;border:1px solid #f5a524;border-radius:7px;pointer-events:none;font:13px Signika, sans-serif';
   cont.appendChild(el);
   cur={modo,volta,alvos,camada,pts:[],projeto:S.projectId,grupo,linha,marca,hint:el,arrasto:map.dragging.enabled()};
   map.dragging.disable();cont.style.cursor='crosshair';instrucao();

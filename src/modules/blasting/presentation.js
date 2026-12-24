@@ -152,7 +152,7 @@
     });
     if(!visible){badge?.remove();return;}
     if(!badge){badge=document.createElement('div');badge.id='gmBlasting3DNotice';badge.setAttribute('role','status');
-      badge.style.cssText='position:absolute;left:12px;top:12px;z-index:10;max-width:360px;padding:6px 9px;background:rgba(255,255,255,.92);color:#17425a;border:1px solid #8da9b7;border-radius:5px;font:11px/1.4 sans-serif;pointer-events:none';wrap.appendChild(badge);}
+      badge.style.cssText='position:absolute;left:12px;top:12px;z-index:10;max-width:360px;padding:6px 9px;background:rgba(255,255,255,.92);color:#17425a;border:1px solid #8da9b7;border-radius:5px;font:11px/1.4 Signika, sans-serif;pointer-events:none';wrap.appendChild(badge);}
     badge.textContent='Blasting · raio X visual: furos visíveis através do terreno. XYZ preservado.';
   }
   function decorate3D(group){

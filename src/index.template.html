@@ -491,7 +491,7 @@
 #secBarragem #bmAjustesCrista{display:flex;flex-flow:row wrap;gap:4px}
 #secBarragem #bmAjustesCrista button{width:auto!important;min-width:0;flex:1 0 auto;white-space:nowrap;text-align:center;padding-inline:5px}
 .gm-barragem-agua-rotulo-previa.leaflet-tooltip{
-  pointer-events:none!important;padding:2px 5px;font:600 11px/1.25 system-ui,sans-serif;
+  pointer-events:none!important;padding:2px 5px;font:600 11px/1.25 Signika, sans-serif;
   white-space:nowrap;background:#f7fcff;color:#103f54;border:1px solid #6292a3;border-radius:3px;
   box-shadow:0 1px 2px #102e412e;text-align:left}
 .gm-barragem-agua-rotulo-previa.leaflet-tooltip-top:before{border-top-color:#6292a3}
@@ -6418,7 +6418,7 @@ function drawModel(canvas,scene,view){
   const ink={contact:'#98611c',road:'#7c4320',toe:'#718272',crest:'#314e3c'};
   for(const [kind,line] of scene.lines){ctx.strokeStyle=ink[kind]||ink.crest;ctx.lineWidth=(kind==='contact'?1.5:1.05)*Math.max(.8,w/1000);ctx.setLineDash(kind==='toe'?[3,3]:[]);
     ctx.beginPath();line.forEach((i,j)=>ctx[j?'lineTo':'moveTo'](xs[i],ys[i]));ctx.stroke();}
-  ctx.setLineDash([]);ctx.fillStyle='#3d5947';ctx.font=Math.max(13,Math.round(w/72))+'px sans-serif';
+  ctx.setLineDash([]);ctx.fillStyle='#3d5947';ctx.font=Math.max(13,Math.round(w/72))+'px Signika, sans-serif';
   ctx.fillText('N',w-42,h-43);const cx=w-35,cy=h-30;ctx.strokeStyle='#45634f';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(cx-15*sn,cy-15*cs*tilt);ctx.stroke();
   return {xs,ys,ds};
 }
@@ -6595,7 +6595,7 @@ function planFigure(layer){
     for(const q of line){if(!q||!Number.isFinite(q[0])||!Number.isFinite(q[1])){started=false;continue;}ctx[started?'lineTo':'moveTo'](x(q[0]),y(q[1]));started=true;}
     ctx.stroke();
   }
-  ctx.setLineDash([]);ctx.fillStyle='#254d38';ctx.strokeStyle=ctx.fillStyle;ctx.font='14px sans-serif';
+  ctx.setLineDash([]);ctx.fillStyle='#254d38';ctx.strokeStyle=ctx.fillStyle;ctx.font='14px Signika, sans-serif';
   ctx.fillText('N',w-31,19);ctx.beginPath();ctx.moveTo(w-26,24);ctx.lineTo(w-31,39);ctx.lineTo(w-26,35);ctx.lineTo(w-21,39);ctx.closePath();ctx.fill();
   let units;try{units=proj4.defs(layer.crs)?.units;}catch(_){}
   if(units==='m'||units==='degrees'){

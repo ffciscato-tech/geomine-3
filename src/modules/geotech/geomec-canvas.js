@@ -361,7 +361,7 @@
       }
       if(ponto){
         const [cx,cy]=ponto, txt='FS = '+fmt(resultado.FS,3), cor=GM.corFS(resultado.FS,adm);
-        ctx.font='700 13px system-ui, sans-serif'; ctx.textBaseline='middle';
+        ctx.font='700 13px Signika, sans-serif'; ctx.textBaseline='middle';
         const bw=Math.ceil(ctx.measureText(txt).width)+14, bh=22;
         const bx=Math.max(49,Math.min(w-bw-4,cx+bw+14<=w?cx+11:cx-bw-11));
         const by=Math.max(3,Math.min(h-21-bh,cy>bh+10?cy-bh-6:cy+7));
@@ -400,7 +400,7 @@
       const casas=Math.min(12,Math.max(0,-Math.floor(Math.log10(passo))));
       return fmt(Math.abs(v)<passo*1e-9?0:v,casas);
     };
-    if(op.compacto) ctx.font='13px system-ui, sans-serif';
+    if(op.compacto) ctx.font='13px Signika, sans-serif';
     ctx.fillStyle=T.fraca; ctx.textBaseline='middle';
     for(let x=Math.ceil(mx0/px)*px;x<=mx1;x+=px){
       const t=rotuloEixo(x,px), larg=ctx.measureText(t).width, pos=X(x)-larg/2;
