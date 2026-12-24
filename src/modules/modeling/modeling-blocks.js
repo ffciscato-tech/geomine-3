@@ -78,6 +78,9 @@ function restrict(m,list){
 }
 const valid=(m,v,i)=>(!m.mask||m.mask[i])&&Number.isFinite(v[i]);
 function range(m,name){const v=m.vals[name];let min=Infinity,max=-Infinity,n=0,sum=0;if(v)for(let i=0;i<v.length;i++)if(valid(m,v,i)){n++;sum+=v[i];if(v[i]<min)min=v[i];if(v[i]>max)max=v[i];}return {n,min,max,mean:n?sum/n:NaN};}
+/* Os teores são gravados em 32 bits: 0,7 vira 0,69999999 e, comparado com o corte digitado (64 bits),
+   o bloco com teor igual ao corte ficava de fora. A comparação é feita com os dois lados em 32 bits. */
+const atinge=(teor,corte)=>Math.fround(teor)>=Math.fround(corte);
 /* Tonelagem e teor acima de cada corte. o: {attr,density,densityAttr,cutoffs,classAttr,classes} */
 function resources(m,o){
   const v=m.vals[o.attr];if(!v)fail('Escolha o atributo de teor.');
@@ -88,7 +91,7 @@ function resources(m,o){
   for(let i=0;i<v.length;i++){
     if(!valid(m,v,i))continue;const d=dens?dens[i]:o.density;if(!(d>0)){noDensity++;continue;}
     const k=cls?String(cls[i]):null;
-    for(const r of out){if(v[i]<r.cutoff)break;for(const q of k!==null&&r.by[k]?[k,'total']:['total']){const e=r.by[q];e.blocks++;e.volume+=vol;e.tonnes+=vol*d;e.metal+=vol*d*v[i];}}
+    for(const r of out){if(!atinge(v[i],r.cutoff))break;for(const q of k!==null&&r.by[k]?[k,'total']:['total']){const e=r.by[q];e.blocks++;e.volume+=vol;e.tonnes+=vol*d;e.metal+=vol*d*v[i];}}
   }
   for(const r of out)for(const e of Object.values(r.by))e.grade=e.tonnes?e.metal/e.tonnes:NaN;
   return {rows:out,keys,noDensity,volume:vol};

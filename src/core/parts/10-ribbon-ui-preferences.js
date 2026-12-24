@@ -3990,14 +3990,15 @@ function limLinhasCurtas(inpId, escId){
   const det=plano.map(p=>'• '+p.L.name+': '+p.idxs.length).join('\n');
   if(!confirm('Descartar '+tot+' linha(s) com comprimento menor que '+min+' m?\n\n'+det+
     '\n\nCtrl+Z desfaz (uma camada por vez).')) return;
+  const segue=gmSelecaoAncora();
   for(const {L,idxs} of plano){
     idxs.sort((a,b)=>b-a);
     const rem=[];
     for(const i of idxs){ rem.push({idx:i, feat:L.features[i]}); L.features.splice(i,1); }
     undoPush({t:'mseldel', L, rem});             // mesmo desfazer da seleção múltipla
-    drawLayer(L);
+    segue(); drawLayer(L);
   }
-  refreshUI();
+  refreshUI(); if(segue()) gmSelecaoMostra();
   if(typeof cmdLog==='function') cmdLog('limpeza: '+tot+' linha(s) < '+min+' m descartada(s)','ok');
   toast(tot+' linha(s) curta(s) descartada(s) — Ctrl+Z desfaz');
 }
@@ -4006,14 +4007,21 @@ function limRelatorio(){
   if(a.vazio){ toast('Nenhuma camada no escopo escolhido'); return; }
   const nada=!a.totF && !a.totV && !(a.camDup||[]).length && !(a.rasDup||[]).length;
   let html='';
-  if(nada) html='<p style="margin:0;font-size:13px">Nada a limpar — nenhuma duplicata encontrada com tolerância de '+a.tol+' m.</p>';
+  /* o que se parece com repetido e fica, com o motivo */
+  const lista=(titulo,itens)=>itens.length?'<label class="field">'+titulo+'</label><ul style="margin:0 0 8px;padding-left:18px;font-size:12px">'+
+    itens.map(t=>'<li>'+t+'</li>').join('')+'</ul>':'';
+  const conta=(dup,vrem)=>(dup? dup+' feição(ões) idêntica(s)':'')+(dup&&vrem?' · ':'')+(vrem? vrem+' vértice(s) repetido(s)':'');
+  const ficam=lista('Mesma posição, com atributos ou cotas diferentes — ficam',
+      (a.parecidas||[]).map(q=>'<b>'+esc(q.L.name)+'</b>: '+q.n+' feição(ões)'))+
+    lista('Camadas congeladas — não são mexidas',
+      (a.travadas||[]).map(q=>'<b>'+esc(q.L.name)+'</b>: '+conta(q.dup.length,q.vrem)));
+  if(nada) html='<p style="margin:0 0 8px;font-size:13px">Nada a limpar — nenhuma duplicata encontrada com tolerância de '+a.tol+' m.</p>';
   else{
     html='<div class="lp-info" style="margin-bottom:8px">Tolerância: <b>'+a.tol+' m</b></div>';
     if(a.porCamada.length){
       html+='<label class="field">Dentro das camadas</label><ul style="margin:0 0 8px;padding-left:18px;font-size:12px">';
       a.porCamada.forEach(({L,dup,vrem})=>{
-        html+='<li><b>'+esc(L.name)+'</b>: '+(dup.length? dup.length+' feição(ões) idêntica(s)':'')+
-          (dup.length&&vrem?' · ':'')+(vrem? vrem+' vértice(s) repetido(s)':'')+'</li>';
+        html+='<li><b>'+esc(L.name)+'</b>: '+conta(dup.length,vrem)+'</li>';
       });
       html+='</ul>';
     }
@@ -4032,12 +4040,12 @@ function limRelatorio(){
   bg.className='modal-bg on';
   bg.innerHTML='<div class="modal" style="width:min(560px,100%)">'+
     '<div class="modal-h"><b>Limpeza do projeto</b></div>'+
-    '<div class="modal-b">'+html+
+    '<div class="modal-b">'+html+ficam+
       '<div class="row2" style="margin-top:10px">'+
         (nada? '' : '<button class="tbtn" data-lm="ok" style="justify-content:center">🧹 Aplicar</button>')+
         '<button class="mini" data-lm="no" style="justify-content:center">Fechar</button>'+
       '</div>'+
-      (nada? '' : '<div class="hint" style="margin-top:6px">Ctrl+Z desfaz feição a feição e camada a camada.</div>')+
+      (nada? '' : '<div class="hint" style="margin-top:6px">Ctrl+Z desfaz a limpeza inteira de uma vez.</div>')+
     '</div></div>';
   document.body.appendChild(bg);
   const fim=()=>{ try{ bg.remove(); }catch(e){} };

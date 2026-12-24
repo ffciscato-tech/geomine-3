@@ -208,14 +208,26 @@ for(let z=18; z<=22; z++){
    UTM produz o clássico deslocamento de quilômetros com a forma preservada. */
 CRS_LABELS['EPSG:29101']='SAD69 / Policônica (IBGE)';
 CRS_DEFS['EPSG:29101']='+proj=poly +lat_0=0 +lon_0=-54 +x_0=5000000 +y_0=10000000 +ellps=aust_SA +towgs84=-66.87,4.37,-38.52,0,0,0,0 +units=m +no_defs';
-Object.entries(CRS_DEFS).forEach(([k,v])=>proj4.defs(k,v));
-proj4.defs('WGS84', CRS_DEFS['EPSG:4326']);
 /* Arquivos reabertos podem trazer o EPSG WGS84/UTM no TIFF, sem um .prj
    importado nesta sessão. Registrar as definições EPSG antes de montar a
-   cena; não trocar o CRS da fonte pelo CRS do projeto. */
+   cena; não trocar o CRS da fonte pelo CRS do projeto. Ficam em CRS_DEFS, que
+   é a lista consultada ao abrir o projeto e ao exportar: fora dela, a camada
+   em WGS84/UTM reabria com o CRS do projeto e mudava de lugar. */
 for(let zone=1;zone<=60;zone++){
-  proj4.defs('EPSG:'+(32600+zone),`+proj=utm +zone=${zone} +datum=WGS84 +units=m +no_defs`);
-  proj4.defs('EPSG:'+(32700+zone),`+proj=utm +zone=${zone} +south +datum=WGS84 +units=m +no_defs`);
+  CRS_DEFS['EPSG:'+(32600+zone)]=`+proj=utm +zone=${zone} +datum=WGS84 +units=m +no_defs`;
+  CRS_DEFS['EPSG:'+(32700+zone)]=`+proj=utm +zone=${zone} +south +datum=WGS84 +units=m +no_defs`;
+}
+Object.entries(CRS_DEFS).forEach(([k,v])=>proj4.defs(k,v));
+proj4.defs('WGS84', CRS_DEFS['EPSG:4326']);
+/* CRS lido de um projeto: devolve o próprio código se ele é conhecido (e lhe dá
+   nome nas listas — os 120 fusos WGS84 só entram nelas quando são usados) ou
+   null, para quem chama decidir e avisar. */
+function crsConhecido(code){
+  code=String(code||'');
+  if(!CRS_DEFS[code]&&!proj4.defs(code))return null;
+  const m=/^EPSG:32([67])(\d\d)$/.exec(code);
+  if(m&&!CRS_LABELS[code])CRS_LABELS[code]=`WGS84 / UTM ${+m[2]}${m[1]==='7'?'S':'N'}`;
+  return code;
 }
 
 /* Projeção de EXIBIÇÃO do Leaflet. O overlay de imagem é sempre um retângulo

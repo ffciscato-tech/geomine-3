@@ -71,9 +71,10 @@ function loose(list,shape,box){
    função(i); cutoff: {attr,value}. Teor médio ponderado pela massa (pelo volume sem densidade). */
 function summary(part,attrs,o={}){
   const dens=typeof o.density==='function'?o.density:o.density>0?()=>o.density:null,cutAttr=o.cutoff&&Number.isFinite(o.cutoff.value)?attrs.find(a=>a.name===o.cutoff.attr):null;
+  const corte=cutAttr?Math.fround(o.cutoff.value):NaN; // atributos gravados em 32 bits: teor igual ao corte entra
   const all={blocks:0,volume:0,mass:0,noDensity:0},keep=[],out={all,cut:null,attrs:[]};
   for(let q=0;q<part.index.length;q++){
-    const i=part.index[q],v=part.volume[q],d=dens?dens(i):NaN,ok=!cutAttr||cutAttr.value(i)>=o.cutoff.value;
+    const i=part.index[q],v=part.volume[q],d=dens?dens(i):NaN,ok=!cutAttr||Math.fround(cutAttr.value(i))>=corte;
     all.blocks++;all.volume+=v;if(d>0)all.mass+=v*d;else if(dens)all.noDensity+=v;
     if(ok)keep.push([i,v,dens?(d>0?v*d:0):NaN]);
   }

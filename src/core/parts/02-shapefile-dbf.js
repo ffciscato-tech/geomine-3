@@ -285,5 +285,7 @@ function prjText(crs){
   if(wkt[crs]) return wkt[crs];
   const m=crs.match(/EPSG:(319[6-8]\d)/); // SIRGAS UTM
   if(m){const zone=+m[1]-31960; return `PROJCS["SIRGAS 2000 / UTM zone ${zone}S",GEOGCS["SIRGAS 2000",DATUM["SIRGAS_2000",SPHEROID["GRS 1980",6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",${-183+zone*6}],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",10000000],UNIT["metre",1]]`;}
+  const w=/^EPSG:32([67])(\d\d)$/.exec(crs); // WGS84 UTM, norte (326) e sul (327)
+  if(w){const zone=+w[2],sul=w[1]==='7'; return `PROJCS["WGS 84 / UTM zone ${zone}${sul?'S':'N'}",${wkt['EPSG:4326']},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",${-183+zone*6}],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",${sul?10000000:0}],UNIT["metre",1]]`;}
   return 'GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]]';
 }

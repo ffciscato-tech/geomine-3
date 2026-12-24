@@ -1667,6 +1667,35 @@ function relDetectaPracas(zb, tolFrac){
   return out;
 }
 
+/* Cotas que fatiam o corpo. zmin e zmax são o fundo e o topo do corpo: a
+   lista sempre começa em zmin e termina em zmax ou acima, para a soma das
+   bancadas ser o volume inteiro (o trecho abaixo da praça mais baixa ficava
+   fora do relatório).
+     praças (automático): cotas detectadas; o que sobra abaixo vira "Fundo".
+     manual: bancadas de altura H alinhadas à cota z0, para cima e para baixo;
+     sem z0, a primeira praça é o fundo do corpo.
+   Devolve {niveis,fundo}: fundo=true quando a fatia de baixo é uma sobra. */
+function relNiveis(o){
+  const r2=v=>+v.toFixed(2),{zmin,zmax}=o;let ns;
+  if(o.modo==='manual'){
+    const H=o.H>0?o.H:15,z0=Number.isFinite(o.z0)?o.z0:zmin;
+    let k0=0;while(z0+k0*H>zmin+0.005&&z0+(k0-1)*H>=zmin-0.005)k0--;
+    while(z0+(k0+1)*H<=zmin)k0++;
+    ns=[];for(let k=k0;;k++){const z=z0+k*H;ns.push(r2(z));if(z>=zmax)break;}
+  }else ns=(o.pracas||[]).slice();
+  ns=[...new Set(ns)].sort((a,b)=>a-b);
+  if(!ns.length||zmax-ns[ns.length-1]>0.01)ns.push(zmax);
+  else if(ns[ns.length-1]<zmax)ns[ns.length-1]=zmax;
+  /* a praça detectada é arredondada de meio em meio metro: até essa
+     diferença, o fundo do corpo é a própria praça */
+  let fundo=false;
+  if(ns[0]>zmin){
+    if(ns.length>1&&ns[0]-zmin<=0.5)ns[0]=zmin;
+    else{ns.unshift(zmin);fundo=true;}
+  }
+  return {niveis:ns,fundo};
+}
+
 async function relBancadas(){
   const out=document.getElementById('relOut');
   const prep=cubPrepRest();
@@ -1730,21 +1759,16 @@ async function relBancadas(){
 
   // patamares
   const modo=(document.getElementById('relModo')||{}).value||'auto';
-  let niveis;
-  if(modo==='manual'){
-    const H=num('relH',15), z0=num('relZ0',Math.min(...zb));
-    const zmax=Math.max(...zt);
-    niveis=[]; for(let z=z0; z<zmax+H; z+=H) niveis.push(+z.toFixed(2));
-  } else {
-    niveis=relDetectaPracas(zb,0.02);
-    if(niveis.length<2){ // sem patamares claros: fatia regular de 10 m
-      const a=Math.min(...zb), b=Math.max(...zt);
-      niveis=[]; for(let z=Math.floor(a); z<b; z+=10) niveis.push(z);
+  let zmin=Infinity, zmax=-Infinity;       // laço: Math.min(...zb) estoura em grade grande
+  for(let i=0;i<zb.length;i++){ if(zb[i]<zmin) zmin=zb[i]; if(zt[i]>zmax) zmax=zt[i]; }
+  let pracas=null;
+  if(modo!=='manual'){
+    pracas=relDetectaPracas(zb,0.02);
+    if(pracas.length<2){ // sem patamares claros: fatia regular de 10 m
+      pracas=[]; for(let z=Math.floor(zmin); z<zmax; z+=10) pracas.push(z);
     }
   }
-  const zmax=Math.max(...zt);
-  if(niveis[niveis.length-1] < zmax) niveis.push(+zmax.toFixed(2));
-  niveis=[...new Set(niveis)].sort((a,b)=>a-b);
+  const {niveis,fundo}=relNiveis({modo,H:num('relH',15),z0:num('relZ0',NaN),pracas,zmin,zmax});
 
   // volume por fatia (de cima para baixo, como a lavra avança)
   const A=res*res;
@@ -1764,7 +1788,7 @@ async function relBancadas(){
     }
     if(v<=0) continue;
     acum+=v; acumCap+=vCap; acumRoc+=(v-vCap);
-    linhas.push({nome:(k===niveis.length-1)?'Topo':`Bancada ${niveis.length-k-1}`,
+    linhas.push({nome:(k===1&&fundo)?'Fundo':(k===niveis.length-1)?'Topo':`Bancada ${niveis.length-k-1}`,
       de:b0, ate:b1, h:b1-b0, area, vol:v, cap:vCap, roc:v-vCap,
       acum, acumCap, acumRoc});
   }

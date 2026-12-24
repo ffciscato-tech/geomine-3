@@ -96,9 +96,9 @@ const plane=c=>c.side==='cima'?c.zt:c.zb,fromTop=c=>c.side==='cima';
 function exposure(c,L){
   if(c.by==='corpo'||!c.blocks){if(!c.mesh)return null;const o=memo('viewSolid',[c.mesh,L.x0,L.y0,L.sx,L.nx,L.ny],()=>K.solidOre(c.mesh,L)),k=rgb(c.solid.color);
     return (q,z)=>{const l=o.lists[q];if(!l)return null;for(let i=0;i<l.length;i+=2)if(z>=l[i]&&z<=l[i+1])return k;return null;};}
-  const m=c.model,v=m.vals[c.attr],nxy=m.nx*m.ny,B=root.GeoMineBlockModel,cols=B.colorsOf(c.palette).map(rgb),cut=Number.isFinite(c.cutoff)?c.cutoff:-Infinity,
+  const m=c.model,v=m.vals[c.attr],nxy=m.nx*m.ny,B=root.GeoMineBlockModel,cols=B.colorsOf(c.palette).map(rgb),cut=Number.isFinite(c.cutoff)?Math.fround(c.cutoff):-Infinity,
     col=memo('viewCols',[c.blocks,L.x0,L.y0,L.sx,L.nx,L.ny,c.crs],()=>oreColumns(c,L));
-  return (q,z)=>{const a=col[q];if(a<0)return null;const k=Math.floor((z-m.oz)/m.dz-1e-6);if(k<0||k>=m.nz)return null;const l=a+k*nxy,t=v[l];if(!(t>=cut)||m.mask&&!m.mask[l])return null;const s=B.slot(c.palette,t);return s<0?null:cols[s];};
+  return (q,z)=>{const a=col[q];if(a<0)return null;const k=Math.floor((z-m.oz)/m.dz-1e-6);if(k<0||k>=m.nz)return null;const l=a+k*nxy,t=v[l];if(!(Math.fround(t)>=cut)||m.mask&&!m.mask[l])return null;const s=B.slot(c.palette,t);return s<0?null:cols[s];};
 }
 /* Linha cava × minério no reticulado da tela. */
 function oreLines(c,L,pit,ground,within){const e=exposure(c,L);return e?K.oreEdge(L,pit,ground,e,within).lines.map(smooth):[];}
@@ -134,7 +134,7 @@ function blockSheet(c,w){
       const t=v[base+a];if(!Number.isFinite(t)||m.mask&&!m.mask[base+a])continue;const s=B.slot(c.palette,t);if(s<0)continue;
       let x=m.ox+(i+.5)*m.dx,y=m.oy+(j+.5)*m.dy;if(c.back)[x,y]=c.back(x,y);
       const p=Math.floor((x-L.x0)/L.sx),q=Math.floor((y-L.y0)/L.sy),n=p>=0&&q>=0&&p<L.nx&&q<L.ny?p+q*L.nx:-1,g=n>=0?w.ground[n]:ground(x,y);if(g<z)continue;
-      const inside=n>=0&&w.pit[n]<z,ore=!(t<c.cutoff),r=4*((m.ny-1-j)*m.nx+i);
+      const inside=n>=0&&w.pit[n]<z,ore=!(Math.fround(t)<Math.fround(c.cutoff)),r=4*((m.ny-1-j)*m.nx+i);
       on[a]=1;px[r]=cols[s][0];px[r+1]=cols[s][1];px[r+2]=cols[s][2];px[r+3]=ore?inside?255:97:inside?70:36;
     }
     img.width=m.nx;img.height=m.ny;img.getContext('2d').putImageData(new ImageData(px,m.nx,m.ny),0,0);return {img,on};
@@ -178,12 +178,12 @@ function bodyReach(c){
 /* Furos: a projeção de toda a trajetória que passa na fatia, os trechos com minério na cor do teor
    e, no plano do corte, o ponto em que o furo cruza a cota. */
 function holeMarks(c){
-  const z=plane(c),C=root.GeoMineCompositing,cut=Number.isFinite(c.cutoff)?c.cutoff:c.palette?.breaks?.[0]??-Infinity,colour=v=>{if(!c.palette)return null;const s=root.GeoMineBlockModel.slot(c.palette,v);return s<0?null:root.GeoMineBlockModel.colorsOf(c.palette)[s];};
+  const z=plane(c),C=root.GeoMineCompositing,cut=Math.fround(Number.isFinite(c.cutoff)?c.cutoff:c.palette?.breaks?.[0]??-Infinity),colour=v=>{if(!c.palette)return null;const s=root.GeoMineBlockModel.slot(c.palette,v);return s<0?null:root.GeoMineBlockModel.colorsOf(c.palette)[s];};
   return memo('holeMarks',[c.holes,c.zb,c.zt,c.side,c.cutoff,c.palette],()=>c.holes.list.map(h=>{
     const lines=K.holeWithin(h.trace,c.zb,c.zt),hit=K.holeAt(h.trace,z),ore=[];
-    if(c.palette)for(const [a,b,v] of h.rows){if(!(v>=cut))continue;const p=C.at(h.trace,a),q=C.at(h.trace,b),w=K.holeWithin([p,q],c.zb,c.zt),k=colour(v);if(k)for(const line of w)ore.push([k,line]);}
+    if(c.palette)for(const [a,b,v] of h.rows){if(!(Math.fround(v)>=cut))continue;const p=C.at(h.trace,a),q=C.at(h.trace,b),w=K.holeWithin([p,q],c.zb,c.zt),k=colour(v);if(k)for(const line of w)ore.push([k,line]);}
     const row=hit&&h.rows.find(r=>hit.md>=r[0]&&hit.md<r[1]),end=h.trace[fromTop(c)?0:h.trace.length-1],inside=end.z<=c.zt&&end.z>=c.zb;
-    return {id:h.id,lines,ore,hit,grade:row?row[2]:NaN,color:row&&row[2]>=cut&&colour(row[2])||'#ffffff',end:!hit&&inside?end:null};
+    return {id:h.id,lines,ore,hit,grade:row?row[2]:NaN,color:row&&Math.fround(row[2])>=cut&&colour(row[2])||'#ffffff',end:!hit&&inside?end:null};
   }).filter(h=>h.lines.length));
 }
 function drawHoles(f,c){

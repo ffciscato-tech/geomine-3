@@ -116,9 +116,9 @@ function sample(L,f,every=1){
 /* Modelo de blocos: espessura de minério (e teor × espessura) acumulada por coluna, de baixo para
    cima. É minério o bloco com valor, dentro das restrições, com teor igual ou acima do corte. */
 function blockOre(m,attr,cutoff){
-  const v=m.vals[attr],nxy=m.nx*m.ny,w=m.nz+1,H=new Float32Array(nxy*w),M=new Float32Array(nxy*w),cut=Number.isFinite(cutoff)?cutoff:-Infinity;
+  const v=m.vals[attr],nxy=m.nx*m.ny,w=m.nz+1,H=new Float32Array(nxy*w),M=new Float32Array(nxy*w),cut=Number.isFinite(cutoff)?Math.fround(cutoff):-Infinity; // teores em 32 bits: o igual ao corte entra
   let count=0,k0=m.nz,k1=-1;
-  if(v)for(let c=0;c<nxy;c++){let h=0,g=0;for(let k=0;k<m.nz;k++){const l=c+k*nxy,t=v[l];if(t===t&&t>=cut&&(!m.mask||m.mask[l])){h+=m.dz;g+=m.dz*t;count++;if(k<k0)k0=k;if(k>k1)k1=k;}H[c*w+k+1]=h;M[c*w+k+1]=g;}}
+  if(v)for(let c=0;c<nxy;c++){let h=0,g=0;for(let k=0;k<m.nz;k++){const l=c+k*nxy,t=Math.fround(v[l]);if(t===t&&t>=cut&&(!m.mask||m.mask[l])){h+=m.dz;g+=m.dz*t;count++;if(k<k0)k0=k;if(k>k1)k1=k;}H[c*w+k+1]=h;M[c*w+k+1]=g;}}
   const at=(T,c,z)=>{const u=(z-m.oz)/m.dz;if(u<=0)return 0;if(u>=m.nz)return T[c*w+m.nz];const k=Math.floor(u),b=T[c*w+k];return b+(u-k)*(T[c*w+k+1]-b);};
   return {type:'blocks',model:m,attr,count,zmin:count?m.oz+k0*m.dz:NaN,zmax:count?m.oz+(k1+1)*m.dz:NaN,
     column:(x,y)=>{const i=Math.floor((x-m.ox)/m.dx),j=Math.floor((y-m.oy)/m.dy);return i<0||j<0||i>=m.nx||j>=m.ny?-1:i+j*m.nx;},

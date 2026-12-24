@@ -160,14 +160,53 @@ function edSetRings(L,f,rings){
 function edFechado(L){ return L.gtype==='polygon'; }
 function edSnapshot(msg,alvo=ED.sel){
   if(!alvo) return null;
-  const {L,f}=alvo;
-  undoPush({t:'geom', L:L, f:f, geom:JSON.parse(JSON.stringify(f.geom)),
+  const {L,f}=alvo,geom=JSON.parse(JSON.stringify(f.geom));
+  undoPush({t:'geom', L:L, f:f, geom,
     zg:f.zg==null?f.zg:JSON.parse(JSON.stringify(f.zg)),
     multi:f.multi, msg:msg||'geometria'});
+  ED.antes=null;
+  if(L.gtype!=='point'&&Array.isArray(f.zg)){
+    const nested=!!(f.multi&&Array.isArray(geom[0]&&geom[0][0])),aneis=nested?geom:[geom];
+    ED.antes={f,aneis,cotas:aneis.map((r,ri)=>resolveFeatureZRing(f,r,ri,nested,false)?.slice()||null)};
+  }
   return true;
 }
+/* Cotas do anel, uma por vértice, na própria lista gravada na feição: quem
+   acrescenta, tira ou inverte vértices faz o mesmo nesta lista. null = sem cota. */
+function edCotas(L,f,ri){
+  if(L.gtype==='point')return null;
+  const nested=!!(f.multi&&Array.isArray(f.geom&&f.geom[0]&&f.geom[0][0]));
+  return resolveFeatureZRing(f,nested?f.geom[ri]:f.geom,ri,nested,true);
+}
+/* Cotas de um anel cuja quantidade de vértices mudou, lidas do traçado de
+   antes da edição: vértice que já existia fica com a sua; vértice novo recebe
+   a cota do ponto do traçado antigo em que caiu. */
+function edCotasDoTracado(aneis,cotas,novo){
+  const onde=new Map();let ult=null;
+  aneis.forEach((r,ri)=>{if(cotas[ri])r.forEach((p,i)=>{const k=p[0]+','+p[1];if(!onde.has(k))onde.set(k,[]);onde.get(k).push([ri,i]);});});
+  if(!onde.size)return null;
+  return novo.map(p=>{
+    const iguais=onde.get(p[0]+','+p[1]);
+    if(iguais){
+      const q=(ult&&iguais.find(c=>c[0]===ult[0]&&c[1]>ult[1]))||iguais[0];
+      ult=q;return cotas[q[0]][q[1]];
+    }
+    let melhor=Infinity,z=null;
+    aneis.forEach((r,ri)=>{
+      const zs=cotas[ri];if(!zs)return;
+      for(let i=0;i<Math.max(1,r.length-1);i++){
+        const a=r[i],b=r[i+1]||a,dx=b[0]-a[0],dy=b[1]-a[1],q=dx*dx+dy*dy,
+          t=q?Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/q)):0,
+          d=Math.hypot(a[0]+dx*t-p[0],a[1]+dy*t-p[1]);
+        if(d<melhor){melhor=d;const zb=zs[i+1]??zs[i];z=zs[i]+(zb-zs[i])*t;}
+      }
+    });
+    return z;
+  });
+}
 function edAplicar(rings, msg){
-  const {L,f}=ED.sel;
+  const {L,f}=ED.sel,antes=ED.antes&&ED.antes.f===f?ED.antes:null;
+  ED.antes=null;
   if(typeof canEditLayer==='function'&&!canEditLayer(L,false)){canEditLayer(L,true);return false;}
   edSetRings(L,f,rings);
   /* Inserir/apagar/suavizar vértices deve alterar XY e Z em conjunto. O
@@ -175,7 +214,21 @@ function edAplicar(rings, msg){
   if(L.gtype!=='point'&&typeof resolveFeatureZRing==='function'){
     const nested=!!(f.multi&&Array.isArray(f.geom&&f.geom[0]&&f.geom[0][0])),
       rs=nested?f.geom:[f.geom];
-    rs.forEach((r,ri)=>resolveFeatureZRing(f,r,ri,nested,true));
+    rs.forEach((r,ri)=>{
+      /* quantidade diferente: cada cota volta ao seu vértice pelo traçado de
+         antes; repartir a lista antiga pelo comprimento trocava as cotas */
+      if(antes&&Array.isArray(f.zg)){
+        const zr=nested?f.zg[ri]:f.zg;
+        if(!Array.isArray(zr)||Array.isArray(zr[0])||zr.length!==r.length){
+          const zs=edCotasDoTracado(antes.aneis,antes.cotas,r);
+          if(zs&&zs.every(Number.isFinite)){
+            if(!nested)f.zg=zs;
+            else{ if(!Array.isArray(f.zg[0]))f.zg=[]; f.zg[ri]=zs; }
+          }
+        }
+      }
+      resolveFeatureZRing(f,r,ri,nested,true);
+    });
   }
   if(L._autoCota && typeof hFeicCotaUma==='function'){
     try{ const G=hFeicGrade(); if(G) hFeicCotaUma(L,f,G); }catch(e){}
@@ -484,7 +537,9 @@ function edBindPointer(){
       const {L,f}=ED.sel; const rings=edRings(L,f);
       edSnapshot('inserir vértice');
       const c=fromWGS(L.crs, m.lng, m.lat);
-      rings[m.ri].splice(m.i+1,0,[c[0],c[1]]);
+      const zs=edCotas(L,f,m.ri),r=rings[m.ri];
+      if(zs)zs.splice(m.i+1,0,(zs[m.i]+(zs[m.i+1]??zs[0]))/2);   // "+" fica no meio do segmento
+      r.splice(m.i+1,0,[c[0],c[1]]);
       edAplicar(rings);
       ED.ring=m.ri; ED.vi=m.i+1; ED.drag={ri:m.ri, vi:m.i+1, moveu:false, novo:true,origin:L2.latLng(m.lat,m.lng)};
       try{ window.GeoMineVertexGuides?.begin(L, edRings(L,f)[m.ri], m.i+1, edFechado(L)); }catch(e){}
@@ -582,6 +637,8 @@ function edPrecisa(){
   if(!(S.layers||[]).includes(ED.sel.L)){
     ED.sel=null;toast('A feição em edição não existe mais');return false;
   }
+  /* a posição na lista muda quando outra feição volta ou sai da camada */
+  const pos=ED.sel.L.features.indexOf(ED.sel.f);if(pos>=0)ED.sel.idx=pos;
   const A=activeLayer();
   if(A&&ED.sel.L!==A){
     S.activeId=ED.sel.L.id;
@@ -656,14 +713,38 @@ function edApagarVertice(){
   ED.vi=Math.max(0,Math.min(r.length-1,ED.vi-1));
   edAplicar(rings,'Vértice apagado');
 }
+/* Soma Δz à cota que cada vértice já tem (gravada na feição ou no ponto). Sem
+   cota nenhuma, a feição está em planta e parte de zero. */
 function edDeltaZ(inteira){
   if(!edPrecisa()) return;
+  if(!inteira&&ED.vi<0){ toast('Marque um vértice'); return; }
   const dz=edParam('edPdz',1); const {L,f}=ED.sel; const rings=edRings(L,f);
   edSnapshot('Δz');
-  const aplica=p=>{ if(p.length<3){ const z=(typeof zAt==='function')? zAt(p[0],p[1]) : 0; p[2]=(isFinite(z)?z:0); } p[2]+=dz; };
-  if(inteira) rings.forEach(r=>r.forEach(aplica));
-  else { if(ED.vi<0){ toast('Marque um vértice'); return; } aplica(rings[ED.ring][ED.vi]); }
-  edAplicar(rings, (inteira?'Feição':'Vértice')+' deslocado em '+dz.toFixed(2)+' m');
+  const alvo=(ri,i)=>inteira||(ri===ED.ring&&(i===ED.vi||edLinkedVertex(L,rings[ri],ED.vi)===i));
+  let semCota=false;
+  if(L.gtype==='point'){
+    f.zg=rings.map((r,ri)=>{
+      let z=pointGeomZ(f,ri);
+      if(!alvo(ri,0))return z;
+      if(z==null)z=featureZAttr(f);
+      if(z==null){z=0;semCota=true;}
+      if(r[0].length>2)r[0][2]=z+dz;
+      return z+dz;
+    });
+  }else{
+    const nested=!!(f.multi&&Array.isArray(f.geom[0]&&f.geom[0][0]));
+    rings.forEach((r,ri)=>{
+      if(!inteira&&ri!==ED.ring)return;
+      let zs=edCotas(L,f,ri);
+      if(!zs){
+        zs=r.map(()=>0);semCota=true;
+        if(nested){ if(!Array.isArray(f.zg)||typeof f.zg[0]==='number')f.zg=[]; f.zg[ri]=zs; }
+        else f.zg=zs;
+      }
+      r.forEach((p,i)=>{ if(alvo(ri,i))zs[i]+=dz; if(p.length>2)p[2]=zs[i]; });
+    });
+  }
+  edAplicar(rings, (inteira?'Feição deslocada':'Vértice deslocado')+' em '+dz.toFixed(2)+' m'+(semCota?' — não tinha cota: partiu de zero':''));
 }
 function edCotaTerreno(){
   if(!edPrecisa()) return;
@@ -735,7 +816,8 @@ function edInverter(){
   if(!edPrecisa()) return;
   const {L,f}=ED.sel; const rings=edRings(L,f);
   edSnapshot('inverter');
-  rings.forEach(r=>r.reverse());
+  const cotas=rings.map((_,ri)=>edCotas(L,f,ri));
+  rings.forEach((r,ri)=>{r.reverse();cotas[ri]?.reverse();});
   edAplicar(rings,'Sentido invertido');
 }
 function edExplodir(){
@@ -757,14 +839,14 @@ function edApagarSegmento(){
   const rings=edRings(L,f); const r=rings[ED.ring];
   if(L.gtype==='polygon'){ toast('Polígono: use “apagar trecho” (mantém fechado)'); return; }
   if(ED.vi===0 || ED.vi===r.length-1){        // ponta: só remove o vértice
-    edSnapshot('apagar segmento'); r.splice(ED.vi,1); ED.vi=Math.max(0,ED.vi-1);
+    edSnapshot('apagar segmento'); edCotas(L,f,ED.ring)?.splice(ED.vi,1); r.splice(ED.vi,1); ED.vi=Math.max(0,ED.vi-1);
     edAplicar(rings,'Segmento da ponta removido'); return;
   }
   // meio: parte em duas feições
   edSnapshot('apagar segmento');
-  const a=r.slice(0,ED.vi+1), b=r.slice(ED.vi+1);
+  const a=r.slice(0,ED.vi+1), b=r.slice(ED.vi+1),zb=edCotas(L,f,ED.ring)?.splice(ED.vi+1);
   rings[ED.ring]=a;
-  L.features.push({geom:b, multi:false, props:Object.assign({},f.props||{})});
+  L.features.push({geom:b, multi:false, props:Object.assign({},f.props||{}),...(zb?{zg:zb}:{})});
   edAplicar(rings,'Segmento apagado — linha partida em duas');
 }
 function edEhDrenagem(L){ return L && L.gtype==='line' && /^Drenagem — /.test(L.name||''); }
@@ -2255,7 +2337,9 @@ function edMapClick(latlng){
     const rings=edRings(L,f); const r=rings[ED.ring];
     const dIni=edDist2(r[0],[c[0],c[1]]), dFim=edDist2(r[r.length-1],[c[0],c[1]]);
     edSnapshot('estender');
-    if(dFim<=dIni) r.push([c[0],c[1]]); else r.unshift([c[0],c[1]]);
+    const zs=edCotas(L,f,ED.ring);              // a ponta nova continua na cota da ponta
+    if(dFim<=dIni){ r.push([c[0],c[1]]); zs?.push(zs[zs.length-1]); }
+    else { r.unshift([c[0],c[1]]); zs?.unshift(zs[0]); }
     ED.pend=null; edAplicar(rings,'Linha estendida'); return true;
   }
   if(P.cmd==='trecho'){

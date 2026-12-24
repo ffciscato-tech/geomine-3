@@ -74,9 +74,9 @@ function modelo(q){
   if(!pai)throw new Falta('Não foi possível reconhecer o tamanho do bloco-pai deste modelo.','coModelo');
   const eixo=(k,d,tam)=>{let a=Infinity,b=-Infinity;for(const o of L){a=Math.min(a,o[k]-o[d]/2);b=Math.max(b,o[k]+o[d]/2);}const p=pai[k]-pai[d]/2,o=p-Math.ceil((p-a)/tam-1e-6)*tam;return [o,Math.max(1,Math.ceil((b-o)/tam-1e-6))];};
   const [ox,nx]=eixo('x','dx',dx),[oy,ny]=eixo('y','dy',dy),[oz,nz]=eixo('z','dz',dz),n=nx*ny*nz;if(n>1.2e7)throw new Falta('A grade deste modelo teria '+fmt(n)+' blocos, demais para o aparelho.','coModelo');
-  const vo=new Float64Array(n),mo=new Float64Array(n),gm=new Float64Array(n),ve=new Float64Array(n),me=new Float64Array(n),corte=q.e.corte!=null?q.e.corte:K.corteEconomico(q.e)/Math.max(1,...q.fatores);
+  const vo=new Float64Array(n),mo=new Float64Array(n),gm=new Float64Array(n),ve=new Float64Array(n),me=new Float64Array(n),corte=Math.fround(q.e.corte!=null?q.e.corte:K.corteEconomico(q.e)/Math.max(1,...q.fatores));
   L.forEach((b,i)=>{
-    const g=q.teor.value(i),rho=q.dens?densidade(q.dens,i):0,ore=g>=corte&&g>0,f=(v,d,o,t,m)=>{const a=(v-d/2-o)/t,z=(v+d/2-o)/t,l=[];for(let c=Math.max(0,Math.floor(a+1e-6));c<Math.min(m,Math.ceil(z-1e-6));c++)l.push([c,Math.min(z,c+1)-Math.max(a,c)]);return l;};
+    const g=q.teor.value(i),rho=q.dens?densidade(q.dens,i):0,ore=Math.fround(g)>=corte&&g>0,f=(v,d,o,t,m)=>{const a=(v-d/2-o)/t,z=(v+d/2-o)/t,l=[];for(let c=Math.max(0,Math.floor(a+1e-6));c<Math.min(m,Math.ceil(z-1e-6));c++)l.push([c,Math.min(z,c+1)-Math.max(a,c)]);return l;};
     for(const [k,w3] of f(b.z,b.dz,oz,dz,nz))for(const [j,w2] of f(b.y,b.dy,oy,dy,ny))for(const [c,w1] of f(b.x,b.dx,ox,dx,nx)){const p=c+(j+k*ny)*nx,w=w1*w2*w3;if(ore){vo[p]+=w;mo[p]+=w*rho;gm[p]+=w*g*(rho||1);}else{ve[p]+=w;me[p]+=w*rho;}}
   });
   const teor=new Float32Array(n).fill(NaN),parte=new Float32Array(n),dens=q.dens?new Float32Array(n):null,densE=q.dens?new Float32Array(n):null;

@@ -751,7 +751,14 @@ function loadProject(d){
     for(const g of gruposLegados)g.visibilityOff=!gruposComItensVisiveis.has(g.id);
   }
   gid=S.groups.reduce((m,g)=>Math.max(m,g.id+1),gid);
-  if(d.workCRS && CRS_DEFS[d.workCRS]) S.workCRS=d.workCRS;
+  /* sistema de coordenadas desconhecido não pode virar o do projeto em silêncio:
+     a camada mudaria de lugar sem aviso */
+  const crsEstranhos=[],crsLido=(code,quem)=>{
+    const c=crsConhecido(code);
+    if(!c&&code)crsEstranhos.push(quem+' ('+code+')');
+    return c;
+  };
+  S.workCRS=crsLido(d.workCRS,'projeto')||S.workCRS;
   S.projectMeta=d.projectMeta||null;
   window.GeoMineProjectProperties?.restore(d.appearance);
   S.researchRequest=d.researchRequest&&typeof d.researchRequest==='object'?layoutClone(d.researchRequest):null;
@@ -761,7 +768,7 @@ function loadProject(d){
     const col=o.color||(o.sym&&o.sym.color)||'#f5a524',weight=layerStrokeWeight(o);
     const L={id:(o.id??uid++), _collabId:o._collabId||null,
       name:o.name||'camada', gtype:o.gtype||'polygon',
-      crs:(o.crs && CRS_DEFS[o.crs])?o.crs:S.workCRS,
+      crs:crsLido(o.crs,'camada “'+(o.name||'camada')+'”')||S.workCRS,
       visible:o.visible!==false,treeEyeOff:!!o.treeEyeOff,
       // O cadeado salvo é uma escolha do usuário. O padrão por tipo só se
       // aplica a projetos antigos que ainda não gravavam esse estado.
@@ -827,6 +834,8 @@ function loadProject(d){
     S.layers.push(L);window.GeoMinePerfilDinamico?.camada(L); GeoMineProjectOpening.restore(L,'L');
   });
   window.GeoMineHydraulicStairs?.restaurarAbas(d.stairProfiles);
+  if(crsEstranhos.length)cmdLog('Sistema de coordenadas desconhecido em '+crsEstranhos.join(', ')+
+    ': lido como '+(CRS_LABELS[S.workCRS]||S.workCRS)+'. Confira a posição.','avisa');
   // rasters (MDE GeoTIFF)
   /* Tiles dinamicos fecham sobre o objeto raster que existia quando foram
      criados. Ao trocar de projeto, limpa-los antes de reutilizar um rid evita
@@ -839,7 +848,7 @@ function loadProject(d){
     const g={nc:o.d.nc, nr:o.d.nr, cs:o.d.cs, xll:o.d.xll, yll:o.d.yll, z:b64ToF32(o.d.z),
       fromProject:true};
     if(o.d.csy!=null) g.csy=o.d.csy;                       // veio de arquivo: procedência a confirmar
-    if(o.d.crs)g.crs=o.d.crs;
+    if(o.d.crs){g.crs=o.d.crs;crsConhecido(o.d.crs);}
     if(o.d.srcCRS)g.srcCRS=o.d.srcCRS;
     if(o.d.resampled!=null) g.resampled=o.d.resampled;
     if(o.d.srcDims) g.srcDims=o.d.srcDims;

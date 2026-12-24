@@ -2260,6 +2260,57 @@ function undoPush(a){
   if(a&&a._ts==null)a._ts=Date.now();
   S.undo.push(a); if(S.undo.length>30) S.undo.shift();
 }
+/* A SELEÇÃO ACOMPANHA A FEIÇÃO, E NÃO O NÚMERO DELA NA LISTA
+   A seleção guarda a posição da feição na camada. Quando outra feição volta
+   (Ctrl+Z) ou sai (Limpeza) antes dela, a posição passa a apontar para a
+   vizinha: o destaque continuava na certa e o Delete apagava a outra.
+   Chame antes de mexer na lista; a função devolvida acerta as posições e diz
+   se algo mudou. Feição que saiu da camada deixa a seleção. */
+function gmSelecaoAncora(){
+  const camada=q=>q&&(q.layer||S.layers.find(l=>l.id===q.layerId)),
+    pega=q=>{const L=camada(q),f=L&&L.features&&L.features[q.idx];return f?{q,L,f}:null;},
+    unica=pega(S.selFeat),varias=((S.msel&&S.msel.items)||[]).map(pega).filter(Boolean),
+    ed=ED.sel&&ED.sel.f&&ED.sel.L&&ED.sel.L.features?{q:ED.sel,L:ED.sel.L,f:ED.sel.f}:null,
+    eram=new Map();
+  for(const a of [unica,ed,...varias])if(a)eram.set(a.L,{n:a.L.features.length,viva:S.layers.includes(a.L)});
+  let mudou=false;
+  return ()=>{
+    const posicoes=new Map();
+    const segue=a=>{
+      const fs=a.L.features,era=eram.get(a.L);
+      if(era.viva&&!S.layers.includes(a.L)){mudou=true;return false;}
+      if(fs[a.q.idx]===a.f)return true;
+      if(!posicoes.has(a.L))posicoes.set(a.L,new Map(fs.map((f,i)=>[f,i])));
+      const i=posicoes.get(a.L).get(a.f);
+      if(i!=null){a.q.idx=i;mudou=true;return true;}
+      /* mesma quantidade: a feição foi trocada no lugar pela versão anterior */
+      if(fs.length===era.n&&fs[a.q.idx]){a.f=fs[a.q.idx];if(a===ed)a.q.f=a.f;return true;}
+      mudou=true;return false;
+    };
+    if(unica&&S.selFeat===unica.q&&!segue(unica))S.selFeat=null;
+    if(ed&&ED.sel===ed.q&&!segue(ed)){ED.sel=null;ED.vi=-1;}
+    if(varias.length&&S.msel.items.length){
+      const fora=new Set(varias.filter(a=>!segue(a)).map(a=>a.q));
+      if(fora.size)S.msel.items=S.msel.items.filter(q=>!fora.has(q));
+    }
+    return mudou;
+  };
+}
+/* redesenha destaque, painel e marcadores depois que a seleção mudou */
+function gmSelecaoMostra(){
+  try{if(S._vtxCtx&&!S._vtxCtx.L.features.includes(S._vtxCtx.f))clearVertices();}catch(_){}
+  try{highlightSel();}catch(_){}
+  try{mselHL();}catch(_){}
+  try{if(ED.on){edRedraw();edPainelSync();}}catch(_){}
+  try{propRefresh();}catch(_){}
+}
+/* devolve feições às posições em que estavam antes da remoção */
+function gmDevolveFeicoes(L,rem){
+  const volta=rem.slice().sort((a,b)=>a.idx-b.idx),resto=L.features.slice(),fs=L.features;
+  let j=0,k=0;fs.length=0;
+  while(j<volta.length||k<resto.length)
+    fs.push(j<volta.length&&(fs.length>=volta[j].idx||k>=resto.length)?volta[j++].feat:resto[k++]);
+}
 /* CAMADAS DE RESULTADO NO DESFAZER
    Mesclar, Dissolver, curvas de nível, bacias e os demais comandos que só
    criam uma camada nova não registravam nada em S.undo: o Ctrl+Z pulava o
@@ -2297,6 +2348,11 @@ function gmUndoProdutoDesfaz(ult){
   toast(grupo.length>1?'Desfeito: '+grupo.length+' camadas de resultado removidas':'Desfeito: camada “'+grupo[0].L.name+'” removida');
 }
 function doUndo(){
+  const segue=gmSelecaoAncora();
+  try{return gmDesfazAcao(segue);}
+  finally{if(segue())gmSelecaoMostra();}
+}
+function gmDesfazAcao(segue){
   if(S.tool==='baciaExt'&&typeof BACIA_EXT!=='undefined'&&BACIA_EXT){
     BACIA_EXT=null;setTool('select');toast('Posicionamento do extravasor cancelado.');return;
   }
@@ -2351,7 +2407,7 @@ function doUndo(){
   if(a.t==='attrfieldsdelete'){attrUndoDeleteFields(a);return;}
   if(a.t==='feat'){
     const i=a.L.features.indexOf(a.feat);
-    if(i>=0){ a.L.features.splice(i,1); drawLayer(a.L); refreshUI(); toast('Feição desfeita ("'+a.L.name+'")'); }
+    if(i>=0){ a.L.features.splice(i,1); segue(); drawLayer(a.L); refreshUI(); toast('Feição desfeita ("'+a.L.name+'")'); }
     else doUndo();                                     // já removida por outro caminho: pula
   } else if(a.t==='geom'){
     a.f.geom=a.geom; a.f.multi=a.multi;
@@ -2428,7 +2484,7 @@ function doUndo(){
     toast(a.created?oque+' desfeito(a): camada "'+a.L.name+'" removida':oque+' desfeito(a) em "'+a.L.name+'"');
   } else if(a.t==='featdel'){
     a.L.features.splice(Math.min(a.idx??a.L.features.length, a.L.features.length),0,a.feat);
-    drawLayer(a.L); refreshUI(); toast('Feição restaurada em "'+a.L.name+'"');
+    segue(); drawLayer(a.L); refreshUI(); toast('Feição restaurada em "'+a.L.name+'"');
   } else if(a.t==='featpart'){
     if(a.L.features[a.idx]){
       a.L.features[a.idx]=a.before;
@@ -2443,16 +2499,37 @@ function doUndo(){
     if(S.activeId===a.L.id)S.activeId=S.layers.length?S.layers[0].id:null;
     refreshUI();zApply();toast('Camada de hachura desfeita');
   } else if(a.t==='mseldel'){
-    a.rem.slice().sort((x,y)=>x.idx-y.idx).forEach(r=>{
-      a.L.features.splice(Math.min(r.idx, a.L.features.length),0,r.feat); });
-    drawLayer(a.L); refreshUI();
+    gmDevolveFeicoes(a.L,a.rem);
+    segue(); drawLayer(a.L); refreshUI();
     toast(a.rem.length+' feição(ões) restaurada(s) em "'+a.L.name+'"');
   } else if(a.t==='mselmixdel'){
     a.ops.slice().sort((x,y)=>x.idx-y.idx).forEach(o=>{
       if(o.whole)a.L.features.splice(Math.min(o.idx,a.L.features.length),0,o.before);
       else if(a.L.features[o.idx])a.L.features[o.idx]=o.before;
     });
-    drawLayer(a.L);refreshUI();toast('Feições/partes restauradas em "'+a.L.name+'"');
+    segue();drawLayer(a.L);refreshUI();toast('Feições/partes restauradas em "'+a.L.name+'"');
+  } else if(a.t==='limpeza'){
+    /* a Limpeza inteira é uma ação só: volta na ordem contrária */
+    const travada=a.itens.find(i=>i.L&&S.layers.includes(i.L)&&typeof canEditLayer==='function'&&!canEditLayer(i.L,false));
+    if(travada){ S.undo.push(a); canEditLayer(travada.L,true); return; }
+    const ativa=S.activeId;
+    for(const i of a.itens.slice().reverse()){
+      if(i.t!=='limpezafeicoes'){ S.undo.push(i); gmDesfazAcao(segue); continue; }
+      for(const v of i.verts){ v.f.geom=v.geom; if(v.temZg)v.f.zg=v.zg; else delete v.f.zg; }
+      gmDevolveFeicoes(i.L,i.rem);
+      segue(); drawLayer(i.L);
+    }
+    if(S.layers.some(l=>l.id===ativa))S.activeId=ativa;
+    /* a ordem da árvore é a ordem de desenho: cada camada ou superfície que volta
+       fica logo depois de quem estava antes dela */
+    refreshUI();
+    for(const k of a.saiu){
+      if(!S.stack.includes(k))continue;
+      S.stack=S.stack.filter(q=>q!==k);
+      let i=a.arvore.indexOf(k)-1; while(i>=0&&!S.stack.includes(a.arvore[i]))i--;
+      S.stack.splice(i<0?0:S.stack.indexOf(a.arvore[i])+1,0,k);
+    }
+    refreshUI(); zApply(); toast('Limpeza desfeita: '+a.msg);
   } else if(a.t==='layer'){
     S.layers.splice(Math.min(a.idx??0,S.layers.length),0,a.L);
     if(a.L.visible && a.L.llayer) a.L.llayer.addTo(map);
@@ -2499,9 +2576,6 @@ function doUndo(){
     if(a.img&&a.img.overlay&&a.img.visible!==false)try{a.img.overlay.addTo(map);}catch(e){}
     S.stack=S.stack||[];S.stack.splice(Math.max(0,a.stackIdx??S.stack.length),0,'I:0');
     refreshUI();zApply();toast('Imagem de fundo restaurada');
-  } else if(a.t==='geom'){
-    a.feat.geom=a.geom; a.feat.multi=a.multi;
-    drawLayer(a.L); refreshUI(); toast('Geometria restaurada');
   }
 }
 /* Atalho de desfazer: Ctrl+Z, Cmd+Z e Alt+Z (Option+Z). Em teclado de iPad/Mac
@@ -3396,11 +3470,19 @@ function cadEndChoice(w, segs){
   const dmin=p=>segs.reduce((m,s)=>Math.min(m,cadPtSegDist(p,s[0],s[1])),Infinity);
   return dmin(w[w.length-1])<=dmin(w[0]) ? 'fim' : 'ini';
 }
-function cadApplyGeom(L,f,w,msg){
-  const lim=w.filter((p,i)=>i===0||Math.hypot(p[0]-w[i-1][0],p[1]-w[i-1][1])>1e-6);
-  if(lim.length<2){ toast('A operação deixaria a linha sem geometria'); return; }
-  undoPush({t:'geom', L, feat:f, geom:JSON.parse(JSON.stringify(f.geom)), multi:!!f.multi});
-  f.geom=lim.map(p=>reproj(S.workCRS,L.crs,p[0],p[1])); f.multi=false;
+/* cota de cada vértice da linha (a parte editada é a primeira); null = sem cota */
+function cadWorldZ(f){
+  const nested=!!(f.multi&&Array.isArray(f.geom[0][0]));
+  return resolveFeatureZRing(f,nested?f.geom[0]:f.geom,0,nested,false)?.slice()||null;
+}
+/* zs: cotas na mesma ordem dos vértices de w */
+function cadApplyGeom(L,f,w,msg,zs){
+  const fica=w.map((_,i)=>i).filter(i=>i===0||Math.hypot(w[i][0]-w[i-1][0],w[i][1]-w[i-1][1])>1e-6);
+  if(fica.length<2){ toast('A operação deixaria a linha sem geometria'); return; }
+  const copia=v=>v==null?v:JSON.parse(JSON.stringify(v));
+  undoPush({t:'geom', L, f, geom:copia(f.geom), zg:copia(f.zg), multi:!!f.multi, msg:'edição da linha'});
+  f.geom=fica.map(i=>reproj(S.workCRS,L.crs,w[i][0],w[i][1])); f.multi=false;
+  if(zs) f.zg=fica.map(i=>zs[i]);
   drawLayer(L); refreshUI();
   if(typeof highlightSel==='function') try{ highlightSel(); }catch(e){}
   toast(msg);
@@ -3413,14 +3495,17 @@ function cadTrim(){
   const hits=[];
   for(let i=0;i<w.length-1;i++) for(const s of segs){
     const c=cadCross(w[i],w[i+1],s[0],s[1],false);
-    if(c) hits.push({pos:i+c.t, i, pt:c.pt});
+    if(c) hits.push({pos:i+c.t, i, t:c.t, pt:c.pt});
   }
   if(!hits.length){ toast('A linha não cruza a referência — use Estender'); return; }
   const h = end==='fim' ? hits.reduce((a,b)=>b.pos>a.pos?b:a)
                         : hits.reduce((a,b)=>b.pos<a.pos?b:a);
   const wN = end==='fim' ? w.slice(0,h.i+1).concat([h.pt])
                          : [h.pt].concat(w.slice(h.i+1));
-  cadApplyGeom(sel.L, sel.f, wN, 'Linha aparada no cruzamento ('+(end==='fim'?'final':'início')+')');
+  const z=cadWorldZ(sel.f), zc=z&&z[h.i]+(z[h.i+1]-z[h.i])*h.t,       // cota no próprio cruzamento
+    zN=z&&(end==='fim'? z.slice(0,h.i+1).concat([zc]) : [zc].concat(z.slice(h.i+1)));
+  cadApplyGeom(sel.L, sel.f, wN, 'Linha aparada no cruzamento ('+(end==='fim'?'final':'início')+')'+
+    (z?' · cota '+zc.toFixed(2)+' m':''), zN);
 }
 function cadExtend(){
   const sel=cadLineSel(true); if(!sel) return;
@@ -3438,44 +3523,111 @@ function cadExtend(){
   if(!best){ toast('O prolongamento desta extremidade não encontra a referência'); return; }
   const d=Math.hypot(best.pt[0]-B[0], best.pt[1]-B[1]);
   const wN = end==='fim' ? w.concat([best.pt]) : [best.pt].concat(w);
-  cadApplyGeom(sel.L, sel.f, wN, 'Linha estendida '+d.toFixed(2)+' m até a referência');
+  /* a linha segue reta também na vertical: mantém a declividade do último trecho */
+  const z=cadWorldZ(sel.f), n=z?z.length:0, za=z&&(end==='fim'? z[n-2] : z[1]), zb=z&&(end==='fim'? z[n-1] : z[0]),
+    ze=z&&za+(zb-za)*best.t;
+  cadApplyGeom(sel.L, sel.f, wN, 'Linha estendida '+d.toFixed(2)+' m até a referência'+(z?' · cota '+ze.toFixed(2)+' m':''),
+    z&&(end==='fim'? z.concat([ze]) : [ze].concat(z)));
 }
 function cadJoin(){
   return GeoMineLineJoin.start();
 }
 function cadReverse(){
   const sel=cadLineSel(false); if(!sel) return;
-  cadApplyGeom(sel.L, sel.f, cadWorldRing(sel.L, sel.f).slice().reverse(), 'Sentido da linha invertido');
+  cadApplyGeom(sel.L, sel.f, cadWorldRing(sel.L, sel.f).slice().reverse(), 'Sentido da linha invertido',
+    cadWorldZ(sel.f)?.reverse());
 }
 
 /* ===========================================================================
    LIMPEZA DE DUPLICATAS
    Quatro coisas se acumulam num projeto que passou por várias importações:
    feições idênticas na mesma camada, vértices repetidos dentro da feição,
-   camadas inteiras importadas duas vezes e superfícies repetidas. A função
+   camadas inteiras importadas duas vezes e superfícies repetidas. A camada
+   congelada não é mexida. A função
    ANALISA primeiro e só apaga depois da confirmação — remoção silenciosa em
    projeto de cliente é pedir para perder dado.
    =========================================================================== */
-function limChaveGeom(f, tol){
-  const p=1/Math.max(tol||0.01, 1e-6);
-  const rings=(f.multi&&Array.isArray(f.geom[0])&&Array.isArray(f.geom[0][0]))? f.geom : [f.geom];
-  return rings.map(rg=>rg.map(q=>Math.round(q[0]*p)+','+Math.round(q[1]*p)).join(';')).join('|');
+/* O QUE É REPETIDO: a mesma posição, as mesmas cotas, os mesmos atributos e a
+   mesma aparência. Só a posição não basta — os intervalos de um furo, duas
+   linhas em cotas diferentes ou dois pontos com registros próprios ocupam o
+   mesmo lugar em planta e não são cópias. */
+function limTolerancia(L,tol){                 // tolerância em metros também na camada em graus
+  let graus=false; try{graus=proj4.defs(L.crs||S.workCRS)?.projName==='longlat';}catch(_){}
+  return Math.max(graus?tol/111320:tol,1e-10);
 }
-/* remove vértices consecutivos coincidentes; nunca deixa a feição inválida */
-function limVertices(f, tol){
-  const multi=(f.multi&&Array.isArray(f.geom[0])&&Array.isArray(f.geom[0][0]));
-  const rings=multi? f.geom : [f.geom];
+/* partes da feição; o ponto pode estar gravado como [x,y], [[x,y]] ou com mais um nível */
+function limPartes(L,f){
+  if(L.gtype==='point')return [pointGeomCoords(f.geom)];
+  return Array.isArray(f.geom[0])&&Array.isArray(f.geom[0][0])?f.geom:[f.geom];
+}
+const LIM_NUMERADORES=/^(FID|OBJECTID|OID|OGC_?FID|GID)$/i,           // contadores que o programa gera
+  LIM_MARCAS=new Set(['_featureStyle','_cava2Key','_cavaLimitId','_channelAxisId','_rb134QuebraId']);
+/* {plano, tudo}: chave só da posição e chave completa */
+function limChaves(L,f,tol){
+  const p=1/limTolerancia(L,tol),pz=1/Math.max(tol,1e-6),partes=limPartes(L,f),ponto=L.gtype==='point',
+    num=z=>z!=null&&z!==''&&Number.isFinite(+z)?Math.round(+z*pz):'';
+  const plano=partes.map(r=>r.map(q=>Math.round(q[0]*p)+','+Math.round(q[1]*p)).join(';')).join('|');
+  if(!partes.length||/NaN/.test(plano))return null;                  // sem posição não há o que comparar
+  let cotas;
+  if(ponto)cotas=partes[0].map((_,i)=>num(pointGeomZ(f,i))).join(';');
+  else{
+    const zg=f.zg,aninhada=Array.isArray(zg)&&Array.isArray(zg[0]);
+    cotas=partes.map((r,ri)=>{const zr=aninhada?zg[ri]:ri===0?zg:null;
+      return Array.isArray(zr)&&zr.length!==r.length?'zg'+JSON.stringify(zr):
+        r.map((q,i)=>num(q.length>2&&q[2]!=null?q[2]:zr?zr[i]:null)).join(';');}).join('|');
+  }
+  const props=f.props||{},atributos=Object.keys(props).sort()
+    .filter(k=>!LIM_NUMERADORES.test(k)&&props[k]!=null&&props[k]!=='').map(k=>[k,props[k]]),
+    outros=Object.keys(f).sort().filter(k=>!['geom','multi','zg','props','id'].includes(k)&&f[k]!=null&&
+      (k[0]!=='_'||LIM_MARCAS.has(k))).map(k=>[k,f[k]]);
+  let resto;try{resto=JSON.stringify([atributos,outros]);}catch(_){return null;}
+  return {plano,tudo:plano+'#'+cotas+'#'+resto};
+}
+function limHash(t,h=''){                       // resumo curto da chave: a lista de uma camada grande cabe na memória
+  let a=0xdeadbeef,b=0x41c6ce57;t=h+t;
+  for(let i=0;i<t.length;i++){const c=t.charCodeAt(i);a=Math.imul(a^c,2654435761);b=Math.imul(b^c,1597334677);}
+  a=Math.imul(a^(a>>>16),2246822507)^Math.imul(b^(b>>>13),3266489909);
+  b=Math.imul(b^(b>>>16),2246822507)^Math.imul(a^(a>>>13),3266489909);
+  return (b>>>0).toString(36)+'.'+(a>>>0).toString(36);
+}
+/* Tira vértices consecutivos que coincidem em planta e em cota, com a cota de
+   cada vértice junto; a ponta da linha e o fecho do contorno ficam, e a feição
+   nunca se torna inválida. */
+function limVertices(L,f,tol){
+  if(L.gtype==='point')return {rem:0};
+  const nested=!!(f.multi&&Array.isArray(f.geom[0])&&Array.isArray(f.geom[0][0])),
+    aneis=nested?f.geom:[f.geom],t=limTolerancia(L,tol),geom=[],zg=[];
   let rem=0;
-  const novos=rings.map(rg=>{
-    const out=[];
-    for(const q of rg){
-      const u=out[out.length-1];
-      if(u && Math.hypot(q[0]-u[0],q[1]-u[1])<=tol){ rem++; continue; }
-      out.push(q);
+  aneis.forEach((r,ri)=>{
+    const zs=resolveFeatureZRing(f,r,ri,nested,false),n=r.length,
+      fechado=n>3&&r[0][0]===r[n-1][0]&&r[0][1]===r[n-1][1];
+    let fica=[];
+    for(let i=0;i<n;i++){
+      const u=fica[fica.length-1];
+      if(u===undefined||Math.hypot(r[i][0]-r[u][0],r[i][1]-r[u][1])>t||(zs&&Math.abs(zs[i]-zs[u])>tol))fica.push(i);
+      else if(i===n-1&&fica.length>1)fica[fica.length-1]=i;
     }
-    return out.length>=2? out : rg;      // não destrói geometria degenerada
+    if(fica.length<(fechado?4:L.gtype==='polygon'?3:2))fica=r.map((_,i)=>i);
+    rem+=n-fica.length;
+    geom.push(fica.map(i=>r[i].slice()));zg.push(zs?fica.map(i=>zs[i]):null);
   });
-  return {rem, geom: multi? novos : novos[0]};
+  return {rem,geom:nested?geom:geom[0],zg:Array.isArray(f.zg)&&zg.every(Boolean)?(nested?zg:zg[0]):undefined};
+}
+/* camada ou superfície que pertence a um desenho (cava, rampa, seção, bacia…):
+   a cópia é do próprio desenho e não sai pela Limpeza */
+function limVinculada(o){
+  return !!o.cavaDesign||Object.keys(o).some(k=>o[k]&&/^_(cava|rb31|civ|geomec|channel|hydraulic|slope|runoff|bacia|geology)/i.test(k));
+}
+function limSuperficieIgual(a,b){
+  const igual=(p,q)=>{
+    if(p===q)return true;
+    if(!p||!q||p.length!==q.length)return false;
+    for(let i=0;i<p.length;i++)if(p[i]!==q[i]&&!(p[i]!==p[i]&&q[i]!==q[i]))return false;
+    return true;
+  },x=a.d,y=b.d;
+  if(!x.z||!y.z||(a.crs||x.crs||'')!==(b.crs||y.crs||'')||!!x.tin!==!!y.tin)return false;
+  if(JSON.stringify(a.src?.operations||null)!==JSON.stringify(b.src?.operations||null))return false;
+  return igual(x.z,y.z)&&(!x.tin||['xs','ys','zs','tri'].every(k=>igual(x.tin[k],y.tin[k])));
 }
 function limCampo(base){                      // o bloco existe no CAD e no Geoproc
   const g=document.getElementById(base+'G'), c=document.getElementById(base);
@@ -3489,65 +3641,83 @@ function limAnalisa(){
   const ativa=(typeof activeLayer==='function')? activeLayer() : null;
   const alvo = esc==='ativa' ? (ativa? [ativa] : []) : (S.layers||[]);
   if(!alvo.length) return {tol, vazio:true};
-  const porCamada=[]; let totF=0, totV=0;
-  const assinatura=new Map();
+  const porCamada=[],travadas=[],parecidas=[]; let totF=0, totV=0;
+  const assinatura=new Map(),livre=L=>canEditLayer(L,false);
   alvo.forEach(L=>{
-    const vistos=new Set(); const dup=[]; let vrem=0;
+    const vistos=new Map(),lugares=new Map(),dup=[]; let vrem=0,soma='',lugar=0;
     (L.features||[]).forEach((f,i)=>{
       try{
-        const k=limChaveGeom(f,tol);
-        if(vistos.has(k)) dup.push(i); else vistos.add(k);
-        const v=limVertices(f,tol); vrem+=v.rem;
+        const c=limChaves(L,f,tol);
+        if(c){
+          const k=limHash(c.tudo),j=vistos.get(k); soma=limHash(k,soma);
+          if(j!==undefined&&limChaves(L,L.features[j],tol).tudo===c.tudo){ dup.push(i); return; }
+          if(j===undefined)vistos.set(k,i);
+          const h=limHash(c.plano); if(lugares.has(h))lugar++; else lugares.set(h,1);
+        }else soma=limHash('?'+i,soma);
+        vrem+=limVertices(L,f,tol).rem;
       }catch(e){}
     });
-    if(dup.length||vrem) porCamada.push({L, dup, vrem});
-    totF+=dup.length; totV+=vrem;
+    if(lugar)parecidas.push({L,n:lugar});
+    if(dup.length||vrem){
+      if(!livre(L))travadas.push({L,dup,vrem});
+      else{ porCamada.push({L, dup, vrem}); totF+=dup.length; totV+=vrem; }
+    }
     // assinatura da camada inteira, para achar camadas duplicadas
-    const ass=L.gtype+'#'+(L.features||[]).length+'#'+
-      [...vistos].slice(0,50).join('~');
-    if(!assinatura.has(ass)) assinatura.set(ass,[]);
-    assinatura.get(ass).push(L);
+    if((L.features||[]).length&&!limVinculada(L)){
+      const ass=[L.gtype,L.crs,L.features.length,soma].join('#');
+      if(!assinatura.has(ass)) assinatura.set(ass,[]);
+      assinatura.get(ass).push(L);
+    }
   });
   const camDup=[];
-  assinatura.forEach(v=>{ if(v.length>1) camDup.push(v); });
-  // superfícies repetidas: mesma geometria de grade
+  assinatura.forEach(v=>{ const g=[v[0],...v.slice(1).filter(livre)]; if(g.length>1) camDup.push(g); });
+  // superfícies repetidas: mesma grade E as mesmas cotas em todas as células
   const rMap=new Map(); const rasDup=[];
   (S.rasters||[]).forEach(r=>{
-    const k=[r.d.nc,r.d.nr,r.d.cs.toFixed(6),r.d.xll.toFixed(3),r.d.yll.toFixed(3)].join('|');
+    if(!r.d||limVinculada(r)||window.CCMGISCava2?.cutForOutput?.(r))return;
+    const k=[r.d.nc,r.d.nr,r.d.cs,r.d.csy||r.d.cs,r.d.xll,r.d.yll].map(v=>+(+v).toFixed(6)).join('|');
     if(!rMap.has(k)) rMap.set(k,[]);
-    rMap.get(k).push(r);
+    const g=rMap.get(k).find(g=>limSuperficieIgual(g[0],r));
+    if(g) g.push(r); else rMap.get(k).push([r]);
   });
-  rMap.forEach(v=>{ if(v.length>1) rasDup.push(v); });
-  return {tol, porCamada, totF, totV, camDup, rasDup};
+  rMap.forEach(v=>v.forEach(g=>{ if(g.length>1) rasDup.push(g); }));
+  return {tol, porCamada, totF, totV, camDup, rasDup, travadas, parecidas};
 }
 function limAplica(a){
-  let nf=0, nv=0, nc=0, nr=0;
-  (a.porCamada||[]).forEach(({L,dup})=>{
-    for(let i=dup.length-1;i>=0;i--){
-      const f=L.features[dup[i]];
-      if(!f) continue;
-      undoPush({t:'featdel', L, feat:f, idx:dup[i]});
-      L.features.splice(dup[i],1); nf++;
-    }
-    (L.features||[]).forEach(f=>{
-      const v=limVertices(f, a.tol);
-      if(v.rem){ f.geom=v.geom; nv+=v.rem; }
+  /* tudo o que sai entra numa única ação do desfazer: a pilha guarda 30, e uma
+     entrada por feição fazia o Ctrl+Z devolver só as últimas */
+  const segue=gmSelecaoAncora(),itens=[],pilha=S.undo,arvore=(S.stack||[]).slice(); let nf=0, nv=0, nc=0, nr=0;
+  S.undo=[];
+  try{
+    (a.porCamada||[]).forEach(({L,dup})=>{
+      if(!S.layers.includes(L)||!canEditLayer(L,false))return;
+      const rem=dup.filter(i=>L.features[i]).map(i=>({idx:i,feat:L.features[i]})),fora=new Set(rem.map(r=>r.feat)),verts=[],
+        ficam=L.features.filter(f=>!fora.has(f));
+      L.features.length=0; for(const f of ficam) L.features.push(f);
+      nf+=rem.length;
+      L.features.forEach(f=>{
+        let v; try{ v=limVertices(L,f,a.tol); }catch(e){ return; }
+        if(!v.rem)return;
+        verts.push({f,geom:f.geom,zg:f.zg,temZg:Object.prototype.hasOwnProperty.call(f,'zg')});
+        f.geom=v.geom; if(v.zg)f.zg=v.zg; nv+=v.rem;
+      });
+      if(rem.length||verts.length)itens.push({t:'limpezafeicoes',L,rem,verts});
+      segue(); try{ drawLayer(L); }catch(e){}
     });
-    try{ drawLayer(L); }catch(e){}
-  });
-  (a.camDup||[]).forEach(grp=>{
-    grp.slice(1).forEach(L=>{
-      const i=S.layers.indexOf(L);
-      if(i>=0){ undoPush({t:'layer', L, idx:i});
-        try{ if(L.llayer) map.removeLayer(L.llayer); }catch(e){}
-        S.layers.splice(i,1); nc++; }
-    });
-  });
-  (a.rasDup||[]).forEach(grp=>{
-    grp.slice(1).forEach(r=>{ try{ deleteRaster(r); nr++; }catch(e){} });
-  });
-  refreshUI();
-  toast(`Limpeza: ${nf} feição(ões), ${nv} vértice(s), ${nc} camada(s) e ${nr} superfície(s) removidas`);
+    (a.camDup||[]).forEach(grp=>grp.slice(1).forEach(L=>{
+      deleteVectorLayer(L,{semPergunta:true});
+      if(!S.layers.includes(L)) nc++;
+      itens.push(...S.undo.splice(0));
+    }));
+    (a.rasDup||[]).forEach(grp=>grp.slice(1).forEach(r=>{
+      try{ deleteRaster(r); if(!S.rasters.includes(r)) nr++; }catch(e){}
+      itens.push(...S.undo.splice(0));
+    }));
+  }finally{ S.undo=pilha; }
+  const msg=`${nf} feição(ões), ${nv} vértice(s), ${nc} camada(s) e ${nr} superfície(s)`;
+  if(itens.length) undoPush({t:'limpeza',itens,msg,arvore,saiu:arvore.filter(k=>!S.stack.includes(k))});
+  segue(); refreshUI(); gmSelecaoMostra();
+  toast(itens.length?`Limpeza: ${msg} removidas — Ctrl+Z desfaz tudo de uma vez`:"Limpeza: nada foi removido");
 }
 /* ---------- Limpeza: descartar linhas com comprimento menor que X m ----------
    Vive na mesma aba da remoção de duplicatas e usa o MESMO seletor de escopo.

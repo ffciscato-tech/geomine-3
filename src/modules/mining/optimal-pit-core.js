@@ -88,12 +88,15 @@ const valorDe=(p,met,min,tot)=>{let v=min>0?p.a*met-p.b*min:0;if(p.livre&&v<0)v=
 /* teor em que o bloco paga o processo com o preço e a recuperação digitados (a lavra é gasta de todo jeito) */
 const corteEconomico=e=>e.modo==='recuperacao'?0:e.processo/(e.recuperacao*e.preco*PRECO[e.precoUn]*metalPorTeor(e));
 const corteDe=(e,f)=>e.corte!=null?e.corte:corteEconomico(e)/(f||1);
+/* O teor é gravado em 32 bits (0,7 vira 0,69999999): compara-se com o corte também em 32 bits, e o bloco com teor
+   igual ao corte entra. */
+const corte32=(e,f)=>Math.fround(corteDe(e,f));
 /* Caixa dos blocos que podem pagar alguma coisa: só eles e o que está acima deles entram na conta. */
 function enquadra(M,e,fMax,zMin){
-  const ka=Math.max(0,zMin==null?0:Math.ceil((zMin-M.oz)/M.dz-1e-6)),corte=corteDe(e,fMax),B={i0:1e9,i1:-1,j0:1e9,j1:-1,k0:1e9,k1:-1,blocos:0,semDens:0};
+  const ka=Math.max(0,zMin==null?0:Math.ceil((zMin-M.oz)/M.dz-1e-6)),corte=corte32(e,fMax),B={i0:1e9,i1:-1,j0:1e9,j1:-1,k0:1e9,k1:-1,blocos:0,semDens:0};
   let p=ka*M.nx*M.ny;
   for(let k=ka;k<M.nz;k++)for(let j=0;j<M.ny;j++)for(let i=0;i<M.nx;i++,p++){
-    const g=M.teor[p];if(!(g>=corte&&g>0)||(M.mascara&&!M.mascara[p]))continue;
+    const g=Math.fround(M.teor[p]);if(!(g>=corte&&g>0)||(M.mascara&&!M.mascara[p]))continue;
     B.blocos++;if(!(M.dens&&M.dens[p]>0)&&!(e.densMin>0))B.semDens++;
     if(i<B.i0)B.i0=i;if(i>B.i1)B.i1=i;if(j<B.j0)B.j0=j;if(j>B.j1)B.j1=j;if(k<B.k0)B.k0=k;if(k>B.k1)B.k1=k;
   }
@@ -109,7 +112,7 @@ function malha(M,B,angulo,topoMax,f,fz){
    cortado pelo terreno conta só a parte de dentro e o que está acima dele não existe. */
 function toneladas(M,G,topo,e,fMax){
   const cam=G.nx*G.ny,nn=cam*G.nz,tot=new Float32Array(nn),min=new Float32Array(nn),met=new Float32Array(nn),vol=new Float32Array(nn),alto=new Int16Array(cam).fill(-1),
-    corte=corteDe(e,fMax),base=corteDe(e,1),gf=metalPorTeor(e),vb=M.dx*M.dy*M.dz,s=topo.sub,w=topo.nx,pw=s===2?[1,2,1]:[1,1],z=new Float64Array(9),pz=new Float64Array(9);
+    corte=corte32(e,fMax),base=corte32(e,1),gf=metalPorTeor(e),vb=M.dx*M.dy*M.dz,s=topo.sub,w=topo.nx,pw=s===2?[1,2,1]:[1,1],z=new Float64Array(9),pz=new Float64Array(9);
   let metal=0,minerio=0;
   for(let b=0;b<G.ny*G.f;b++)for(let a=0;a<G.nx*G.f;a++){
     let q=0,ps=0;for(let v=0;v<=s;v++)for(let u=0;u<=s;u++){const t=topo.z[a*s+u+(b*s+v)*w];if(t===t){z[q]=t;pz[q++]=pw[u]*pw[v];ps+=pw[u]*pw[v];}}

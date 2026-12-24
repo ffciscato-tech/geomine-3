@@ -3318,6 +3318,44 @@ restaurar estilo, sondagens) ficam visíveis em `#lpAcoes`; use
 janela do MDT, as abas Estilo e Dados estão no próprio HTML e
 `src/modules/raster/raster-panel-tabs.js` só troca a aba visível.
 
+## Volume, corte, seleção, limpeza, cotas e sistema (24/12/2026)
+
+Seis correções da auditoria de 24/12/2026, pedidas uma a uma:
+
+- **Relatório por bancada cobre o corpo inteiro.** Os níveis saem de
+  `relNiveis` (parte 23): começam na cota mais baixa do corpo e terminam na mais
+  alta, nos dois modos. O que fica abaixo da praça mais baixa vira a linha
+  "Fundo"; no modo manual as bancadas de H ficam alinhadas à cota informada, para
+  cima e para baixo dela, e o campo vazio quer dizer o fundo do corpo. A soma das
+  linhas é o volume do corpo.
+- **Teor igual ao corte é minério.** Os teores são guardados em 32 bits (0,7 vira
+  0,69999999) e o corte digitado tem 64: toda comparação usa `Math.fround` dos
+  dois lados. Vale para recursos, fatia da cava, cava ótima e propriedades do
+  sólido. Teste: `validation/teor-igual-ao-corte.test.cjs`.
+- **A seleção segue a feição, não a posição.** `gmSelecaoAncora()` (parte 09)
+  guarda qual feição está selecionada e reencontra o índice depois que o Ctrl+Z
+  ou a Limpeza mudam a lista; se ela saiu, a seleção é desfeita. Quem mexer em
+  `L.features` com `splice` deve usá-la.
+- **Limpeza de duplicatas.** Feição repetida é a que coincide em posição, cota,
+  atributos e estilo (numeradores como FID não contam); a que só coincide na
+  posição é listada e fica. Superfície repetida tem a mesma grade **e** as mesmas
+  cotas; camada repetida, o mesmo sistema e as mesmas feições. Camada congelada
+  não é mexida, e camadas de Cava/DCE não entram na comparação entre camadas. A
+  tolerância é sempre em metros, também em camada em graus. Tudo é **uma** ação
+  do desfazer, que devolve feições, vértices, cotas e a ordem da árvore.
+- **Linha 3D guarda a cota de cada vértice** nas edições do Editor e do CAD:
+  vértice inserido ou ponta aparada recebe a cota interpolada, ponta estendida
+  segue a rampa do último trecho (no Editor, a cota da ponta), inverter leva as
+  cotas junto e "Δz" **soma** o valor às cotas existentes. Edição que muda a
+  quantidade de vértices passa por `edCotasDoTracado` (parte 27).
+- **Camada em WGS84/UTM reabre no próprio sistema.** Os 120 fusos EPSG:326xx/327xx
+  ficam em `CRS_DEFS`; `crsConhecido` lhes dá nome só quando são usados, para não
+  encher as listas. Sistema que o GeoMine não conhece é avisado na janela de
+  comandos. O `.prj` do shapefile e o projeto do QGIS saem com o fuso certo.
+
+Testes das cinco partes de tela:
+`validation/bancadas-selecao-limpeza-cotas.browser.test.cjs`.
+
 ## Uma única linha de código
 
 Este repositório mantém somente a versão publicada. As cópias antigas foram

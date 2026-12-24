@@ -403,33 +403,38 @@ function clearVertices(){
   /* sem marcadores não há arrasto de vértice possível: um rebuild no meio do
      gesto não pode deixar a marca presa (ela bloqueia mover/arestas) */
   S._vtxDragging=false; }
+/* cota escrita na tabela de atributos; null = não há */
+function featureZAttr(f){
+  const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .toUpperCase().replace(/[^A-Z0-9]/g,''),p=f.props||{},ks=Object.keys(p),
+    nomes=['Z','COTA','COTASUP','ELEVACAO','ELEVATION','ELEV','ALTITUDE','ALTIMETRIA','RL','NIVEL'];
+  for(const nome of nomes){
+    const k=ks.find(x=>norm(x)===nome);
+    if(k!=null){const v=Number(String(p[k]).replace(',','.'));if(Number.isFinite(v))return v;}
+  }
+  return null;
+}
 /* Resolve a cota de um anel mesmo quando uma edição antiga acrescentou ou
    removeu XY sem fazer a mesma operação em f.zg. Esse era exatamente o caso
    observado no projeto: 142 vértices e só 138 cotas; os quatro restantes
    caíam no plano Z=0 na Visão 3D.
 
-   Prioridade: Z embutido no ponto > zg já alinhado > atributo altimétrico >
-   reamostragem do zg antigo. Cotas constantes (crista/pé/limite) permanecem
+   Prioridade: Z embutido no ponto > zg com uma cota por vértice (a que falta
+   vem das vizinhas) > atributo altimétrico > reamostragem do zg antigo. Cotas constantes (crista/pé/limite) permanecem
    rigorosamente constantes; uma rampa monotônica é interpolada pela distância
    acumulada, conservando a declividade ao inserir vértices. */
 function resolveFeatureZRing(f,ring,ri,nested,aplicar){
   if(!f||!Array.isArray(ring)||!ring.length)return null;
-  const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
-    .toUpperCase().replace(/[^A-Z0-9]/g,''),p=f.props||{},ks=Object.keys(p),
-    nomes=['Z','COTA','COTASUP','ELEVACAO','ELEVATION','ELEV','ALTITUDE','ALTIMETRIA','RL','NIVEL'];
-  let zAttr=null;
-  for(const nome of nomes){
-    const k=ks.find(x=>norm(x)===nome);
-    if(k!=null){const v=Number(String(p[k]).replace(',','.'));if(Number.isFinite(v)){zAttr=v;break;}}
-  }
+  const zAttr=featureZAttr(f);
   let bruto=null;
   if(Array.isArray(f.zg))bruto=nested?(Array.isArray(f.zg[ri])?f.zg[ri]:null):
-    (typeof f.zg[0]==='number'?f.zg:null);
-  const temZGeom=ring.some(q=>Array.isArray(q)&&q.length>2&&Number.isFinite(+q[2]));
-  const alinhado=Array.isArray(bruto)&&bruto.length===ring.length&&
-    bruto.every(Number.isFinite);
+    (Array.isArray(f.zg[0])?null:f.zg);
+  const temZGeom=ring.some(q=>Array.isArray(q)&&q.length>2&&q[2]!=null&&q[2]!==''&&Number.isFinite(+q[2]));
+  const tem=z=>z!=null&&z!==''&&Number.isFinite(+z),
+    porVertice=Array.isArray(bruto)&&bruto.length===ring.length&&bruto.some(tem),
+    alinhado=porVertice&&bruto.every(Number.isFinite);
   if(alinhado&&!temZGeom)return bruto;
-  const validos=Array.isArray(bruto)?bruto.map(Number).filter(Number.isFinite):[];
+  const validos=Array.isArray(bruto)?bruto.filter(tem).map(Number):[];
   if(!temZGeom&&!Number.isFinite(zAttr)&&!validos.length)return null;
   const monotono=validos.length>1&&validos.every((z,i)=>!i||z>=validos[i-1]-1e-9)||
     (validos.length>1&&validos.every((z,i)=>!i||z<=validos[i-1]+1e-9));
@@ -444,10 +449,21 @@ function resolveFeatureZRing(f,ring,ri,nested,aplicar){
     const u=t*(validos.length-1),i=Math.min(validos.length-2,Math.floor(u)),a=u-i;
     return validos[i]+(validos[i+1]-validos[i])*a;
   };
+  /* Uma cota por vértice, com lacunas (vértice acrescentado sem cota): quem
+     tem cota fica com a sua; a lacuna recebe a interpolada entre as vizinhas
+     e, na ponta da linha, a da vizinha mais próxima. */
+  const lacuna=i=>{
+    let a=i-1,b=i+1;while(a>=0&&!tem(bruto[a]))a--;while(b<ring.length&&!tem(bruto[b]))b++;
+    if(a<0)return +bruto[b];
+    if(b>=ring.length)return +bruto[a];
+    const d=acum[b]-acum[a],t=d>1e-12?(acum[i]-acum[a])/d:(i-a)/(b-a);
+    return +bruto[a]+(+bruto[b]-+bruto[a])*t;
+  };
   const out=ring.map((q,i)=>{
-    if(Array.isArray(q)&&q.length>2&&Number.isFinite(+q[2]))return +q[2];
-    if(alinhado&&Number.isFinite(+bruto[i]))return +bruto[i];
+    if(Array.isArray(q)&&q.length>2&&tem(q[2]))return +q[2];
+    if(porVertice&&tem(bruto[i]))return +bruto[i];
     if(Number.isFinite(zAttr))return zAttr;
+    if(porVertice)return lacuna(i);
     const t=total>1e-12?acum[i]/total:(ring.length>1?i/(ring.length-1):0);
     return interp(t);
   });
