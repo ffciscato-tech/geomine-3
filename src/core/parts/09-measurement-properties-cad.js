@@ -2219,8 +2219,8 @@ function deleteRaster(r,op){
   try{
     if(!op?.groupedCut)cava2Delete=window.CCMGISCava2?.beforeRasterDelete?.(r)||null;
   }catch(e){console.warn('snapshot da superfície Cava/DCE',e);}
-  const action={t:'raster',r,idx:S.rasters.indexOf(r)};
-  if(cava2Delete)Object.assign(action,{cava2Delete,stackIdx:(S.stack||[]).indexOf('R:'+r.id),demHD:r.demHD});
+  const action={t:'raster',r,idx:S.rasters.indexOf(r),arvore:(S.stack||[]).slice()};
+  if(cava2Delete)Object.assign(action,{cava2Delete,demHD:r.demHD});
   if(!op?.groupedCut)undoPush(action);
   r.demHD=false;
   try{ if(typeof syncDemTiles==='function') syncDemTiles(r); }catch(e){}
@@ -2303,6 +2303,20 @@ function gmSelecaoMostra(){
   try{mselHL();}catch(_){}
   try{if(ED.on){edRedraw();edPainelSync();}}catch(_){}
   try{propRefresh();}catch(_){}
+}
+/* A ORDEM DA ÁRVORE É A ORDEM DE DESENHO. Quem volta com o Ctrl+Z fica logo
+   depois do item que estava antes dele quando saiu; sem isso, a superfície
+   voltava no fim da árvore e a camada, no topo. arvore: S.stack de antes da
+   exclusão; havia: o que já estava na árvore antes de desfazer. */
+function gmArvoreVolta(arvore,havia){
+  if(!Array.isArray(arvore))return;
+  stackSync();
+  for(const k of arvore){
+    if(havia.has(k)||!S.stack.includes(k))continue;
+    S.stack=S.stack.filter(q=>q!==k);
+    let i=arvore.indexOf(k)-1; while(i>=0&&!S.stack.includes(arvore[i]))i--;
+    S.stack.splice(i<0?0:S.stack.indexOf(arvore[i])+1,0,k);
+  }
 }
 /* devolve feições às posições em que estavam antes da remoção */
 function gmDevolveFeicoes(L,rem){
@@ -2520,17 +2534,9 @@ function gmDesfazAcao(segue){
       segue(); drawLayer(i.L);
     }
     if(S.layers.some(l=>l.id===ativa))S.activeId=ativa;
-    /* a ordem da árvore é a ordem de desenho: cada camada ou superfície que volta
-       fica logo depois de quem estava antes dela */
-    refreshUI();
-    for(const k of a.saiu){
-      if(!S.stack.includes(k))continue;
-      S.stack=S.stack.filter(q=>q!==k);
-      let i=a.arvore.indexOf(k)-1; while(i>=0&&!S.stack.includes(a.arvore[i]))i--;
-      S.stack.splice(i<0?0:S.stack.indexOf(a.arvore[i])+1,0,k);
-    }
     refreshUI(); zApply(); toast('Limpeza desfeita: '+a.msg);
   } else if(a.t==='layer'){
+    const havia=new Set(S.stack||[]);
     S.layers.splice(Math.min(a.idx??0,S.layers.length),0,a.L);
     if(a.L.visible && a.L.llayer) a.L.llayer.addTo(map);
     drawLayer(a.L); S.activeId=a.L.id;
@@ -2538,21 +2544,22 @@ function gmDesfazAcao(segue){
        O mesmo Ctrl+Z que restaura a camada recompõe também esse conjunto. */
     try{if(a.cava2Delete&&window.CCMGISCava2?.restoreLayerDeletion)
       window.CCMGISCava2.restoreLayerDeletion(a.cava2Delete,a.L);}catch(e){console.warn('restauração Cava/DCE',e);}
+    gmArvoreVolta(a.arvore,havia);
     refreshUI(); zApply();
     toast('Camada restaurada: "'+a.L.name+'"');
   } else if(a.t==='raster'){
+    const havia=new Set(S.stack||[]);
     if(a.cava2Delete){
       if(!S.rasters.some(r=>r===a.r||r.id===a.r.id))S.rasters.splice(Math.min(a.idx??0,S.rasters.length),0,a.r);
       a.r.demHD=a.demHD;
-      if(a.stackIdx>=0){
-        S.stack=(S.stack||[]).filter(k=>k!=='R:'+a.r.id);
-        S.stack.splice(Math.min(a.stackIdx,S.stack.length),0,'R:'+a.r.id);
-      }
+      gmArvoreVolta(a.arvore,havia);
       try{window.CCMGISCava2?.restoreRasterDeletion?.(a.cava2Delete,a.r);}
       catch(e){console.warn('restauração da superfície Cava/DCE',e);}
-    }else S.rasters.splice(Math.min(a.idx??0,S.rasters.length),0,a.r);
-    renderRaster(a.r); refreshUI();
-    if(a.cava2Delete&&typeof zApply==='function')zApply();
+    }else{
+      S.rasters.splice(Math.min(a.idx??0,S.rasters.length),0,a.r);
+      gmArvoreVolta(a.arvore,havia);
+    }
+    renderRaster(a.r); refreshUI(); zApply();
     toast('Superfície restaurada: "'+a.r.name+'"');
   } else if(a.t==='solido'){
     if(!S.solidos.some(s=>s.id===a.sol.id)){
@@ -2627,7 +2634,7 @@ function deleteVectorLayer(L,op){
       return false;
     }
   }
-  if(!op?.groupedCut)undoPush({t:'layer', L, idx:S.layers.indexOf(L),cava2Delete});
+  if(!op?.groupedCut)undoPush({t:'layer', L, idx:S.layers.indexOf(L),cava2Delete,arvore:(S.stack||[]).slice()});
   if(L.llayer) map.removeLayer(L.llayer);
   S.layers=S.layers.filter(l=>l.id!==L.id);
   /* Apagar a camada publicada deve apagar também o desenho editável e sua
@@ -3686,7 +3693,7 @@ function limAnalisa(){
 function limAplica(a){
   /* tudo o que sai entra numa única ação do desfazer: a pilha guarda 30, e uma
      entrada por feição fazia o Ctrl+Z devolver só as últimas */
-  const segue=gmSelecaoAncora(),itens=[],pilha=S.undo,arvore=(S.stack||[]).slice(); let nf=0, nv=0, nc=0, nr=0;
+  const segue=gmSelecaoAncora(),itens=[],pilha=S.undo; let nf=0, nv=0, nc=0, nr=0;
   S.undo=[];
   try{
     (a.porCamada||[]).forEach(({L,dup})=>{
@@ -3715,7 +3722,7 @@ function limAplica(a){
     }));
   }finally{ S.undo=pilha; }
   const msg=`${nf} feição(ões), ${nv} vértice(s), ${nc} camada(s) e ${nr} superfície(s)`;
-  if(itens.length) undoPush({t:'limpeza',itens,msg,arvore,saiu:arvore.filter(k=>!S.stack.includes(k))});
+  if(itens.length) undoPush({t:'limpeza',itens,msg});
   segue(); refreshUI(); gmSelecaoMostra();
   toast(itens.length?`Limpeza: ${msg} removidas — Ctrl+Z desfaz tudo de uma vez`:"Limpeza: nada foi removido");
 }

@@ -4,7 +4,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const raiz=path.join(__dirname,'..','src','core','parts');
 const cad=fs.readFileSync(path.join(raiz,'09-measurement-properties-cad.js'),'utf8'),arv=fs.readFileSync(path.join(raiz,'15-layer-tree-crs-ui.js'),'utf8');
 test('a pergunta vem antes de qualquer alteração e "não" não apaga nada',()=>{
-  const i=cad.indexOf('function deleteVectorLayer(L,op){'),f=cad.indexOf("undoPush({t:'layer', L, idx:S.layers.indexOf(L),cava2Delete});",i);
+  const i=cad.indexOf('function deleteVectorLayer(L,op){'),f=cad.indexOf("undoPush({t:'layer', L, idx:S.layers.indexOf(L),cava2Delete,",i);
   assert(i>0&&f>i);const antes=cad.slice(i,f);
   assert(/cava2Delete&&cava2Delete\.kind!=='output'&&cava2Delete\.design&&!\(op&&op\.semPergunta\)/.test(antes),'só para o desenho; a Recortada (saída) tem a pergunta dela');
   assert(/if\(!confirm\(/.test(antes)&&/return false;/.test(antes));

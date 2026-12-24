@@ -3356,6 +3356,19 @@ Seis correções da auditoria de 24/12/2026, pedidas uma a uma:
 Testes das cinco partes de tela:
 `validation/bancadas-selecao-limpeza-cotas.browser.test.cjs`.
 
+Mais duas, achadas durante essas correções e pedidas em seguida (testes em
+`validation/prj-sad69-e-ordem-da-arvore.browser.test.cjs`):
+
+- **Shapefile em SAD69 e Córrego Alegre sai com o próprio sistema.** `prjText`
+  (parte 02) usa, para eles, o mesmo texto da exportação em lote
+  (`GeoMineBatchExport.prjText`); antes o `.prj` dizia latitude/longitude WGS84.
+  Vale também para o projeto do QGIS.
+- **Quem volta com o Ctrl+Z volta ao seu lugar na árvore.** A exclusão guarda a
+  ordem de `S.stack` (`arvore`) e `gmArvoreVolta` põe cada item logo depois de
+  quem estava antes dele: superfície, camada e desenho da Cava com os grupos. Se a
+  árvore foi rearrumada nesse meio-tempo, a arrumação nova é mantida. Um comando
+  que exclua por conta própria (`undoPush({t:'layer'…})`) deve gravar `arvore`.
+
 ## Uma única linha de código
 
 Este repositório mantém somente a versão publicada. As cópias antigas foram
