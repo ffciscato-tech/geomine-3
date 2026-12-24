@@ -467,6 +467,20 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   descongelada fica e só obedece à próxima linha movida"). Testes:
   `cava2/cava-linha-congelada-sozinha.test.cjs` e
   `cava2/cava-descongela.test.cjs`.
+- **Desenho dividido em blocos arrasta pela mesma regra.** Pedidos de
+  24/12/2026 ("veja os erros de arraste", "veja na rampa", no DCE Final dividido
+  na cota 70). Dividido com o ✂ ou com "Encerrar nesta bancada", o desenho ainda
+  era levado ponto a ponto: o vértice parava antes, bancadas ficavam para trás e
+  o bloco seguinte ganhava dentes ao lado da chegada da rampa, com o talude mais
+  íngreme que o do projeto. Agora cada bloco sai da receita (`condicoesDasLinhas`
+  aceita blocos; `planejaLinhas` planeja também as continuações): (1) o bloco
+  descongelado acompanha a linha em que se apoia — o limite intacto é tirado de
+  novo dela, o editado guarda a distância que tinha (`planejaContinuacao`); (2)
+  o bloco congelado não sai do lugar e o anterior para ao encostar nele
+  (`cabeNoBlocoAnterior`); (3) arrastar o limite de um bloco leva o bloco, e
+  mexer num bloco não move o anterior; (4) o desenho que o arrasto antigo deixou
+  deformado é refeito do limite no primeiro arrasto (`linhasDoLimite`), e o
+  desfazer devolve. Teste: `cava2/cava-dividido-arrasto.test.cjs`.
 - **A interseção acompanha o arrasto, com o MDT e com o minério.** Pedido de
   23/12/2026: "sempre que arrastar a intersecção deve ser atualizada com o MDT e
   com o corpo de minério/modelo de blocos". A cada quadro a tela mostra o
