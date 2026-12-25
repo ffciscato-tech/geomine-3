@@ -630,8 +630,13 @@ function nomeFundoCavaValido(name){return typeof name==='string'&&(FUNDOS_CAVA.i
 function atualizaOpcoesFundoCava(){
  if(!menuFundoCava)return;
  const fontes=fontesOrtoCava(),value=fundoCava(),opts=FUNDOS_CAVA.filter(n=>baseLayers[n]).map(n=>[n,n]);
- for(const {id,o} of fontes)opts.push([ORTO_FUNDO_CAVA+id,'Ortofoto · '+(o.name||'Ortofoto')]);
- if(value.startsWith(ORTO_FUNDO_CAVA)&&!opts.some(q=>q[0]===value))opts.push([value,'Ortofoto indisponível']);
+ for(const {id,o} of fontes){
+   const nome=String(o.name||'Ortofoto').trim();
+   // O provedor já tem ícone. A cópia local continua sendo uma camada do projeto.
+   if(nome.localeCompare('Satélite (Google)','pt-BR',{sensitivity:'base'})===0)continue;
+   opts.push([ORTO_FUNDO_CAVA+id,'Ortofoto · '+nome]);
+ }
+ if(value.startsWith(ORTO_FUNDO_CAVA)&&!fontes.some(q=>ORTO_FUNDO_CAVA+q.id===value))opts.push([value,'Ortofoto indisponível']);
  menuFundoCava.sync(opts,value);
 }
 function opacidadeOrtoCava(source){

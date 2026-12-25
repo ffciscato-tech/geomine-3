@@ -110,6 +110,23 @@
     return {table,indices,value:(row,key)=>own(indices,key)?row[indices[key]]:null};
   }
   function attrs(table,row){const out=Object.create(null);table.columns.forEach((key,i)=>{out[key]=row[i];});return out;}
+  function descendingConvention(collar,survey){
+    let min=Infinity,max=-Infinity;
+    for(const [name,source] of [['Collar',collar],['Survey',survey]]){
+      if(!source||!own(source.indices,'dip'))continue;
+      for(let i=0;i<source.table.rows.length;i++){
+        const dip=numeric(source.value(source.table.rows[i],'dip'),source.table,name+', linha '+(i+2)+' inclinação',true);
+        if(dip===null)continue;
+        if(dip < -90||dip > 180)fail(name+', linha '+(i+2)+': inclinação fora das convenções disponíveis.');
+        min=Math.min(min,dip);max=Math.max(max,dip);
+      }
+    }
+    if(min===Infinity)return null;
+    if(min>=0&&max>90)return 'zenith';
+    if(max<=0&&min<0)return 'negative-down';
+    if(min>=0&&max>0)return 'down';
+    fail('As inclinações têm sinais mistos ou são todas zero. Escolha a convenção de inclinação informada no seu banco.');
+  }
   function angle(az,dip,convention,where){
     if(!['down','negative-down','zenith'].includes(convention))fail('selecione a convenção de inclinação: down, negative-down ou zenith.');
     if(az<0||az>360)fail(where+': azimute deve estar entre 0 e 360°.');
@@ -166,7 +183,9 @@
     return sorted;
   }
   function buildCSV(input){
-    input=input||{};const warnings=[],holes=[],byId=new Map(),c=mapper(input.collar,['id','x','y','z'],'Collar'),convention=input.dipConvention;
+    input=input||{};const warnings=[],holes=[],byId=new Map(),c=mapper(input.collar,['id','x','y','z'],'Collar');
+    const s=input.survey?mapper(input.survey,['id','md','az','dip'],'Survey'):null;
+    const convention=input.dipConvention==='auto'?descendingConvention(c,s):input.dipConvention;
     let intervalCount=0,traceCount=0,stationCount=0,cellCount=c.table.rows.length*c.table.columns.length;
     function countTable(table){cellCount+=table.rows.length*table.columns.length;if(cellCount>limits.cells)fail('o conjunto de tabelas excede '+limits.cells+' células; divida a campanha.');}
     c.table.rows.forEach((row,i)=>{
@@ -184,8 +203,8 @@
     });
     if(!holes.length)fail('a tabela collar não contém furos.');
     function owner(row,m,name,i){const id=idText(m.value(row,'id'),name+', linha '+(i+2)),hole=byId.get(id);if(!hole)fail(name+', linha '+(i+2)+': furo '+id+' não existe na tabela collar.');return hole;}
-    if(input.survey){
-      const s=mapper(input.survey,['id','md','az','dip'],'Survey');countTable(s.table);
+    if(s){
+      countTable(s.table);
       s.table.rows.forEach((row,i)=>{
         const where='Survey, linha '+(i+2),hole=owner(row,s,'Survey',i),md=numeric(s.value(row,'md'),s.table,where+' profundidade');
         if(++stationCount>limits.rows)fail('a campanha excede '+limits.rows+' estações survey.');
@@ -264,7 +283,7 @@
       h.source={format:'csv',method:'minimum-curvature',dipConvention:convention||null,normalizedDipConvention:'down',
         warnings:warnings.slice(warningStart)};
     }
-    return {holes,warnings};
+    return {holes,warnings,dipConvention:convention||null};
   }
   function buildSTR(data,options={}){
     if(!root.GeoMineSurpacReader?.parseSTR)fail('leitor Surpac não carregado.');
