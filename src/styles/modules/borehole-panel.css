@@ -1,0 +1,32 @@
+
+#lpHoleTab[hidden],.gm-trace-style [hidden]{display:none!important}
+.gm-campaign{margin:4px 0 10px;padding:6px;border:1px solid #78909c66;border-radius:5px}
+.gm-campaign summary{font-weight:600;cursor:pointer}
+.gm-plan-line,.gm-trace-style label{display:grid;gap:3px;margin:6px 0;font-size:12px}
+.gm-plan-line select,.gm-trace-style select{width:100%;min-width:0;max-width:100%;background:#f4f7f9;color:#173549;-webkit-text-fill-color:#173549;color-scheme:light}
+.gm-trace-style ul{margin:4px 0 0;padding:0;max-height:155px;overflow:auto;list-style:none}
+.gm-trace-style li{display:flex;align-items:center;gap:7px;padding:2px 0;font-size:12px}
+.gm-trace-style li i{display:inline-block;flex:none;width:18px;height:8px;border:1px solid #74829677}
+#propDock .gm-hole-card{padding:10px;margin-bottom:10px;border:1px solid #93a8b64d;border-radius:7px;overflow-wrap:anywhere}
+.gm-hole-card h3,.gm-hole-card h4,.gm-hole-card p{margin:0 0 5px}
+.gm-hole-card h3{font-size:15px}
+.gm-hole-card h4{font-size:13px}
+.gm-hole-card dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;margin:8px 0 12px}
+.gm-hole-card dt,.gm-hole-card small{font-size:11px}
+.gm-hole-card dd{margin:0;font-size:13px;font-weight:600}
+.gm-hole-card canvas{display:block;width:100%;height:auto;background:#fff;border-radius:4px;cursor:crosshair}
+.gm-hole-nav{display:flex;align-items:center;justify-content:space-between;margin:4px 0}
+.gm-hole-nav button{min-width:30px;min-height:29px;border-radius:4px;cursor:pointer;font-size:17px}
+.gm-hole-entry{padding:6px 0;border-top:1px solid #93a8b64d;font-size:12px}
+.gm-hole-entry p{white-space:pre-wrap;margin-top:4px}
+#propDock .gm-hole-nav button{display:grid;place-items:center;background:#24536b;border:1px solid #578199;color:#fff;font:600 19px/1 sans-serif}
+#propDock .gm-hole-nav button:disabled{opacity:.48;cursor:default}
+#propDock .gm-hole-nav button:focus-visible{outline:2px solid #f6a524;outline-offset:1px}
+#propDock .gm-hole-entry [data-lith-key] summary{display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px}
+#propDock .gm-hole-entry [data-lith-key] canvas{display:inline-block;width:48px;height:25px;border:1px solid #99aeb7;cursor:pointer}
+#propDock [data-lith-key] label{display:grid;gap:3px;margin-top:3px}
+#propDock [data-lith-key] select{max-width:100%;background:#f4f7f9;color:#173549;-webkit-text-fill-color:#173549;color-scheme:light}
+#propDock .gm-assay-field{display:flex;align-items:center;gap:8px;margin-block:4px 6px}
+#propDock .gm-assay-field select{flex:1;min-width:0;width:auto;background-color:#f4f7f9;color:#173549;-webkit-text-fill-color:#173549;color-scheme:light}
+#propDock .gm-grade-readout{font-size:13px;font-weight:600;margin:4px 0 8px}
+#propDock .gm-hole-card dl dd{font-size:12px;line-height:1.35;font-variant-numeric:tabular-nums}

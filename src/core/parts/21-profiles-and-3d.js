@@ -154,12 +154,30 @@ function v3CentralizarRotacao(ajustarDistancia){
    superfícies quando o selecionado é um MDT/raster. Ajusta também V3.size à
    camada: o enquadramento passa a usar a extensão da camada selecionada. Vista em planta
    e as laterais devolvem a escala do conjunto visível. */
+let sondagemParaEnquadrar=new WeakSet();
+function solicitarZoomSondagem(layer){
+  sondagemParaEnquadrar=new WeakSet([layer]);
+  if(S._view==='v3d')mina3DAuto(false);
+}
+function enquadrarSondagemImportada(){
+  const layer=activeLayer();
+  if(S._view!=='v3d'||!layer||!sondagemParaEnquadrar.has(layer))return;
+  if(layer.visible===false||!document.getElementById('v3dVec').checked)return;
+  if(!V3.vecGroup?.children.some(o=>o.userData.layerId===layer.id&&o.visible))return;
+  if(v3ZoomCamadaAtiva())sondagemParaEnquadrar.delete(layer);
+}
 function v3ZoomCamadaAtiva(){
   if(!window.THREE||!V3.scene||!V3.cam){toast('Abra a Visão 3D e monte a cena primeiro');return false;}
   const L=typeof activeLayer==='function'?activeLayer():null;
   const rid=S.selRaster&&(S.selRaster.id??S.selRaster);
   const R=L?null:(S.rasters||[]).find(r=>String(r.id)===String(rid));
   if(!L&&!R){toast('Selecione uma camada na árvore para dar zoom nela');return false;}
+  const sondagem=L?._geology?.importedBoreholes===true||L?.features?.[0]?.boreholeTrace?.length>0;
+  const vetores=document.getElementById('v3dVec');
+  if(sondagem&&L.visible!==false&&!vetores.checked){
+    vetores.checked=true;
+    v3BuildVectors();
+  }
   const nome=(L||R).name||'camada',chave=L?'layerId':'rasterId',id=String((L||R).id);
   const box=new THREE.Box3(),tmp=new THREE.Box3();let tem=false;
   V3.scene.updateMatrixWorld(true);
@@ -185,7 +203,11 @@ function v3ZoomCamadaAtiva(){
   V3.radius=Math.max(raio/Math.sin(Math.min(vfov,hfov)/2)*1.1,1);
   // de muito perto o plano próximo fixo (1 m) cortaria a própria camada
   const near=Math.min(1,Math.max(0.05,V3.radius*0.01));
-  if(V3.cam.near!==near){V3.cam.near=near;V3.cam.updateProjectionMatrix();}
+  const far=Math.max(V3.cam.far,V3.radius+2*raio);
+  if(V3.cam.near!==near||V3.cam.far!==far){V3.cam.near=near;V3.cam.far=far;V3.cam.updateProjectionMatrix();}
+  if(sondagem&&(V3.topNorth||Math.abs(Math.cos(V3.phi))<.1)){
+    V3.topNorth=false;V3.phi=Math.PI*.22;
+  }
   v3ApplyCam();
   toast('Zoom na camada "'+nome+'"');
   return true;
@@ -319,6 +341,83 @@ function zoomDaVista(aproximar){
   if(r)v3Aproximar(aproximar ? .6 : 1/.6,v3AncoraZoom(el,r.left+r.width/2,r.top+r.height/2));
 }
 
+function v3PickBorehole(clientX,clientY,tolerance){
+  const camera=V3.cam,group=V3.vecGroup,canvas=V3.ren?.domElement;
+  if(!camera||!group?.visible||!canvas)return;
+  const rect=canvas.getBoundingClientRect();
+  if(!rect.width||!rect.height)return;
+  const pointer=new THREE.Vector2(2*(clientX-rect.left)/rect.width-1,1-2*(clientY-rect.top)/rect.height);
+  camera.updateMatrixWorld();
+  const ray=new THREE.Raycaster(),pos=new THREE.Vector3(),center=new THREE.Vector3();
+  ray.setFromCamera(pointer,camera);
+  let best=null;
+  for(const obj of group.children){
+    const {holeRanges,holePoints,layerId}=obj.userData;
+    if((!holeRanges&&!holePoints)||!obj.visible||obj.material.opacity<=0)continue;
+    const layer=S.layers.find(l=>l.id===layerId);
+    if(!layer||layer.visible===false)continue;
+    obj.updateWorldMatrix(true,false);
+    if(!obj.geometry.boundingSphere)obj.geometry.computeBoundingSphere();
+    const sphere=obj.geometry.boundingSphere;
+    center.copy(sphere.center).applyMatrix4(obj.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+    const farDepth=Math.max(camera.near,-center.z+sphere.radius*obj.matrixWorld.getMaxScaleOnAxis());
+    const units=2*(camera.isPerspectiveCamera?farDepth:1)/(rect.height*camera.projectionMatrix.elements[5]);
+    ray.params.Line.threshold=ray.params.Points.threshold=tolerance*units;
+    for(const hit of ray.intersectObject(obj,false)){
+      if(holePoints)pos.fromBufferAttribute(obj.geometry.attributes.position,hit.index).applyMatrix4(obj.matrixWorld);
+      else pos.copy(hit.point);
+      pos.project(camera);
+      if(pos.z< -1||pos.z>1)continue;
+      const distance=Math.hypot((pos.x-pointer.x)*rect.width/2,(pos.y-pointer.y)*rect.height/2);
+      if(distance>tolerance||best&&(distance>best.distance+.01||Math.abs(distance-best.distance)<=.01&&hit.distance>=best.depth))continue;
+      // Ranges refer to the rendered vertices, including omissions caused by layer filters.
+      let feature=holePoints?.[hit.index];
+      if(holeRanges){
+        let lo=0,hi=holeRanges.length;
+        while(lo<hi){const mid=(lo+hi)>>>1;if(holeRanges[mid].end<=hit.index)lo=mid+1;else hi=mid;}
+        feature=holeRanges[lo]?.feature;
+      }
+      if(feature)best={layer,feature,distance,depth:hit.distance};
+    }
+  }
+  if(!best)return;
+  const {layer,feature}=best,idx=layer.features.indexOf(feature);
+  if(idx<0)return;
+  if(S.msel?.items?.length)mselClear(true);
+  S.selRaster=null;S.selWms=null;S._solSel=null;S.activeId=layer.id;
+  S.selFeat={layer,layerId:layer.id,idx,feature,partIdx:null};
+  S._grupoDeDestino=null;S._camadaDeDestino=layer;
+  refreshUI();highlightSel();showFeatureProperties();v3HighlightBorehole();
+  document.getElementById('propDock')?.scrollTo(0,0);
+  V3.ren.render(V3.scene,camera);
+}
+
+function v3HighlightBorehole(){
+  const group=V3.vecGroup;if(!group)return;
+  for(const obj of group.children.slice())if(obj.userData.holeHighlight){
+    group.remove(obj);obj.geometry.dispose();obj.material.dispose();
+  }
+  const selected=S.selFeat,feature=selected?.layer?.features?.[selected.idx];
+  if(!feature||!window.GeoMineGeology?.boreholeProperties?.isLayer(selected.layer))return;
+  for(const obj of group.children.slice()){
+    if(obj.userData.layerId!==selected.layerId||!obj.visible||obj.material.opacity<=0)continue;
+    const {holeRanges,holePoints}=obj.userData;
+    let start,end;
+    if(holeRanges){
+      const range=holeRanges.find(r=>r.feature===feature);
+      if(!range)continue;
+      ({start,end}=range);
+    }else if(holePoints){start=holePoints.indexOf(feature);if(start<0)continue;end=start+1;}
+    else continue;
+    const g=new THREE.BufferGeometry(),p=obj.geometry.attributes.position;
+    g.setAttribute('position',new THREE.BufferAttribute(p.array.slice(3*start,3*end),3));
+    const color=0xf69b1e,mark=holePoints?new THREE.Points(g,new THREE.PointsMaterial({color,size:10,sizeAttenuation:false})):
+      new THREE.LineSegments(g,new THREE.LineBasicMaterial({color}));
+    mark.userData={layerId:selected.layerId,holeHighlight:true};mark.renderOrder=obj.renderOrder+1;
+    mark.raycast=()=>{};group.add(mark);
+  }
+}
+
 function v3Bind(el){
   let mode=0, px=0, py=0, pinch=0;
   let touchCount=0,pinchX=0,pinchY=0;
@@ -355,8 +454,8 @@ function v3Bind(el){
       return;
     }
     // toque parado (<6 px) com a medição ligada = marcar ponto
-    if(V3.measOn && pick)
-      v3MeasPick(e.clientX, e.clientY);
+    if(V3.measOn && pick)v3MeasPick(e.clientX, e.clientY);
+    else if(pick)v3PickBorehole(e.clientX,e.clientY,e.pointerType==='touch'?12:6);
   });
   const cancel=()=>{mode=0;activePointer=null;clickButton=null;moved=true;};
   el.addEventListener('pointercancel',cancel);el.addEventListener('lostpointercapture',cancel);
@@ -1970,17 +2069,18 @@ function v3BuildVectors(){
       /* PONTOS COM RGB TAMBÉM NO 3D: quando a feição traz R/G/B (nuvem
          LiDAR), a cor vai POR VÉRTICE (vertexColors) — mesma auto-detecção
          do mapa 2D. Pontos sem cor própria recebem a cor da camada. */
-      const pts=[], cols=[];
+      const pts=[], cols=[],holePoints=window.GeoMineGeology?.boreholeProperties?.isLayer(L)?[]:null;
+      const holeColor=holePoints&&window.GeoMineGeology.boreholeProperties.collarClassifier(L);
       L.features.forEach(f=>{ if(!f.geom||!featureVisible(L,f)) return;
-        const base=new THREE.Color(estiloDe(f).hex);
+        const base=new THREE.Color(holeColor?holeColor(f):estiloDe(f).hex);
         const pr=f.props;
         const zAttr=v3AtributoZ(f);
-        const comCor=!!(pr&&pr.R!=null&&pr.G!=null&&pr.B!=null&&L._pintaRGB!==false&&!sym.rgbStyleKeys?.color&&f._featureStyle?.style?.color==null);
+        const comCor=!!(!holeColor&&pr&&pr.R!=null&&pr.G!=null&&pr.B!=null&&L._pintaRGB!==false&&!sym.rgbStyleKeys?.color&&f._featureStyle?.style?.color==null);
         f.geom.forEach((pt,pi)=>{ const c=reproj(L.crs,S.workCRS,pt[0],pt[1]);
           const zg=Array.isArray(f.zg)?f.zg[pi]:
             (pt.length>2&&isFinite(pt[2])?pt[2]:zAttr);
           const v=Vz(c[0],c[1],zg,recortaNoMdt,true,ocultaAcima);   /* pontos: sem levante */
-          if(v){ pts.push(v);
+          if(v){ pts.push(v);if(holePoints)holePoints.push(f);
             if(comCor){ cols.push((pr.R|0)/255,(pr.G|0)/255,(pr.B|0)/255); }
             else cols.push(base.r,base.g,base.b); } }); });
       if(pts.length){
@@ -1992,7 +2092,7 @@ function v3BuildVectors(){
           size:pts.length>50000?2.5:7,sizeAttenuation:false,
           opacity:Math.max(0,Math.min(1,Number(sym.opacity??1))),transparent:Number(sym.opacity??1)<1});
         const obj=new THREE.Points(geo,pm);
-        obj.userData={alagisVector:true,displayOffset:0,layerId:L.id,measurePoints:pts};
+        obj.userData={alagisVector:true,displayOffset:0,layerId:L.id,measurePoints:pts,holePoints};
         V3.vecGroup.add(obj); }
       return;
     }
@@ -2103,6 +2203,7 @@ function v3BuildVectors(){
   /* Os vetores acabaram de ser refeitos (materiais novos). Se a câmera continua na vista lateral,
      o modo "linhas por cima" vale também para eles — antes ele se perdia calado na primeira
      atualização de camada depois do clique. Fora da pose lateral (horizonte), o modo é encerrado. */
+  v3HighlightBorehole();
   if(V3._linhasPorCima){ if(V3.phi===0) v3LinhasSempreVisiveis(true); else V3._linhasPorCima=false; }
   V3.ren && V3.cam && V3.ren.render(V3.scene,V3.cam);
 }
@@ -2616,7 +2717,7 @@ function mina3DAuto(force){
       if(!force && surfSig===MINA3D_AUTO.lastSurf && V3.scene){
         if(sig!==MINA3D_AUTO.last) v3BuildVectors();
         MINA3D_AUTO.last=sig;
-        v3AbaSync('v3d'); v3Resize(); mina3DStatus(''); return;
+        v3AbaSync('v3d'); v3Resize(); enquadrarSondagemImportada(); mina3DStatus(''); return;
       }
       MINA3D_AUTO.running=true;
       mina3DStatus(`Montando a cena 3D · ${ativas.length} superfície(s)`+
@@ -2631,6 +2732,7 @@ function mina3DAuto(force){
       MINA3D_AUTO.lastSurf=surfSig;
       v3AbaSync('v3d');
       v3Resize();
+      enquadrarSondagemImportada();
       mina3DStatus('');
     }catch(err){
       MINA3D_AUTO.lastSurf=null;MINA3D_AUTO.last=null;

@@ -907,6 +907,10 @@ function treeSelectNode(n,row){
   S._camadaDeDestino=n.o;
   document.querySelector('#layerList .grp[aria-current]')?.removeAttribute('aria-current');
   const layer=n.t==='L'?n.o:null;
+  const modal=document.getElementById('lpModal');
+  if(lpLayer!==layer&&modal?.classList.contains('on')&&modal.querySelector('#lpHoleTab.on')){
+    document.getElementById('lpClose').click();
+  }
   if(S._vtxCtx&&S._vtxCtx.L!==layer)clearVertices();
   S.activeId=layer?.id??null;
   S.selRaster=n.t==='R'||n.t==='I'?n.o:null;

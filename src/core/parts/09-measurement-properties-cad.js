@@ -1443,7 +1443,8 @@ function openLayerProps(L){
   renderLpClasses();
   lpFillLabels(L);
   lpFillFilter(L);
-  lpTab('sym');
+  const holes=window.GeoMineGeology?.boreholeProperties?.isLayer(L)===true;
+  lpTab(holes?'holes':'sym');
   document.getElementById('lpModal').classList.add('on');
 }
 async function abreLocalFonteCamada(L){
@@ -1458,7 +1459,16 @@ async function abreLocalFonteCamada(L){
 }
 /* ---------- aba Rótulos ---------- */
 function lpTab(t){
+  const holes=window.GeoMineGeology?.boreholeProperties?.isLayer(lpLayer)===true;
+  const panel=document.getElementById('lpPaneBoreholes');
+  document.getElementById('lpHoleTab').hidden=!holes;
+  if(!holes){
+    panel.replaceChildren();
+    if(t==='holes')t='sym';
+  }
   if(t!=='lbl')lpCloseLabelFields(false);
+  panel.style.display=t==='holes'?'block':'none';
+  if(t==='holes'&&lpLayer)window.GeoMineGeology?.boreholeProperties?.bindCampaign(panel,lpLayer,true);
   document.querySelectorAll('.lptabs .tbtn').forEach(b=>b.classList.toggle('on', b.dataset.lpt===t));
   document.getElementById('lpPaneSym').style.display = t==='sym'?'block':'none';
   document.getElementById('lpPaneLbl').style.display = t==='lbl'?'block':'none';

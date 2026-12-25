@@ -108,14 +108,60 @@ function append3D(group,ctx){
 }
 /* Trajetória dos furos no 3D: a boca já é desenhada como ponto da camada; aqui entra o traço até o
    fundo, com a cor da camada. */
+/* A faixa mantém espessura em pixels mesmo quando o furo e o MDT estão afastados da câmera. */
+function classifiedHoleRibbon(T,line,alpha){
+  const g=new T.InstancedBufferGeometry(),src=line.geometry;
+  const endpoints=new T.InstancedInterleavedBuffer(src.attributes.position.array,6,1);
+  g.setAttribute('position',new T.Float32BufferAttribute([-1,0,0,1,0,0,-1,1,0,1,1,0],3));
+  g.setIndex([0,1,2,2,1,3]);g.setAttribute('start',new T.InterleavedBufferAttribute(endpoints,3,0));
+  g.setAttribute('finish',new T.InterleavedBufferAttribute(endpoints,3,3));
+  const colors=new T.InstancedInterleavedBuffer(src.attributes.color.array,6,1);
+  g.setAttribute('bandColor',new T.InterleavedBufferAttribute(colors,3,0));g.instanceCount=endpoints.count;
+  src.computeBoundingBox();src.computeBoundingSphere();g.boundingBox=src.boundingBox.clone();g.boundingSphere=src.boundingSphere.clone();
+  const mat=new T.ShaderMaterial({side:T.DoubleSide,transparent:alpha<1,depthWrite:alpha>=1,uniforms:{size:{value:new T.Vector2(1,1)},alpha:{value:alpha}},
+    vertexShader:`attribute vec3 start,finish,bandColor;uniform vec2 size;varying vec3 tint;
+      void main(){vec4 a=modelViewMatrix*vec4(start,1.),b=modelViewMatrix*vec4(finish,1.);
+        float cut=-projectionMatrix[3][2]/(projectionMatrix[2][2]-1.);
+        if(projectionMatrix[2][3]<0.){if(a.z>cut&&b.z>cut){gl_Position=vec4(2.,2.,2.,1.);return;}
+          if(a.z>cut)a=mix(a,b,(cut-a.z)/(b.z-a.z));if(b.z>cut)b=mix(b,a,(cut-b.z)/(a.z-b.z));}
+        a=projectionMatrix*a;b=projectionMatrix*b;vec2 d=(b.xy/b.w-a.xy/a.w)*size;d/=max(length(d),.00001);
+        vec4 p=mix(a,b,position.y);p.xy+=vec2(-d.y,d.x)*position.x*4./size*p.w;gl_Position=p;tint=bandColor;}`,
+    fragmentShader:`varying vec3 tint;uniform float alpha;void main(){gl_FragColor=vec4(tint,alpha);}`});
+  const mesh=new T.Mesh(g,mat);mesh.userData={layerId:line.userData.layerId,boreholeBands:true};
+  mesh.onBeforeRender=renderer=>renderer.getSize(mat.uniforms.size.value);mesh.raycast=()=>{};return mesh;
+}
+
 function appendHoles(group,ctx){
   const T=root.THREE;if(!T||!group||ctx.showVectors===false)return 0;let count=0;
   for(const L of S.layers||[]){
-    if(L.visible===false||!L.features?.some(f=>f.boreholeTrace?.length>1))continue;const p=[];
-    for(const f of L.features){const t=f.boreholeTrace;if(!(t?.length>1)||typeof featureVisible==='function'&&!featureVisible(L,f))continue;let last=null;
-      for(const q of t){const [x,y]=L.crs&&L.crs!==S.workCRS?reproj(L.crs,S.workCRS,q.x,q.y):[q.x,q.y],a=[x-ctx.OX,(q.z-ctx.zmnG)*ctx.VE,-(y-ctx.OY)];if(last)p.push(...last,...a);last=a;}}
-    if(!p.length)continue;const g=new T.BufferGeometry(),c=L.sym?.color||L.color;g.setAttribute('position',new T.Float32BufferAttribute(p,3));
-    const o=new T.LineSegments(g,new T.LineBasicMaterial({color:/^#[0-9a-f]{6}$/i.test(c||'')?c:'#478c77',transparent:opacity(L)<1,opacity:opacity(L)}));o.name=L.name;o.userData={layerId:L.id,boreholes:true};group.add(o);count++;
+    if(L.visible===false||!L.features?.some(f=>f.boreholeTrace?.length>1))continue;
+    const classify=root.GeoMineGeology?.boreholeProperties?.classifiedSpans(L);
+    const p=[],colors=[],palette=new Map(),holeRanges=[];
+    for(const f of L.features){
+      const t=f.boreholeTrace;
+      if(!(t?.length>1)||typeof featureVisible==='function'&&!featureVisible(L,f))continue;
+      const start=p.length/3,world=t.map(q=>{
+        const [x,y]=L.crs&&L.crs!==S.workCRS?reproj(L.crs,S.workCRS,q.x,q.y):[q.x,q.y];
+        return [x-ctx.OX,(q.z-ctx.zmnG)*ctx.VE,-(y-ctx.OY)];
+      });
+      if(classify)classify(f,t,(index,from,to,hex)=>{
+        const a=world[index-1],b=world[index];
+        for(const fraction of [from,to])for(let j=0;j<3;j++)p.push(a[j]+(b[j]-a[j])*fraction);
+        if(!palette.has(hex))palette.set(hex,new T.Color(hex));
+        const c=palette.get(hex);colors.push(c.r,c.g,c.b,c.r,c.g,c.b);
+      });
+      else for(let i=1;i<world.length;i++)p.push(...world[i-1],...world[i]);
+      holeRanges.push({feature:f,start,end:p.length/3});
+    }
+    if(!p.length)continue;
+    const g=new T.BufferGeometry(),c=L.sym?.color||L.color;
+    g.setAttribute('position',new T.Float32BufferAttribute(p,3));
+    if(classify)g.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+    const alpha=opacity(L),o=new T.LineSegments(g,new T.LineBasicMaterial({vertexColors:!!classify,
+      color:classify?'#ffffff':/^#[0-9a-f]{6}$/i.test(c||'')?c:'#478c77',transparent:alpha<1,opacity:alpha}));
+    o.name=L.name;o.userData={layerId:L.id,boreholes:true,holeRanges};group.add(o);
+    if(classify)group.add(classifiedHoleRibbon(T,o,alpha));
+    count++;
   }
   return count;
 }

@@ -101,36 +101,39 @@
       return manualPlan(L,f);
     }catch(_){return null;}
   }
-  function style(st){
+  function lineStyle(layer){
+    return layer.sym?.boreholePlanLine==='solid'?'solid':'dashed';
+  }
+  function style(layer,st){
     const weight=number(st?.weight);if(weight==null||weight<=0)return null;
     const parts=Array.isArray(st.dash)?st.dash:String(st.dash||'').trim().split(/[\s,]+/),values=parts.map(number),
       dash=values.length>0&&values.length<=16&&values.every(v=>v!=null&&v>0)?values:[4,3];
-    return {weight,color:st.stroke||st.color||'#137c8b',dash};
+    return {weight,color:st.stroke||st.color||'#137c8b',dash:lineStyle(layer)==='solid'?[]:dash};
   }
   function leaflet(L,f,st,R={},idx){
-    const cfg=style(st),geometry=cfg&&plan(L,f);
+    const cfg=style(L,st),geometry=cfg&&plan(L,f);
     if(!geometry||geometry.vertical)return [];
     const lib=typeof L2!=='undefined'?L2:root.L2||root.L,project=typeof toWGS==='function'?toWGS:root.toWGS;
     if(typeof lib?.polyline!=='function'||typeof project!=='function')return [];
     const points=[];
     try{for(const p of geometry.points){const w=project(L.crs,p[0],p[1]);if(!xy(w))return [];points.push([w[1],w[0]]);}}catch(_){return [];}
-    const shared={...R,fill:false,dashArray:cfg.dash.join(' '),lineCap:'round',lineJoin:'round',smoothFactor:0},
+    const shared={...R,fill:false,dashArray:cfg.dash.join(' ')||null,lineCap:'round',lineJoin:'round',smoothFactor:0},
       halo=lib.polyline(points,{...shared,color:'#ffffff',weight:cfg.weight+2,opacity:.85,interactive:false,className:'gm-borehole-plan-halo'}),
       line=lib.polyline(points,{...shared,color:cfg.color,weight:cfg.weight,opacity:1,className:'gm-borehole-plan-trace'});
     halo._gmBoreholePlan='halo';line._gmBoreholePlan='trace';line._fidx=idx;
     return [halo,line];
   }
   function svg(L,f,st,project,scale=1){
-    const cfg=style(st),geometry=cfg&&plan(L,f);
+    const cfg=style(L,st),geometry=cfg&&plan(L,f);
     if(!geometry||geometry.vertical||typeof project!=='function'||!Number.isFinite(scale)||scale<=0)return '';
     const points=[];
     try{for(const p of geometry.points){const q=project(p[0],p[1]);if(!xy(q))return '';points.push(q.slice(0,2));}}catch(_){return '';}
     const d=points.map((p,i)=>(i?'L':'M')+p.map(v=>Number(v.toFixed(6))).join(' ')).join(' '),
       factor=.3*scale,width=cfg.weight*factor,haloWidth=(cfg.weight+2)*factor,dashValues=cfg.dash.map(v=>v*factor),dash=dashValues.join(' '),
-      common=`d="${d}" fill="none" stroke-dasharray="${dash}" stroke-linecap="round" stroke-linejoin="round"`;
+      common=`d="${d}" fill="none"${dash?' stroke-dasharray="'+dash+'"':''} stroke-linecap="round" stroke-linejoin="round"`;
     if(![width,haloWidth,...dashValues].every(Number.isFinite))return '';
     return `<path class="gm-borehole-plan-halo" ${common} stroke="#ffffff" stroke-width="${haloWidth}" opacity="0.85"/>`+
       `<path class="gm-borehole-plan-trace" ${common} stroke="${xml(cfg.color)}" stroke-width="${width}"/>`;
   }
-  api.boreholePlan={isLayer,plan,leaflet,svg};
+  api.boreholePlan={isLayer,plan,leaflet,svg,lineStyle};
 })(typeof window!=='undefined'?window:globalThis);

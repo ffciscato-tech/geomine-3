@@ -1070,6 +1070,14 @@
     },
     {
       "order": 96,
+      "slot": "asset-169",
+      "kind": "style",
+      "path": "styles/modules/borehole-panel.css",
+      "open_tag": "<style>",
+      "close_tag": "</style>"
+    },
+    {
+      "order": 97,
       "slot": "asset-098",
       "kind": "script",
       "path": "modules/geology/borehole-preview-geometry.js",
@@ -1077,7 +1085,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 97,
+      "order": 98,
       "slot": "asset-099",
       "kind": "style",
       "path": "styles/modules/borehole-preview.css",
@@ -1085,7 +1093,7 @@
       "close_tag": "</style>"
     },
     {
-      "order": 98,
+      "order": 99,
       "slot": "asset-100",
       "kind": "script",
       "path": "modules/geology/borehole-preview.js",
@@ -1093,7 +1101,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 99,
+      "order": 100,
       "slot": "asset-101",
       "kind": "script",
       "path": "modules/geology/structural-standards.js",
@@ -1101,7 +1109,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 100,
+      "order": 101,
       "slot": "asset-102",
       "kind": "script",
       "path": "modules/cartography/line-arrows.js",
@@ -1109,7 +1117,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 101,
+      "order": 102,
       "slot": "asset-103",
       "kind": "script",
       "path": "modules/geology/section-raster-profiles.js",
@@ -1117,7 +1125,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 102,
+      "order": 103,
       "slot": "asset-104",
       "kind": "script",
       "path": "modules/topography/longitudinal-comparison.js",
@@ -1125,7 +1133,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 103,
+      "order": 104,
       "slot": "asset-105",
       "kind": "script",
       "path": "modules/geology/borehole-plan.js",
@@ -1133,7 +1141,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 104,
+      "order": 105,
       "slot": "asset-106",
       "kind": "script",
       "path": "modules/cartography/city-catalog.js",
@@ -1141,7 +1149,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 105,
+      "order": 106,
       "slot": "asset-107",
       "kind": "script",
       "path": "modules/cartography/crs-city-navigation.js",
@@ -1149,7 +1157,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 106,
+      "order": 107,
       "slot": "asset-108",
       "kind": "script",
       "path": "modules/environmental/riparian-width.js",
@@ -1157,7 +1165,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 107,
+      "order": 108,
       "slot": "asset-109",
       "kind": "script",
       "path": "modules/environmental/riparian-app.js",
@@ -1168,7 +1176,7 @@
       }
     },
     {
-      "order": 108,
+      "order": 109,
       "slot": "asset-110",
       "kind": "script",
       "path": "modules/environmental/channel-extraction-engine.js",
@@ -1183,7 +1191,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 109,
+      "order": 110,
       "slot": "asset-111",
       "kind": "script",
       "path": "modules/environmental/channel-dem-sampler.js",
@@ -1195,7 +1203,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 110,
+      "order": 111,
       "slot": "asset-112",
       "kind": "script",
       "path": "modules/environmental/channel-extraction.js",
@@ -1207,7 +1215,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 111,
+      "order": 112,
       "slot": "asset-113",
       "kind": "script",
       "path": "modules/environmental/channel-live.js",
@@ -1215,7 +1223,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 112,
+      "order": 113,
       "slot": "asset-114",
       "kind": "script",
       "path": "modules/environmental/channel-search-policy.js",
@@ -1223,7 +1231,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 113,
+      "order": 114,
       "slot": "asset-115",
       "kind": "script",
       "path": "modules/environmental/channel-details.js",
@@ -1231,7 +1239,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 114,
+      "order": 115,
       "slot": "asset-116",
       "kind": "script",
       "path": "modules/persistence/project-tab-session.js",
@@ -1247,7 +1255,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 115,
+      "order": 116,
       "slot": "asset-117",
       "kind": "script",
       "path": "modules/cad/mouse-rotation.js",
@@ -1255,7 +1263,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 116,
+      "order": 117,
       "slot": "asset-118",
       "kind": "script",
       "path": "modules/data-sources/sanepar-maps.js",
@@ -1263,7 +1271,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 117,
+      "order": 118,
       "slot": "asset-119",
       "kind": "script",
       "path": "modules/cad/dimensions-geometry.js",
@@ -1271,7 +1279,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 118,
+      "order": 119,
       "slot": "asset-120",
       "kind": "script",
       "path": "modules/cad/dimensions.js",
@@ -1279,7 +1287,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 119,
+      "order": 120,
       "slot": "asset-121",
       "kind": "script",
       "path": "modules/cad/feature-copy.js",
@@ -1287,7 +1295,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 120,
+      "order": 121,
       "slot": "asset-122",
       "kind": "script",
       "path": "modules/cad/polygon-split.js",
@@ -1295,7 +1303,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 121,
+      "order": 122,
       "slot": "asset-123",
       "kind": "script",
       "path": "modules/cad/vector-destination.js",
@@ -1303,7 +1311,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 122,
+      "order": 123,
       "slot": "asset-124",
       "kind": "script",
       "path": "modules/persistence/project-screen.js",
@@ -1311,7 +1319,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 123,
+      "order": 124,
       "slot": "asset-125",
       "kind": "script",
       "path": "modules/symbology/style-transfer.js",
@@ -1319,7 +1327,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 124,
+      "order": 125,
       "slot": "asset-126",
       "kind": "script",
       "path": "modules/cad/feature-clipboard.js",
@@ -1327,7 +1335,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 125,
+      "order": 126,
       "slot": "asset-127",
       "kind": "script",
       "path": "modules/cad/vertex-guides.js",
@@ -1335,7 +1343,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 126,
+      "order": 127,
       "slot": "asset-128",
       "kind": "script",
       "path": "modules/mining/research-request.js",
@@ -1343,7 +1351,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 127,
+      "order": 128,
       "slot": "asset-129",
       "kind": "script",
       "path": "modules/hydrology/native-flood-engine.js",
@@ -1351,7 +1359,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 128,
+      "order": 129,
       "slot": "asset-130",
       "kind": "script",
       "path": "modules/hydrology/native-flood.js",
@@ -1359,7 +1367,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 129,
+      "order": 130,
       "slot": "asset-131",
       "kind": "script",
       "path": "modules/cad/buffer-worker.js",
@@ -1367,7 +1375,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 130,
+      "order": 131,
       "slot": "asset-132",
       "kind": "script",
       "open_tag": "<script id=\"geomine-native-flood-destination\">",
@@ -1388,7 +1396,7 @@
       ]
     },
     {
-      "order": 131,
+      "order": 132,
       "slot": "asset-133",
       "kind": "script",
       "path": "modules/environmental/thalweg-engine.js",
@@ -1396,7 +1404,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 132,
+      "order": 133,
       "slot": "asset-134",
       "kind": "script",
       "path": "modules/environmental/thalweg.js",
@@ -1404,7 +1412,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 133,
+      "order": 134,
       "slot": "asset-135",
       "kind": "script",
       "path": "modules/environmental/channel-native-fill.js",
@@ -1412,7 +1420,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 134,
+      "order": 135,
       "slot": "asset-136",
       "kind": "script",
       "parts": [
@@ -1426,7 +1434,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 135,
+      "order": 136,
       "slot": "asset-137",
       "kind": "style",
       "path": "styles/modules/blasting-workspace.css",
@@ -1434,7 +1442,7 @@
       "close_tag": "</style>"
     },
     {
-      "order": 136,
+      "order": 137,
       "slot": "asset-138",
       "kind": "style",
       "path": "styles/modules/licenses.css",
@@ -1442,7 +1450,7 @@
       "close_tag": "</style>"
     },
     {
-      "order": 137,
+      "order": 138,
       "slot": "asset-139",
       "kind": "script",
       "parts": [
@@ -1458,7 +1466,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 138,
+      "order": 139,
       "slot": "asset-140",
       "kind": "script",
       "path": "vendor/meshopt-simplifier.js",
@@ -1466,7 +1474,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 139,
+      "order": 140,
       "slot": "asset-141",
       "kind": "script",
       "path": "modules/geology/mesh-simplification.js",
@@ -1474,7 +1482,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 140,
+      "order": 141,
       "slot": "asset-142",
       "kind": "style",
       "path": "styles/modules/tpi-refinement.css",
@@ -1482,7 +1490,7 @@
       "close_tag": "</style>"
     },
     {
-      "order": 141,
+      "order": 142,
       "slot": "asset-143",
       "kind": "script",
       "parts": [
@@ -1505,7 +1513,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 142,
+      "order": 143,
       "slot": "asset-144",
       "kind": "style",
       "parts": [
@@ -1517,7 +1525,7 @@
       "close_tag": "</style>"
     },
     {
-      "order": 143,
+      "order": 144,
       "slot": "asset-145",
       "kind": "script",
       "parts": [
@@ -1537,7 +1545,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 144,
+      "order": 145,
       "slot": "asset-146",
       "kind": "script",
       "path": "modules/ui/command-catalog.js",
@@ -1545,7 +1553,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 145,
+      "order": 146,
       "slot": "asset-147",
       "kind": "script",
       "path": "modules/hydrology/original-d8.js",
@@ -1553,7 +1561,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 146,
+      "order": 147,
       "slot": "asset-148",
       "kind": "script",
       "path": "modules/hydrology/automatic-catchment.js",
@@ -1561,7 +1569,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 147,
+      "order": 148,
       "slot": "asset-149",
       "kind": "script",
       "path": "modules/hydrology/rational-zones.js",
@@ -1569,7 +1577,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 148,
+      "order": 149,
       "slot": "asset-150",
       "kind": "script",
       "path": "modules/visualization/vector-drape.js",
@@ -1577,7 +1585,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 149,
+      "order": 150,
       "slot": "asset-151",
       "kind": "script",
       "path": "modules/visualization/screen-lines-3d.js",
@@ -1585,7 +1593,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 150,
+      "order": 151,
       "slot": "asset-152",
       "kind": "script",
       "path": "modules/topography/slope-hachures.js",
@@ -1593,7 +1601,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 151,
+      "order": 152,
       "slot": "asset-153",
       "kind": "style",
       "path": "styles/modules/work-cards.css",
@@ -1601,7 +1609,7 @@
       "close_tag": "</style>"
     },
     {
-      "order": 152,
+      "order": 153,
       "slot": "asset-154",
       "kind": "script",
       "path": "modules/hydrology/stepped-chute.js",
@@ -1609,7 +1617,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 153,
+      "order": 154,
       "slot": "asset-155",
       "kind": "style",
       "path": "styles/modules/panel-cards.css",
@@ -1617,7 +1625,7 @@
       "close_tag": "</style>"
     },
     {
-      "order": 154,
+      "order": 155,
       "slot": "asset-156",
       "kind": "script",
       "path": "modules/ui/panel-cards.js",
@@ -1625,7 +1633,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 155,
+      "order": 156,
       "slot": "asset-157",
       "kind": "script",
       "path": "modules/hydrology/drainage-routing.js",
@@ -1633,7 +1641,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 156,
+      "order": 157,
       "slot": "asset-158",
       "kind": "style",
       "path": "styles/modules/ui-refinements.css",
@@ -1641,7 +1649,7 @@
       "close_tag": "</style>"
     },
     {
-      "order": 157,
+      "order": 158,
       "slot": "asset-159",
       "kind": "script",
       "path": "modules/ui/ui-refinements.js",
@@ -1653,7 +1661,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 158,
+      "order": 159,
       "slot": "asset-160",
       "kind": "style",
       "path": "styles/modules/geomec.css",
@@ -1661,7 +1669,7 @@
       "close_tag": "</style>"
     },
     {
-      "order": 159,
+      "order": 160,
       "slot": "asset-161",
       "kind": "script",
       "parts": [
@@ -1676,7 +1684,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 160,
+      "order": 161,
       "slot": "asset-162",
       "kind": "style",
       "path": "styles/modules/publisher.css",
@@ -1684,7 +1692,7 @@
       "close_tag": "</style>"
     },
     {
-      "order": 161,
+      "order": 162,
       "slot": "asset-163",
       "kind": "script",
       "path": "modules/publish/publisher.js",
@@ -1722,7 +1730,7 @@
       }
     },
     {
-      "order": 162,
+      "order": 163,
       "slot": "asset-164",
       "kind": "script",
       "path": "modules/data-sources/satellite-image.js",
@@ -1734,7 +1742,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 163,
+      "order": 164,
       "slot": "asset-165",
       "kind": "style",
       "path": "styles/modules/claude-share.css",
@@ -1742,7 +1750,7 @@
       "close_tag": "</style>"
     },
     {
-      "order": 164,
+      "order": 165,
       "slot": "asset-166",
       "kind": "script",
       "path": "modules/integration/claude-share.js",
@@ -1750,7 +1758,7 @@
       "close_tag": "</script>"
     },
     {
-      "order": 165,
+      "order": 166,
       "slot": "asset-167",
       "kind": "style",
       "path": "styles/modules/modeling.css",
@@ -1762,7 +1770,7 @@
       "close_tag": "</style>"
     },
     {
-      "order": 166,
+      "order": 167,
       "slot": "asset-168",
       "kind": "script",
       "path": "modules/modeling/modeling-workspace.js",
