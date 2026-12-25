@@ -3,13 +3,13 @@
      · TOCAR NO LANCE VIRA A RAMPA NO FIM DELE, em todo lance da pilha e da cava, também antes de um retorno que já
        existe (antes: "retorno fora do alcance da rampa", e nada mudava);
      · os retornos que já existiam ficam no lance deles; o que não couber mais no caminho novo sai, e a nota diz qual;
-     · o toque no patamar entre dois lances vira ali; no lance que já vira, a nota explica e nada muda;
+     · o toque no patamar entre dois lances vira ali; no lance que já vira, o toque só seleciona o retorno e nada muda;
      · O DESENHO EDITADO À MÃO, gravado como está na tela, com a marca de uma linha descongelada, também vira;
      · O RETORNO É FEITO E A NOTA AVISA ("antes estava funcionando muito bem, agora não consigo fazer o retorno em nenhum
        trecho"): procura-se o caminho em que nenhum talude passa do ângulo; não havendo, o retorno sai no de menor falta, e a
        nota diz o que passou e entre quais cotas. Só é recusado o que não tem como ser desenhado naquele lance;
      · no desenho recém-feito, com o painel como vem, os primeiros lances todos viram;
-     · tirar um retorno (toque na curva) tira só aquele; e virar a rampa num bloco dividido conserva a rampa e os
+     · tirar um retorno (toque na curva e na lixeira; ver cava-retorno-lixeira.browser.test.cjs) tira só aquele; e virar a rampa num bloco dividido conserva a rampa e os
        retornos do bloco de cima, e a recusa devolve também o bloco de cima ao lugar;
      · desfazer devolve o desenho de antes, e recalcular ou reabrir devolve o mesmo desenho.
    Motor isolado no Chromium pelo Playwright; sem Playwright o teste é pulado. Só formas sintéticas. */
@@ -114,7 +114,7 @@ test('Cava: retorno no patamar, no lance que já vira, com o dedo e logo depois 
       // o lance que já vira: a nota explica, nada muda e não há o que desfazer
       const antes=await page.evaluate(()=>histUndo.length);
       r=await noLance(page,5,.15,dedo);
-      assert.match(r.nota,/já vira no fim deste lance/,nome+': '+r.nota);assert.ok(r.igual,nome+': nada muda');
+      assert.match(r.nota,/selecionado\. Toque na lixeira/,nome+': '+r.nota);assert.ok(r.igual,nome+': nada muda');
       assert.equal(await page.evaluate(()=>histUndo.length),antes,nome+': sem desfazer vazio');
       // o lance de volta passa ao lado do lance 5: tocar nele não tira o retorno do 5
       await page.evaluate(([F])=>T.monta(F,'pilha',[5]),[FORMA]);
@@ -242,12 +242,12 @@ test('Cava: o retorno na chegada de um bloco sai pela curva, não pelo lance que
       const lance=()=>({k:'pilha',c:T.lances('pilha').at(-1)}),nota=T.nota,vira=()=>objs['pilha#1'].design.corredores.some(c=>c.retornoNaChegada);
       const s={tocou:alternaRetornoNaChegada(lance())};s.marcou=vira();s.notaMarca=nota();s.face=+(faltaNasFaces(objs['pilha#1'].design,parametrosDe('pilha#1'))?.falta||0).toFixed(2);if(!s.marcou)return s;
       alternaRetornoNaChegada(lance());s.continua=vira();s.nota=nota();
-      alternaRetornoNaChegada({k:'pilha#1',c:objs['pilha#1'].design.corredores.find(c=>c.retornoNaChegada)});s.saiu=!vira();s.notaFim=nota();return s;
+      alternaRetornoNaChegada({k:'pilha#1',c:objs['pilha#1'].design.corredores.find(c=>c.retornoNaChegada)});s.fica=vira();s.escolheu=!!retornoSel?.chegada;apagaRetorno();s.saiu=!vira();s.notaFim=nota();return s;
     },[[[0,120],[20,420],[180,620],[430,660],[620,520],[650,260],[480,40],[190,0]]]);
     assert.ok(r.tocou && r.marcou,'o toque no último lance marca o retorno na chegada: '+JSON.stringify(r));
     assert.ok(r.face<=.45,'o talude do bloco de cima fica na medida: '+JSON.stringify(r));
-    assert.ok(r.continua,'tocar de novo no lance não tira o retorno: '+JSON.stringify(r));assert.match(r.nota,/já vira no fim deste lance/);
-    assert.ok(r.saiu,'o toque na curva tira: '+JSON.stringify(r));
+    assert.ok(r.continua,'tocar de novo no lance não tira o retorno: '+JSON.stringify(r));assert.match(r.nota,/selecionado\. Toque na lixeira/);
+    assert.ok(r.fica && r.escolheu,'o toque na curva só seleciona: '+JSON.stringify(r));assert.ok(r.saiu,'a lixeira tira: '+JSON.stringify(r));
     assert.deepEqual(erros,[]);
   }finally{await browser.close();}
 });
@@ -256,11 +256,12 @@ test('Cava: tirar um retorno deixa os outros nos lances deles, e virar a rampa n
   const browser=await playwright.chromium.launch();
   try{
     const {page,erros}=await abre(browser);
-    // tocar na curva tira só aquele: os outros continuam no lance deles (a rampa inverte dali em diante)
+    // a lixeira da curva tira só aquele: os outros continuam no lance deles (a rampa inverte dali em diante)
     for(const [k,ja,sai] of [['pilha',[2,5,7],2],['pilha',[2,5],2],['cava',[2,5,7],5],['cava',[3,6],3]]){
       await page.evaluate(([F,k,ja])=>{T.monta(F,k,ja);T.guarda();},[FORMA,k,ja]);
       const p=await page.evaluate(n=>{const k=T.k,C=objs[k].design.corredores,g=C[C.indexOf(T.lances(k)[n-1])+1].centro,q=g[g.length>>1],s=W2S(q.x,q.y),r=cv.getBoundingClientRect();return {x:r.left+s[0],y:r.top+s[1]};},sai);
-      await toca(page,p);const r=await page.evaluate(()=>T.depois()),onde=k+' ['+ja+'] sem o '+sai+' — '+JSON.stringify(r),fica=ja.filter(n=>n!==sai);
+      await toca(page,p);await toca(page,await page.evaluate(()=>{const b=lixeiraDoRetorno(),r=cv.getBoundingClientRect();return {x:r.left+b.x,y:r.top+b.y};}));
+      const r=await page.evaluate(()=>T.depois()),onde=k+' ['+ja+'] sem o '+sai+' — '+JSON.stringify(r),fica=ja.filter(n=>n!==sai);
       if(process.env.MOSTRA){console.log(onde);continue;}
       assert.match(r.nota,/^Retorno removido/,onde);assert.ok(!r.viram.includes(sai),onde);
       if(!/não servem? mais/.test(r.nota))assert.deepEqual(r.viram,fica,'os outros retornos ficam nos lances deles: '+onde);

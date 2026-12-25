@@ -2009,7 +2009,8 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   pernas (a berma) vale essa metade, e o aviso diz o raio usado; (4) vários
   retornos fazem zigue-zague, um por lance; no último lance não há retorno ("é
   o último lance da rampa: não há bancada depois dele"); quando não cabe, a
-  marca não fica e a nota diz o motivo; (5) tocar no gancho remove o retorno;
+  marca não fica e a nota diz o motivo; (5) tocar no gancho seleciona o
+  retorno, e a lixeira ao lado dele o tira (ver o item seguinte);
   (6) no começo da rampa de baixo a linha do retorno abre em reta, com o
   comprimento da concordância de uma partida, e os lados dessa abertura ficam
   em `est.retorno.abertura` para o passe final dos afastamentos não a desfazer.
@@ -2017,6 +2018,26 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   gancho por cima de uma rampa que segue no mesmo sentido, nem a tratar o raio
   do painel como raio do eixo no retorno. Teste em
   `mining/cava2/cava-retorno.test.cjs`.
+- **Na aba Cava, o retorno se tira pela lixeira, e o desenho volta a como era
+  antes dele.** Pedido de 24/12/2026: "devo poder retirar um retorno; quando
+  clicar no retorno deve aparecer o símbolo da lixeira para que eu possa
+  excluí-lo, e ele volta para o estado pré-retorno". Com as ferramentas Retorno
+  e Editar, tocar na curva, no ↺ dela ou de novo no lance que já vira só
+  **seleciona** (`selecionaRetorno`; antes o toque na curva já apagava): a curva
+  fica laranja, com a lixeira por fora dela (`lixeiraDoRetorno`, a mesma conta no
+  desenho e no toque), e nada muda. A lixeira ou a tecla Delete chamam
+  `apagaRetorno`: (1) se nada mudou desde que o retorno foi marcado, volta o
+  passo exato de antes (`retornosFeitos`, conferido por `fotoDoDesenho`), com os
+  outros retornos e o bloco seguinte; (2) senão (o desenho foi mexido, ou o
+  projeto foi reaberto), `marcaRetornoNoLance` com `tira` refaz o desenho sem ele:
+  primeiro com todos os outros retornos no lugar; se a linha congelada do bloco
+  seguinte deixaria o talude fora da medida, pergunta se pode descongelá-la; só
+  depois tira outro retorno, e a nota diz qual. O bloco que um retorno descongelou
+  fica com `solto: 2` e guarda em `presa` o contorno que tinha (no projeto, `sl: 2`
+  e `pr`): tirado o retorno, ele volta a ficar congelado ali
+  (`recongelaOBlocoDoRetorno`). A marca sem curva também se tira. Na ferramenta
+  Editar, a linha mais perto do toque que o meio da pista continua ganhando da
+  curva. Teste em `mining/cava2/cava-retorno-lixeira.browser.test.cjs`.
 - **Na aba Cava, mover um vértice não muda o talude nem a berma: a reta de
   concordância atrás da saída de uma rota é uma só.** Pedido de 20/12/2026,
   prints IMG_1053 e IMG_1054 (DCE 13, 8 bancadas de 10 m a 33°, berma de 5 m,

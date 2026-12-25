@@ -991,7 +991,9 @@ function marcaRetornoNoLance(k,id,lance,q,tira=null){
     usadas=antes.map((m,i)=>({m,l:lanceDaMarca(o.design,{i,id})})).filter(x=>x.l && x.l.ordem!==ordem),z=x=>cotaAbsolutaDoDesign(x.l.c.zFim),
     fracao=(c,v)=>{const cum=cumulativoAberto(c.centro);let m=Infinity,f=.5;c.centro.forEach((a,i)=>{const h=Math.hypot(a.x-v.x,a.y-v.y);if(h<m){m=h;f=cum[i]/(cum.at(-1)||1);}});return clamp(f,.05,.95);};
   let motivo=null,semAbrir=false,sobre=null;
-  const m0=medidaDoBloco(k),deCima=blocosDeCima.guarda(k),
+  // (sem o retorno o desenho volta ao de antes dele, que já podia ter até 45 cm de falta: por isso ela não impede)
+  const jaFaltava=m=>{if(tira!=null){m.f={...m.f,falta:Math.max(m.f?.falta||0,.35)};m.r={...m.r,falta:Math.max(m.r.falta,.35)};}return m;},
+    m0=jaFaltava(medidaDoBloco(k)),deCima=blocosDeCima.guarda(k),
     cota=z=>fmt(cotaAbsolutaDoDesign(z),0),bermas=o.bermas,linhas0=o.design.aneis.length,receitas=[bermas],
     presa=travasFixas(k).filter(t=>!t.solta && !t.nova).map(t=>o.design.aneis.at(-1-t.g)).filter(a=>a && Math.abs(a.z)>Math.abs(lance.zFim)-1e-6).sort((a,b)=>Math.abs(a.z)-Math.abs(b.z))[0];
   const limpa=receitaSemRecorte(k);if(limpa)receitas.push(limpa);
@@ -999,6 +1001,7 @@ function marcaRetornoNoLance(k,id,lance,q,tira=null){
      nenhum trecho"). Um talude apertado em outra cota, ou a última bancada que deixa de caber no caminho novo, não é motivo
      para recusar: primeiro se procura o caminho em que nada disso acontece (folga null); não havendo, fica o de menor falta,
      e a nota diz o que passou do projeto e onde. Só é recusado o retorno que não tem como ser desenhado naquele lance. */
+  for(const g of deCima)jaFaltava(g.m0);
   // o começo de cada bloco seguinte fica dentro da última linha deste: quanto ele sai dela, com a rampa chegando por outro lado
   const comecos=continuacoesDe(k).filter(f=>objs[f].base && Math.abs((+objs[f].z0||0)-o.design.aneis[0].z)<1e-5),
     sai=f=>{const a=o.design?.aneis[0];return !a || Math.abs(a.z-(+objs[f].z0||0))>1e-5?0:objs[f].base.reduce((m,v)=>dentroDe(a.P,v)?m:Math.max(m,distAoAnel(a.P,v)),0);},
@@ -1030,15 +1033,21 @@ function marcaRetornoNoLance(k,id,lance,q,tira=null){
     if(nova && (!viram.at(-1) || viram.at(-1).ordem!==ordem) && a)motivo=a.replace(/^.*?retorno( \d+)? /,'');
     return null;
   };
-  for(let n=usadas.length;n>=0;n--){
+  /* Tirar devolve o desenho de antes: primeiro com todos os outros retornos no lugar, na medida ou com a pouca falta que já
+     podia haver ali (até 1,5 m, e a nota diz); se passar disso contra a linha congelada do bloco seguinte, pergunta-se por
+     ela; depois os caminhos na medida em que sai outro retorno; por último o de menor falta. */
+  busca:for(const passe of nova?['marca']:['volta','medida','resto'])for(let n=usadas.length;n>=0;n--){
+    if(passe==='volta' && n<usadas.length)break;
     // a curva mais adiante é a primeira a sair: quem está antes da nova não muda de lugar
     const ficam=[...usadas].sort((a,b)=>a.l.ordem-b.l.ordem).slice(0,n);
     if(n<usadas.length && ficam.length<usadas.filter(x=>x.l.ordem<ordem).length)break;
-    const L=[...ficam.map(x=>({...x.m,lance:x.l.ordem})),...(nova?[{x:nova.x,y:nova.y,lance:ordem}]:[])],com=new Map();let viram=receitas.reduce((r,b)=>r||serve(L,b),null),aviso=viram?sobre:null;
-    if(!viram && nova){
+    const L=[...ficam.map(x=>({...x.m,lance:x.l.ordem})),...(nova?[{x:nova.x,y:nova.y,lance:ordem}]:[])],com=new Map();
+    let viram=nova || passe==='medida'?receitas.reduce((r,b)=>r||serve(L,b),null):null,aviso=viram?sobre:null;
+    if(!viram && passe!=='medida'){
       for(const b of receitas){const f={};if(serve(L,b,f))com.set(b,f);}
       const [b,f]=[...com].sort((x,y)=>x[1].nota-y[1].nota)[0]||[];
-      if(b){viram=serve(L,b,f);aviso=f.aviso;}
+      if(b && (passe!=='volta' || f.nota<=1.5)){viram=serve(L,b,f);aviso=f.aviso;}
+      else if(passe==='volta' && (b || semAbrir) && comecos.some(blocoCongelado)){semAbrir=true;break busca;}
     }
     if(!viram)continue;
     // a marca passa a ser o ponto do lance novo; se por ela o desenho sair outro, fica o número do lance
@@ -1054,28 +1063,43 @@ function marcaRetornoNoLance(k,id,lance,q,tira=null){
       sairam:[...usadas.filter(x=>!ficam.includes(x)).map(z),...deCima.flatMap(g=>g.sairam)]};
   }
   o.bermas=bermas;blocosDeCima.solta(deCima);if(desacerta)desacerta();
-  if(tira!=null){poe(antes.filter((_,i)=>i!==tira));regen();return {ok:true,sairam:[]};}      // tirar sempre tira
-  poe(antes);regen();
   /* A linha de chegada é o começo do bloco seguinte e está congelada: contra ela as linhas de baixo não têm como abrir para
      a rampa. Quem chama pergunta se pode descongelar (retornoDescongelandoOBloco). */
+  poe(antes);regen();
   const bloco=semAbrir && continuacoesDe(k).find(f=>blocoCongelado(f) && Math.abs((+objs[f].z0||0)-o.design.aneis[0].z)<1e-5);
-  if(bloco)return {ok:false,bloco,cota:cota(o.design.aneis[0].z),motivo:'não aplicado. A linha da cota '+cota(o.design.aneis[0].z)+' é o começo do bloco seguinte e está congelada: sem ela acompanhar, a rampa não tem onde virar aqui.'};
+  if(bloco)return {ok:false,bloco,cota:cota(o.design.aneis[0].z),motivo:(nova?'não aplicado. ':'')+'A linha da cota '+cota(o.design.aneis[0].z)+' é o começo do bloco seguinte e está congelada: sem ela acompanhar, a rampa '+(nova?'não tem onde virar aqui.':'não tem por onde chegar lá sem este retorno.')};
+  if(tira!=null){poe(antes.filter((_,i)=>i!==tira));regen();return {ok:true,sairam:[],aviso:apertoDoBloco(k,m0)};}      // tirar sempre tira
   if(semAbrir)motivo='não aplicado — as linhas não abrem espaço para a rampa nesse caminho';
   if(presa && !/congelada/.test(motivo||''))motivo=(motivo||'não aplicado')+'. A linha da cota '+cota(presa.z)+' está congelada e não acompanha o caminho novo da rampa: descongele-a para marcar este retorno.';
   else if(/ao lado da rampa/.test(motivo||''))motivo+='. Mova um pouco o início da rampa ou diminua a largura dela e marque de novo.';
   return {ok:false,motivo};
 }
-/* O começo do bloco seguinte está congelado e o retorno precisa que ele acompanhe: pergunta, descongela e marca, tudo num
-   desfazer só. Sem o sim, ou se nem assim couber, nada muda. */
-function retornoDescongelandoOBloco(k,id,lance,q,recusa){
+/* O começo do bloco seguinte está congelado e o retorno (posto ou tirado) precisa que ele acompanhe: pergunta, descongela e
+   faz, tudo num desfazer só. Sem o sim, ou se nem assim couber, nada muda. O bloco que um retorno descongelou fica com
+   solto=2 e guarda em 'presa' o contorno que tinha (b, a) e a linha em que se apoiava (p): tirado o retorno, ele volta a
+   ficar congelado ali (recongelaOBlocoDoRetorno). */
+function retornoDescongelandoOBloco(k,id,lance,q,recusa,tira=null){
   let pergunta=window.confirm;try{if(window.parent && window.parent!==window && typeof window.parent.confirm==='function')pergunta=m=>window.parent.confirm(m);}catch(_){}
-  if(!pergunta('A linha da cota '+recusa.cota+' m é o começo do bloco seguinte e está congelada. Sem ela acompanhar, a rampa não tem onde virar aqui.\n\nDescongelar essa linha e fazer o retorno? O bloco seguinte acompanha.'))return recusa;
-  const filho=objs[recusa.bloco],i=objs[k].design.corredores.indexOf(lance);
-  filho.solto=1;regen();
-  const c=objs[k].design.corredores[i],r=c && !c.gancho?marcaRetornoNoLance(k,id,c,q):{ok:false};
+  if(!pergunta('A linha da cota '+recusa.cota+' m é o começo do bloco seguinte e está congelada. '+(tira==null?'Sem ela acompanhar, a rampa não tem onde virar aqui.':'Sem este retorno, a rampa chega lá por outro lado, e a linha precisa acompanhar.')+'\n\nDescongelar essa linha e '+(tira==null?'fazer':'tirar')+' o retorno? O bloco seguinte acompanha.'))return recusa;
+  const filho=objs[recusa.bloco],i=objs[k].design.corredores.indexOf(lance),copia=P=>P&&P.map(v=>({x:v.x,y:v.y}));
+  if(tira==null)filho.presa={b:copia(filho.base),a:filho.anc?{...filho.anc}:null,p:copia(objs[k].design.aneis[0].P)};
+  filho.solto=tira==null?2:1;regen();
+  const c=objs[k].design.corredores[i],r=c && !c.gancho?marcaRetornoNoLance(k,id,c,q,tira):{ok:false};
   if(r.ok)return {...r,descongelou:recusa.cota};
-  filho.solto=0;regen();
+  filho.solto=0;delete filho.presa;regen();
   return {ok:false,motivo:r.motivo||recusa.motivo};
+}
+/* Tirado o retorno que descongelou o bloco seguinte, a linha volta a ficar congelada: com o contorno de antes, se ela está de
+   novo onde estava; senão, onde está agora. Se alguma linha deste bloco ou o talude do seguinte mudar, fica descongelada. */
+function recongelaOBlocoDoRetorno(k){
+  const o=objs[k],f=continuacoesDe(k).find(f=>objs[f].solto===2 && Math.abs((+objs[f].z0||0)-o.design.aneis[0].z)<1e-5);if(!f)return null;
+  const b=objs[f],era={base:b.base,anc:b.anc,solto:2,presa:b.presa},linhas=a=>(objs[a].design?.aneis||[]).map(L=>L.P),A=linhas(k),D=linhas(f),m0=medidaDoBloco(f),p=b.presa,
+    iguais=(X,Y)=>X.length===Y.length && X.every((P,i)=>desvioEntreLinhas(P,Y[i])<=.05);
+  for(const volta of [p?.b?.length>2 && p.p?.length>2 && iguais([p.p],[A[0]]),false]){
+    Object.assign(b,volta?{base:p.b.map(v=>({...v})),anc:p.a}:{base:era.base,anc:era.anc},{solto:0});regen();
+    if(iguais(A,linhas(k)) && (volta ? linhas(f).length>=D.length && !apertoDoBloco(f,m0) : iguais(D,linhas(f)))){delete b.presa;return fmt(cotaAbsolutaDoDesign(+b.z0||0),0);}
+  }
+  Object.assign(b,era);regen();return null;
 }
 // o que o retorno feito deixou fora do projeto, já no passado
 const avisoDoRetorno=a=>a?'<br>Atenção: '+a.replace(/passaria/g,'passou').replace(/ficaria/g,'ficou').replace(/não continuaria/g,'não continua')+'. Desfazer volta como estava.':'';
@@ -4451,6 +4475,16 @@ function alternaLadoCongelado(lado,ok){
   ultimaEdicao="Lado de "+lado+" congelado na cota "+fmt(cotaAbsolutaDoDesign(an[pl.par].z),1)+" m.";
   regen();mostraNota(ultimaEdicao);
 }
+function desenhaLixeira(b){
+  ctx.beginPath(); ctx.arc(b.x,b.y,13,0,7); ctx.fillStyle="rgba(255,255,255,.96)"; ctx.fill();
+  ctx.strokeStyle="#b91c1c"; ctx.lineWidth=1.6; ctx.stroke();
+  ctx.lineWidth=1.6; ctx.lineCap="round"; ctx.lineJoin="round";
+  ctx.beginPath(); ctx.moveTo(b.x-6,b.y-4.5); ctx.lineTo(b.x+6,b.y-4.5);                      // tampa
+  ctx.moveTo(b.x-2,b.y-4.5); ctx.lineTo(b.x-2,b.y-6.8); ctx.lineTo(b.x+2,b.y-6.8); ctx.lineTo(b.x+2,b.y-4.5);
+  ctx.moveTo(b.x-4.6,b.y-4.5); ctx.lineTo(b.x-3.6,b.y+6.6); ctx.lineTo(b.x+3.6,b.y+6.6); ctx.lineTo(b.x+4.6,b.y-4.5);   // corpo
+  ctx.moveTo(b.x-1.5,b.y-1.6); ctx.lineTo(b.x-1.5,b.y+3.8); ctx.moveTo(b.x+1.5,b.y-1.6); ctx.lineTo(b.x+1.5,b.y+3.8); ctx.stroke();
+  ctx.lineCap="butt"; ctx.lineJoin="miter";
+}
 function desenhaBotoesDeLado(an){
   const B=botoesDeLado(); if(!B) return;
   const ativo=ladoDaSelecao();
@@ -4510,14 +4544,7 @@ function desenhaBotoesDeLado(an){
     const b=B.apaga;
     ctx.strokeStyle="rgba(185,28,28,.5)"; ctx.lineWidth=1.2;
     ctx.beginPath(); ctx.moveTo(B.fora.x,B.fora.y); ctx.lineTo(b.x,b.y); ctx.stroke();
-    ctx.beginPath(); ctx.arc(b.x,b.y,13,0,7); ctx.fillStyle="rgba(255,255,255,.96)"; ctx.fill();
-    ctx.strokeStyle="#b91c1c"; ctx.lineWidth=1.6; ctx.stroke();
-    ctx.lineWidth=1.6; ctx.lineCap="round"; ctx.lineJoin="round";
-    ctx.beginPath(); ctx.moveTo(b.x-6,b.y-4.5); ctx.lineTo(b.x+6,b.y-4.5);                      // tampa
-    ctx.moveTo(b.x-2,b.y-4.5); ctx.lineTo(b.x-2,b.y-6.8); ctx.lineTo(b.x+2,b.y-6.8); ctx.lineTo(b.x+2,b.y-4.5);
-    ctx.moveTo(b.x-4.6,b.y-4.5); ctx.lineTo(b.x-3.6,b.y+6.6); ctx.lineTo(b.x+3.6,b.y+6.6); ctx.lineTo(b.x+4.6,b.y-4.5);   // corpo
-    ctx.moveTo(b.x-1.5,b.y-1.6); ctx.lineTo(b.x-1.5,b.y+3.8); ctx.moveTo(b.x+1.5,b.y-1.6); ctx.lineTo(b.x+1.5,b.y+3.8); ctx.stroke();
-    ctx.lineCap="butt"; ctx.lineJoin="miter";
+    desenhaLixeira(b);
   }
   if(B.divide){
     // tesoura desenhada à mão: o caractere ✂ vira emoji colorido no iPad e muda de cara em cada aparelho
@@ -4633,6 +4660,7 @@ function botoesDeDescongelar(){
       obst.push([ax,ay]); if(Math.hypot(bx-ax,by-ay)>=26) obst.push([(ax+bx)/2,(ay+by)/2]);
     }
   }
+  { const b=lixeiraDoRetorno(); if(b) obst.push([b.x,b.y]); }
   for(const c of L){                             // o rótulo "berma ✎" de cada congelada (ver desenhaLinhasFixadas): o botão não o cobre
     if(c.bloco || c.t.segue) continue;
     const cum=cumulativo(c.a.P), p=pontoNoArco(c.a.P,cum,cum[cum.length-1]*0.38), [sx,sy]=W2S(p.x,p.y);
@@ -4803,7 +4831,7 @@ function zeraBloco(o){
   o.bermas={}; o.ovMeta=null;
   o.prm=null; o.z0=0; o.paiDe=null; o.comoPe=false; o.comoCrista=false;
   o.retornos=[];
-  o.solto=0;o._apoio=null;o.retomarPartida=false;o.retornoDaChegada=null;
+  o.solto=0;o.presa=null;o._apoio=null;o.retomarPartida=false;o.retornoDaChegada=null;
   return o;
 }
 // apaga a CADEIA inteira de limites e devolve os dois blocos-raiz ao estado
@@ -11308,7 +11336,112 @@ function desenhoComRetornoNaChegada(k,p,gerar,x=objs[k],pai=objs[objs[k].paiDe])
   Object.assign(d,medidasDaRampa(d.corredores,p,d.avisos));
   return d;
 }
-function alternaRetornoNaChegada(hit){
+/* TIRAR UM RETORNO (24/12/2026: "quando clicar no retorno deve aparecer o símbolo da lixeira para que eu possa excluí-lo, e
+   ele volta para o estado pré-retorno"). Tocar na curva, ou no ↺ dela, só seleciona: ela fica destacada, com a lixeira ao
+   lado (a tecla Delete faz o mesmo). A lixeira devolve o desenho de antes daquele retorno: se nada mudou desde que ele foi
+   marcado, exatamente o que havia, com o bloco seguinte e os outros retornos; se o desenho foi mexido depois, sai só aquele
+   retorno, a edição fica e a rampa segue como o gerador a traça sem ele. Tudo num desfazer só. */
+let retornoSel=null;
+const RETORNOS_LEMBRADOS=20,retornosFeitos=[];
+// a curva de um retorno marcado (id: a rota, ou null na rampa do painel), ou a da chegada de um bloco
+function ganchoDoRetorno(s){
+  const o=s && objs[s.k],C=o?.design?.corredores.filter(c=>c.gancho);if(!C)return null;
+  if(s.chegada)return C.find(c=>c.retornoNaChegada)||null;
+  const da=C.filter(c=>c.indiceDoRetorno===s.i);
+  return da.find(c=>(c.idPartida??null)===s.id) || (s.id==null || (o.retornos||[]).length ? null : da.find(c=>c.idPartida==null)) || null;
+}
+const ehORetorno=(a,b)=>a.k===b.k && a.chegada===b.chegada && (a.chegada || (a.id===b.id && a.i===b.i));
+const rampaVisivel=k=>visibilidade[tipoDe(k)]?.on!==false && visibilidade[tipoDe(k)]?.rampa!==false;
+// os retornos à vista, com o lugar do ↺: no meio da curva, ou no ponto marcado quando a rampa não vira por ele
+function retornosNaTela(k){
+  const o=objs[k],L=marcasDasRampas(o);if(!o.design)return [];
+  return L.map(({m,i,id},j)=>{const c=ganchoDoRetorno({k,id,i,chegada:false});
+    return (c?!naFatia(cotaAbsolutaDoDesign(c.zIni)):!!o.bermas?._semRampa?.length)?null:{k,id,i,chegada:false,c,onde:c?.centroCirc||m,n:L.length>1?j+1:''};}).filter(Boolean);
+}
+// o retorno que uma curva desenha, ou null (a curva que não veio de marca nenhuma)
+function retornoDaCurva(k,c){
+  if(c.retornoNaChegada)return {k,id:null,i:null,chegada:true,c};
+  return retornosNaTela(k).find(r=>r.c===c)||null;
+}
+function selecionaRetorno(r){
+  if(!r)return false;
+  retornoSel={k:r.k,id:r.id,i:r.i,chegada:r.chegada};sel=null;atualizaDicaSel();
+  mostraNota('Retorno'+(r.id!=null?' de R'+r.id:'')+(r.c?' da cota '+fmt(cotaAbsolutaDoDesign(r.c.zIni),0)+' m selecionado. Toque na lixeira para tirá-lo.':
+    ' marcado aqui, sem curva: a rampa não vira por ele. Toque na lixeira para tirar a marca.'));
+  redesenha();return true;
+}
+// o ↺ tocado: {r, d}, com a distância em pixels (o desenho tem 9; o dedo alcança até 14, e ali quem está mais perto ganha)
+function retornoDaMarcaNaTela(e){
+  let melhor=null;
+  for(const k of basesVisiveisNaEdicao())if(rampaVisivel(k))for(const r of retornosNaTela(k)){
+    const [x,y]=W2S(r.onde.x,r.onde.y),d=Math.hypot(e.offsetX-x,e.offsetY-y);
+    if(d<=(foiToque(e)?14:10) && (!melhor || d<melhor.d))melhor={r,d};
+  }
+  return melhor;
+}
+function retornoSelecionado(){
+  const s=retornoSel;if(!s || !objs[s.k]?.design || !rampaVisivel(s.k))return null;
+  if(!s.chegada)return retornosNaTela(s.k).find(r=>ehORetorno(r,s))||null;
+  const c=ganchoDoRetorno(s);return c && naFatia(cotaAbsolutaDoDesign(c.zIni))?{...s,c}:null;
+}
+// a lixeira fica por fora da curva (ou ao lado da marca sem curva); o mesmo cálculo serve ao desenho e ao toque
+function lixeiraDoRetorno(){
+  const r=!editando && (ferramenta==='editar'||ferramenta==='retorno') ? retornoSelecionado() : null;if(!r)return null;
+  const W=cv.clientWidth,H=cv.clientHeight,M=22,c=r.c,q=c?c.centro[c.centro.length>>1]:r.onde,[x,y]=W2S(q.x,q.y);
+  if(x<0 || y<0 || x>W || y>H)return null;
+  const [cx,cy]=c?.centroCirc?W2S(c.centroCirc.x,c.centroCirc.y):[x-1,y+1],l=Math.hypot(x-cx,y-cy)||1,
+    fora=c?distAoAnel(c.poly,q)*escala+26:32;
+  return {x:clamp(x+(x-cx)/l*fora,M,W-M),y:clamp(y+(y-cy)/l*fora,M,H-M),de:{x,y},c};
+}
+function desenhaRetornoSelecionado(){
+  const b=lixeiraDoRetorno();if(!b)return;
+  ctx.save();ctx.setLineDash([]);ctx.lineJoin="round";ctx.beginPath();
+  if(b.c){b.c.poly.forEach((v,i)=>{const [x,y]=W2S(v.x,v.y);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.closePath();}
+  else ctx.arc(b.de.x,b.de.y,12,0,7);
+  ctx.fillStyle="rgba(230,126,34,.16)";ctx.fill();ctx.strokeStyle="#e67e22";ctx.lineWidth=3;ctx.stroke();
+  ctx.strokeStyle="rgba(185,28,28,.5)";ctx.lineWidth=1.2;ctx.beginPath();ctx.moveTo(b.de.x,b.de.y);ctx.lineTo(b.x,b.y);ctx.stroke();
+  desenhaLixeira(b);ctx.restore();
+}
+// o que define o desenho (sem o que só muda com o bloco que está no painel), resumido em dois números
+function fotoDoDesenho(){
+  const prm=parametros(),t=JSON.stringify([['cava','pilha'].map(a=>objs[a]?.base?null:prm[a]),Object.keys(objs).filter(k=>objs[k].base).map(k=>{const o=objs[k];
+    return [k,o.base,o.anc,o.bermas,parametrosDe(k),o.z0||0,o.paiDe||null,o.retornos||[],o.retornoDaChegada||null,!!o.solto];})]);
+  let a=0x811c9dc5,b=5381;for(let i=0;i<t.length;i++){const c=t.charCodeAt(i);a=Math.imul(a^c,0x01000193);b=(Math.imul(b,33)+c)|0;}
+  return t.length+':'+(a>>>0)+':'+(b>>>0);
+}
+// chamado com o retorno já feito; o passo de cima do desfazer é o desenho de antes dele (cada desenho tem o seu histórico)
+function lembraRetorno(s){
+  const antes=histUndo.at(-1)?.estado;if(!antes)return;
+  retornosFeitos.push({...s,antes,de:histUndo,foto:fotoDoDesenho()});if(retornosFeitos.length>RETORNOS_LEMBRADOS)retornosFeitos.shift();
+}
+function apagaRetorno(){
+  const r=retornoSelecionado();retornoSel=null;
+  if(!r){redesenha();return false;}
+  const foto=fotoDoDesenho(),feito=retornosFeitos.findLast(a=>a.de===histUndo && ehORetorno(a,r) && a.foto===foto),nome=r.id!=null?' de R'+r.id:'';
+  if(feito){
+    marcaHistorico();aplicaEstado(feito.antes,true);vistaManual=true;regen();
+    mostraNota('Retorno'+nome+' removido: o desenho voltou a como era antes dele.');return true;
+  }
+  if(r.chegada)return alternaRetornoNaChegada({k:r.k,c:r.c},true);
+  const {k,id,i}=r,o=objs[k],rota=id!=null?o.bermas._rampas.itens.find(x=>x.id===id):null,refazer=histRedo.slice();
+  marcaHistorico();if(rota)o.idPartidaAtiva=rota.id;
+  let s=null;const l=lanceDaMarca(o.design,{i,id});
+  if(!l){(rota?rota.retornos:o.retornos).splice(i,1);regen();s={ok:true,sairam:[]};}
+  else{
+    const q=r.c.centro[r.c.centro.length>>1],n=o.design.corredores.indexOf(l.c);
+    s=marcaRetornoNoLance(k,id,l.c,q,i);if(s.bloco)s=retornoDescongelandoOBloco(k,id,o.design.corredores[n],q,s,i);
+    if(s.ok)s.congelou=recongelaOBlocoDoRetorno(k);
+  }
+  if(!s.ok){
+    histUndo.pop();histRedo.push(...refazer);atualizaBotoesHist();
+    mostraNota('O retorno'+nome+' continua como estava. '+s.motivo,true,9000);redesenha();return false;
+  }
+  mostraNota('Retorno'+nome+' removido.'+(s.congelou?'<br>A linha da cota '+s.congelou+' m, que ele tinha descongelado, voltou a ficar congelada.':'')+
+    (s.descongelou?'<br>A linha da cota '+s.descongelou+' m foi descongelada e o bloco seguinte acompanha.':'')+avisoDoRetorno(s.aviso)+sairamRetornos(s.sairam),
+    s.sairam.length>0||!!s.aviso,s.sairam.length||s.aviso?12000:0);
+  return true;
+}
+function alternaRetornoNaChegada(hit,apaga=false){
   if(!hit)return false;
   let filho;
   if(hit.c.retornoNaChegada)filho=hit.k;
@@ -11319,9 +11452,9 @@ function alternaRetornoNaChegada(hit){
   }
   if(!filho)return false;
   const o=objs[filho],numero=numeroDaPista(hit.c);
-  const remover=o.retornoDaChegada?.numero===numero;
-  // como nos outros lances: quem tira o retorno é o toque na curva
-  if(remover && !hit.c.gancho){mostraNota('A rampa já vira no fim deste lance. Para tirar o retorno, toque na curva.');return true;}
+  const jaVira=o.retornoDaChegada?.numero===numero,curva=jaVira && ganchoDoRetorno({k:filho,chegada:true}),remover=jaVira && (apaga || !!curva);
+  // como nos outros lances: o toque seleciona o retorno que já existe, e quem tira é a lixeira
+  if(remover && !apaga)return selecionaRetorno(retornoDaCurva(filho,curva));
   const prm=o.prm||parametrosDe(filho);
   if(!remover){
     const ensaio=patamarNaChegada(filho,numero,prm.raioMin);
@@ -11362,6 +11495,7 @@ function alternaRetornoNaChegada(hit){
     histUndo.pop();histRedo.push(...refazer);atualizaBotoesHist();mostraNota(motivo,true,falta?9000:0);return true;
   }
   blocosDeCima.conclui(deCima);const sairam=deCima.flatMap(g=>g.sairam);
+  if(!remover)lembraRetorno({k:filho,id:null,i:null,chegada:true});
   mostraNota((remover?'Retorno removido.':'Retorno na chegada de R'+numero+
     (parametrosDe(filho).H>0?' · a rampa continua pela saída da curva.':' · aumente o nº de bancadas para continuar da saída.'))+avisoDoRetorno(aviso)+sairamRetornos(sairam),sairam.length>0||!!aviso,sairam.length||aviso?12000:0);
   return true;
@@ -11619,7 +11753,8 @@ function estadoAtual(){
            pd:o.paiDe||null, cp:!!o.comoPe, cc:!!o.comoCrista, rt:o.retornos||[]};
     if(o.retomarPartida)bl[k].retomarPartida=true;
     if(o.retornoDaChegada)bl[k].retornoDaChegada=o.retornoDaChegada;
-    if(o.solto) bl[k].sl=1;        // bloco descongelado (só quando é: o instantâneo dos demais desenhos não muda)
+    if(o.solto===2){bl[k].sl=2;bl[k].pr=o.presa||null;}
+    else if(o.solto) bl[k].sl=1;        // bloco descongelado (só quando é: o instantâneo dos demais desenhos não muda)
   }
   return JSON.stringify({
     bl, ba:blocoAtivo,origemUltimoVertice:origemUltimoVertice||undefined,
@@ -11645,7 +11780,7 @@ function aplicaEstado(txt,retomarTrava=false){
       o.prm=b.m||null; o.z0=b.z||0; o.paiDe=b.pd||null;
       o.comoPe=!!b.cp; o.comoCrista=!!b.cc; o.retornos=b.rt||[];
       o.retomarPartida=!!b.retomarPartida;o.retornoDaChegada=b.retornoDaChegada||null;
-      o.solto=b.sl?1:0; o._apoio=null;      // a linha de apoio é tirada de novo do desenho: reabrir e desfazer não movem nada
+      o.solto=b.sl===2?2:b.sl?1:0; o.presa=b.sl===2?b.pr||null:null; o._apoio=null;      // a linha de apoio é tirada de novo do desenho: reabrir e desfazer não movem nada
       o.design=null; o.erro=null; o.ovMeta=null;
     }
     blocoAtivo=(st.ba && objs[st.ba]) ? st.ba : "cava";
@@ -11659,7 +11794,7 @@ function aplicaEstado(txt,retomarTrava=false){
   if(st.d){ $("cava_rampa_dir").value=st.d.c; $("pilha_rampa_dir").value=st.d.p; }
   // as edições restauradas não podem ser descartadas pela checagem de geo
   objs.cava.ovMeta=null; objs.pilha.ovMeta=null;
-  sel=null; editando=null; desenho=null; modoLinha=null;ultimoToqueVertice=null;
+  sel=null; editando=null; desenho=null; modoLinha=null;ultimoToqueVertice=null;retornoSel=null;
   partidaParaMover=null;gestoPartida=null;
   if(typeof blocoParaPainel==="function") blocoParaPainel();
 }
@@ -11729,7 +11864,7 @@ function salvaEstado(){
       const o=objs[k];
       cadeia.push({k, base:o.base, anc:o.anc, prm:o.prm, z0:o.z0, bermas:o.bermas,
                    paiDe:o.paiDe||null, comoPe:!!o.comoPe, comoCrista:!!o.comoCrista,
-                   retornos:o.retornos||[], solto:o.solto?1:0});
+                   retornos:o.retornos||[], solto:o.solto===2?2:o.solto?1:0, ...(o.solto===2?{presa:o.presa||null}:{})});
     }
     const st={ver:66, cadeia, origemUltimoVertice:origemUltimoVertice||undefined, prmCava:objs.cava.prm||null, prmPilha:objs.pilha.prm||null,
               bases:{cava:objs.cava.base, pilha:objs.pilha.base},
@@ -11760,7 +11895,7 @@ function carregaEstado(){
       objs[b.k]={base:b.base, anc:b.anc||null, design:null, erro:null,
                  bermas:b.bermas||{}, ovMeta:null, prm:b.prm||null, z0:b.z0||0,
                  paiDe:b.paiDe||null, comoPe:!!b.comoPe, comoCrista:!!b.comoCrista,
-                 retornos:b.retornos||[], solto:b.solto?1:0};
+                 retornos:b.retornos||[], solto:b.solto===2?2:b.solto?1:0, presa:b.solto===2?b.presa||null:null};
     }
     objs.cava.prm  = okV ? (st.prmCava||null)  : null;
     objs.pilha.prm = okV ? (st.prmPilha||null) : null;
@@ -12431,21 +12566,14 @@ function desenhaObjeto(k){
   }
   // pontos de RETORNO marcados pelo usuário
   // (o marcador fica NO GANCHO — é no fim do lance que a rampa vira; sem gancho, fica no ponto marcado)
-  const retornosVisiveis=[...(o.retornos||[]).map((t,i)=>({t,i,id:null})),
-    ...(o.bermas?._rampas?.itens||[]).flatMap(r=>(r.retornos||[]).map((t,i)=>({t,i,id:r.id})))];
-  if(retornosVisiveis.length){
-    retornosVisiveis.forEach(({t,i:indice,id},i)=>{
-      const gancho=o.design.corredores.find(c=>c.gancho && c.indiceDoRetorno===indice && (id==null ? c.idPartida==null : c.idPartida===id)) ||
-        (id==null ? null : o.design.corredores.find(c=>c.gancho && c.indiceDoRetorno===indice && c.idPartida==null && !(o.retornos||[]).length));
-      if(o.bermas?._semRampa?.length && !gancho || gancho && !naFatia(cotaAbsolutaDoDesign(gancho.zIni)))return;
-      const onde=gancho?.centroCirc || t, [sx,sy]=W2S(onde.x,onde.y);
-      ctx.setLineDash([]);
-      ctx.fillStyle="rgba(246,244,238,0.92)";
-      ctx.beginPath(); ctx.arc(sx,sy,9,0,7); ctx.fill();
-      ctx.strokeStyle=cor.rampaS; ctx.lineWidth=2;
-      ctx.beginPath(); ctx.arc(sx,sy,9,0,7); ctx.stroke();
-      rotuloHalo("\u21ba"+(retornosVisiveis.length>1?(i+1):""), sx, sy+4, cor.rampaS, 12);
-    });
+  for(const r of retornosNaTela(k)){
+    const [sx,sy]=W2S(r.onde.x,r.onde.y);
+    ctx.setLineDash([]);
+    ctx.fillStyle="rgba(246,244,238,0.92)";
+    ctx.beginPath(); ctx.arc(sx,sy,9,0,7); ctx.fill();
+    ctx.strokeStyle=cor.rampaS; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.arc(sx,sy,9,0,7); ctx.stroke();
+    rotuloHalo("\u21ba"+r.n, sx, sy+4, cor.rampaS, 12);
   }
   // curvas fechadas demais para a frota: anel vermelho no ponto e o raio ao lado
   const agudas=(o.design.curvasAgudas||[]).filter(q=>naFatia(cotaAbsolutaDoDesign(q.z)));
@@ -12664,6 +12792,7 @@ function desenhaCenaCava(){
     // o ❄ riscado de cada linha congelada, por cima de tudo (ver "DESCONGELAR À VISTA")
     desenhaBotoesDeDescongelar();
   }
+  if(!previaAtiva) desenhaRetornoSelecionado();
   atualizaBotaoDescongelar();
   // polilinha em digitalização
   if(desenho && desenho.pts.length){
@@ -12810,7 +12939,7 @@ const DICAS={
   editar:"Arraste um vértice para movê-lo. Dois cliques ou toques no vértice apagam o ponto. O + insere um vértice. Para deslocar um limite congelado ou novo, arraste pelo segmento. Ctrl+Z desfaz.",
   rampa:"toque em qualquer ponto de um pé da DCE ou de uma crista da cava ou sobre uma pista para iniciar uma rampa; iniciada a rampa, a ferramenta volta para Editar (para outra rampa, toque de novo nesta ferramenta). Para criar outra no mesmo marcador, mantenha pressionado. Para mover uma partida, toque no R e depois na linha",
   apagarRampa:"Toque na pista para apagar a rampa até as linhas congeladas mais próximas. Sem linha intermediária congelada, será apagada a rampa deste bloco.",
-  retorno:"toque no lance, inclusive na chegada de um trecho encerrado · ela vira no fim desse lance (gancho plano) e segue no sentido contrário · o raio do painel é o raio INTERNO da curva · toque no gancho para remover",
+  retorno:"toque no lance, inclusive na chegada de um trecho encerrado · ela vira no fim desse lance (gancho plano) e segue no sentido contrário · o raio do painel é o raio INTERNO da curva · para tirar um retorno, toque na curva e depois na lixeira",
   medir:"toque nos pontos para medir a distância · ↺ no painel Régua desfaz o último · Esc limpa · ✕ fecha a régua",
   selpoly:"clique os vértices do polígono de seleção · feche no primeiro ponto, com Enter ou duplo clique · Esc cancela",
 };
@@ -13060,6 +13189,7 @@ function terminaAcao(){
   if(maoTemp) defineMao(false);
   if(ferramenta==="selpoly" && poligonoSelecao.length>=3){ finalizaSelecaoPoligono(); return; }
   if(desenho && desenho.pts.length>=3){ fechaDesenho(); return; }
+  if(ferramenta==="editar" && retornoSel){ retornoSel=null;escondeNota();redesenha();return; }
   if(ferramenta==="editar" && sel){
     sel=null;  editando=null; ultimaEdicao="";
     if(limpaJuntasNovas()) regen();
@@ -13072,6 +13202,7 @@ function defineTool(t){
   if(maoTemp){ maoTemp=false; const b=$("b_mao"); if(b){ b.classList.remove("on"); b.setAttribute("aria-pressed","false"); } }
   if(editando || arrasto)cancelaArrasteCava();
   if(t!=="editar")modoLinha=null;
+  retornoSel=null;
   partidaParaMover=null;gestoPartida=null;
   ferramenta=t; encaixeMarca=null; pinturaDoEncaixe=false;
   if(t!=="editar") escondeNota();
@@ -13328,6 +13459,7 @@ function verticeSobBotao(e){
   if(!an?.[sel.idx] || ambosLadosFixos())return false;
   return alcasDoAnel(sel.alvo,plano?plano.anda:sel.idx,!!plano).some(p=>{const [x,y]=W2S(p.x,p.y);return Math.hypot(e.offsetX-x,e.offsetY-y)<(plano?17:10);});
 }
+const inicioDoToque=e=>({offsetX:e.offsetX,offsetY:e.offsetY,clientX:e.clientX,clientY:e.clientY,pointerId:e.pointerId,pointerType:e.pointerType,button:0,buttons:1,isPrimary:e.isPrimary,timeStamp:e.timeStamp});
 function pegaPorBaixoDoBotao(ed){
   editando=null;aoPressionar(ed.inicio,true);
   if(editando)return true;
@@ -13371,25 +13503,30 @@ function aoPressionar(e,semBotoes){
     cv.setPointerCapture(e.pointerId);
   }else if(ferramenta==="retorno"){
     /* RETORNO (20/12/2026): toca-se no LANCE em que a rampa deve retornar. Ela vira no fim desse lance, no
-       patamar da bancada, e dali para cima (para baixo, na cava) segue no sentido contrário. Tocar no gancho —
-       ou de novo no ponto marcado — remove o retorno. Vale para a rampa principal e para cada rota (R1, R2…).
+       patamar da bancada, e dali para cima (para baixo, na cava) segue no sentido contrário. Tocar no gancho, no ↺,
+       ou de novo no lance que já vira, seleciona o retorno, e a lixeira o tira. Vale para a rampa principal e para cada
+       rota (R1, R2…).
        (o lance de volta passa ao lado da marca do anterior: tocar nele marca nele, não tira o retorno do outro;
        com o desenho visto de longe, 14 px cobriam o lance inteiro: a marca vale até 15 m) */
-    const hit=lanceDoRetorno(rampaNoPonto(q,foiToque(e)?15:9),q),o=hit && objs[hit.k],rota=o?.bermas?._rampas?.itens.find(r=>r.id===hit.c.idPartida);
+    const lixo=lixeiraDoRetorno();
+    if(lixo && Math.hypot(e.offsetX-lixo.x,e.offsetY-lixo.y)<=17){apagaRetorno();return;}
+    if(retornoSel){retornoSel=null;escondeNota();redesenha();}
+    const pista=rampaNoPonto(q,foiToque(e)?15:9);
+    if(!(pista?.dentro && !pista.c.gancho) && selecionaRetorno(retornoDaMarcaNaTela(e)?.r))return;
+    const hit=lanceDoRetorno(pista,q),o=hit && objs[hit.k],rota=o?.bermas?._rampas?.itens.find(r=>r.id===hit.c.idPartida);
     if(alternaRetornoNaChegada(hit))return;
     if(hit && (rota || hit.c.idPartida==null)){
-      const pontos=rota ? (rota.retornos??=[]) : (o.retornos??=[]), nome=rota ? ' de R'+rota.id : '';
-      let i=hit.c.gancho && pontos[hit.c.indiceDoRetorno] ? hit.c.indiceDoRetorno : -1;
-      if(i<0) i=pontos.findIndex((p,j)=>Math.hypot(p.x-q.x,p.y-q.y)<Math.min(14/escala,15) && lanceDaMarca(o.design,{i:j,id:rota?rota.id:null})?.c===hit.c);
-      if(i>=0){ marcaHistorico(); if(rota) o.idPartidaAtiva=rota.id;
-        const l=lanceDaMarca(o.design,{i,id:rota?rota.id:null}),r=l?marcaRetornoNoLance(hit.k,rota?rota.id:null,l.c,q,i):(pontos.splice(i,1),regen(),{sairam:[]});
-        mostraNota('Retorno'+nome+' removido.'+sairamRetornos(r.sairam),r.sairam.length>0,r.sairam.length?12000:0); return; }
-      if(jaViraNoFim(hit)){ mostraNota('A rampa já vira no fim deste lance. Para tirar o retorno, toque na curva.'); return; }
+      const nome=rota ? ' de R'+rota.id : '';
+      const C=o.design.corredores.filter(c=>(c.idPartida??null)===(hit.c.idPartida??null));
+      if(selecionaRetorno(hit.c.gancho?retornoDaCurva(hit.k,hit.c):jaViraNoFim(hit)?retornoDaCurva(hit.k,C[C.indexOf(hit.c)+1]):null))return;
+      if(jaViraNoFim(hit)){mostraNota('A rampa já vira no fim deste lance.');return;}      // a curva está fora da fatia de cotas à vista
       const refazer=histRedo.slice(),lanceTocado=o.design.corredores.indexOf(hit.c);marcaHistorico();
       if(rota) o.idPartidaAtiva=rota.id;
       let r=marcaRetornoNoLance(hit.k, rota?rota.id:null, hit.c, q);
       if(r.bloco){const id=rota?rota.id:null,j=lanceTocado;r=retornoDescongelandoOBloco(hit.k,id,objs[hit.k].design.corredores[j],q,r);}
       if(r.ok){
+        const id=rota?rota.id:null,nova=marcasDasRampas(o).find(x=>x.id===id && lanceDaMarca(o.design,x)?.ordem===r.ordem);
+        if(nova)lembraRetorno({k:hit.k,id,i:nova.i,chegada:false});
         mostraNota('Retorno'+nome+' marcado: a rampa vira no fim deste lance e segue no sentido contrário.'+(r.raio ? '<br>'+r.raio : '')+
           (r.descongelou?'<br>A linha da cota '+r.descongelou+' m foi descongelada e o bloco seguinte acompanha.':'')+
           avisoDoRetorno(r.aviso)+
@@ -13437,11 +13574,17 @@ function aoPressionar(e,semBotoes){
     // ESCOLHER UMA LINHA, não para editar: pular a pegada de vértice (senão o
     // clique agarrava o vértice da linha solta e nunca chegava na seleção).
     const escolhendoLinha = !!modoLinha;
+    const lixo=escolhendoLinha || semBotoes ? null : lixeiraDoRetorno();
+    if(lixo && Math.hypot(e.offsetX-lixo.x,e.offsetY-lixo.y)<=17){      // com um vértice por baixo, só ao soltar sem ter arrastado
+      if(verticeSobBotao(e))iniciaGesto({tipo:"floco",acao:apagaRetorno,inicio:inicioDoToque(e)},e);else apagaRetorno();
+      return;
+    }
+    if(retornoSel){retornoSel=null;escondeNota();redesenha();}
     // os dois ❄ da string selecionada (lado congelado) ganham de qualquer outra pegada
     if(sel && !escolhendoLinha && !semBotoes){
       const B=botoesDeLado();
       if(B){
-        const inicio={offsetX:e.offsetX,offsetY:e.offsetY,clientX:e.clientX,clientY:e.clientY,pointerId:e.pointerId,pointerType:e.pointerType,button:0,buttons:1,isPrimary:e.isPrimary,timeStamp:e.timeStamp},
+        const inicio=inicioDoToque(e),
           // ✂, ⊙ e lixeira agem ao tocar; com um vértice por baixo, só ao soltar sem ter arrastado
           aciona=acao=>verticeSobBotao(e)?iniciaGesto({tipo:"floco",acao,inicio},e):acao();
         for(const lado of ["fora","dentro"]){
@@ -13620,6 +13763,11 @@ function aoPressionar(e,semBotoes){
         const d=distAoAnel(a.P, q)*escala;
         if(d<(escolhendoLinha && foiToque(e)?14:8) && (!melS||d<melS.d-(melS.alvo===blocoAtivo?0.25:0))) melS={alvo:k, idx:i, d};
       });
+    }
+    // a curva do retorno: pelo ↺, ou pelo meio da pista quando nenhuma linha está mais perto do toque
+    if(!escolhendoLinha){
+      const r=rampaNoPonto(q,0),marca=retornoDaMarcaNaTela(e),g=marca && (marca.d<=9 || !melS)?marca.r:(r?.dentro && r.c.gancho && rampaVisivel(r.k) && naFatia(cotaAbsolutaDoDesign(r.c.zIni)) && !(melS && melS.d<=r.eixo) ? retornoDaCurva(r.k,r.c) : null);
+      if(g){sel=null;if(limpaJuntasNovas()) regen();selecionaRetorno({...g,c:g.c && ganchoDoRetorno(g)});return;}
     }
     sel = melS ? {alvo:melS.alvo, idx:melS.idx, toque:{x:q.x,y:q.y}} : null;
     if(limpaJuntasNovas()) regen();
@@ -14071,8 +14219,10 @@ document.addEventListener("keydown", e=>{
       if(medPts.length){ medPts=[]; avisaMedicao(); atualizaDicaMedicao(); redesenha(); }
       e.preventDefault(); return;
     }
+    if(retornoSel){ retornoSel=null;escondeNota();redesenha();e.preventDefault();return; }
     desenho=null;poligonoSelecao=[]; defineTool("mover");
   }
+  else if((e.key==="Delete"||e.key==="Backspace") && lixeiraDoRetorno()){ apagaRetorno();e.preventDefault(); }
   else if(e.key==="Backspace" && ferramenta==="medir" && medPts.length){
     medPts.pop(); avisaMedicao(); atualizaDicaMedicao(); redesenha(); e.preventDefault();
   }
