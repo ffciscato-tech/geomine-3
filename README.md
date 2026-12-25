@@ -2007,8 +2007,8 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   **raio interno** da curva (a borda de fora tem esse raio mais a largura da
   rampa); qualquer valor serve — abaixo da metade do espaço entre as duas
   pernas (a berma) vale essa metade, e o aviso diz o raio usado; (4) vários
-  retornos fazem zigue-zague, um por lance; no último lance não há retorno ("é
-  o último lance da rampa: não há bancada depois dele"); quando não cabe, a
+  retornos fazem zigue-zague, um por lance; no último lance a curva fica na chegada, para o
+  bloco seguinte; quando não cabe, a
   marca não fica e a nota diz o motivo; (5) tocar no gancho seleciona o
   retorno, e a lixeira ao lado dele o tira (ver o item seguinte);
   (6) no começo da rampa de baixo a linha do retorno abre em reta, com o
@@ -2035,8 +2035,13 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   depois tira outro retorno, e a nota diz qual. O bloco que um retorno descongelou
   fica com `solto: 2` e guarda em `presa` o contorno que tinha (no projeto, `sl: 2`
   e `pr`): tirado o retorno, ele volta a ficar congelado ali
-  (`recongelaOBlocoDoRetorno`). A marca sem curva também se tira. Na ferramenta
-  Editar, a linha mais perto do toque que o meio da pista continua ganhando da
+  (`recongelaOBlocoDoRetorno`). **Marca que ficou sem retorno não aparece** (pedido
+  de 25/12/2026: "onde tem retorno marcado e não existe o retorno, eles não devem
+  ficar aparecendo"): `retornosNaTela` só devolve os retornos que têm curva no
+  desenho, com a numeração contada entre eles, e o painel não mostra o aviso "fora
+  do alcance da rampa" dessas marcas. Elas continuam no projeto e voltam com o
+  retorno se a rampa voltar àquele lance. Na ferramenta Retorno, tocar onde não há
+  lance para virar não deixa marca. Na ferramenta Editar, a linha mais perto do toque que o meio da pista continua ganhando da
   curva. Teste em `mining/cava2/cava-retorno-lixeira.browser.test.cjs`.
 - **Na aba Cava, a berma nunca sai mais estreita que a do projeto, e descongelar
   refaz todas as linhas ou nenhuma.** Pedidos de 25/12/2026, prints IMG_1189 a
@@ -2061,6 +2066,56 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   que começa um lance também deixou de fazer um dente (`peNaPartidaSeguinte`).
   Não volte a aplicar parte de uma edição ao descongelar. Teste em
   `mining/cava2/cava-berma-inteira.browser.test.cjs`.
+- **Na aba Cava, puxar de novo o mesmo vértice nunca o leva para trás.** O segundo
+  arrasto é refeito a partir da forma de antes do primeiro (assim voltar o vértice
+  devolve exatamente as linhas de antes). Num desenho com a rampa apertada esse
+  caminho parava a 1,6 m da origem, e o vértice, que estava a 45 m dela, saltava
+  para trás ou era recusado como "talude mais íngreme". Quando a origem leva menos
+  longe do que o vértice já está, o arrasto parte da posição em que ele está
+  (`arrastaEdicaoLivre`, `arrastaDaqui`), também na prévia. Teste:
+  `mining/cava2/cava-vertice-nao-volta.browser.test.cjs`.
+- **Na aba Cava, a berma tem sempre a largura do projeto; só muda onde a pessoa
+  arrasta à mão o pé ou a crista dela, e a rampa começa sempre onde a pessoa
+  tocou.** Pedido de 25/12/2026: "as bermas sempre têm que respeitar a largura de
+  projeto, salvo quando eu arrastar manualmente o pé ou a crista de uma berma" e
+  "a rampa deve começar sempre onde eu clico". O começo da rampa **não** é
+  levado para a interseção com o terreno: ela pode começar enterrada. O que mudou
+  no traçado: (1) atrás da saída de um retorno a linha é paralela à de fora em
+  todo o contorno (a berma abria até 13 m por 50 m); (2) o patamar entre dois
+  lances guarda a berma inteira também num canto do contorno
+  (`saidaComPatamar`); (3) quando a crista recua para o talude ao lado da pista
+  não passar do ângulo, o pé que faz par com ela anda junto, e a crista de cima
+  atrás dele (`bermasNaParalela`, seguido de `abreFacesFechadas`); (4) o degrau pequeno na saída do retorno some só se tiver
+  altura de verdade (`semDente`: um "dente" de 4 cm girava a linha e o passe
+  final deixava de reconhecê-la como paralela); (5) uma linha gravada espremida
+  contra a vizinha, sem nada congelado ao lado, volta à receita no primeiro
+  arrasto (`linhasDaTela`, `bermaForaDaMedida`); (6) a linha do retorno tem dois
+  traçados possíveis no começo da rampa de baixo (o degrau ou a reta das linhas de
+  fora) e fica o que deixa menos berma fora da largura (`geraDesignComRetorno`,
+  `retaDoRetorno`); (7) o pé do patamar em cima de uma dobra guarda a berma até a
+  quina da crista (`patamarNaDobra`); (8) na chegada de cada lance o pé não
+  encosta mais na crista: `ligaPesEntreLances`, que leva o degrau da linha de
+  dentro para a partida do lance seguinte, só valia na pilha com a rampa começada
+  numa linha, e passou a valer também na rampa do painel que entra de fora do
+  limite e em toda cava (eram 0,14 a 0,30 m em toda a largura da pista). O
+  lance não sai mais em cima de um canto, onde a pista giraria parada já subindo ou
+  descendo e o talude ao lado dela passaria do ângulo (`saidaComPatamar`); quando a
+  saída anda para depois do canto, a pista parte reta, sem copiar a direção da
+  chegada do lance anterior, que ficou do outro lado dele. A linha do fundo da
+  última bancada que a rampa espreme até se cruzar sai do desenho, com o aviso de
+  que a última bancada não cabe mais. O bloco de continuação perde o lance que saía da linha, e
+  por isso nasce da linha de antes desse patamar (`semOPatamar`), senão a rampa
+  dele começava em cima do recorte. Só num caso a berma do retorno abre, com
+  aviso: a rampa do painel que entra de fora do limite e, depois do retorno, passa
+  por cima do próprio começo; com a largura do projeto a pista dobraria 90° ali
+  (`semRetaExterna`). Uma curva comum, em que a borda de dentro só encurta o caminho,
+  não abre a berma: fica o aviso da curva. Desenho gravado antes disso com
+  linha **congelada** conserva o traçado antigo até ser descongelado
+  (`bermas._emenda`: 1 = antigo, 2 = novo; `emendaNova`), senão a linha congelada
+  andaria. Sobra conhecida: com dois retornos, onde uma rampa passa por cima da
+  saída do outro retorno, um pé pode ficar com um bico (berma de até 16 m por
+  30 m), igual ao que já acontecia. Teste em
+  `mining/cava2/cava-berma-na-largura.browser.test.cjs`.
 - **Na aba Cava, mover um vértice não muda o talude nem a berma: a reta de
   concordância atrás da saída de uma rota é uma só.** Pedido de 20/12/2026,
   prints IMG_1053 e IMG_1054 (DCE 13, 8 bancadas de 10 m a 33°, berma de 5 m,
@@ -2668,8 +2723,25 @@ mapa, sobre uma linha de fluxo ou em qualquer ponto do MDT.
     `app.css`).
   - **Salvar nunca vira download** (reforçado pelo usuário em 14/11/2026:
     "como no Word, no AutoCAD, no QGIS"). Se o Drive falhar, o Salvar avisa o
-    motivo e as alterações continuam em tela; a única saída por download é o
-    comando explícito **Baixar cópia do projeto**, na busca de comandos.
+    motivo e as alterações continuam em tela; só saem por download o comando
+    explícito **Baixar cópia do projeto**, na busca de comandos, e o
+    **Salvar Como › Neste iPad**, que a pessoa escolhe (abaixo).
+  - **Salvar Como pergunta o destino** (25/12/2026: "a opção de salvar como tem
+    que ter a opção também de salvar no computador ou no iPad"). Com a conta do
+    Google ligada, a janela **Salvar como** (a mesma das imagens,
+    `GeoMineProjectOpenSource.open({imagem:{titulo,aparelho,…}})`) oferece
+    **Google Drive** ou **Neste computador / Neste iPad**; o Salvar simples não
+    pergunta nada, e sem conta ligada tudo segue como antes. O que muda por
+    aparelho (`alagis-130-gravacao-por-partes.js`):
+    - *Computador (Chrome/Edge):* a caixa do sistema escolhe a pasta e o nome; o
+      projeto em tela passa a ser esse arquivo e os próximos Salvar gravam nele.
+    - *iPad, e navegador sem essa caixa:* o navegador não regrava arquivo local.
+      O GeoMine prepara a cópia e abre **Guardar no iPad** (`entregaNoAparelho`):
+      nome, **Escolher a pasta…** (folha do sistema, "Salvar em Arquivos") ou
+      **Guardar em Downloads**. O projeto em tela continua ligado ao arquivo de
+      onde veio, com as alterações ainda por salvar, e a cópia leva outro
+      `projectFileBranch`, para o Salvar dela nunca cair em cima do original.
+    Conferido por `salvar-como-destino.browser.test.cjs`.
   - Projeto novo (que não veio de um arquivo): o primeiro Salvar pede a pasta
     do Drive e o nome; os seguintes gravam nesse arquivo.
   - Nada de perguntas no caminho: o Salvar no Drive não pede "pasta de

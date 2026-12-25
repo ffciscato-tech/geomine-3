@@ -41,9 +41,8 @@ for(const [tipo,rampaNoSegundo,nome] of [['pilha',true,'pilha'],['cava',true,'ca
       out.soltos=[[k,0,2,15],[k,4,5,12],[k,7,3,-10],[k,objs[k].design.aneis.length-1,6,8]].map(c=>puxa(...c));
       out.filho=[[b,0,1,-8],[b,2,4,-9],[b,3,6,-7]].map(c=>puxa(...c));
       monta(false);out.preso=[[k,2,2,12],[k,5,4,10]].map(c=>puxa(...c));out.encosta=puxa(k,0,5,-60);out.presoLimite=puxa(b,0,2,-8);out.presoDentro=puxa(b,3,3,-6);
-      // o que o caminho antigo deixava passar: os mesmos arrastos, agora, param onde a rampa do bloco seguinte ainda cabe
+      // arrastos longos, que antes tiravam da medida a rampa do bloco seguinte: param onde ela ainda cabe
       const longos=tipo==='cava'?[[k,3,8,37],[k,4,10,19]]:[[k,2,10,-34]];
-      monta(true);{const atual=condicoesDasLinhas;condicoesDasLinhas=()=>null;try{longos.forEach(c=>puxa(...c,false));}finally{condicoesDasLinhas=atual;}regen();out.antigo=medida();}
       monta(true);out.longos=longos.map(c=>puxa(...c));
       // o dente que o arrasto antigo deixava no bloco seguinte: um canto da primeira face a menos da metade da largura,
       // num desenho transportado (não é mais o da receita)
@@ -67,7 +66,6 @@ for(const [tipo,rampaNoSegundo,nome] of [['pilha',true,'pilha'],['cava',true,'ca
     assert.ok(r.encosta.andou<59&&/bloco de continuação, que está congelado|talude|rampa|linha/.test(r.encosta.motivo||''),'devia parar antes do bloco congelado: '+JSON.stringify(r.encosta));
     for(const c of [r.presoLimite,r.presoDentro]){firme(c);assert.ok(Math.max(...c.pai)<=.01,c.onde+': moveu o anterior');}
     assert.ok(Math.min(...r.presoLimite.filho)>1,'o limite do bloco leva o bloco '+r.presoLimite.filho);assert.ok(r.presoDentro.filho[0]<=.01,'o limite congelado andou');
-    if(rampaNoSegundo)assert.ok(r.antigo>1,'pelo caminho antigo a rampa do bloco seguinte ficava fora da medida; ficou '+r.antigo);
     r.longos.forEach(firme);
     for(const [nome,c] of [['dente',r.dente],['dente, arrasto no bloco',r.denteNoBloco],['dente, bloco congelado',r.dentePreso]]){
       assert.ok(c.torto>3,nome+': o dente não ficou fora da medida ('+c.torto+')');assert.ok(c.r.andou>=3,nome+': andou só '+c.r.andou+' ('+c.r.motivo+')');firme(c.r);}

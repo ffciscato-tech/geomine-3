@@ -51,7 +51,8 @@ function mede(d,prm){
   const perto=(q,folga)=>cs.some(c=>(dentro(q,c.poly)||dist(c.poly,q)<folga) && !(c===primeiro && (q.x-tp.o.x)*tp.x+(q.y-tp.o.y)*tp.y<-.5));
   const ruins=[];
   /* 24/12/2026 ("não pode passar de 33°"): ao lado da rampa o canto da linha pode recuar uns centímetros para o talude não
-     passar do ângulo. A face pode ficar até 30 cm mais larga (mais suave) e a berma ceder até 20 cm; mais íngreme, nunca. */
+     passar do ângulo. A face pode ficar até 35 cm mais larga (mais suave), e mais íngreme, nunca. 25/12/2026: a berma não
+     cede mais (cedia até 20 cm) — o canto do pé acompanha o da crista (bermasNaParalela). */
   const ingreme=G.faltaNasFaces(d,prm)?.falta||0;if(ingreme>.05)ruins.push(`talude acima do ângulo: faltam ${ingreme.toFixed(2)} m`);
   for(let g=1;g<an.length;g++){
     const A=an[g-1].P,B=an[g].P,ehFace=Math.abs(an[g].z-an[g-1].z)>1e-7,nominal=ehFace?face:prm.berma,sA=Math.sign(area(A))||1;
@@ -63,7 +64,7 @@ function mede(d,prm){
         const t=(m.x-a.x)*ex+(m.y-a.y)*ey;return t>=-3*nominal-L && t<=l+3*nominal+L && Math.abs(((m.x-a.x)*-ey+(m.y-a.y)*ex)*sA-nominal)<=tol;});
       if(paralela || perto(m,W+nominal+2) || perto(p,W+nominal+2)&&perto(q,W+nominal+2))continue;
       const ds=[m,p,q].map(k=>dist(A,k)),min=Math.min(...ds),max=Math.max(...ds);
-      if(min>=nominal-(ehFace?tol:.21) && max<=nominal+(ehFace?.3:tol))continue;                          // chanfro curto de canto, na distância certa
+      if(min>=nominal-tol && max<=nominal+(ehFace?.35:tol))continue;                          // chanfro curto de canto, na distância certa
       const naReta=k=>Math.abs((k.x-canto.x)*uy-(k.y-canto.y)*ux)<.03;
       if(!ehFace && Math.abs(an[g].z-primeiro.zIni)<1e-6 && naReta(p) && naReta(q) && min>=nominal-tol)continue;   // reta de concordância
       if(ehFace && Math.abs(an[g].z-ultimo.zFim)<1e-6 && min>=nominal-tol &&

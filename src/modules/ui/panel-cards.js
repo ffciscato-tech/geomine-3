@@ -248,7 +248,7 @@ function propertyCards(modal){
 function enhance(panel){
  if(!panel?.isConnected)return;
  // Painéis com cards escritos à mão no template: só a numeração é comum.
- if(panel.id==='featureStyleModal'||panel.id==='gmMissingOriginals'||panel.id==='secBacia'||panel.id==='secHydraulicStairs'||panel.id==='secCivil')return;
+ if(panel.id==='featureStyleModal'||panel.id==='gmMissingOriginals'||panel.id==='gmProjetoNoAparelho'||panel.id==='secBacia'||panel.id==='secHydraulicStairs'||panel.id==='secCivil')return;
  if(panel.matches('.modal-bg')){
   if(panel.querySelector('.gmp')){propertyCards(panel);return;}
   const body=panel.querySelector('.modal-b')||panel.querySelector(':scope>.modal');

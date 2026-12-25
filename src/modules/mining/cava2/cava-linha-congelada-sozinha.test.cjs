@@ -19,7 +19,9 @@ test('Cava: linha congelada anda sozinha, descongelar refaz as outras e o talude
       const k='pilha',A=window.__api,o=()=>objs[k],liga=document.getElementById('pilha_rampa_on');
       o().base=[[0,0],[150,-25],[310,-10],[450,40],[540,150],[560,290],[480,400],[330,450],[170,440],[40,380],[-40,260],[-50,110]].map(q=>({x:1000+q[0],y:2000+q[1]}));o().anc=null;
       liga.checked=true;liga.dispatchEvent(new Event('change',{bubbles:true}));A.blocoAtivo=k;regen();
-      const p=parametrosDe(k),L0=o().design.aneis.at(-3).P,a=L0[0],b=L0[1];
+      const p=parametrosDe(k),L0=o().design.aneis.at(-3).P,lado=(u,v)=>Math.hypot(v.x-u.x,v.y-u.y),
+        // o começo da rampa fica no lado de baixo, sempre no mesmo lugar (o primeiro lado da linha muda com o patamar da rampa do painel)
+        a=L0.reduce((m,q)=>lado(q,{x:1100.2,y:2002.9})<lado(m,{x:1100.2,y:2002.9})?q:m),b={x:a.x+50.8,y:a.y-8.6};
       o().bermas={_rampas:{principal:false,itens:[{id:1,g:2,ponto:{x:a.x+(b.x-a.x)*.4,y:a.y+(b.y-a.y)*.4},opcoes:{rampaL:p.rampaL,rampaG:p.rampaG,raioMin:p.raioMin,dir:p.dir}}],proxima:2}};regen();
       const linhas=()=>o().design.aneis.map(q=>q.P.map(v=>({x:v.x,y:v.y}))),nuas=()=>o().design.aneis.map(q=>linhaSemRampa(q).map(v=>({x:v.x,y:v.y}))),dv=(X,Y)=>{let m=0;for(const q of X)m=Math.max(m,distAoAnel(Y,q));for(const q of Y)m=Math.max(m,distAoAnel(X,q));return m;};
       const andam=(X,Y)=>X.map((q,i)=>dv(q,Y[i])>.02?i:-1).filter(i=>i>=0),centro=()=>o().design.corredores.map(c=>c.centro.map(q=>({x:q.x,y:q.y})));

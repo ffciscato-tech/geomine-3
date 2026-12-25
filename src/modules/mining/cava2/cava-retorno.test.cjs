@@ -78,7 +78,8 @@ test('um retorno: a rampa vira no fim do lance marcado e segue no sentido contr�
     // (na rampa do painel o fim de cada lance já encosta na linha de cima, com ou sem retorno: só conta o que for novo)
     const jaHavia=new Set(afastamentos(d0,prm));
     assert.deepEqual(afastamentos(d,prm).filter(s=>!jaHavia.has(s)),[],rot);
-    assert.equal(semCantos(d).join(' | '),'',rot+': sem aviso');
+    // (a rampa do painel entra de fora do limite: de volta por cima do próprio começo ela passa reta, e a berma do retorno abre ali, com aviso)
+    assert.equal(semCantos(d).filter(s=>modo!=='principal' || !s.startsWith('a berma do retorno fica mais larga')).join(' | '),'',rot+': sem aviso');
     // o patamar do retorno fica na berma daquela cota: a linha de dentro (pé, na pilha; crista, na cava) o contorna
     const z=g[0].zFim, deDentro=anelEm(d, tipo==='pilha'?'pe':'crista', z), deFora=anelEm(d, tipo==='pilha'?'crista':'pe', z);
     assert(deDentro&&deFora,rot+': linhas da cota do retorno');
@@ -124,11 +125,13 @@ test('retornos em lances seguidos: zigue-zague, um gancho por lance marcado',()=
   }
 });
 
-test('retorno marcado no último lance não é aplicado, e o aviso diz o motivo',()=>{
+// (desde 24/12/2026 a rampa vira em qualquer lance; no último, a curva fica na chegada, para o bloco seguinte)
+test('retorno marcado no último lance: a rampa vira na chegada, e os lances ficam como estavam',()=>{
   for(const modo of ['principal','rota']){
-    const d0=gera(RET,PRM,'pilha',modo,[]), ultimo=lances(d0).length-1, d=gera(RET,PRM,'pilha',modo,[toqueNo(d0,ultimo)]);
-    assert.equal(ganchos(d).length,0,modo);
-    assert((d.avisos||[]).some(s=>/retorno.*não aplicado.*último lance/.test(s)),modo+': '+(d.avisos||[]).join(' | '));
+    const d0=gera(RET,PRM,'pilha',modo,[]), ultimo=lances(d0).length-1, d=gera(RET,PRM,'pilha',modo,[toqueNo(d0,ultimo)]), g=ganchos(d);
+    assert.equal(g.length,1,modo);assert.equal(d.corredores.at(-1),g[0],modo+': depois do último lance');
+    assert(Math.abs(g[0].zIni-PRM.H)<1e-6 && Math.abs(g[0].zFim-PRM.H)<1e-6,modo+`: na cota ${g[0].zFim}`);
+    assert(!(d.avisos||[]).some(s=>/não aplicado|fora do alcance/.test(s)),modo+': '+(d.avisos||[]).join(' | '));
     assert(lances(d).every(c=>c.dir===PRM.dir),modo+': a rampa segue como estava');
   }
 });

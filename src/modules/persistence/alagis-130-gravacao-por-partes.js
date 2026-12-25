@@ -174,11 +174,92 @@ async function verificaArquivoNovo(handle,origem){
   if((await handle.getFile()).size>0)
     throw Error('Esse arquivo já existe. Escolha um nome novo para a cópia.');
 }
+/* SALVAR COMO: PRIMEIRO O DESTINO (25/12/2026: "a opção de salvar como tem que ter a opção também de salvar no computador ou
+   no iPad"). Com a conta do Google ligada, o Salvar Como ia direto para o Drive, e no iPad a cópia local só existia na busca
+   de comandos. Agora ele pergunta na mesma janela das imagens: Google Drive ou neste aparelho.
+   - Computador: a caixa do sistema escolhe a pasta e o nome, e os próximos Salvar gravam nesse arquivo.
+   - iPad e navegador sem essa caixa: não dá para regravar um arquivo local. O GeoMine prepara a cópia e a entrega (folha do
+     sistema, "Salvar em Arquivos", ou Downloads); o projeto em tela continua ligado ao arquivo de onde veio, e a cópia leva
+     outro `projectFileBranch`, para o Salvar dela nunca cair em cima do original. */
+function nomeDoAparelho(){
+  const ua=navigator.userAgent||'';
+  if(/iPhone|iPod/.test(ua))return 'iPhone';
+  if(/iPad/.test(ua)||/Mac/i.test(ua+' '+(navigator.platform||''))&&navigator.maxTouchPoints>1)return 'iPad';
+  return typeof geoMineTabletBrowser==='function'&&geoMineTabletBrowser()?'aparelho':'computador';
+}
+function escolheDestinoDoProjeto(nome,comSeletor){
+  const aparelho=nomeDoAparelho();
+  return window.GeoMineProjectOpenSource.open({imagem:{titulo:'Salvar como',nome,aparelho:'Neste '+aparelho,
+    aparelhoInfo:comSeletor?'Escolher a pasta no '+aparelho:'Guardar uma cópia no '+aparelho,
+    drive:()=>'drive',device:()=>'aparelho',cancelar:()=>null}});
+}
+/* A cópia pronta espera um toque: o sistema só abre a folha de salvar (ou o download) num toque recente, e montar um projeto
+   grande leva mais do que isso. Resolve com {como,nome}, ou null se a pessoa desistir. */
+function entregaNoAparelho(blob,nome){
+  const aparelho=nomeDoAparelho(),ext=/\.(ccmgis|geocampo|alagis)$/i;
+  const arquivo=n=>new File([blob],n,{type:'application/octet-stream'});
+  // (no Android a folha de compartilhar troca o nome e o tipo do projeto; ver download())
+  let escolhe=false;
+  try{escolhe=/^iP/.test(aparelho)&&typeof navigator.share==='function'&&navigator.canShare?.({files:[arquivo('projeto.ccmgis')]})===true;}catch(_){}
+  return new Promise(resolve=>{
+    const bg=document.createElement('div');bg.id='gmProjetoNoAparelho';bg.className='modal-bg on';bg.setAttribute('data-gm-no-dirty','');
+    bg.innerHTML='<div class="modal" role="dialog" aria-modal="true" aria-labelledby="gmProjetoNoAparelhoTitulo">'+
+      '<div class="modal-h"><b id="gmProjetoNoAparelhoTitulo"></b><div style="flex:1"></div><button type="button" class="tbtn" data-cancela aria-label="Fechar">✕</button></div>'+
+      '<div class="modal-b"><label><span>Nome da cópia</span><span class="gm-nome"><input type="text" autocomplete="off" autocapitalize="off" spellcheck="false"><span>.ccmgis</span></span></label>'+
+      '<p class="gm-erro" role="alert" hidden></p>'+
+      '<button type="button" class="tbtn gm-principal" data-como="pasta">Escolher a pasta…</button>'+
+      '<button type="button" class="tbtn" data-como="downloads">Guardar em Downloads</button>'+
+      '<p class="hint"></p></div></div>';
+    const $=s=>bg.querySelector(s),campo=$('input'),erro=$('.gm-erro'),pasta=$('[data-como="pasta"]'),baixa=$('[data-como="downloads"]');
+    $('#gmProjetoNoAparelhoTitulo').textContent='Guardar no '+aparelho;
+    campo.value=nome.replace(ext,'');
+    $('.hint').textContent='Cópia pronta: '+(blob.size<1048576?Math.max(1,Math.round(blob.size/1024))+' KB':(blob.size/1048576).toFixed(1).replace('.',',')+' MB')+'.'+
+      (escolhe?' Em “Escolher a pasta”, toque em “Salvar em Arquivos” e indique o lugar.':'');
+    if(!escolhe){pasta.remove();baixa.classList.add('gm-principal');}
+    let feito=false,ocupado=false;
+    const fim=valor=>{if(feito)return;feito=true;document.removeEventListener('keydown',teclas,true);bg.remove();resolve(valor);};
+    const avisa=texto=>{erro.textContent=texto;erro.hidden=!texto;};
+    const teclas=e=>{if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();fim(null);}};
+    const nomeCerto=()=>{
+      const n=campo.value.trim().replace(ext,'').trim();
+      if(n&&!/[<>:"/\\|?*\x00-\x1f]/.test(n)){avisa('');return n+'.ccmgis';}
+      avisa(n?'O nome não pode ter < > : " / \\ | ? *':'Escreva um nome para a cópia.');campo.focus();return '';
+    };
+    pasta.onclick=async()=>{
+      const n=nomeCerto();if(!n||ocupado)return;
+      ocupado=true;
+      try{await navigator.share({files:[arquivo(n)]});fim({como:'pasta',nome:n});}
+      catch(e){if(e?.name!=='AbortError')avisa('Não foi possível abrir a escolha da pasta. Use “Guardar em Downloads”.');}
+      finally{ocupado=false;}
+    };
+    baixa.onclick=async()=>{
+      const n=nomeCerto();if(!n||ocupado)return;
+      ocupado=true;
+      try{await download(blob,n,{reportResult:true,skipPicker:true});fim({como:'downloads',nome:n});}
+      catch(e){avisa('Não foi possível guardar a cópia: '+(e?.message||e));}
+      finally{ocupado=false;}
+    };
+    campo.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();(escolhe?pasta:baixa).click();}});
+    $('[data-cancela]').onclick=()=>fim(null);
+    document.addEventListener('keydown',teclas,true);
+    document.body.append(bg);(escolhe?pasta:baixa).focus({preventScroll:true});
+  });
+}
 window.saveProject=async function(salvarComo,opcoes){
   /* opcoes.copiaLocal: comando explícito "Baixar cópia do projeto" — a única
      forma de o projeto sair por download onde o Salvar grava no Google Drive. */
-  const copiaLocal=!!(opcoes&&opcoes.copiaLocal===true),driveExplicito=opcoes?.drive===true;
+  const copiaLocal=!!(opcoes&&opcoes.copiaLocal===true);let driveExplicito=opcoes?.drive===true;
   if(driveExplicito&&!window.GeoMineDriveSave?.available()){toast('Entre com sua conta Google para salvar o projeto no Drive.');return false;}
+  const saveTarget=window.GeoMineProjectSaveTarget;
+  const seletorDeGravacao=saveTarget?saveTarget.available():!!(window.showSaveFilePicker&&(typeof fsApiOK!=='function'||fsApiOK()));
+  let noAparelho=false;      // Salvar Como › Neste computador / Neste iPad
+  if(salvarComo===true&&!copiaLocal&&!driveExplicito&&window.GeoMineDriveSave?.available()&&window.GeoMineProjectOpenSource){
+    const nome=(S.auto&&S.auto.name)||S.currentProjectName||(S.projectMeta&&S.projectMeta.name)||'Projeto';
+    const destino=await escolheDestinoDoProjeto(typeof projectNameDisplay==='function'?projectNameDisplay(nome)||nome:nome,seletorDeGravacao);
+    if(destino==='drive')driveExplicito=true;else if(destino==='aparelho')noAparelho=true;
+    else{toast('Salvamento cancelado');return false;}
+  }
+  const entrega=noAparelho&&!seletorDeGravacao;
   if(copiaLocal)salvarComo=true;
   /* TEMPO DE CADA ETAPA NO PAINEL COMANDOS (29/11/2026: "mais de 10 minutos para um arquivo de
      200 MB"). Só mede e escreve; não muda o arquivo nem a ordem do Salvar. */
@@ -208,9 +289,9 @@ window.saveProject=async function(salvarComo,opcoes){
   const projectIdAtual=S.projectId||null,
     geracaoAtual=window.GeoMineSessionAutosave?.state?.generation;
   const donoCopia=typeof autosaveOwnerUid==='function'?autosaveOwnerUid():null;
-  const copiaNomeada=pediuSalvarComo&&!copiaLocal;
+  const copiaNomeada=pediuSalvarComo&&!copiaLocal&&!entrega;
   const ramoAtual=S.projectFileBranch||null;
-  const ramoDoArquivo=copiaNomeada?crypto.randomUUID():ramoAtual;
+  const ramoDoArquivo=copiaNomeada||entrega?crypto.randomUUID():ramoAtual;
   const chaveCopia=draftKey(projectIdAtual,ramoDoArquivo);
   const mesmoProjeto=()=> (S.projectId||null)===projectIdAtual&&
     window.GeoMineSessionAutosave?.state?.generation===geracaoAtual&&
@@ -233,8 +314,7 @@ window.saveProject=async function(salvarComo,opcoes){
   if(!salvarComo&&!await ensureRW(handleAtual,true)){
     toast('Sem permissão para atualizar '+fname+'. Autorize a escrita ou use Salvar Como.');return false;
   }
-  if(copiaNomeada)fname=nomeLocalDaCopia(base);
-  const saveTarget=window.GeoMineProjectSaveTarget;
+  if(copiaNomeada||entrega)fname=nomeLocalDaCopia(base);
   /* GRAVAÇÃO DIRETA NO GOOGLE DRIVE (drive-project-save.js)
      Sem seletor de arquivos para escrita (iPad) ou com o projeto vinculado ao
      Drive, Salvar grava em cima do arquivo original e Salvar Como cria o
@@ -242,10 +322,9 @@ window.saveProject=async function(salvarComo,opcoes){
      aqui, ainda dentro do toque. Nunca vira download: o usuário definiu que
      salvar é gravar no arquivo, como em qualquer programa de mesa. Se o Drive
      falhar, o Salvar avisa o motivo e as alterações continuam em tela. */
-  const seletorDeGravacao=saveTarget?saveTarget.available():!!(window.showSaveFilePicker&&(typeof fsApiOK!=='function'||fsApiOK()));
   let planoDrive=null,vinculoDrive=false;
   try{vinculoDrive=!!window.GeoMineDriveProject?.isSource(window.GeoMineProjectTabSession?.bindingFor?.(projectIdAtual)?.source);}catch(_){}
-  if(!copiaLocal&&!handleAtual&&window.GeoMineDriveSave?.available()&&(driveExplicito||!seletorDeGravacao||vinculoDrive||(!pediuSalvarComo&&S.projectMeta?.driveFolder?.id))){
+  if(!copiaLocal&&!noAparelho&&!handleAtual&&window.GeoMineDriveSave?.available()&&(driveExplicito||!seletorDeGravacao||vinculoDrive||(!pediuSalvarComo&&S.projectMeta?.driveFolder?.id))){
     try{
       /* No Drive o nome não precisa ser "limpo": vale o nome do projeto como a pessoa o vê. */
       planoDrive=await GeoMineDriveSave.prepare({saveAs:pediuSalvarComo||(driveExplicito&&!vinculoDrive),copyOnly:copiaNomeada,name:String(base).replace(/\.(ccmgis|geocampo|alagis)$/i,'')+'.ccmgis',projectId:projectIdAtual,branch:ramoAtual,newProjectFolder:(S.projectMeta&&S.projectMeta.driveFolder)||null});
@@ -291,10 +370,11 @@ window.saveProject=async function(salvarComo,opcoes){
     try{
       /* No Drive não existe "pasta de projeto" local: não pede pasta nem avisa
          da cópia nativa pendente — o TIFF original continua onde está. */
-      const pedePasta=!!salvarComo&&!planoDrive&&!copiaLocal;
+      // (o projeto que veio do Drive e a cópia entregue no iPad também não têm: os originais seguem onde estão)
+      const semPastaLocal=!!planoDrive||copiaLocal||entrega||noAparelho&&vinculoDrive,pedePasta=!!salvarComo&&!semPastaLocal;
       const sync=typeof projectSyncNativeSources==='function'
         ?await projectSyncNativeSources(pedePasta):await projectSyncNativeRasters(pedePasta);
-      if(sync&&!sync.ok&&!planoDrive&&!copiaLocal)
+      if(sync&&!sync.ok&&!semPastaLocal)
         toast('Projeto será salvo com a prévia interna; a cópia GeoTIFF nativa aguarda uma pasta de projeto.');
     }catch(e){ console.warn('[130] sync nativo',e); }
     etapa('conferir os rasters');
@@ -344,12 +424,12 @@ window.saveProject=async function(salvarComo,opcoes){
     if(!mesmoProjeto())throw new Error('o projeto mudou durante a preparação; salvamento cancelado');
     const imagensPerfil=await profImagensParaGravar();
     if(!mesmoProjeto())throw new Error('O projeto mudou durante a preparação das imagens.');
-    d=projectData({borrowGeometry:!!planoDrive,imagensPerfil});d.projectFileName=fname;d.projectFileBranch=ramoDoArquivo;
-    if(planoDrive){
+    d=projectData({borrowGeometry:!!planoDrive||entrega,imagensPerfil});d.projectFileName=fname;d.projectFileBranch=ramoDoArquivo;
+    if(planoDrive||entrega){      // (a cópia do iPad é montada do mesmo jeito: um item de cada vez, sem duplicar o projeto na memória)
       // Capture AND serialize in the same synchronous turn. No event/await
       // can edit borrowed geometry before it becomes an immutable Blob.
       // The uploader/recovery use only this Blob, never those live features.
-      driveSnapshot=GeoMineDriveParts.capture(d);snapshotBlob=driveSnapshot.blob;
+      const captura=GeoMineDriveParts.capture(d);snapshotBlob=captura.blob;if(planoDrive)driveSnapshot=captura;
       d={projectId:d.projectId,workCRS:d.workCRS,rasters:d.rasters.map(q=>({
         rid:q.rid,d:{nc:q.d?.nc,nr:q.d?.nr,cs:q.d?.cs,csy:q.d?.csy,xll:q.d?.xll,yll:q.d?.yll}
       }))};
@@ -365,7 +445,7 @@ window.saveProject=async function(salvarComo,opcoes){
   }
 
   const andar=b=>showLoad('Gravando… '+(b/1048576).toFixed(0)+' MB');
-  let bytes=snapshotBlob?.size||0,salvo=false;
+  let bytes=snapshotBlob?.size||0,salvo=false,entregue=false;
   try{
     if(!salvarComo){
       if(!await ensureRW(handleAtual,true)) throw new Error('permissão de escrita recusada para '+fname);
@@ -398,6 +478,14 @@ window.saveProject=async function(salvarComo,opcoes){
       return true;
     })()){
       /* gravado no destino escolhido */
+    } else if(entrega){
+      hideLoad();
+      const copia=await entregaNoAparelho(snapshotBlob,fname);
+      if(!copia){toast('Salvamento cancelado');return false;}
+      entregue=true;
+      toast((copia.como==='pasta'?'Cópia entregue para guardar no ':'Cópia enviada para Downloads, no ')+nomeDoAparelho()+': '+copia.nome+'. '+
+        (vinculoDrive?'O projeto em tela continua no arquivo do Google Drive: é nele que o Salvar grava.':'O projeto em tela continua o mesmo: use Salvar para gravar as alterações dele.'));
+      return false;      // a cópia saiu, mas as alterações do projeto em tela continuam por gravar
     } else {
       snapshotBlob=projectBlob(d);bytes=snapshotBlob.size;
       const outcome=await download(snapshotBlob,fname,{reportResult:true,skipPicker:true});
@@ -453,10 +541,12 @@ window.saveProject=async function(salvarComo,opcoes){
     }
   }finally{
     if(mesmoProjeto())S._saveTargetCell=null;
-    if(etapas.length&&etapas[etapas.length-1][0]!=='enviar ao Google Drive')etapa('gravar o arquivo');else marcaT=performance.now();
-    const copiou=await guardaCopiaManual(d,chaveCopia,donoCopia,fname,bytes,snapshotBlob);
-    etapa('cópia de recuperação no aparelho',copiou?'':'não feita');
-    relataEtapas(salvo);
+    if(!entrega){
+      if(etapas.length&&etapas[etapas.length-1][0]!=='enviar ao Google Drive')etapa('gravar o arquivo');else marcaT=performance.now();
+      const copiou=await guardaCopiaManual(d,chaveCopia,donoCopia,fname,bytes,snapshotBlob);
+      etapa('cópia de recuperação no aparelho',copiou?'':'não feita');
+    }
+    relataEtapas(salvo||entregue);
     hideLoad();
   }
   return salvo;

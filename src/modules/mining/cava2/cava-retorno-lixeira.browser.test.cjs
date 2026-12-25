@@ -7,7 +7,8 @@
      · tirado depois de salvar e reabrir, o desenho também volta, e o bloco seguinte que o retorno tinha descongelado volta a
        ficar congelado; os outros retornos ficam onde estavam;
      · tocar numa linha perto da curva continua selecionando a linha; Esc e a troca de ferramenta tiram a seleção;
-     · a marca sem curva (a rampa não vira por ela) também se tira, e o desenho não muda.
+     · a marca que ficou sem retorno (a rampa não vira mais por ela) não aparece, não responde ao toque e não avisa no painel;
+       tocar onde não há lance para virar não deixa marca (25/12/2026).
    Motor isolado no Chromium pelo Playwright; sem Playwright o teste é pulado. Só formas sintéticas. */
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 let playwright=null;try{playwright=require(process.env.GEOMINE_PLAYWRIGHT||'playwright');}catch(_){}
@@ -122,10 +123,19 @@ test('Cava: a lixeira do retorno não atrapalha a seleção de linha, e some com
     await escolhe();await em('usa','t_mover');assert.equal(await em('lixeira'),null,'outra ferramenta');await em('usa','t_editar');assert.equal(await em('lixeira'),null);
     // apagar pelo teclado
     await escolhe();await page.keyboard.press('Delete');assert.deepEqual(await em('viram','pilha'),[],'Delete tira');assert.match(await em('nota'),/^Retorno removido/);
-    // marca sem curva: no fim da rampa não há onde virar
-    const s=await page.evaluate(()=>{const p=objs.pilha.base[5];objs.pilha.retornos=[{x:p.x+400,y:p.y-400}];regen();vistaManual=true;vistaManual=false;ajustarVista();vistaManual=true;escala*=.6;redesenha();T.A=T.linhas();const r=retornosNaTela('pilha')[0];return {c:r?.c||null,...T.tela(r.onde)};});
-    assert.equal(s.c,null);await toca(s);assert.match(await em('nota'),/sem curva/);await toca(await em('lixeira'));
-    const f=await page.evaluate(()=>({n:objs.pilha.retornos.length,muda:T.afasta(T.A,T.linhas())}));assert.deepEqual(f,{n:0,muda:0});
+    // marca sem retorno (a rampa não passa mais por ela): não aparece, não responde ao toque, não conta e não avisa; continua gravada
+    const s=await page.evaluate(()=>{const p=objs.pilha.base[5],m={x:p.x+400,y:p.y-400};objs.pilha.retornos=[m];regen();vistaManual=false;ajustarVista();vistaManual=true;escala*=.6;redesenha();T.A=T.linhas();
+      return {n:retornosNaTela('pilha').length,motivo:(objs.pilha.design.avisos||[]).some(a=>/fora do alcance da rampa/.test(a)),painel:[...document.querySelectorAll('.aviso')].some(e=>/fora do alcance da rampa/.test(e.textContent)),...T.tela(m)};});
+    assert.deepEqual([s.n,s.motivo,s.painel],[0,true,false]);
+    await toca(s);assert.equal(await em('lixeira'),null);await em('usa','t_retorno');await toca(s);assert.equal(await em('lixeira'),null);await em('usa','t_editar');
+    const f=await page.evaluate(()=>({n:objs.pilha.retornos.length,muda:T.afasta(T.A,T.linhas())}));assert.deepEqual(f,{n:1,muda:0});
+    // o ↺ de um retorno que existe não conta a marca que sobrou
+    const u=await page.evaluate(()=>{const c=objs.pilha.design.corredores.filter(c=>!c.gancho)[1],q=c.centro[c.centro.length>>1];objs.pilha.retornos.push({x:q.x,y:q.y});regen();return retornosNaTela('pilha').map(r=>[r.i,r.n]);});
+    assert.deepEqual(u,[[1,'']]);
+    // tocar na linha desenhada onde a rampa não tem lance para virar não deixa marca, e a barra diz por quê
+    const w=await page.evaluate(()=>{objs.pilha.retornos=[];T.campo('pilha_rampa_on',false);regen();const p=objs.pilha.base[0],q=objs.pilha.base[1];ajustarVista();redesenha();return {h:histUndo.length,...T.tela({x:(p.x+q.x)/2,y:(p.y+q.y)/2})};});
+    await em('usa','t_retorno');await toca(w);assert.match(await em('nota'),/^Retorno não aplicado/);
+    assert.deepEqual(await page.evaluate(()=>[objs.pilha.retornos.length,histUndo.length]),[0,w.h]);
     assert.deepEqual(erros,[]);
   }finally{await browser.close();}
 });

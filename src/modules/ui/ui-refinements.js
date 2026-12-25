@@ -510,7 +510,7 @@ function open(options={}){
  if(origin?.matches('input,textarea,[contenteditable="true"]'))origin.blur();
  const bg=document.createElement('div');bg.id='gmProjectOpenSource';bg.className='modal-bg on';
  bg.innerHTML='<div class="modal" role="dialog" aria-modal="true" aria-labelledby="gmProjectOpenTitle">'+
-  '<div class="modal-h"><b id="gmProjectOpenTitle">'+(imagem?'Salvar imagem':original?'Selecionar GeoTIFF original':importing?'Importar arquivos':'Abrir projeto')+'</b><div style="flex:1"></div><button type="button" class="tbtn" data-open-cancel aria-label="Fechar">✕</button></div>'+
+  '<div class="modal-h"><b id="gmProjectOpenTitle">'+(imagem?imagem.titulo||'Salvar imagem':original?'Selecionar GeoTIFF original':importing?'Importar arquivos':'Abrir projeto')+'</b><div style="flex:1"></div><button type="button" class="tbtn" data-open-cancel aria-label="Fechar">✕</button></div>'+
   '<div class="modal-b"><button type="button" class="gm-open-source" data-open-source="drive">'+icons.drive+
    '<span><b>Google Drive</b><small id="gmProjectDriveStatus"></small></span><span aria-hidden="true" class="gm-open-arrow">›</span></button>'+
   '<button type="button" class="gm-open-source" data-open-source="device">'+icons.device+
@@ -532,7 +532,8 @@ function open(options={}){
  if(imagem){
    const corpo=bg.querySelector('.modal-b'),nome=document.createElement('strong');
    nome.className='gm-image-name';nome.textContent=imagem.nome;corpo.prepend(nome);
-   bg.querySelector('[data-open-source="device"] small').textContent='Salvar o arquivo no aparelho';
+   bg.querySelector('[data-open-source="device"] small').textContent=imagem.aparelhoInfo||'Salvar o arquivo no aparelho';
+   if(imagem.aparelho)bg.querySelector('[data-open-source="device"] b').textContent=imagem.aparelho;
    if(imagem.erro){
      const erro=document.createElement('p');erro.className='gm-image-error';erro.setAttribute('role','alert');
      erro.textContent=imagem.erro;nome.after(erro);
