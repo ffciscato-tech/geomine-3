@@ -10,6 +10,7 @@
      · o desenho gravado é estável ao regen(), com e sem a fotografia (é o que a receita gera);
      · tirar bancadas e devolver (regenerar) NÃO volta ao desenho antigo: a linha editada fica onde está;
      · puxar para cima da congelada anda só até onde a berma deixa, e a nota diz que é a congelada;
+     · junto da boca da rampa o vértice anda até onde ela ou a berma deixa, e nenhum vértice distante vai junto (25/12);
      · o que o redesenho não faz inteiro (ponto que é borda da rampa) segue para o modo de arrasto de antes;
      · sem lado congelado o arrasto continua no modo de antes (não passa pelo redesenho).
    Navegador (Chromium pelo Playwright) sobre dist/GeoMine.html — monte antes com
@@ -116,6 +117,15 @@ test('Cava: com o lado de fora congelado, o arrasto redesenha a partir da linha 
           // a linha que anda continua por dentro da congelada, e a berma que sobra entre as duas
           fora:anda.filter(v=>!W.dentroDe(fixa,v)&&W.distAoAnel(fixa,v)>1e-6).length,sobra:Math.min(...anda.map(v=>W.distAoAnel(fixa,v))),
           bermaAntes:Math.min(...L0[idx].map(v=>W.distAoAnel(L0[idx+1],v)))};}
+
+      // --- junto da boca da rampa: para onde a rampa ou a berma mandarem, e nenhum vértice distante vai junto
+      out.boca=[];
+      for(const h of [0,1])for(const d of [3,3*out.berma]){
+        A.aplicaEstado(congelado0);A.regen();
+        const X=W.alcasDoAnel('pilha',idx,true).map(q=>({x:q.x,y:q.y,si:q.si})),q=X[h],nrm=normal(q);
+        const res=W.arrastaEdicaoLivre('pilha',idx,'fora',q.si,{x:q.x,y:q.y},{x:q.x+nrm.x*d,y:q.y+nrm.y*d}),Y=linhas()[idx];
+        out.boca.push({h,d,ok:!!res.ok,andou:res.andou,longe:X.filter(v=>Math.hypot(v.x-q.x,v.y-q.y)>40).map(v=>Math.min(...Y.map(w=>Math.hypot(w.x-v.x,w.y-v.y)))).filter(m=>m>.2)});   // (o canto do pé medido da rampa se ajeita com ela: até 20 cm)
+      }
       return out;
     });
     if(process.env.MOSTRA)console.log(JSON.stringify(r));
@@ -148,6 +158,8 @@ test('Cava: com o lado de fora congelado, o arrasto redesenha a partir da linha 
     assert.ok(r.regenera.tudo<=.35,'depois de tirar e devolver bancadas o desenho mudou '+r.regenera.tudo+' m');
     assert.ok(r.regenera.doOriginal>1,'a regeneração voltou ao desenho de antes da edição');
     assert.equal(r.encosta.completo,false,'três bermas para cima da congelada não cabem');
+    for(const c of r.boca){const onde=`junto da boca da rampa (${c.h}), ${c.d} m`;assert.ok(c.ok,onde);assert.deepEqual(c.longe,[],onde+': vértice distante andou');assert.ok(c.andou>1,onde+': andou '+c.andou);}
+    assert.ok(r.boca[1].andou>3,'a rampa não para o vértice antes da berma: andou '+r.boca[1].andou);
     assert.match(r.encosta.motivo||'',/congelada/,'a nota diz que é a linha congelada: '+r.encosta.motivo);
     assert.ok(r.encosta.congelado<=1e-5,'o lado congelado mudou ao encostar');
     // (um vértice de canto anda mais que a largura da berma antes de encostar: o que vale é a linha não passar da congelada)

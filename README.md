@@ -2083,12 +2083,27 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   estava (`linhaDaSemente` com `exata`) e a crista da tela na conta do talude
   (`cristaParada`); (2) quando o vértice sozinho não cabia, a região inteira era
   movida. Agora `planejaPelaReceita` tenta primeiro o vértice só (`comUmVertice`) e
-  para no último ponto em que ele cabe, com o motivo. As congeladas e as de fora não
-  se movem; as de dentro refazem o vértice par. Só os cantos em que a rampa chega
-  andam juntos: são a própria pista. Vértice criado com a linha congelada ganha o par
-  nas outras ao descongelar (`comVerticesDaEdicao`). `cristasDaTela`, `cristaParada` e
+  para no último ponto em que ele cabe, com o motivo. Quando é a rampa que o para, a
+  busca tenta os outros caminhos do mesmo vértice antes de parar (parava em 0,5 m de
+  3,7 m junto da boca da rampa); nenhum caminho leva um lado inteiro, porque isso
+  arrastava o vértice vizinho. As congeladas e as de fora não se movem; as de dentro
+  refazem o vértice par. Só os cantos em que a rampa chega andam juntos: são a
+  própria pista. Vértice criado com a linha congelada ganha o par nas outras ao
+  descongelar (`comVerticesDaEdicao`). `cristasDaTela`, `cristaParada` e
   `cadeiasNaLinha` ficam junto do gerador porque há testes que carregam só aquele
-  trecho. Teste: `mining/cava2/cava-congelada-so-o-vertice.browser.test.cjs`.
+  trecho. Com congeladas dos dois lados, a linha gravada saía em degrau no começo da
+  pista, encostava na congelada e quase nenhum vértice saía do lugar (publicado às
+  11h51 e corrigido em seguida): `ajustaAfastamentosDasBancadas` agora refaz ali a
+  concordância com os vértices puxados no lugar (`paralelaPuxada`,
+  `soNoTrechoDaRampa`), e o pé de uma face com a crista congelada sai da própria
+  crista (`semente.presa`). O canto em que a pista deixa a linha fica parado quando se
+  puxa o vértice da ponta (`prendeCantosDaPista`), e com ele a partida da rampa. Só
+  com o vértice puxado encostado na rampa ela anda com ele, e então a passagem da
+  pista nas congeladas acompanha. `nat`, `pares` e `presa` não vão para o arquivo
+  (`comApoio`). Teste: `mining/cava2/cava-congelada-so-o-vertice.browser.test.cjs`.
+- **O talude não varia com o arrasto.** O usuário chegou a aprovar que o próprio
+  arrasto deixasse o talude mais suave e **anulou em 25/12/2026** ("pode anular"). Nunca
+  foi publicado. O talude é sempre o do projeto; o vértice para no último ponto que cabe.
 - **Na aba Cava, o bico da crista depois do retorno não trava mais o vértice agudo.**
   Pedido de 24/12/2026 (print IMG_1186). Ao puxar um vértice perto do retorno, a
   crista de cima podia nascer com uma ponta até 10 m para dentro da pista, e o
@@ -2097,8 +2112,20 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   (`faixasAoLadoDaPista`) e leva o recuo às linhas seguintes (`recuaPeloContorno`);
   só vale se nada piora. E a borda de dentro da pista guarda a largura inteira também
   na quina de um canto curto (`limpaBordaDeDentro`, passo 4; faltas de até 5 cm, que
-  são da curva medida por cordas, ficam como estão). Sobra conhecida: no vértice mais
-  agudo do desenho do print, puxando para fora, o arrasto ainda para a 2,9 m de 5 m.
+  são da curva medida por cordas, ficam como estão). Quando a curva de um lance de
+  baixo recua a linha depois que a pista de cima foi traçada, o desenho é refeito com a
+  pista medida também da linha recuada (`linhasRecuadas`): era a trava que sobrava no
+  vértice mais agudo do print, puxado para fora.
+- **Na aba Cava, a pista não faz zigue-zague no degrau do retorno.** 25/12/2026. O
+  acerto da quina acima (publicado às 11h51) fazia a pista ir e voltar em cima do
+  degrau que a linha do retorno leva para dentro, em desenhos com a rampa vinda de
+  fora do limite. O gerador só reconhecia esse caso pela inclinação perdida. Agora mede
+  também quanto a pista vai e volta (`vaiEVem`; acima de 60° é defeito): tenta primeiro
+  afastar a pista, com a berma na largura do projeto, e só se nem com os acertos finais
+  ela couber a linha do retorno abre inclinada, com o aviso (`semRetaExterna`). Sobra
+  conhecida: no desenho do print, dois arrastos para dentro param antes do dedo (4,7 e
+  2,7 m de 5 m), porque a rampa e o retorno não cabem. Teste:
+  `mining/cava2/cava-pista-lisa-no-retorno.browser.test.cjs`.
 - **Na aba Cava, a berma tem sempre a largura do projeto; só muda onde a pessoa
   arrasta à mão o pé ou a crista dela, e a rampa começa sempre onde a pessoa
   tocou.** Pedido de 25/12/2026: "as bermas sempre têm que respeitar a largura de
