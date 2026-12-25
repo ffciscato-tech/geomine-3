@@ -10238,7 +10238,7 @@ function taludesDentroDoProjeto(d,p,tipo,fixas,antesDaSaida,gravado=false){
   // (o desenho gravado que já está na medida nas faces abre exatamente como foi gravado)
   let face0=faltaNasFaces(d,p)?.falta||0;if(gravado && face0<=.05)return d;
   let pista0=rampaForaDaMedida(d,p,tipo).falta;
-  if(!gravado && emendaNova() && pista0>.35){
+  if(!gravado && emendaNova() && pista0>.08){
     const q=semBico(d,p,tipo,firmes);
     if(q!==d && (igual(q.aneis[0],d.aneis[0]) || !antesDaSaida || antesDaSaida(d,q.aneis[0].P)!==false)){d=q;face0=faltaNasFaces(d,p)?.falta||0;pista0=rampaForaDaMedida(d,p,tipo).falta;}
   }
@@ -10286,6 +10286,8 @@ function faixasAoLadoDaPista(d,p,tipo){
   const tg=Math.tan(rad(p.face)),A=d.aneis.slice().reverse(),area=a=>Math.abs(areaAssinada(a.P)),faixas=new Map();
   for(const c of d.corredores||[]){
     if(c.gancho || !(c.borda1?.length>1) || !(c.borda2?.length>1) || !c.centro?.length || Math.abs(c.zFim-c.zIni)<1e-6)continue;
+    // (o lance que vem de fora do limite não tem linha na cota em que começa: ali é o terreno, não há talude a respeitar)
+    if(![c.zIni,c.zFim].every(z=>A.some(a=>Math.abs(a.z-z)<1e-6)))continue;
     const z=tipo==='cava'?Math.min(c.zIni,c.zFim):Math.max(c.zIni,c.zFim),T=A.filter(a=>Math.abs(a.z-z)<1e-6).sort((a,b)=>area(b)-area(a))[0],g=A.indexOf(T);if(g<1)continue;
     const m=Math.min(c.borda1.length,c.borda2.length,c.centro.length);
     for(const borda of [c.borda1,c.borda2]){
