@@ -10519,6 +10519,7 @@ function reduceGridFactor(g, f){
   return {nc,nr,cs:g.cs*f, csy:(g.csy?g.csy*f:undefined), xll:g.xll,yll:g.yll,z};
 }
 function b64ToF32(b64){
+  if(b64 instanceof Float32Array)return b64;   // grade já decodificada ao abrir o projeto (project-stream.js)
   if(typeof Uint8Array.fromBase64==='function'){
     const u=Uint8Array.fromBase64(b64);if(u.byteLength%4)throw new RangeError('Grade Float32 incompleta.');return new Float32Array(u.buffer,u.byteOffset,u.byteLength/4);
   }

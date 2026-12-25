@@ -43,17 +43,25 @@ function begin(options={}){
    const f=Number.isFinite(p.loaded)&&p.total>0?p.loaded/p.total:NaN;
    phase(p.phase==='retry'?'Aguardando arquivo do Drive — tentativa '+p.attempt+'…':'Lendo arquivo do projeto…',p.phase==='retry'?NaN:f);
   };
+  // Arquivo grande: já volta interpretado, sem que o texto inteiro exista (project-stream.js). parse() o aceita assim.
+  const partes=window.GeoMineProjectStream;
+  if(partes&&window.GeoMineProjectReader&&file?.size>partes.GRANDE)
+   return wait(window.GeoMineProjectReader.read(file,{signal:controller.signal,onProgress,sink:()=>partes.sink({signal:controller.signal})}));
   if(typeof readProjectFileCompat==='function')return wait(readProjectFileCompat(file,{signal:controller.signal,onProgress}));
   if(window.GeoMineProjectReader)return wait(window.GeoMineProjectReader.read(file,{signal:controller.signal,onProgress}));
   throw Error('Leitor de projetos indisponível. Recarregue o aplicativo.');
  }
- async function parse(text){
+ // Recebe o texto, um Blob (cópias guardadas no navegador) ou o projeto que read()/o Drive já entregaram interpretado.
+ async function parse(source){
   phase('Interpretando projeto…');await pause();check();
-  const data=JSON.parse(text);
+  const partes=window.GeoMineProjectStream,blobs=typeof Blob!=='undefined';
+  const inteiro=async b=>partes?partes.parse(b,{signal:controller.signal}):JSON.parse(await b.text());
+  const data=typeof source==='string'?JSON.parse(source):blobs&&source instanceof Blob?await wait(inteiro(source)):source;
   if(data?.geoMineDrive!==1)return data;
   phase('Lendo a pasta de dados do projeto no Google Drive…');
-  const blob=await wait(window.GeoMineDriveParts.loadBlob(data,controller.signal));
-  const full=JSON.parse(await wait(blob.text()));check();
+  const progresso=p=>{try{phase('Lendo a pasta de dados do projeto no Google Drive…',p.total>0?p.loaded/p.total:NaN);}catch(_){}};
+  const full=await wait(window.GeoMineDriveParts.loadProject?window.GeoMineDriveParts.loadProject(data,controller.signal,progresso):
+   window.GeoMineDriveParts.loadBlob(data,controller.signal).then(inteiro));check();
   if((full.projectId??null)!==(data.projectId??null))throw Error('A pasta de dados pertence a outro projeto.');
   return full;
  }

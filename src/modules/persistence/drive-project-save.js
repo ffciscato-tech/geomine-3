@@ -199,6 +199,67 @@ async function loadBlob(m,signal,onProgress){
   }
   check();return new Blob(m.order.map(x=>typeof x==='string'?x:values[x]),{type:'application/octet-stream'});
 }
+/* Os bytes do projeto na ordem do índice, com cada bloco conferido, sem guardar o que já foi entregue. Faixas seguidas do
+   mesmo pacote saem num pedido só (até 8 MiB) e as duas próximas já vêm baixando. Um bloco repetido no projeto (áreas sem
+   dado, superfícies iguais) baixa uma vez e fica guardado até o último uso. */
+async function* stream(m,signal,onProgress){
+  validate(m);
+  const provider=root.GeoMineCloudProvider,owner=provider?.user?.uid;
+  if(!provider?.driveAccess)throw Error('Conecte a conta do Google Drive que tem acesso à pasta de dados deste projeto.');
+  const token=await provider.driveAccess(false),started=performance.now(),enc=new TextEncoder();
+  const check=()=>{if(signal?.aborted||provider.user?.uid!==owner)throw new DOMException('Abertura cancelada','AbortError');};
+  const total=m.blocks.reduce((n,b)=>n+b[3],0),faixas=faixasDe(m),inteiros=new Map(),filas=[],usos=new Uint32Array(m.blocks.length),repetidos=new Map();let loaded=0,proxima=0;
+  for(const p of new Set(m.blocks.map(b=>b[1]))){
+    check();const meta=await info(token,m.packs[p],signal);
+    if(meta?.appProperties?.geoMinePack!=='1'||!meta.parents?.includes(m.folder.id)||Number(meta.size)!==m.packs[p].bytes)
+      throw Error('Falta um pacote na pasta de dados do projeto. Restaure o pacote no Drive ou abra uma cópia completa.');
+  }
+  async function baixa(f){
+    const pack=m.packs[f.p];let inteiro=inteiros.get(f.p);
+    if(!inteiro){
+      const r=await must(await req(token,pack,{alt:'media'},{signal,headers:{Range:'bytes='+f.at+'-'+(f.fim-1)}}));
+      if(r.status===200){inteiro=await r.blob();if(inteiro.size!==pack.bytes)throw fail();inteiros.set(f.p,inteiro);}
+      else{const a=r.status===206?await r.arrayBuffer():null;if(a?.byteLength!==f.fim-f.at)throw fail();return new Uint8Array(a);}
+    }
+    return new Uint8Array(await inteiro.slice(f.at,f.fim).arrayBuffer());
+  }
+  for(const x of m.order)if(typeof x!=='string')usos[x]++;
+  let bytes=null,atual=null,k=0;
+  for(const x of m.order){
+    if(typeof x==='string'){if(x)yield enc.encode(x);continue;}
+    const guardado=repetidos.get(x);usos[x]--;
+    if(guardado){if(!usos[x])repetidos.delete(x);yield guardado;continue;}
+    if(!atual||k===atual.itens.length){
+      while(filas.length<3&&proxima<faixas.length){const q=baixa(faixas[proxima++]);q.catch(()=>{});filas.push(q);}
+      atual=faixas[proxima-filas.length];bytes=await filas.shift();k=0;check();
+    }
+    const [hash,,at,n]=m.blocks[x],parte=bytes.subarray(at-atual.at,at-atual.at+n);
+    if(hex(await crypto.subtle.digest('SHA-256',parte))!==hash)throw Error('Um bloco no Drive tem conteúdo diferente do que foi salvo. Confira a pasta de dados ou restaure uma versão anterior.');
+    k++;if(usos[x])repetidos.set(x,parte.slice());
+    check();loaded+=n;onProgress?.({loaded,total,elapsedMs:performance.now()-started,phase:'download'});
+    yield parte;
+  }
+  check();
+}
+function faixasDe(m){
+  const out=[],vistos=new Set();let f=null;
+  for(const x of m.order){
+    if(typeof x==='string'||vistos.has(x))continue;
+    vistos.add(x);
+    const [,p,at,n]=m.blocks[x];
+    if(!f||f.p!==p||f.fim!==at||at+n-f.at>8*MiB)out.push(f={p,at,fim:at,itens:[]});
+    f.itens.push(x);f.fim+=n;
+  }
+  return out;
+}
+/* Projeto da pasta de dados já interpretado. Depois de muitos salvamentos os blocos podem estar espalhados: se a leitura em
+   ordem pedisse faixas demais, baixa pacote a pacote (loadBlob) e interpreta por partes do mesmo jeito. */
+async function loadProject(m,signal,onProgress){
+  validate(m);const partes=root.GeoMineProjectStream;
+  if(!partes)return JSON.parse(await (await loadBlob(m,signal,onProgress)).text());
+  const total=m.blocks.reduce((n,b)=>n+b[3],0),emOrdem=faixasDe(m).length<=40+3*Math.ceil(total/(8*MiB));
+  return partes.parse(emOrdem?stream(m,signal,onProgress):await loadBlob(m,signal,onProgress),{signal});
+}
 async function commit(plan,snapshot,send,onProgress,check,phase){
   const provider=root.GeoMineCloudProvider,owner=provider.user?.uid;
   const token=await provider.driveAccess(false,{write:true});
@@ -302,7 +363,7 @@ async function commit(plan,snapshot,send,onProgress,check,phase){
     throw error;
   }
 }
-root.GeoMineDriveParts={prefix,capture,commit,loadBlob,validate};
+root.GeoMineDriveParts={prefix,capture,commit,loadBlob,loadProject,stream,validate};
 })(window);
 
 /* SALVAR O PROJETO DIRETO NO GOOGLE DRIVE

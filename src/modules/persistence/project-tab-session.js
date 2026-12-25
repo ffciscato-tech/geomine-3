@@ -310,8 +310,8 @@ async function reopen(options){
         const title=p.loaded>0?'Baixando do Drive — '+number(p.loaded/1e6)+' de '+number(p.total/1e6)+' MB · '+
           number(p.loaded*8/1e6/Math.max(p.elapsedMs/1000,.001))+' Mbps':'Aguardando dados do Drive…';
         opening.phase(title,fraction);
-      }));
-      source=download.source;text=download.text;
+      },{project:true}));
+      source=download.source;text=download.data||download.text;
       file={name:download.name,size:download.stats.bytes,lastModified:source.lastModified};
       try{cmdLog('Download do Drive: '+number(file.size/1e6)+' MB em '+number(download.stats.elapsedMs/1000)+
         ' s · média '+number(file.size*8/1e6/Math.max(download.stats.elapsedMs/1000,.001))+' Mbps.','info');}catch(_){}

@@ -9,7 +9,7 @@ const POINTER='geomine.workspace.resume.v1',VIEW='geomine.workspace.resume.view.
     (24/11/2026: "eu salvo, mas as modificações não ficam salvas"). Os blocos da serialização têm
     cerca de 128 KB, daí o número de partes. */
  MAX=400*1048576,MAX_PARTS=4000,ESPERA_GRANDE=120000;
-let ready=false,restoring=false,finding=false,busy=null,wanted=true,lastStamp='',changedAt=0,lastSaved='',savedAt=0,warning='',epoch=0,pointerQueue=Promise.resolve(),savedSnapshot=null,grande=null;
+let ready=false,restoring=false,finding=false,busy=null,wanted=true,lastStamp='',changedAt=0,lastSaved='',savedAt=0,warning='',epoch=0,pointerQueue=Promise.resolve(),savedSnapshot=null,grande=null,medido=null;
 const state=()=>root.GeoMineSessionAutosave?.state,owner=()=>root.GeoMineCloudProvider?.user?.uid||state()?.ownerUid||null,
  gen=()=>state()?.generation,has=()=>typeof hasContent==='function'&&hasContent(),parse=k=>{try{return JSON.parse(sessionStorage.getItem(k)||'null');}catch(_){return null;}},
  own=p=>p?.v===1&&p.owner===owner()&&typeof p.key==='string'&&p.key.startsWith(PREFIX+encodeURIComponent(p.owner||'offline')+':');
@@ -55,7 +55,21 @@ function view(){const q=screen();if(!q||!has())return;const v={owner:owner(),tab
 }
 function stamp(){return JSON.stringify([tabId(),owner(),S.projectId,gen(),state()?.version]);}
 function request(){wanted=true;changedAt=Date.now();}
+/* Tamanho do projeto sem serializar nada: o do arquivo aberto ou salvo por último, corrigido pelas grades e vértices que
+   entraram ou saíram desde então. Um projeto de 506 MB era gravado aqui até os 400 MB e depois apagado, logo ao abrir e a
+   cada dois minutos de edição, justo quando o iPad tem menos memória sobrando. */
+function peso(){let grades=0,vertices=0;
+ for(const r of S.rasters||[])grades+=r.d?.z?.length||0;
+ for(const l of S.layers||[])for(const f of l.features||[]){const g=f.geom;if(Array.isArray(g))vertices+=typeof g[0]?.[0]==='number'?g.length:g.reduce((n,a)=>n+(a?.length||0),0);}
+ return {grades,vertices};
+}
+function mede(bytes){medido=bytes>0?{project:S.projectId,g:gen(),bytes,...peso()}:null;}
+function naoCabe(){
+ if(!medido||medido.project!==S.projectId||medido.g!==gen()||medido.bytes<=MAX)return false;
+ const q=peso();return medido.bytes+(q.grades-medido.grades)*16/3+(q.vertices-medido.vertices)*24>MAX;
+}
 function offerSavedSnapshot(data,blob,context){
+ if(blob instanceof Blob&&context?.project===S.projectId&&context.generation===gen())mede(blob.size);
  if(blob instanceof Blob&&blob.size>MAX)grande={stamp:stamp(),at:Date.now()};
  if(!(blob instanceof Blob)||blob.size>MAX||!context||context.project!==S.projectId||
     context.generation!==gen()||context.version!==state()?.version||context.owner!==owner())return false;
@@ -72,7 +86,7 @@ async function* snapshotParts(snapshot){
  if(snapshot){for(let offset=0;offset<snapshot.size;offset+=256*1024)
   yield new Uint8Array(await snapshot.slice(offset,offset+256*1024).arrayBuffer());
  }else{
-  const data=projectData({borrowGeometry:true}),encoder=new TextEncoder();
+  const data=projectData({borrowGeometry:true,gradesSobDemanda:true}),encoder=new TextEncoder();
   for(const text of root.GeoMineImportRecovery.serializeChunks(data))yield encoder.encode(text);
  }
 }
@@ -90,8 +104,10 @@ async function write(){
  const key=PREFIX+encodeURIComponent(o||'offline')+':'+encodeURIComponent(id)+':'+crypto.randomUUID();let count=0,bytes=0,committed=false;
  try{
   check();
+  const limite=()=>Object.assign(Error('o projeto passa do limite de '+Math.round(MAX/1048576)+' MB da cópia local.'),{grande:true});
+  if(!snapshot&&naoCabe())throw limite();
   for await(const part of snapshotParts(snapshot)){
-   check();bytes+=part.byteLength;if(bytes>MAX||count>=MAX_PARTS)throw Object.assign(Error('o projeto passa do limite de '+Math.round(MAX/1048576)+' MB da cópia local.'),{grande:true});
+   check();bytes+=part.byteLength;if(bytes>MAX||count>=MAX_PARTS)throw limite();
    const sha256=await hash(part.buffer);check();await idbSet(key+':'+count,{bytes:part.buffer,sha256});count++;
   }
   check();const record=root.GeoMineProjectTabSession?.state?.().record;
@@ -203,8 +219,15 @@ async function restore(){
  restoring=true;showLoad('Retomando o projeto e a vista anteriores…');
  try{
   const meta=await idbGet(p.key);if(!valid()||!bound(meta)||!meta.complete||meta.project!==p.project||!Number.isInteger(meta.count)||meta.count<1||meta.count>MAX_PARTS||meta.bytes>MAX)throw Error('Sessão incompleta.');
-  const parts=[];let size=0;for(let i=0;i<meta.count;i++){if(!valid())return false;const q=await idbGet(meta.key+':'+i);if(!q?.bytes||q.bytes.byteLength>524288||await hash(q.bytes)!==q.sha256)throw Error('Bloco da sessão inválido.');parts.push(q.bytes);size+=q.bytes.byteLength;}
-  if(size!==meta.bytes)throw Error('Tamanho da sessão inválido.');const blob=new Blob(parts);parts.length=0;const data=JSON.parse(await blob.text());
+  let size=0;
+  // Cada bloco é conferido e entregue ao leitor por partes; o texto inteiro só existe se ele faltar.
+  async function* blocos(){for(let i=0;i<meta.count;i++){if(!valid())throw new DOMException('A sessão mudou.','AbortError');
+   const q=await idbGet(meta.key+':'+i);if(!q?.bytes||q.bytes.byteLength>524288||await hash(q.bytes)!==q.sha256)throw Error('Bloco da sessão inválido.');
+   size+=q.bytes.byteLength;if(size>meta.bytes)throw Error('Tamanho da sessão inválido.');yield new Uint8Array(q.bytes);}}
+  let data;
+  if(root.GeoMineProjectStream)data=await root.GeoMineProjectStream.parse(blocos());
+  else{const parts=[];for await(const q of blocos())parts.push(q);data=JSON.parse(await new Blob(parts).text());}
+  if(size!==meta.bytes)throw Error('Tamanho da sessão inválido.');
   if(!valid())return false;if(!['ALAGIS','CCMGIS','CCMGeoCampo'].includes(data.app)||data.projectId!==p.project)throw Error('Projeto da sessão inválido.');
   const views=[parse(VIEW),localRead(viewKey(o,p.project))].filter(v=>v?.owner===o&&v.project===p.project&&(!v.tab||v.tab===tabId())).sort((a,b)=>b.at-a.at),v=views[0];
   if(root.GeoMineProjectScreen?.validMap(v?.screen?.map))data.screen=v.screen;
@@ -250,7 +273,7 @@ async function start(){
  root.GeoMineProjectTabSession?.showResumeIssue?.();
 }
 function boot(){
- const load=root.loadProject;root.loadProject=function(){if(!restoring&&(ready||!root.GeoMineProjectTabSession?.state?.().busy))forget();const out=load.apply(this,arguments);if(!restoring){request();setTimeout(()=>void flush(),0);}return out;};
+ const load=root.loadProject;root.loadProject=function(){if(!restoring&&(ready||!root.GeoMineProjectTabSession?.state?.().busy))forget();const out=load.apply(this,arguments);mede(root.GeoMineProjectStream?.bytes(arguments[0])||0);if(!restoring){request();setTimeout(()=>void flush(),0);}return out;};
  const save=root.saveProject;if(typeof save==='function')root.saveProject=async function(){const out=await save.apply(this,arguments);if(out===true){void supersede();request();void flush();}return out;};
  const prepare=root.GeoMineSessionAutosave?.prepareNewProject;if(prepare)root.GeoMineSessionAutosave.prepareNewProject=async function(){forget();return prepare.apply(this,arguments);};
  if(state()?.booted)void start();else root.addEventListener('geomine:cloud-ready',()=>void start(),{once:true});

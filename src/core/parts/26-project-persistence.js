@@ -49,6 +49,9 @@ function projectData(options){
     });
     return copy;
   }
+  /* Quem grava item a item (retomada, cópia antes do TIFF) pede as grades sob demanda: cada uma só vira base64 na sua
+     vez. Todas de uma vez somavam 300 MB de texto logo depois de abrir um projeto de 500 MB. */
+  const gradeDoProjeto=z=>options?.gradesSobDemanda?{toJSON:()=>f32ToB64(z)}:f32ToB64(z);
   const data={
     app:'ALAGIS', v:1, savedAt:new Date().toISOString(),
     projectId:S.projectId||null,
@@ -228,7 +231,7 @@ function projectData(options){
          native: (g.native!==undefined ? !!g.native : !!r.d.native),
          ...Object.fromEntries((cotEhRasterDeCotas(r)?['noData','nodata','_nd']:[]).map(k=>[k,g[k]??r.d[k]??r[k]])
            .filter(([,v])=>v!=null&&String(v).trim()!==''&&Number.isFinite(Number(v)))),
-         z:f32ToB64(window.GeoMineCZonal?.isC(r)?GeoMineCZonal.valuesForSave(g,r):g.z instanceof Float32Array?g.z:Float32Array.from(g.z))
+         z:gradeDoProjeto(window.GeoMineCZonal?.isC(r)?GeoMineCZonal.valuesForSave(g,r):g.z instanceof Float32Array?g.z:Float32Array.from(g.z))
        }))(g)
     });}),
     /* sólidos: propriedades e geometria em coordenadas reais (antes só viviam na sessão) */

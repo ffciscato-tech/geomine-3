@@ -43,7 +43,7 @@ async function digest(buffer){return Array.from(new Uint8Array(await crypto.subt
 async function checkpoint(control={}){
  const project=S.projectId,gen=generation(),account=owner(),old=pointer(),key=PREFIX+encodeURIComponent(account||'offline')+':'+(crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2));
  let count=0,bytes=0,committed=false;const written=[];
- const data=projectData({borrowGeometry:true}),version=session()?.version;
+ const data=projectData({borrowGeometry:true,gradesSobDemanda:true}),version=session()?.version;
  const valid=()=>!control.signal?.aborted&&S.projectId===project&&generation()===gen&&owner()===account&&session()?.version===version;
  const check=()=>{if(!valid())throw new DOMException('O projeto mudou ou a importação foi cancelada.','AbortError');};
  try{
@@ -122,7 +122,7 @@ async function recover(options={}){
   }
   if(bytes!==meta.bytes)throw Error('A cópia de recuperação tem tamanho incorreto.');
   const blob=new Blob(parts,{type:'application/json'});parts.length=0;
-  const text=await blob.text(),data=JSON.parse(text);
+  const data=root.GeoMineProjectStream?await root.GeoMineProjectStream.parse(blob):JSON.parse(await blob.text());
   if(!valid())throw new DOMException('Outro projeto foi aberto.','AbortError');
   if(!data||!['ALAGIS','CCMGIS','CCMGeoCampo'].includes(data.app)||data.projectId!==p.projectId)throw Error('O conteúdo não corresponde ao projeto protegido.');
   root.loadProject(data);sessionStorage.setItem(POINTER,JSON.stringify({...attempted,armed:false}));

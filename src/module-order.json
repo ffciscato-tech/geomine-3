@@ -211,6 +211,7 @@
         "core/parts/24-slope-stability.js",
         "core/parts/25-geoprocessing-tin.js",
         "modules/cad/hatch-boundaries.js",
+        "modules/persistence/project-stream.js",
         "modules/persistence/project-reader.js",
         "modules/persistence/project-open-progress.js",
         "modules/persistence/project-opening.js",

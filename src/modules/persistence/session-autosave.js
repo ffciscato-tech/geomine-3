@@ -223,8 +223,8 @@ async function recuperarDe(item){
   const opening=window.GeoMineProjectOpenProgress?.begin({title:'Recuperando cópia do projeto…',current:()=>(item.ownerUid||null)===ownerUid()&&STATE.version===confirmedVersion});
   if(!opening)showLoad('Recuperando cópia…');
   try{
-    const text=item.rec.blob instanceof Blob?await item.rec.blob.text():item.rec.txt;
-    const data=opening?await opening.parse(text):JSON.parse(text);
+    const guardado=item.rec.blob instanceof Blob?item.rec.blob:item.rec.txt;
+    const data=opening?await opening.parse(guardado):JSON.parse(typeof guardado==='string'?guardado:await guardado.text());
     if(!validProject(data))throw new Error('a cópia não é um projeto GeoMine válido');
     const restored=()=>{window.startAutosave(item.nome,null);
     /* Uma cópia recuperada ainda não foi salva em um arquivo pelo usuário. */

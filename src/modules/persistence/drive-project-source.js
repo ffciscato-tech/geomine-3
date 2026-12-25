@@ -110,10 +110,12 @@ async function read(source,signal){
 /* Project JSON can be decoded as it arrives. Avoid materializing a complete
    response Blob and reading it again through Android's document provider.
    The original read() API remains available to callers that need a File. */
-async function readText(source,signal,onProgress){
+async function readText(source,signal,onProgress,options={}){
+  // options.project: devolve o projeto já interpretado (data), sem montar o texto inteiro (project-stream.js)
+  const partes=options.project?root.GeoMineProjectStream:null;
   for(let attempt=1;attempt<=2;attempt++){
     const control=new AbortController(),started=performance.now();
-    let timer,reader,finished=false,stalled=false,loaded=0,lastReport=0;
+    let timer,reader,finished=false,stalled=false,loaded=0,lastReport=0,sink=null;
     const cancel=()=>control.abort();
     const arm=()=>{clearTimeout(timer);timer=setTimeout(()=>{stalled=true;control.abort();},90000);};
     const notify=force=>{
@@ -126,6 +128,8 @@ async function readText(source,signal,onProgress){
       arm();notify(true);
       const response=await request(source,{alt:'media'},control.signal);
       const decoder=new TextDecoder('utf-8',{fatal:true}),parts=[];
+      sink=partes?.sink({signal:control.signal})||null;
+      const recebe=async bytes=>{if(sink)await sink.push(bytes);else parts.push(decoder.decode(bytes,{stream:true}));};
       reader=response.body?.getReader?.();
       if(reader){
         while(true){
@@ -133,18 +137,27 @@ async function readText(source,signal,onProgress){
           if(part.done)break;
           if(!part.value?.byteLength)continue;
           loaded+=part.value.byteLength;arm();
-          parts.push(decoder.decode(part.value,{stream:true}));notify(false);
+          await recebe(part.value);notify(false);
         }
-        parts.push(decoder.decode());
       }else{
         const bytes=await response.arrayBuffer();loaded=bytes.byteLength;arm();
-        parts.push(decoder.decode(bytes));
+        await recebe(new Uint8Array(bytes));
       }
+      if(!sink)parts.push(decoder.decode());
       const elapsedMs=performance.now()-started;notify(true);
       if(control.signal.aborted)throw abort();
       const checked=await metadata(source,control.signal);
       if(checked.version===source.version&&checked.size===loaded&&loaded>0){
         finished=true;
+        if(sink){
+          let data=await sink.end();
+          if(data?.geoMineDrive===1){
+            const id=data.projectId??null;clearTimeout(timer);
+            data=await root.GeoMineDriveParts.loadProject(data,signal,p=>{loaded=p.total;onProgress?.(p);});
+            if((data?.projectId??null)!==id)throw Error('A pasta de dados pertence a outro projeto.');
+          }
+          return {source:checked,name:checked.name,data,stats:{bytes:partes.bytes(data)||loaded,elapsedMs:performance.now()-started,attempts:attempt}};
+        }
         let text=parts.join('');parts.length=0;
         if(text.startsWith(root.GeoMineDriveParts.prefix)){
           clearTimeout(timer);
@@ -162,7 +175,7 @@ async function readText(source,signal,onProgress){
       if(signal?.aborted)throw abort();
       throw error;
     }finally{
-      clearTimeout(timer);signal?.removeEventListener('abort',cancel);
+      clearTimeout(timer);signal?.removeEventListener('abort',cancel);if(!finished)sink?.abort();
       if(reader){if(!finished)try{await reader.cancel();}catch(_){}try{reader.releaseLock();}catch(_){}}
     }
   }

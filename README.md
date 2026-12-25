@@ -974,6 +974,22 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   nenhuma cópia couber no aparelho, a importação **segue** e um aviso (uma vez por
   projeto aberto) lembra de salvar no fim. Nada disso pergunta coisa alguma.
   Testes em `src/modules/persistence/import-recovery.browser.test.cjs`.
+- **O projeto abre por partes; o texto inteiro nunca é montado.** Pedido de
+  24/12/2026: "quando tento abrir, dá um aviso e a página é atualizada". Com 506 MB,
+  o projeto virava um texto único (2 bytes por letra, por causa dos acentos), depois
+  objetos com as grades ainda em texto e só então grades: no motor do Safari a página
+  passava de 3,8 GB e o iPad a encerrava. `project-stream.js` recebe os bytes em
+  blocos: as grades vão direto para `Float32Array` e as feições entram em lotes de
+  1 MB (pico de 1,8 GB no mesmo projeto sintético). Usam esse leitor o Drive
+  (`readText` com `project:true` e `GeoMineDriveParts.loadProject`, que interpreta
+  enquanto baixa e confere cada bloco), o arquivo do aparelho acima de 32 MB, a
+  retomada e as cópias do navegador. O resultado é o do `JSON.parse`; `d.z` pode
+  chegar a `loadProject` já como `Float32Array` (`b64ToF32` aceita). Arquivo cortado
+  ou bloco diferente do salvo é recusado e o projeto aberto fica como estava.
+  A retomada codifica uma grade por vez (`projectData({gradesSobDemanda:true})`) e
+  não tenta gravar um projeto que já se sabe maior que o teto dela.
+  Testes: `src/modules/persistence/project-stream.test.cjs` e
+  `project-stream.browser.test.cjs`.
 - **A régua mede nos dois modos; na aba Cava a Seção A–A′ fica no botão de
   linha.** Print IMG_0266 (23/11/2026), com a régua da barra de baixo circulada
   e "MEDIÇÃO" escrito à mão: "essa ferramenta de medição aqui no modo cava está
