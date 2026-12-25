@@ -397,7 +397,7 @@ function pick(options={}){
   document.getElementById('gmDriveOpen')?.remove();
   const importing=options.files==='import',multiple=!!options.multiple,kind=importing?'import':options.files==='tiff'?'tiff':'project',tiff=kind==='tiff';
   const want=importing
-    ?{accept:name=>/\.(shp|dbf|shx|prj|cpg|zip|geojson|json|kml|kmz|gpx|dxf|dwg|csv|txt|tif|tiff|qgs|qgz|png|jpg|jpeg|webp|str|stx|dtm)$/i.test(name),q:"mimeType != '"+FOLDER+"'",what:'arquivo',choose:'Escolha os arquivos',empty:'Pasta sem subpastas e sem arquivos para importar.',search:'Buscar arquivo ou pasta…'}
+    ?{accept:options.accept||(name=>/\.(shp|dbf|shx|prj|cpg|zip|geojson|json|kml|kmz|gpx|dxf|dwg|csv|txt|tif|tiff|qgs|qgz|png|jpg|jpeg|webp|str|stx|dtm)$/i.test(name)),q:"mimeType != '"+FOLDER+"'",what:'arquivo',choose:multiple?'Escolha os arquivos':'Escolha o arquivo',button:options.accept?'Escolher':'Importar',empty:options.accept?'Pasta sem subpastas e sem arquivos deste tipo.':'Pasta sem subpastas e sem arquivos para importar.',search:'Buscar arquivo ou pasta…'}
     :tiff
     ?{accept:name=>TIFF.test(name),q:"name contains 'tif'",what:'arquivo TIFF',choose:'Escolha o arquivo TIFF',empty:'Pasta sem subpastas e sem arquivos TIFF.',search:'Buscar TIFF ou pasta…'}
     :{accept:name=>PROJECT_OPEN.test(name),q:"(name contains 'ccmgis' or name contains 'alagis' or name contains 'geocampo')",what:'projeto',choose:'Escolha o projeto',empty:'Pasta sem subpastas e sem projetos.',search:'Buscar projeto ou pasta…'};
@@ -419,7 +419,7 @@ function pick(options={}){
           <div class="gdb-list"></div>
         </section>
         <div class="gdb-foot"><button type="button" class="tbtn gdb-google" title="Abrir o seletor de arquivos do Google">Seletor do Google</button><span class="gdb-msg" role="status"></span><div style="flex:1"></div>
-          ${multiple?'<button type="button" class="tbtn gdb-import" disabled>Importar</button>':''}<button type="button" class="tbtn gdb-cancel">Cancelar</button></div>
+          ${multiple?'<button type="button" class="tbtn gdb-import" disabled>${want.button}</button>':''}<button type="button" class="tbtn gdb-cancel">Cancelar</button></div>
       </div></div>`;
     const $=selector=>bg.querySelector(selector),list=$('.gdb-list'),path=$('.gdb-path'),msg=$('.gdb-msg');
     /* mode: 'folder' (dentro de uma pasta), 'drives', 'recent', 'starred' ou 'search'. */
@@ -497,7 +497,7 @@ function pick(options={}){
         b.dataset.root==='recent'?mode==='recent':b.dataset.root==='starred'?mode==='starred':b.dataset.root==='shared'?shared:mode==='folder'&&!!trail.length&&!shared));
       msg.textContent=multiple?(selected.size?selected.size+' arquivo(s) selecionado(s)':'Selecione os arquivos para importar.'):
         mode==='drives'?'Escolha um drive compartilhado.':items.files.length?'Toque no '+want.what+' para abrir.':'';
-      if(multiple){const b=$('.gdb-import');b.disabled=!selected.size;b.textContent='Importar'+(selected.size?' ('+selected.size+')':'');}
+      if(multiple){const b=$('.gdb-import');b.disabled=!selected.size;b.textContent=want.button+(selected.size?' ('+selected.size+')':'');}
     }
     async function load(work,onError){
       const mine=++seq;loading=true;

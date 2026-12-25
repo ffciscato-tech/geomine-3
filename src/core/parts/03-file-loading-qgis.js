@@ -595,7 +595,8 @@ function pickFiles(accept){
       window.removeEventListener('focus',onFocus); inp.remove(); res(fl); };
     inp.onchange=()=>finish([...inp.files]);
     inp.addEventListener('cancel',()=>finish(null));
-    const onFocus=()=>setTimeout(()=>finish(null),1200);
+    // (a janela do Google que se fecha durante a escolha no Drive também devolve o foco: não é desistência)
+    const onFocus=()=>{if(!window.GeoMineFileSource?.escolhendo())setTimeout(()=>finish(null),1200);};
     window.addEventListener('focus',onFocus,{once:true});
     inp.click();
   });

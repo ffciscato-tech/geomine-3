@@ -1645,6 +1645,10 @@
       "slot": "asset-159",
       "kind": "script",
       "path": "modules/ui/ui-refinements.js",
+      "parts": [
+        "modules/ui/ui-refinements.js",
+        "modules/ui/file-source.js"
+      ],
       "open_tag": "<script id=\"geomine-ui-refinements\">",
       "close_tag": "</script>"
     },

@@ -484,7 +484,8 @@ if(typeof openLocal!=='function'||root.GeoMineProjectOpenSource)return;
 let pending=null;
 const icons={
  drive:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 3 5 8-5 9H2l5-9-2-4Z" fill="#0f9d58"/><path d="M8 3h8l6 10h-9Z" fill="#f4b400"/><path d="m13 13 9 0-4 7H8Z" fill="#4285f4"/></svg>',
- device:'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10H3Z"/><path d="M3 10h18"/></svg>'
+ device:'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10H3Z"/><path d="M3 10h18"/></svg>',
+ fotos:'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="m3 17 5.5-4.5 4 3 3.5-4 5 4.5"/></svg>'
 };
 function driveState(){
  try{
@@ -498,9 +499,9 @@ function driveState(){
  }catch(_){return {ready:false,message:'Entre na sua conta do GeoMine para acessar o Drive.'};}
 }
 function open(options={}){
- const imagem=options.imagem||null;
+ const imagem=options.imagem||null,arquivo=options.arquivo||null;
  if(pending){
-   if(imagem||pending.imagem)return pending.promise.catch(()=>{}).then(()=>open(options));
+   if(imagem||arquivo||pending.imagem||pending.arquivo)return pending.promise.catch(()=>{}).then(()=>open(options));
    return pending.promise;
  }
  const importing=!!options.importing,original=options.original||null;
@@ -510,14 +511,16 @@ function open(options={}){
  if(origin?.matches('input,textarea,[contenteditable="true"]'))origin.blur();
  const bg=document.createElement('div');bg.id='gmProjectOpenSource';bg.className='modal-bg on';
  bg.innerHTML='<div class="modal" role="dialog" aria-modal="true" aria-labelledby="gmProjectOpenTitle">'+
-  '<div class="modal-h"><b id="gmProjectOpenTitle">'+(imagem?imagem.titulo||'Salvar imagem':original?'Selecionar GeoTIFF original':importing?'Importar arquivos':'Abrir projeto')+'</b><div style="flex:1"></div><button type="button" class="tbtn" data-open-cancel aria-label="Fechar">✕</button></div>'+
+  '<div class="modal-h"><b id="gmProjectOpenTitle">'+(imagem?imagem.titulo||'Salvar imagem':arquivo?arquivo.titulo:original?'Selecionar GeoTIFF original':importing?'Importar arquivos':'Abrir projeto')+'</b><div style="flex:1"></div><button type="button" class="tbtn" data-open-cancel aria-label="Fechar">✕</button></div>'+
   '<div class="modal-b"><button type="button" class="gm-open-source" data-open-source="drive">'+icons.drive+
    '<span><b>Google Drive</b><small id="gmProjectDriveStatus"></small></span><span aria-hidden="true" class="gm-open-arrow">›</span></button>'+
   '<button type="button" class="gm-open-source" data-open-source="device">'+icons.device+
-   '<span><b>Neste aparelho</b><small>Escolher um arquivo</small></span><span aria-hidden="true" class="gm-open-arrow">›</span></button></div></div>';
+   '<span><b>Neste aparelho</b><small>'+(arquivo?.varios?'Escolher arquivos':'Escolher um arquivo')+'</small></span><span aria-hidden="true" class="gm-open-arrow">›</span></button>'+
+  (arquivo?.fotos?'<button type="button" class="gm-open-source" data-open-source="fotos">'+icons.fotos+
+   '<span><b>Fotos</b><small>Escolher na biblioteca de fotos</small></span><span aria-hidden="true" class="gm-open-arrow">›</span></button>':'')+'</div></div>';
  const drive=bg.querySelector('[data-open-source="drive"]');
  let alternativaDrive=null;
- if(!imagem&&!importing&&!original&&root.GeoMineProjectTabSession?.androidDriveBrowser()){
+ if(!imagem&&!arquivo&&!importing&&!original&&root.GeoMineProjectTabSession?.androidDriveBrowser()){
    if(location.origin==='https://geomine-3.web.app'){
      alternativaDrive=document.createElement('a');
      alternativaDrive.href='https://geomine-3.firebaseapp.com/';
@@ -548,7 +551,7 @@ function open(options={}){
     bg.querySelector('#gmProjectDriveStatus').textContent=drive.disabled?'Entre no GeoMine com sua conta do Google.':'Escolher a pasta no Google Drive';
     return;
   }
-  bg.querySelector('#gmProjectDriveStatus').textContent=original&&state.ready?'Escolher o GeoTIFF original no Drive':importing&&state.ready?'Escolher arquivos no Drive':state.message;
+  bg.querySelector('#gmProjectDriveStatus').textContent=original&&state.ready?'Escolher o GeoTIFF original no Drive':(importing||arquivo?.varios)&&state.ready?'Escolher arquivos no Drive':arquivo&&state.ready?'Escolher um arquivo no Drive':state.message;
  };
  const events=['geomine:cloud-ready','geomine:cloud-disconnected','geomine:project-tab-ready','geomine:drive-authorized'];
  let closed=false;
@@ -558,7 +561,7 @@ function open(options={}){
   document.removeEventListener('keydown',keys,true);bg.remove();pending=null;
   if(restoreFocus&&origin?.isConnected&&!origin.matches('input,textarea,[contenteditable="true"]'))origin.focus?.({preventScroll:true});
  };
- const cancel=()=>{close(true);resolve(imagem?imagem.cancelar():false);};
+ const cancel=()=>{close(true);resolve(imagem?imagem.cancelar():arquivo?arquivo.cancelar():false);};
  const keys=e=>{
   if(e.key==='Escape'){e.preventDefault();e.stopPropagation();cancel();return;}
   if(e.key!=='Tab')return;
@@ -579,11 +582,14 @@ function open(options={}){
     resolve((async()=>cloud?imagem.drive():imagem.device())());
     return;
   }
-  try{resolve(original?(cloud?original.drive():original.device()):importing?(cloud?root.GeoMineImportSource.fromDrive():root.GeoMineImportSource.local()):
-    (cloud?root.GeoMineProjectTabSession.openDrive():openLocal.call(root)));}
+  if(arquivo){resolve(arquivo[button.dataset.openSource==='device'?'aparelho':button.dataset.openSource]());return;}
+  // (o seletor aberto por esta escolha é o do sistema: a janela de origem não aparece duas vezes, ver file-source.js)
+  const direto=root.GeoMineFileSource?.direto||(fn=>fn());
+  try{resolve(cloud?original?original.drive():importing?root.GeoMineImportSource.fromDrive():root.GeoMineProjectTabSession.openDrive():
+    direto(()=>original?original.device():importing?root.GeoMineImportSource.local():openLocal.call(root)));}
   catch(error){root.toast?.('Não foi possível abrir o projeto: '+(error.message||error));resolve(false);}
  });
- pending={promise,cancel,imagem};document.body.append(bg);sync();
+ pending={promise,cancel,imagem,arquivo};document.body.append(bg);sync();
  events.forEach(name=>root.addEventListener(name,sync));
  document.addEventListener('keydown',keys,true);
  Promise.resolve(root.GeoMineProjectTabSession?.ready).then(()=>{if(!closed)sync();});
@@ -600,14 +606,15 @@ function local(){
  const input=document.getElementById('fileIn');if(!input)return false;
  localClick=true;try{input.click();}finally{localClick=false;}return true;
 }
-async function fromDrive(){
+/* Escolhe no Google Drive, baixa e entrega os arquivos a `use`. Devolve false se a pessoa desistiu ou trocou de projeto ou de conta. */
+async function pickInDrive({title,multiple=false,accept=null,failure},use){
  const drive=root.GeoMineDriveProject,owner=S.projectId,
   generation=root.GeoMineSessionAutosave?.state?.generation,account=root.GeoMineCloudProvider?.user?.uid,
   mine=++sequence,controller=new AbortController();
  const current=()=>mine===sequence&&S.projectId===owner&&root.GeoMineSessionAutosave?.state?.generation===generation&&
   root.GeoMineCloudProvider?.user?.uid===account&&!controller.signal.aborted;
  try{
-  const picked=await drive.pick({title:'Importar arquivos',files:'import',multiple:true,
+  const picked=await drive.pick({title,files:'import',multiple,accept,
    memoryKey:'geomine.drive.navegacao.importar.v1'});
   if(!current())return false;
   if(S._rasterImportController)S._rasterImportController.abort();
@@ -627,13 +634,17 @@ async function fromDrive(){
    files.push(result.file);
   }
   if(!files.length||!current())return false;
-  return await root.GeoMineImportHandoff.fromInput({files,value:''});
+  return await use(files);
  }catch(error){
-  if(current()&&error?.name!=='AbortError')root.toast?.('Não foi possível importar do Drive: '+(error.message||error));
+  if(current()&&error?.name!=='AbortError')root.toast?.(failure+(error.message||error));
   return false;
  }finally{
   if(S._rasterImportController===controller){S._rasterImportController=null;hideLoad();}
  }
+}
+function fromDrive(){
+ return pickInDrive({title:'Importar arquivos',multiple:true,failure:'Não foi possível importar do Drive: '},
+  files=>root.GeoMineImportHandoff.fromInput({files,value:''}));
 }
 function open(){return root.GeoMineProjectOpenSource.import();}
 // A escolha de origem vale também para os atalhos do seletor genérico.
@@ -642,6 +653,6 @@ document.addEventListener('click',e=>{
  if(localClick||!e.target?.closest?.('#fileIn,label[for="fileIn"]'))return;
  e.preventDefault();e.stopImmediatePropagation();void open();
 },true);
-root.GeoMineImportSource={open,local,fromDrive,version:1};
+root.GeoMineImportSource={open,local,fromDrive,pickInDrive,version:1};
 })(window);
 

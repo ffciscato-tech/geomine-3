@@ -38,7 +38,7 @@ async function pick(options={}){
   if(own&&typeof own.pick==='function'&&((typeof root.fsApiOK==='function'&&!root.fsApiOK())||
     options.files==='import'||(opening&&root.GeoMineProjectTabSession?.androidDriveBrowser()))){
     try{
-      const chosen=await own.pick({title:options.title||'Abrir projeto',parent:options.parent||lastFolder(),files:options.files,memoryKey:options.memoryKey,multiple:options.multiple});
+      const chosen=await own.pick({title:options.title||'Abrir projeto',parent:options.parent||lastFolder(),files:options.files,memoryKey:options.memoryKey,multiple:options.multiple,accept:options.accept});
       const list=(Array.isArray(chosen)?chosen:[chosen]).map(f=>({kind:'drive',id:f?.id,resourceKey:f?.resourceKey||''}));
       if(!list.length||list.some(f=>!isSource(f)))throw Error('O Google Drive não identificou o arquivo escolhido.');
       return options.multiple?list:list[0];
