@@ -2121,6 +2121,7 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   sai do lugar (`pistaDesde`, `igualAntesDe`); se mudasse, o arrasto é recusado. A busca é
   cara: `BUSCAS_DE_PATAMAR` tentativas por desenho e o dobro por arrasto, nenhuma na
   prévia. Busca interrompida vale como "não cabe", para reabrir dar o mesmo desenho.
+  O vértice recém-solto continua com alça mesmo alinhado com os vizinhos (`alcaSolta`).
   No canto em que um lance começa, o vértice colado nele vai junto (parado, a pista
   dobrava ali e nasciam dois pontos). No recorte da rampa, uma resposta a mais de meia
   largura do dedo não vale. Ao descongelar, o recuo que devolve a berma ao projeto só

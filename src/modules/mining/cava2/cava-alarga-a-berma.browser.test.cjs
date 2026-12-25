@@ -32,7 +32,7 @@ for(const g of [7,9])test('Cava: com a crista '+g+' congelada, todo ponto do pé
         alcas=()=>alcasDoAnel(k,idx,true),estado=A.estadoAtual(),X=linhas(),Q=quinas(X[G]).filter(q=>Math.abs(q.v)>=1.6),H=alcas();
       // o ponto do recorte da rampa não está na linha da bancada: o motor puxa o vértice em frente a ele
       const VF=verticesDaFonte;let recorte=false;verticesDaFonte=(...a)=>{const r=VF(...a);recorte=r[0]?.nome==='em frente';return r;};
-      const out={n,antes:medida(),semAlca:Q.filter(q=>!naCurva(q)&&!H.some(v=>h(v,q)<.31)).length,naReta:H.filter(v=>!quinas(X[G]).some(q=>Math.abs(q.v)>=1.4&&h(q,v)<.31)).length,puxa:[],mais:[],tira:[]};
+      const out={n,antes:medida(),semAlca:Q.filter(q=>!naCurva(q)&&!H.some(v=>h(v,q)<.31)).length,naReta:H.filter(v=>!quinas(X[G]).some(q=>Math.abs(q.v)>=1.4&&h(q,v)<.31)).length,puxa:[],mais:[],tira:[],alinha:[]};
       const s=areaAssinada(X[G])>0?1:-1,dentro=(q,d)=>{const u=h(q.a,q),w=h(q,q.c),nx=-(q.y-q.a.y)/u-(q.c.y-q.y)/w,ny=(q.x-q.a.x)/u+(q.c.x-q.x)/w,l=Math.hypot(nx,ny)||1;return {x:q.x+nx/l*s*d,y:q.y+ny/l*s*d};},
         perto=q=>o().design.corredores.some(c=>[c.borda1,c.borda2].some(L=>L?.length>1&&distAoTracado(L,q)<10)),todas=quinas(X[G]).filter(q=>Math.abs(q.v)>=1.6&&H.some(v=>h(v,q)<.31));
       // (as da curva depois do retorno são muitas e iguais: uma em cada três)
@@ -47,11 +47,16 @@ for(const g of [7,9])test('Cava: com a crista '+g+' congelada, todo ponto do pé
         aplicaEstado(estado);regen();const R=editaTopologiaLivre(k,idx,null,{tipo:'insere',em:m}),Y=linhas(),v=alcas().reduce((a,w)=>h(w,m)<h(a,m)?w:a),c={i,ok:!!R.ok,motivo:R.motivo||R.erro||null,onde:h(v,m),mudou:Math.max(...X.map((L,j)=>dv(L,Y[j])))};
         const nx=-(d.y-q.y)/h(q,d)*s,ny=(d.x-q.x)/h(q,d)*s,para={x:m.x+nx*2,y:m.y+ny*2},Z=arrastaEdicaoLivre(k,idx,null,v.si,{x:v.x,y:v.y},para);c.puxou=!!Z.ok;c.pista=perto(m)||recorte;c.chegou=Math.min(...alcas().map(w=>h(w,para)));c.outras=todas.filter(z=>!perto(z)&&!alcas().some(w=>h(w,z)<.31)).length;Object.assign(c,medida());out.mais.push(c);
       }
+      // solto em linha com os vizinhos, o ponto continua lá para puxar de novo; as outras retas seguem sem alça
+      for(const [i,q] of todas.entries()){const l=h(q.a,q.c),f=((q.x-q.a.x)*(q.c.x-q.a.x)+(q.y-q.a.y)*(q.c.y-q.a.y))/l/l,para={x:q.a.x+(q.c.x-q.a.x)*f,y:q.a.y+(q.c.y-q.a.y)*f},d=h(para,q);
+        if(out.alinha.length>=3||perto(q)||d<.2||d>12||!dentroDe(X[G],para)||f<.05||f>.95)continue;
+        aplicaEstado(estado);regen();const v=alcas().reduce((m,w)=>h(w,q)<h(m,q)?w:m),R=arrastaEdicaoLivre(k,idx,null,v.si,{x:v.x,y:v.y},para),w=alcas().reduce((m,z)=>h(z,para)<h(m,para)?z:m),c={i,d,ok:!!R.ok,motivo:R.motivo||null,fica:h(w,para)};
+        const de=dentro({...q,...para},1.5),Z=arrastaEdicaoLivre(k,idx,null,w.si,{x:w.x,y:w.y},de);c.denovo=!!Z.ok;c.chegou=Math.min(...alcas().map(z=>h(z,de)));c.naReta=alcas().filter(z=>h(z,de)>.05&&!quinas(linhas()[G]).some(y=>Math.abs(y.v)>=1.4&&h(y,z)<.31)).length;Object.assign(c,medida());out.alinha.push(c);}
       // a lixeira numa quina aberta para dentro: a linha passa reta entre as vizinhas, mais larga
       for(const [i,q] of todas.entries()){if(q.v*s>-1.5||perto(q)||i%5)continue;aplicaEstado(estado);regen();const v=alcas().reduce((m,w)=>h(w,q)<h(m,q)?w:m),R=editaTopologiaLivre(k,idx,null,{tipo:'apaga',rot:v.si,de:{x:v.x,y:v.y}});out.tira.push({i,pista:perto(q),ok:!!R.ok,motivo:R.motivo||R.erro||null,ficou:alcas().some(w=>h(w,q)<.05),fora:Math.max(...X.slice(0,G).map((L,j)=>dv(L,linhas()[j])))});}
       return out;
     },g);
-    if(process.env.MOSTRA){console.log(JSON.stringify({...r,puxa:0,mais:0,tira:0}));for(const f of ['puxa','mais','tira'])for(const c of r[f])console.log(f+' '+JSON.stringify(c));}
+    if(process.env.MOSTRA){console.log(JSON.stringify({...r,puxa:0,mais:0,tira:0,alinha:0}));for(const f of ['puxa','mais','tira','alinha'])for(const c of r[f])console.log(f+' '+JSON.stringify(c));}
     assert.deepEqual(erros,[]);assert.ok(r.antes.ganchos>0,'o desenho tem de ter retorno');assert.ok(r.puxa.filter(c=>!c.pista).length>=7);
     assert.equal(r.semAlca,0,'quinas sem ponto para editar: '+r.semAlca);assert.equal(r.naReta,0,'alças no meio de uma reta: '+r.naReta);
     const certo=(c,onde)=>{assert.ok(c.face<=Math.max(.1,r.antes.face+.02),onde+': face '+c.face);assert.ok(c.rampa<=Math.max(.36,r.antes.rampa+.02),onde+': talude ao lado da rampa '+c.rampa);assert.equal(c.ganchos,r.antes.ganchos,onde+': retorno');};
@@ -59,6 +64,7 @@ for(const g of [7,9])test('Cava: com a crista '+g+' congelada, todo ponto do pé
       assert.equal(c.semAlca,0,onde+': ficou quina sem ponto para editar');if(!c.pista)assert.ok(c.novas<=1,onde+': quinas novas na linha '+c.novas);assert.ok(c.reabre<=.02,onde+': ao abrir de novo mudou '+c.reabre);certo(c,onde);}
     assert.ok(r.mais.filter(c=>!c.pista).length>=3);for(const c of r.mais){const onde='"+" no lado '+c.i;assert.ok(c.ok,onde+': '+c.motivo);assert.ok(c.onde<=.05,onde+': o vértice apareceu a '+c.onde+' m do toque');assert.ok(c.mudou<=.1,onde+': as linhas mudaram '+c.mudou);
       assert.ok(c.puxou,onde+': não se deixou puxar');certo(c,onde);if(!c.pista){assert.ok(c.chegou<.05,onde+': puxado, ficou a '+c.chegou+' m do dedo');assert.equal(c.outras,0,onde+': outros vértices andaram');}}
+    assert.ok(r.alinha.length>=1);for(const c of r.alinha){const onde='quina '+c.i+' alinhada';assert.ok(c.ok,onde+': '+c.motivo);assert.ok(c.fica<.05,onde+': o ponto solto sumiu (o mais perto a '+c.fica+' m)');assert.ok(c.denovo&&c.chegou<.05,onde+': não se deixou puxar de novo '+c.chegou);assert.equal(c.naReta,0,onde+': alça no meio de uma reta');certo(c,onde);}
     for(const c of r.tira)if(c.ok){assert.equal(c.ficou,false,'a quina '+c.i+' apagada continuou lá');assert.ok(c.fora<=.05);}
   }finally{await browser.close();}
 });

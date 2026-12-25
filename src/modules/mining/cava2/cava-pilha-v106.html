@@ -1890,6 +1890,8 @@ function referenciaDoVertice(k,g,lado,base,vi,rot,de){
   }))return null;
   return limitesDoArraste(chaves)===r.limites?r:null;
 }
+// onde o último vértice arrastado foi solto: ele continua de pegar mesmo que tenha ficado alinhado com os vizinhos
+let alcaSolta=null;
 function arrastaEdicaoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=null,previa=false){
   const o=objs[k],an=o?.design?.aneis,g=(an?.length||0)-1-idx,base=!!baseWork;
   const linha=base?o?.base:an?.[idx]?.P;
@@ -1933,6 +1935,7 @@ function arrastaEdicaoLivre(k,idx,lado,rot,de,para,baseWork=null,ringWork=null,p
     ref.destino=r.destino?{x:r.destino.x,y:r.destino.y}:{x:para.x,y:para.y};
     ref.limites=limitesDoArraste(r.blocos);
     for(const b of r.blocos)objs[b].bermas._edicaoLivre.marcaArraste=ref.marca;
+    alcaSolta={k,g,...ref.destino};
     origemUltimoVertice=ref;pronto=true;if(r.completo!==false)r.andou=distancia;return r;
   }finally{
     if(!pronto && ref){
@@ -4074,11 +4077,12 @@ function alcasDoAnel(k, idx, cantos){
      têm ponto para ser editável"). Depois de um retorno o número do vértice caía no meio de uma reta, a metros da quina dele, e
      a quina, sem número, só era de pegar com 12° ou mais: puxava-se a reta, e nascia outra quina. Com um lado congelado vale o
      desenho: toda quina da linha é de arrastar, menos as da curva da própria pista; no meio de uma reta, só o vértice que a
-     pessoa pôs ali (no limite, ou com o "+"). */
+     pessoa pôs ali (no limite, com o "+", ou o que ela acabou de arrastar). */
   if(cantos){
     const P=a.P,n=P.length,mais=new Set(o.bermas?._mais||[]),B=o.base||[],curvas=(o.design.corredores||[]).filter(c=>c.gancho).flatMap(c=>[c.borda1,c.borda2]).filter(L=>L?.length>2),
       daCurva=p=>curvas.some(L=>distAoTracado(L,p)<.05 && [L[0],L.at(-1)].every(q=>Math.hypot(q.x-p.x,q.y-p.y)>.05)),
-      posto=q=>q.si!=null && (mais.has(q.si) || Number.isInteger(q.si) && q.si>=0 && q.si<B.length && Math.abs(viradaEm(B,q.si))<ANGULO_DE_ALCA),fica=[];
+      solta=q=>alcaSolta?.k===k && alcaSolta.g===an.length-1-idx && Math.hypot(alcaSolta.x-q.x,alcaSolta.y-q.y)<.05,
+      posto=q=>solta(q) || q.si!=null && (mais.has(q.si) || Number.isInteger(q.si) && q.si>=0 && q.si<B.length && Math.abs(viradaEm(B,q.si))<ANGULO_DE_ALCA),fica=[];
     // (dois pontos quase no mesmo lugar são um só para o dedo: fica o que tem número)
     const poe=q=>{const j=fica.findIndex(p=>Math.hypot(p.x-q.x,p.y-q.y)<.3);if(j<0)fica.push(q);else if(fica[j].si==null && q.si!=null)fica[j]=q;};
     for(let i=0;i<n;i++)if(Math.abs(viradaEm(P,i))>=ANGULO_DE_ALCA ? !daCurva(P[i]) : posto(P[i]))poe(P[i]);
