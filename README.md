@@ -539,12 +539,29 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   No desenho editado à mão (`_edicaoLivre`) ou com a marca de uma linha descongelada, a rampa é traçada de novo sobre as
   linhas da tela sem o recorte antigo (`linhasDaTela`, a mesma receita do arrasto). O toque no patamar vira ali; no lance
   que já vira, a nota manda tocar na curva para tirar; a marca de um retorno só responde no lance dela e até 15 m (visto
-  de longe, o toque ao lado tirava o retorno do outro). O retorno que deixaria um talude acima do ângulo do projeto, ou
-  tiraria uma bancada, é recusado com as cotas — e, se há linha congelada no caminho, com o nome dela — sem mudar nada
-  nem deixar um Desfazer vazio; o retorno na chegada de um bloco segue as mesmas regras (`alternaRetornoNaChegada`).
+  de longe, o toque ao lado tirava o retorno do outro). **O retorno é feito e a nota avisa** (24/12/2026, à noite: "antes
+  estava funcionando muito bem, agora não consigo fazer o retorno em nenhum trecho"): primeiro se procura o caminho em
+  que nenhum talude passa do ângulo do projeto e nenhuma bancada sai; não havendo, fica o de menor falta, e a nota diz
+  "Atenção: …" com as cotas e o ângulo. Só é recusado, sem mudar nada nem deixar um Desfazer vazio, o que não tem como ser
+  desenhado naquele lance (com o nome da linha congelada, se é ela que impede).
+  O retorno na chegada de um trecho encerrado (`alternaRetornoNaChegada`) segue a mesma regra, e a curva deixou de ser
+  recusada com "a linha da bancada não passa pela chegada do lance" quando a reta da chegada entra na linha quase rente ao
+  degrau (`retornoDaRampa` olha o meio de cada trecho da reta, não 2 mm depois do corte).
+  Quando o começo do bloco seguinte está congelado e as linhas de baixo não têm como abrir para a rampa (ou ela passaria
+  por baixo dele), o comando pergunta se pode descongelá-lo (`retornoDescongelandoOBloco`): sem o sim nada muda; com o
+  sim ele acompanha a rampa, no mesmo desfazer. O começo criado por "Continuar bermas" difere da linha de apoio só na boca
+  da rampa, e antes disso volta a ser ela (`acertaComecoDosBlocos`); editado, fica onde está e a nota avisa. O desenho em
+  que as linhas não abriram para a pista (`linhasSemAbrir`) nunca é aceito.
   Num desenho dividido (✂), marcar ou tirar um retorno também confere os blocos de cima (`blocosDeCima`): a rampa e os
   retornos de lá continuam, o que não couber sai com aviso, e a recusa devolve tudo ao lugar.
   Teste: `cava2/cava-retorno-em-qualquer-lance.browser.test.cjs`.
+- **Selecionar uma linha não desenha rampa.** Pedido de 24/12/2026 (print IMG_1187: "só quis selecionar a linha e ele
+  desenhou a rampa"). O ícone da continuação (`b_escolher`), ao lado do lápis, agia na hora sobre a linha selecionada; e,
+  armado, continuava valendo depois de tocar em Editar: a linha tocada em seguida virava um bloco novo, com rampa. Tocar em
+  Editar desarma a escolha, e a continuação, o encerrar (`b_parar`) e a ✂ perguntam antes (`confirmaContinuacao`), como a
+  lixeira e o ⊙ já faziam; recusar deixa a linha selecionada e o desenho como estava. O nome do ícone passou a dizer o que
+  ele faz: "Continuar bermas a partir de uma linha (abre bloco novo, com rampa)".
+  Teste: `cava2/cava-selecionar-nao-desenha.browser.test.cjs`.
 - **MINERAÇÃO › Cava sem o comando "Cava Paramétrica".** Pedido de 24/12/2026: ele só abria a aba Cava. O atalho `cava2`
   continua registrado para projetos antigos, e a Cava ótima passa a dizer "Usar na aba Cava".
 - **Segunda rampa numa bancada, em qualquer forma.** Pedidos de 24/12/2026
