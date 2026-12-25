@@ -3,8 +3,10 @@
 (function(root){
 'use strict';if(root.GeoMineImportRecovery)return;
 const mobile=geoMineTabletBrowser();
-const POINTER='geomine.tiff.recovery.v1',PREFIX='tiffImportRecovery:v1:',CHUNK=256*1024,MAX=200*1024*1024,MAX_CHUNKS=2000,AGE=8*3600000;
-let busy=null,restoring=false,lastVersion=null;
+const POINTER='geomine.tiff.recovery.v1',PREFIX='tiffImportRecovery:v1:',CHUNK=256*1024,
+ MAX_CHUNKS=1e5,   // só confere a sanidade do que foi gravado; não há teto de tamanho
+ AGE=8*3600000;
+let busy=null,restoring=false,lastVersion=null,avisado=null;
 const session=()=>root.GeoMineSessionAutosave?.state,
  owner=()=>root.GeoMineCloudProvider?.user?.uid||session()?.ownerUid||null,
  generation=()=>session()?.generation,
@@ -47,8 +49,7 @@ async function checkpoint(control={}){
  try{
   check();const encoder=new TextEncoder();
   for(const text of chunks(data)){
-   check();const part=encoder.encode(text);bytes+=part.byteLength;if(bytes>MAX)throw Error('A cópia de recuperação excede 200 MB. Salve o projeto e repita: com o projeto salvo, o TIFF é lido sem essa cópia.');
-   if(count>=MAX_CHUNKS)throw Error('A cópia de recuperação contém blocos demais. Salve o projeto antes de importar.');
+   check();const part=encoder.encode(text);bytes+=part.byteLength;
    const entry={bytes:part.buffer,sha256:await digest(part.buffer)};check();const id=key+':'+count;
    await idbSet(id,entry);written.push(id);count++;
    showLoad('Protegendo o projeto antes do TIFF — '+(bytes/1048576).toFixed(1)+' MB…');
@@ -59,8 +60,31 @@ async function checkpoint(control={}){
   sessionStorage.setItem(POINTER,JSON.stringify({...meta,armed:true,attempts:0}));committed=true;lastVersion={project,gen,version};
   if(own(old)&&old.key!==key)void idbGet(old.key).then(m=>m&&Number.isInteger(m.count)&&m.count>=0&&m.count<=MAX_CHUNKS?remove([old.key,...Array.from({length:m.count},(_,i)=>old.key+':'+i)]):undefined).catch(()=>{});
   return meta;
- }catch(error){if(error.name==='AbortError')throw error;throw Error('A importação foi interrompida para preservar o projeto: não foi possível preparar a recuperação local. '+(error.message||error));}
+ }catch(error){throw error;}
  finally{if(!committed)void remove(written);}
+}
+/* PROJETO COM ALTERAÇÕES NÃO SALVAS (24/12/2026: "não consigo importar o MDT"; "por que sempre lê o projeto inteiro?"; "não
+   pode ter esse limite de 200 MB"). Antes de cada TIFF o projeto inteiro era copiado de novo, com teto de 200 MB, e acima
+   dele a importação era recusada sempre. Regras:
+     · o ponto de retomada desta aba (workspace-resume) já guarda a mesma versão, com as alterações: estando em dia, nada é
+       lido de novo; senão, é ele que se atualiza;
+     · só quando ele não pode guardar agora (ainda não pronto, outra gravação) vale a cópia própria daqui, sem teto;
+     · a proteção nunca impede a importação: se nenhuma cópia couber no aparelho, avisa para salvar no fim e segue. */
+async function pelaRetomada(control){
+ const resume=root.GeoMineWorkspaceResume,importController=S._rasterImportController;
+ if(!resume?.protects||resume.state?.tooLarge)return false;
+ if(resume.protects())return true;
+ showLoad('Guardando as alterações do projeto neste aparelho antes do TIFF…');
+ try{await resume.flush(importController&&(!control.signal||importController.signal===control.signal)?{importController}:{});}catch(_){}
+ return resume.protects();
+}
+function semCopia(){
+ const project=S.projectId,gen=generation();
+ if(avisado?.project===project&&avisado.gen===gen)return null;
+ avisado={project,gen};
+ const texto='O projeto tem alterações não salvas e não coube uma cópia de segurança neste aparelho. A importação continua: salve o projeto quando ela terminar.';
+ toast(texto);try{cmdLog(texto,'avisa');}catch(_){}
+ return null;
 }
 async function before(control={}){
  if(!mobile||restoring||!content())return null;
@@ -68,8 +92,13 @@ async function before(control={}){
     não duplicar no aparelho um projeto que pode passar de 200 MB. */
  const st=session();if(st&&st.booted&&!st.dirty&&!st.writeActive&&!st.restoring)return null;
  if(lastVersion?.project===S.projectId&&lastVersion.gen===generation()&&lastVersion.version===session()?.version&&available())return pointer();
- if(busy){await busy;return before(control);}
- const operation=checkpoint(control);busy=operation;
+ if(busy){try{await busy;}catch(_){}return before(control);}
+ const project=S.projectId,gen=generation(),operation=(async()=>{
+  if(await pelaRetomada(control))return null;
+  if(control.signal?.aborted||S.projectId!==project||generation()!==gen)throw new DOMException('O projeto mudou ou a importação foi cancelada.','AbortError');
+  if(root.GeoMineWorkspaceResume?.state?.tooLarge)return semCopia();
+  try{return await checkpoint(control);}catch(error){if(error?.name==='AbortError')throw error;return semCopia();}
+ })();busy=operation;
  try{return await operation;}finally{if(busy===operation)busy=null;}
 }
 async function recover(options={}){
@@ -84,7 +113,7 @@ async function recover(options={}){
  const attempted={...p,attempts:(p.attempts||0)+1};try{sessionStorage.setItem(POINTER,JSON.stringify(attempted));}catch(_){return false;}
  restoring=true;showLoad('Recuperando o projeto anterior à importação TIFF…');
  try{
-  const meta=await idbGet(p.key);if(!valid()||!meta?.complete||meta.owner!==account||meta.projectId!==p.projectId||meta.count!==p.count||!Number.isInteger(meta.count)||meta.count<1||meta.count>MAX_CHUNKS||meta.bytes>MAX)throw Error('Cópia de recuperação inválida ou substituída.');
+  const meta=await idbGet(p.key);if(!valid()||!meta?.complete||meta.owner!==account||meta.projectId!==p.projectId||meta.count!==p.count||!Number.isInteger(meta.count)||meta.count<1||meta.count>MAX_CHUNKS)throw Error('Cópia de recuperação inválida ou substituída.');
   const parts=[];let bytes=0;
   for(let i=0;i<meta.count;i++){
    if(!valid())throw new DOMException('Outro projeto foi aberto.','AbortError');const entry=await idbGet(p.key+':'+i);

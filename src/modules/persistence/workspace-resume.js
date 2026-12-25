@@ -264,6 +264,8 @@ function boot(){
 async function pendingSnapshot(project){
  const p=await previous();return bound(p)&&p.project===project&&!stale(p)?p:null;
 }
-root.GeoMineWorkspaceResume={request,flush,restore,forget,supersede,pendingSnapshot,sweep,offerSavedSnapshot,limit:MAX,get state(){return {ready,restoring,busy:!!busy,pointer:parse(POINTER),warning,tooLarge:!!grande};}};
+// a versão que está na tela, com o que não foi salvo, já está guardada neste aparelho? (import-recovery)
+function protects(){return ready&&!restoring&&has()&&!!lastSaved&&lastSaved===stamp()&&own(parse(POINTER));}
+root.GeoMineWorkspaceResume={request,flush,protects,restore,forget,supersede,pendingSnapshot,sweep,offerSavedSnapshot,limit:MAX,get state(){return {ready,restoring,busy:!!busy,pointer:parse(POINTER),warning,tooLarge:!!grande};}};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();
 })(window);

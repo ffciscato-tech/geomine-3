@@ -962,6 +962,18 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
      pontos antigos deixados nos aparelhos pela versão anterior.
   Testes em `validation/workspace-resume.test.cjs` e
   `validation/project-tab-session-drive.test.cjs`.
+- **Importar um TIFF nunca é recusado pelo tamanho do projeto.** Pedido de
+  24/12/2026: "não consigo importar o MDT", "por que sempre lê o projeto
+  inteiro?", "não pode ter esse limite de 200 MB". No tablet, com alterações não
+  salvas, o GeoMine copiava o projeto todo antes de cada TIFF
+  (`import-recovery.js`) e, acima de 200 MB, recusava a importação até salvar.
+  Regras: o ponto de retomada desta aba, estando em dia
+  (`GeoMineWorkspaceResume.protects()`), já é a proteção e nada é lido de novo;
+  com alteração mais nova, é ele que se atualiza; a cópia própria da importação
+  só entra quando a retomada não pode guardar naquele momento, e não tem teto; se
+  nenhuma cópia couber no aparelho, a importação **segue** e um aviso (uma vez por
+  projeto aberto) lembra de salvar no fim. Nada disso pergunta coisa alguma.
+  Testes em `src/modules/persistence/import-recovery.browser.test.cjs`.
 - **A régua mede nos dois modos; na aba Cava a Seção A–A′ fica no botão de
   linha.** Print IMG_0266 (23/11/2026), com a régua da barra de baixo circulada
   e "MEDIÇÃO" escrito à mão: "essa ferramenta de medição aqui no modo cava está
