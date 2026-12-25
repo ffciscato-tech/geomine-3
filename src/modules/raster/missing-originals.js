@@ -78,7 +78,10 @@
    if(label){const c=label.cloneNode(true);c.querySelectorAll('select,button,input,textarea,small').forEach(e=>e.remove());if(c.textContent.trim())return c.textContent.trim();}
    return s.title||'Escolher opção';
  }
- function elegivel(el){return el?.localName==='select'&&!controles.has(el)&&!el.disabled&&!el.multiple&&el.size<=1&&el.id!=='prRasterSel'&&!el.closest('[inert],[hidden]')&&el.getClientRects().length>0;}
+ /* A lista de várias linhas (calculadora de campos) fica à mostra na página. No iPad o Safari a transforma num campo que abre a
+    lista dele, e a escolha ali não dá o clique que o comando espera: lá ela abre aqui, e o clique vem depois da escolha (25/12/2026). */
+ const umCampo=s=>!s.multiple&&(s.size<=1||!!root.GeoMineFileSource?.ios?.());
+ function elegivel(el){return el?.localName==='select'&&!controles.has(el)&&!el.disabled&&umCampo(el)&&el.id!=='prRasterSel'&&!el.closest('[inert],[hidden]')&&el.getClientRects().length>0;}
  function fecharEscolha(foco=false){
    const a=ativo;if(!a)return;ativo=null;a.observer.disconnect();a.resize.disconnect();a.painel.ownerDocument.defaultView.clearInterval(a.timer);
    a.painel.remove();a.ancora.setAttribute('aria-expanded','false');a.ancora.removeAttribute('aria-controls');
@@ -149,6 +152,7 @@
      if(!selecionavel(o)||s.options[o.index]!==o){montar();return;}
      const mudou=!o.selected;s.selectedIndex=o.index;fecharEscolha(true);
      if(mudou||perfil){s.dispatchEvent(new win.Event('input',{bubbles:true}));s.dispatchEvent(new win.Event('change',{bubbles:true}));}
+     if(s.size>1)s.dispatchEvent(new win.MouseEvent('click',{bubbles:true,cancelable:true}));
    };
    painel.addEventListener('keydown',e=>{
      if(e.key==='Escape'){e.preventDefault();e.stopPropagation();fecharEscolha(true);return;}
@@ -176,7 +180,7 @@
  function protegerCampos(d){
    const w=d.defaultView;
    function aplicar(s){
-     if(controles.has(s)||s.id==='prRasterSel'||s.id==='drenTipo'||s.dataset.alagisLithoVisual||s.multiple||s.size>1||s.closest('[inert],[hidden]')||!s.getClientRects().length)return;
+     if(controles.has(s)||s.id==='prRasterSel'||s.id==='drenTipo'||s.dataset.alagisLithoVisual||!umCampo(s)||s.closest('[inert],[hidden]')||!s.getClientRects().length)return;
      const estilo=w.getComputedStyle(s),r=s.getBoundingClientRect();if(estilo.visibility==='hidden'||r.width<4||r.height<4)return;
      const pai=s.parentElement;if(!pai)return;
      const titulo=tituloCampo(s),wrap=d.createElement('span'),b=d.createElement('button'),tab=s.tabIndex;

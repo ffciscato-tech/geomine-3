@@ -10237,10 +10237,10 @@ function taludesDentroDoProjeto(d,p,tipo,fixas,antesDaSaida,gravado=false){
   for(const t of fixas)if(t?.P && !t.solta && t.g<n)firmes.add(t.g);
   // (o desenho gravado que já está na medida nas faces abre exatamente como foi gravado)
   let face0=faltaNasFaces(d,p)?.falta||0;if(gravado && face0<=.05)return d;
-  let pista0=rampaForaDaMedida(d,p,tipo).falta;
+  let pista0=rampaForaDaMedida(d,p,tipo).falta,semBerma=null;
   if(!gravado && emendaNova() && pista0>.35){
     const q=semBico(d,p,tipo,firmes);
-    if(q!==d && (igual(q.aneis[0],d.aneis[0]) || !antesDaSaida || antesDaSaida(d,q.aneis[0].P)!==false)){d=q;face0=faltaNasFaces(d,p)?.falta||0;pista0=rampaForaDaMedida(d,p,tipo).falta;}
+    if(q!==d && (igual(q.aneis[0],d.aneis[0]) || !antesDaSaida || antesDaSaida(d,q.aneis[0].P)!==false)){d=q;face0=faltaNasFaces(d,p)?.falta||0;pista0=rampaForaDaMedida(d,p,tipo).falta;semBerma=menorBerma(d);}
   }
   const naPista=recuaDaPista(d,p,tipo,firmes,true);
   if(!face0 && !naPista)return d;
@@ -10260,6 +10260,7 @@ function taludesDentroDoProjeto(d,p,tipo,fixas,antesDaSaida,gravado=false){
     // nenhuma das duas medidas piora além do que a outra ganhou, e a pior das duas não cresce
     const face=faltaNasFaces(q,p)?.falta||0,pista=rampaForaDaMedida(q,p,tipo).falta,menos=(a,b)=>a<=b+.02;
     if(!menos(face,face0) || !(menos(pista,pista0) || pista<face0) || face+pista>face0+pista0-.01 && !(comPista && ja.ganho>.02))continue;
+    if(semBerma && menorBerma(q).some((b,i)=>b<semBerma[i]-.05))continue;   // o bico já saiu: os centímetros que sobram não valem uma berma mais estreita
     if(!igual(q.aneis[0],d.aneis[0]) && antesDaSaida && antesDaSaida(d,q.aneis[0].P)===false)continue;   // (d: o bloco de cima, solto, segue a linha a partir de onde ela estava)
     return q;
   }
@@ -10313,6 +10314,12 @@ function semBico(d,p,tipo,firmes){
   if(!recuaPeloContorno(q,p,firmes,faixasAoLadoDaPista(d,p,tipo)) || !linhasDeBancadaValidas(q))return d;
   if([...firmes].some(g=>g<n && desvioEntreLinhas(q.aneis[n-1-g].P,d.aneis[n-1-g].P)>=1e-6))return d;
   return rampaForaDaMedida(q,p,tipo).falta<pista0-.05 && (faltaNasFaces(q,p)?.falta||0)<=face0+.05?q:d;
+}
+// a menor distância entre as duas linhas de cada berma
+function menorBerma(d){
+  const A=d.aneis.slice().reverse(),r=[];
+  for(let g=2;g<A.length;g+=2){let m=Infinity;for(const [a,b] of [[A[g],A[g-1]],[A[g-1],A[g]]])for(const q of a.P)m=Math.min(m,distAoAnel(b.P,q));r.push(m);}
+  return r;
 }
 function recuaPeloContorno(d,p,firmes,faixas=null){
   const C=window.ClipperLib||window.parent.ClipperLib,tg=Math.tan(rad(p.face)),A=d.aneis.slice().reverse(),esc=1e4;

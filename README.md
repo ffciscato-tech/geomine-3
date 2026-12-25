@@ -2130,7 +2130,8 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   acerto inteiro (limite em cunha com retorno no canto agudo: faltavam 8,7 m de talude,
   hoje 0,4 m na emenda da curva). O bico só é cortado com mais de 35 cm de falta
   (`taludesDentroDoProjeto`): com 8 cm, um bloco já desenhado abria com as linhas 30 m
-  fora do lugar para ganhar centímetros. Sobras conhecidas: até 33 cm em um ou dois metros da
+  fora do lugar para ganhar centímetros. Depois do corte, o recuo de canto que estreitaria a
+  berma em mais de 5 cm é recusado (`menorBerma`). Sobras conhecidas: até 33 cm em um ou dois metros da
   dobra da pista em alguns arrastos (34,8° no pior caso medido), e a quina da boca da
   rampa num canto muito agudo, com menos de 70 cm de altura. Teste:
   `mining/cava2/cava-pista-lisa-no-retorno.browser.test.cjs`.
@@ -2809,6 +2810,12 @@ mapa, sobre uma linha de fluxo ou em qualquer ponto do MDT.
     computadores não mudam. Só a opção **Fotos**, oferecida onde o campo pede uma
     imagem, ainda abre o menu do iPad: o Safari não dá outro caminho até as fotos.
     Conferido por `ui/file-source.browser.test.cjs`.
+    **Listas de opções** (pedido de 25/12/2026): todo `<select>` já abria a lista do
+    GeoMine (título, busca e opções; `abrirEscolha`/`protegerCampos` em
+    `src/modules/raster/missing-originals.js`, também dentro da aba Cava). Escapavam as
+    três de várias linhas da calculadora de campos, que o iPad transforma em campo com a
+    lista dele e onde a escolha não inseria nada na expressão. Uma lista nova que escape
+    faz falhar `raster/select-lists.browser.test.cjs`. **Não crie outro mecanismo.**
   - Projeto novo (que não veio de um arquivo): o primeiro Salvar pede a pasta
     do Drive e o nome; os seguintes gravam nesse arquivo.
   - Nada de perguntas no caminho: o Salvar no Drive não pede "pasta de
