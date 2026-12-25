@@ -2074,6 +2074,31 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   longe do que o vértice já está, o arrasto parte da posição em que ele está
   (`arrastaEdicaoLivre`, `arrastaDaqui`), também na prévia. Teste:
   `mining/cava2/cava-vertice-nao-volta.browser.test.cjs`.
+- **Na aba Cava, com uma linha congelada, puxar um vértice move só ele.** Pedido de
+  25/12/2026, print IMG_1192: "quando eu congelar, eu tenho que arrastar somente o
+  vértice, e as linhas têm que se ajeitar em função daquele vértice que eu
+  arrastei". Eram duas origens: (1) as linhas saíam da receita sem a edição, e o que
+  o arrasto anterior tinha deixado na linha pulava junto; agora cada linha parte do
+  que está na tela (`verticesDaFonte`, `cadeiasDaFonte`), com a rampa desenhada como
+  estava (`linhaDaSemente` com `exata`) e a crista da tela na conta do talude
+  (`cristaParada`); (2) quando o vértice sozinho não cabia, a região inteira era
+  movida. Agora `planejaPelaReceita` tenta primeiro o vértice só (`comUmVertice`) e
+  para no último ponto em que ele cabe, com o motivo. As congeladas e as de fora não
+  se movem; as de dentro refazem o vértice par. Só os cantos em que a rampa chega
+  andam juntos: são a própria pista. Vértice criado com a linha congelada ganha o par
+  nas outras ao descongelar (`comVerticesDaEdicao`). `cristasDaTela`, `cristaParada` e
+  `cadeiasNaLinha` ficam junto do gerador porque há testes que carregam só aquele
+  trecho. Teste: `mining/cava2/cava-congelada-so-o-vertice.browser.test.cjs`.
+- **Na aba Cava, o bico da crista depois do retorno não trava mais o vértice agudo.**
+  Pedido de 24/12/2026 (print IMG_1186). Ao puxar um vértice perto do retorno, a
+  crista de cima podia nascer com uma ponta até 10 m para dentro da pista, e o
+  arrasto parava como "talude mais íngreme", embora o desenho coubesse.
+  `semBico` corta da crista a faixa que o talude ocupa ao lado da pista
+  (`faixasAoLadoDaPista`) e leva o recuo às linhas seguintes (`recuaPeloContorno`);
+  só vale se nada piora. E a borda de dentro da pista guarda a largura inteira também
+  na quina de um canto curto (`limpaBordaDeDentro`, passo 4; faltas de até 5 cm, que
+  são da curva medida por cordas, ficam como estão). Sobra conhecida: no vértice mais
+  agudo do desenho do print, puxando para fora, o arrasto ainda para a 2,9 m de 5 m.
 - **Na aba Cava, a berma tem sempre a largura do projeto; só muda onde a pessoa
   arrasta à mão o pé ou a crista dela, e a rampa começa sempre onde a pessoa
   tocou.** Pedido de 25/12/2026: "as bermas sempre têm que respeitar a largura de
@@ -2742,6 +2767,13 @@ mapa, sobre uma linha de fluxo ou em qualquer ponto do MDT.
       onde veio, com as alterações ainda por salvar, e a cópia leva outro
       `projectFileBranch`, para o Salvar dela nunca cair em cima do original.
     Conferido por `salvar-como-destino.browser.test.cjs`.
+  - **Escolher arquivo no iPad abre sempre a janela do GeoMine** (25/12/2026, print
+    IMG_1193: "na janela de opções sempre o mesmo formato e não o nativo do mac").
+    `src/modules/ui/file-source.js` intercepta todo campo de arquivo e mostra as
+    opções no formato do GeoMine, no lugar do menu cinza do sistema. Android e
+    computadores não mudam. Só a opção **Fotos**, oferecida onde o campo pede uma
+    imagem, ainda abre o menu do iPad: o Safari não dá outro caminho até as fotos.
+    Conferido por `ui/file-source.browser.test.cjs`.
   - Projeto novo (que não veio de um arquivo): o primeiro Salvar pede a pasta
     do Drive e o nome; os seguintes gravam nesse arquivo.
   - Nada de perguntas no caminho: o Salvar no Drive não pede "pasta de

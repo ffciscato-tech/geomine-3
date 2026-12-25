@@ -6,7 +6,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const fonte=fs.readFileSync(path.join(__dirname,'cava-pilha-v106.html'),'utf8');
 const trecho=(a,b)=>{const i=fonte.indexOf(a),f=fonte.indexOf(b,i);assert(i>0&&f>i,'trecho do motor: '+a);return fonte.slice(i,f);};
 const ctx={};vm.createContext(ctx);
-vm.runInContext('const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));'
+vm.runInContext('const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),emendaNova=()=>true;'
   +trecho('function dedup(','function ganchoCorredor(')
   +';this.api={anelComRampaInt,faixaCorredorInt,offsetBermaVar,offsetU,cumulativo,perimetro,pontoNoArco,arcoMaisProximo,areaAssinada};',ctx);
 const A=ctx.api;
