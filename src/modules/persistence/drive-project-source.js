@@ -115,34 +115,55 @@ async function readText(source,signal,onProgress,options={}){
   const partes=options.project?root.GeoMineProjectStream:null;
   for(let attempt=1;attempt<=2;attempt++){
     const control=new AbortController(),started=performance.now();
-    let timer,reader,finished=false,stalled=false,loaded=0,lastReport=0,sink=null;
+    let timer,reader,finished=false,stalled=false,loaded=0,lastReport=0,sink=null,copia=null,doAparelho=0;
     const cancel=()=>control.abort();
     const arm=()=>{clearTimeout(timer);timer=setTimeout(()=>{stalled=true;control.abort();},90000);};
     const notify=force=>{
       const now=performance.now();if(!force&&now-lastReport<200)return;lastReport=now;
-      onProgress?.({loaded,total:Number(source.size)||0,elapsedMs:now-started,attempt,phase:'download'});
+      onProgress?.({loaded,total:Number(source.size)||0,local:doAparelho,elapsedMs:now-started,attempt,phase:'download'});
     };
     if(signal?.aborted)throw abort();
     signal?.addEventListener('abort',cancel,{once:true});
     try{
       arm();notify(true);
-      const response=await request(source,{alt:'media'},control.signal);
       const decoder=new TextDecoder('utf-8',{fatal:true}),parts=[];
       sink=partes?.sink({signal:control.signal})||null;
       const recebe=async bytes=>{if(sink)await sink.push(bytes);else parts.push(decoder.decode(bytes,{stream:true}));};
-      reader=response.body?.getReader?.();
-      if(reader){
+      /* Projeto grande num arquivo só: esta mesma versão pode já estar neste aparelho (project-local-copy.js). */
+      const L=sink&&source.version?root.GeoMineProjectCopy:null,tamanho=Number(source.size)||0;
+      const pacote=L&&L.doArquivo(source.id,source.version);
+      if(L)copia=await L.abre({chave:source.id,nome:source.name,pacotes:[pacote],total:tamanho}).catch(()=>null);
+      if(copia&&await copia.tem(pacote,0,tamanho)){
+        for(let at=0;at<tamanho;at+=L.PARTE){
+          const q=await copia.le(pacote,at,Math.min(tamanho,at+L.PARTE));if(!q)break;
+          arm();await recebe(q);loaded+=q.length;doAparelho=loaded;notify(false);
+        }
+        // um pedaço estragado no meio: o que já entrou é descartado e o arquivo vem inteiro do Drive
+        if(loaded!==tamanho){sink.abort();sink=partes.sink({signal:control.signal});loaded=doAparelho=0;}
+      }
+      const guardado=doAparelho>0;
+      const response=guardado?null:await request(source,{alt:'media'},control.signal);
+      let monte=copia&&!guardado?new Uint8Array(L.PARTE):null,cheio=0,posto=0;
+      const guarda=async bytes=>{for(let i=0;monte&&i<bytes.length;){
+        const n=Math.min(monte.length-cheio,bytes.length-i);monte.set(bytes.subarray(i,i+n),cheio);cheio+=n;i+=n;
+        if(cheio===monte.length){await copia.guarda(pacote,posto,monte,{conferido:false});posto+=cheio;cheio=0;}
+      }};
+      reader=response?.body?.getReader?.();
+      if(guardado){/* já lido do aparelho */}
+      else if(reader){
         while(true){
           const part=await reader.read();
           if(part.done)break;
           if(!part.value?.byteLength)continue;
           loaded+=part.value.byteLength;arm();
-          await recebe(part.value);notify(false);
+          await recebe(part.value);await guarda(part.value);notify(false);
         }
       }else{
         const bytes=await response.arrayBuffer();loaded=bytes.byteLength;arm();
-        await recebe(new Uint8Array(bytes));
+        await recebe(new Uint8Array(bytes));await guarda(new Uint8Array(bytes));
       }
+      if(cheio)await copia.guarda(pacote,posto,monte.subarray(0,cheio),{conferido:false});
+      monte=null;
       if(!sink)parts.push(decoder.decode());
       const elapsedMs=performance.now()-started;notify(true);
       if(control.signal.aborted)throw abort();
@@ -153,10 +174,10 @@ async function readText(source,signal,onProgress,options={}){
           let data=await sink.end();
           if(data?.geoMineDrive===1){
             const id=data.projectId??null;clearTimeout(timer);
-            data=await root.GeoMineDriveParts.loadProject(data,signal,p=>{loaded=p.total;onProgress?.(p);});
+            data=await root.GeoMineDriveParts.loadProject(data,signal,p=>{loaded=p.total;doAparelho=p.local||0;onProgress?.(p);},checked.name);
             if((data?.projectId??null)!==id)throw Error('A pasta de dados pertence a outro projeto.');
           }
-          return {source:checked,name:checked.name,data,stats:{bytes:partes.bytes(data)||loaded,elapsedMs:performance.now()-started,attempts:attempt}};
+          return {source:checked,name:checked.name,data,stats:{bytes:partes.bytes(data)||loaded,local:doAparelho,total:loaded,elapsedMs:performance.now()-started,attempts:attempt}};
         }
         let text=parts.join('');parts.length=0;
         if(text.startsWith(root.GeoMineDriveParts.prefix)){
@@ -175,7 +196,7 @@ async function readText(source,signal,onProgress,options={}){
       if(signal?.aborted)throw abort();
       throw error;
     }finally{
-      clearTimeout(timer);signal?.removeEventListener('abort',cancel);if(!finished)sink?.abort();
+      clearTimeout(timer);signal?.removeEventListener('abort',cancel);if(!finished)sink?.abort();void copia?.fim(finished);
       if(reader){if(!finished)try{await reader.cancel();}catch(_){}try{reader.releaseLock();}catch(_){}}
     }
   }

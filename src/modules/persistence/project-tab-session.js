@@ -200,6 +200,9 @@ function offerDrive(issue){
   load.onclick=()=>{box.close();if(current()&&record===binding)void reopen();};
   box.append(title,description,load,later);box.addEventListener('close',()=>box.remove(),{once:true});
   document.body.append(box);box.showModal();
+  // com a cópia guardada, o toque só confere a versão: não há 500 MB para baixar de novo
+  void window.GeoMineProjectCopy?.existe(record.name).then(tem=>{if(tem&&box.isConnected&&record===binding)
+    description.textContent='A cópia de “'+record.name+'” está guardada neste aparelho. Falta reconectar ao Google Drive para conferir se há uma versão mais nova; só o que mudou será baixado.';});
 }
 function showResumeIssue(){
   const issue=resumeIssue;resumeIssue=null;
@@ -306,14 +309,20 @@ async function reopen(options){
     if(remote&&typeof drive.readText==='function'){
       const number=n=>Number(n).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
       const download=await opening.wait(drive.readText(source,opening.signal,p=>{
-        const fraction=p.total>0?p.loaded/p.total:NaN;
-        const title=p.loaded>0?'Baixando do Drive — '+number(p.loaded/1e6)+' de '+number(p.total/1e6)+' MB · '+
-          number(p.loaded*8/1e6/Math.max(p.elapsedMs/1000,.001))+' Mbps':'Aguardando dados do Drive…';
+        const fraction=p.total>0?p.loaded/p.total:NaN,baixados=p.loaded-(p.local||0);
+        const title=!p.loaded?'Aguardando dados do Drive…':
+          !baixados?'Abrindo a cópia guardada neste aparelho — '+number(p.loaded/1e6)+' de '+number(p.total/1e6)+' MB':
+          p.local?'Baixando do Drive só o que mudou — '+number(baixados/1e6)+' MB · '+number(p.loaded/1e6)+' de '+number(p.total/1e6)+' MB lidos':
+          'Baixando do Drive — '+number(p.loaded/1e6)+' de '+number(p.total/1e6)+' MB · '+
+          number(p.loaded*8/1e6/Math.max(p.elapsedMs/1000,.001))+' Mbps';
         opening.phase(title,fraction);
       },{project:true}));
       source=download.source;text=download.data||download.text;
       file={name:download.name,size:download.stats.bytes,lastModified:source.lastModified};
-      try{cmdLog('Download do Drive: '+number(file.size/1e6)+' MB em '+number(download.stats.elapsedMs/1000)+
+      const {local=0,total=0}=download.stats;
+      try{cmdLog(local?'Projeto aberto da cópia guardada neste aparelho: '+number(local/1e6)+' MB daqui e '+number(Math.max(0,total-local)/1e6)+
+        ' MB baixados do Drive, em '+number(download.stats.elapsedMs/1000)+' s.':
+        'Download do Drive: '+number(file.size/1e6)+' MB em '+number(download.stats.elapsedMs/1000)+
         ' s · média '+number(file.size*8/1e6/Math.max(download.stats.elapsedMs/1000,.001))+' Mbps.','info');}catch(_){}
     }else{
       if(remote){const download=await opening.wait(drive.read(source,opening.signal));file=download.file;source=download.source;}

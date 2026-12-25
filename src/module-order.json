@@ -1236,6 +1236,7 @@
       "kind": "script",
       "path": "modules/persistence/project-tab-session.js",
       "parts": [
+        "modules/persistence/project-local-copy.js",
         "modules/persistence/drive-project-source.js",
         "modules/persistence/drive-project-save.js",
         "modules/persistence/drive-folder-browser.js",

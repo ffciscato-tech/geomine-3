@@ -161,7 +161,7 @@ function sameAccess(a,b,parent){
   const ids=f=>[...(f.permissionIds||[])].sort().join(',');
   return !!ids(a)&&ids(a)===ids(b);
 }
-async function loadBlob(m,signal,onProgress){
+async function loadBlob(m,signal,onProgress,nome){
   validate(m);
   const provider=root.GeoMineCloudProvider,owner=provider?.user?.uid;
   if(!provider?.driveAccess)throw Error('Conecte a conta do Google Drive que tem acesso à pasta de dados deste projeto.');
@@ -169,50 +169,80 @@ async function loadBlob(m,signal,onProgress){
   const check=()=>{if(signal?.aborted||provider.user?.uid!==owner)throw new DOMException('Abertura cancelada','AbortError');};
   const started=performance.now(),values=new Array(m.blocks.length),groups=m.packs.map(()=>[]);
   m.blocks.forEach(([hash,p,at,n],i)=>groups[p].push({hash,at,n,i}));
-  let loaded=0;
-  const total=m.blocks.reduce((n,b)=>n+b[3],0);
+  let loaded=0,doAparelho=0;
+  const total=m.blocks.reduce((n,b)=>n+b[3],0),copia=await copiaDe(m,total,nome);let inteira=false;
+  try{
+  if(copia){let n=0;for(const b of m.blocks)if(!await copia.tem(copia.pacote(b[1]),b[2],b[2]+b[3]))n+=b[3];copia.falta(n);}
   for(let p=0;p<groups.length;p++){
     const group=groups[p].sort((a,b)=>a.at-b.at);if(!group.length)continue;
     check();
-    const pack=m.packs[p],meta=await info(token,pack,signal);
-    if(meta?.appProperties?.geoMinePack!=='1'||!meta.parents?.includes(m.folder.id)||Number(meta.size)!==pack.bytes)
-      throw Error('Falta um pacote na pasta de dados do projeto. Restaure o pacote no Drive ou abra uma cópia completa.');
+    const pack=m.packs[p],conferePacote=async()=>{
+      const meta=await info(token,pack,signal);conferePacote.feito=true;
+      if(meta?.appProperties?.geoMinePack!=='1'||!meta.parents?.includes(m.folder.id)||Number(meta.size)!==pack.bytes)
+        throw Error('Falta um pacote na pasta de dados do projeto. Restaure o pacote no Drive ou abra uma cópia completa.');
+    };
     let entire=null;
     for(let j=0;j<group.length;){
       const start=group[j].at;let end=start,k=j;
       while(k<group.length&&group[k].at===end&&end-start<8*MiB){end+=group[k].n;k++;}
-      let blob=entire;
+      let blob=entire,local=null;
+      if(!blob&&copia){
+        local=await copia.le(copia.pacote(p),start,end);
+        // um bloco que não confere não vale a cópia: a faixa inteira vem do Drive
+        if(local)for(let x=j;x<k;x++)if(hex(await crypto.subtle.digest('SHA-256',local.subarray(group[x].at-start,group[x].at-start+group[x].n)))!==group[x].hash){
+          await copia.estraga(copia.pacote(p),start,end);local=null;break;}
+        if(local)blob=new Blob([local]);
+      }
       if(!blob){
+        if(!conferePacote.feito)await conferePacote();
         const response=await must(await req(token,pack,{alt:'media'},{signal,headers:{Range:'bytes='+start+'-'+(end-1)}}));
         blob=await response.blob();
         if(response.status===200&&blob.size===pack.bytes)entire=blob;
         else if(response.status!==206||blob.size!==end-start)throw fail();
       }
+      const de=j;
       for(;j<k;j++){
         check();
         const v=group[j],a=entire?v.at:v.at-start,part=blob.slice(a,a+v.n);
-        if(await digest(part)!==v.hash)throw Error('Um bloco no Drive tem conteúdo diferente do que foi salvo. Confira a pasta de dados ou restaure uma versão anterior.');
+        if(!local&&await digest(part)!==v.hash)throw Error('Um bloco no Drive tem conteúdo diferente do que foi salvo. Confira a pasta de dados ou restaure uma versão anterior.');
         values[v.i]=part;loaded+=part.size;
       }
-      onProgress?.({loaded,total,elapsedMs:performance.now()-started,phase:'download'});
+      if(local)doAparelho+=end-start;
+      else if(copia&&j>de)await copia.guarda(copia.pacote(p),start,new Uint8Array(await (entire?entire.slice(start,end):blob).arrayBuffer()));
+      onProgress?.({loaded,total,local:doAparelho,elapsedMs:performance.now()-started,phase:'download'});
     }
   }
+  inteira=true;
+  }finally{void copia?.fim(inteira);}
   check();return new Blob(m.order.map(x=>typeof x==='string'?x:values[x]),{type:'application/octet-stream'});
 }
 /* Os bytes do projeto na ordem do índice, com cada bloco conferido, sem guardar o que já foi entregue. Faixas seguidas do
    mesmo pacote saem num pedido só (até 8 MiB) e as duas próximas já vêm baixando. Um bloco repetido no projeto (áreas sem
    dado, superfícies iguais) baixa uma vez e fica guardado até o último uso. */
-async function* stream(m,signal,onProgress){
+async function* stream(m,signal,onProgress,nome){
   validate(m);
   const provider=root.GeoMineCloudProvider,owner=provider?.user?.uid;
   if(!provider?.driveAccess)throw Error('Conecte a conta do Google Drive que tem acesso à pasta de dados deste projeto.');
   const token=await provider.driveAccess(false),started=performance.now(),enc=new TextEncoder();
   const check=()=>{if(signal?.aborted||provider.user?.uid!==owner)throw new DOMException('Abertura cancelada','AbortError');};
-  const total=m.blocks.reduce((n,b)=>n+b[3],0),faixas=faixasDe(m),inteiros=new Map(),filas=[],usos=new Uint32Array(m.blocks.length),repetidos=new Map();let loaded=0,proxima=0;
-  for(const p of new Set(m.blocks.map(b=>b[1]))){
+  const total=m.blocks.reduce((n,b)=>n+b[3],0),faixas=faixasDe(m),inteiros=new Map(),filas=[],usos=new Uint32Array(m.blocks.length),repetidos=new Map();let loaded=0,proxima=0,doAparelho=0,inteira=false;
+  // o que já está guardado neste aparelho não é baixado de novo (project-local-copy.js)
+  const copia=await copiaDe(m,total,nome),locais=new Set();
+  try{
+  if(copia)for(const f of faixas)if(await copia.tem(copia.pacote(f.p),f.at,f.fim))locais.add(f);
+  copia?.falta(faixas.reduce((n,f)=>n+(locais.has(f)?0:f.fim-f.at),0));
+  const conferidos=new Map();
+  const conferePacote=p=>{if(!conferidos.has(p))conferidos.set(p,(async()=>{
     check();const meta=await info(token,m.packs[p],signal);
     if(meta?.appProperties?.geoMinePack!=='1'||!meta.parents?.includes(m.folder.id)||Number(meta.size)!==m.packs[p].bytes)
       throw Error('Falta um pacote na pasta de dados do projeto. Restaure o pacote no Drive ou abra uma cópia completa.');
+  })());return conferidos.get(p);};
+  // um pacote que falte aparece antes de baixar qualquer parte
+  for(const p of new Set(faixas.filter(f=>!locais.has(f)).map(f=>f.p)))await conferePacote(p);
+  async function busca(f){
+    if(locais.has(f)){const q=await copia.le(copia.pacote(f.p),f.at,f.fim).catch(()=>null);if(q)return q;locais.delete(f);}
+    await conferePacote(f.p);
+    const q=await baixa(f);await copia?.guarda(copia.pacote(f.p),f.at,q);return q;
   }
   async function baixa(f){
     const pack=m.packs[f.p];let inteiro=inteiros.get(f.p);
@@ -230,16 +260,28 @@ async function* stream(m,signal,onProgress){
     const guardado=repetidos.get(x);usos[x]--;
     if(guardado){if(!usos[x])repetidos.delete(x);yield guardado;continue;}
     if(!atual||k===atual.itens.length){
-      while(filas.length<3&&proxima<faixas.length){const q=baixa(faixas[proxima++]);q.catch(()=>{});filas.push(q);}
+      while(filas.length<3&&proxima<faixas.length){const q=busca(faixas[proxima++]);q.catch(()=>{});filas.push(q);}
       atual=faixas[proxima-filas.length];bytes=await filas.shift();k=0;check();
     }
-    const [hash,,at,n]=m.blocks[x],parte=bytes.subarray(at-atual.at,at-atual.at+n);
-    if(hex(await crypto.subtle.digest('SHA-256',parte))!==hash)throw Error('Um bloco no Drive tem conteúdo diferente do que foi salvo. Confira a pasta de dados ou restaure uma versão anterior.');
+    const [hash,,at,n]=m.blocks[x];let parte=bytes.subarray(at-atual.at,at-atual.at+n);
+    const confere=async()=>hex(await crypto.subtle.digest('SHA-256',parte))===hash;
+    if(!await confere()){
+      // a cópia do aparelho estragou: sai, e a faixa vem do Drive
+      if(locais.has(atual)){locais.delete(atual);await copia.estraga(copia.pacote(atual.p),atual.at,atual.fim);bytes=await busca(atual);parte=bytes.subarray(at-atual.at,at-atual.at+n);}
+      else copia&&void copia.estraga(copia.pacote(atual.p),atual.at,atual.fim);
+      if(!await confere())throw Error('Um bloco no Drive tem conteúdo diferente do que foi salvo. Confira a pasta de dados ou restaure uma versão anterior.');
+    }
     k++;if(usos[x])repetidos.set(x,parte.slice());
-    check();loaded+=n;onProgress?.({loaded,total,elapsedMs:performance.now()-started,phase:'download'});
+    check();loaded+=n;if(locais.has(atual))doAparelho+=n;onProgress?.({loaded,total,local:doAparelho,elapsedMs:performance.now()-started,phase:'download'});
     yield parte;
   }
-  check();
+  check();inteira=true;
+  }finally{void copia?.fim(inteira);}
+}
+async function copiaDe(m,total,nome){
+  const L=root.GeoMineProjectCopy;if(!L)return null;
+  try{const c=await L.abre({chave:m.folder.id,nome,pacotes:m.packs.map(p=>L.daPasta(p.id)),total});
+    return c&&{...c,pacote:p=>L.daPasta(m.packs[p].id)};}catch(_){return null;}
 }
 function faixasDe(m){
   const out=[],vistos=new Set();let f=null;
@@ -254,11 +296,11 @@ function faixasDe(m){
 }
 /* Projeto da pasta de dados já interpretado. Depois de muitos salvamentos os blocos podem estar espalhados: se a leitura em
    ordem pedisse faixas demais, baixa pacote a pacote (loadBlob) e interpreta por partes do mesmo jeito. */
-async function loadProject(m,signal,onProgress){
+async function loadProject(m,signal,onProgress,nome){
   validate(m);const partes=root.GeoMineProjectStream;
-  if(!partes)return JSON.parse(await (await loadBlob(m,signal,onProgress)).text());
+  if(!partes)return JSON.parse(await (await loadBlob(m,signal,onProgress,nome)).text());
   const total=m.blocks.reduce((n,b)=>n+b[3],0),emOrdem=faixasDe(m).length<=40+3*Math.ceil(total/(8*MiB));
-  return partes.parse(emOrdem?stream(m,signal,onProgress):await loadBlob(m,signal,onProgress),{signal});
+  return partes.parse(emOrdem?stream(m,signal,onProgress,nome):await loadBlob(m,signal,onProgress,nome),{signal});
 }
 async function commit(plan,snapshot,send,onProgress,check,phase){
   const provider=root.GeoMineCloudProvider,owner=provider.user?.uid;
@@ -314,10 +356,10 @@ async function commit(plan,snapshot,send,onProgress,check,phase){
   let staged=null,headAttempted=false;
   try{
   const newIndex=packs.length,stamp=crypto.randomUUID();
-  let network=0,stats={partes:0,retomadas:0};
+  let network=0,stats={partes:0,retomadas:0},packet=null;
   if(fresh.length){
     let at=0;
-    const packet=new Blob(fresh.map(node=>{
+    packet=new Blob(fresh.map(node=>{
       records[node.index]=[node.hash,newIndex,at,node.blob.size];at+=node.blob.size;return node.blob;
     }));
     phase?.('Enviando blocos alterados ao Google Drive…');
@@ -354,6 +396,8 @@ async function commit(plan,snapshot,send,onProgress,check,phase){
     headAttempted=true;saved=await send(token,plan,index,null,undefined,'Tente salvar novamente.');
   }
   if(!refOk(saved)||saved.size!==index.size)throw Error('O Drive não confirmou o índice completo do projeto.');
+  // a cópia deste aparelho acompanha o que acabou de ser salvo, sem segurar o Salvar
+  void Promise.resolve().then(()=>root.GeoMineProjectCopy?.salvou(manifest,saved.name,packs.at(-1),packet)).catch(()=>{});
   return {...saved,kind:'drive',stats:{...stats,uploaded:network+index.size,changed:fresh.length,reused:entries.length-fresh.length,indexBytes:index.size}};
   }catch(error){
     // Never remove a package that an acknowledged or ambiguous commit may use.

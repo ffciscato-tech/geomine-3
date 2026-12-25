@@ -2038,6 +2038,29 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   (`recongelaOBlocoDoRetorno`). A marca sem curva também se tira. Na ferramenta
   Editar, a linha mais perto do toque que o meio da pista continua ganhando da
   curva. Teste em `mining/cava2/cava-retorno-lixeira.browser.test.cjs`.
+- **Na aba Cava, a berma nunca sai mais estreita que a do projeto, e descongelar
+  refaz todas as linhas ou nenhuma.** Pedidos de 25/12/2026, prints IMG_1189 a
+  IMG_1191: "ainda está gerando geometrias fora do padrão como bermas sem
+  espessura"; "eu congelei uma linha e depois descongelei, porém as alterações que
+  fiz com a linha congelada não se mantiveram e nem voltaram para onde estavam
+  originalmente". Eram três origens: (1) a linha gravada que um trecho traz consigo
+  ficava parada enquanto a de fora chegava nela, e só a berma zerada era recusada.
+  Agora `planejaLinhas` alarga a linha até a berma do projeto (`comBermaInteira`,
+  medida por `larguraDaBerma`) ou para o arrasto com esse motivo, e confere todas as
+  bermas do trecho, também na prévia. Ao lado de uma linha **congelada** a berma
+  varia, mas não passa da metade da do projeto; (2) ao descongelar, quando a edição
+  não cabia nas linhas de fora, elas andavam só uma parte (75 %, 50 %, 25 %) e a
+  rampa ia junto. Agora é tudo ou nada (`refazTrecho`): ou todas acompanham a
+  edição, ou nada sai do lugar e a nota diz por quê; (3) a emenda do retorno com a
+  linha era uma reta sem limite de comprimento, que num contorno puxado para dentro
+  cortava até 300 m do desenho, e um arrasto de poucos metros fazia as linhas de
+  dentro pularem dezenas. Agora fecha inclinada, perto da linha
+  (`emendaDoRetorno`, `portalDoRetorno`). A berma que volta à medida refaz a rampa
+  ao lado: a referência da medida passa a ser esse desenho sem arrasto
+  (`F.alargada`); contra o da tela, milímetros prendiam metade dos vértices. O pé
+  que começa um lance também deixou de fazer um dente (`peNaPartidaSeguinte`).
+  Não volte a aplicar parte de uma edição ao descongelar. Teste em
+  `mining/cava2/cava-berma-inteira.browser.test.cjs`.
 - **Na aba Cava, mover um vértice não muda o talude nem a berma: a reta de
   concordância atrás da saída de uma rota é uma só.** Pedido de 20/12/2026,
   prints IMG_1053 e IMG_1054 (DCE 13, 8 bancadas de 10 m a 33°, berma de 5 m,
@@ -2251,6 +2274,28 @@ seletor é aberto como pedido, com um aviso se a pasta tiver versão mais nova.
 Regras para quem grava a versão nova: salve na **mesma pasta** do arquivo que
 está aberto e **preserve o `projectId`** do projeto (ele fica no começo do
 JSON). O nome do arquivo é livre.
+
+### Cópia do projeto grande no aparelho
+
+Pedido de 25/12/2026: "quando o arquivo é maior que 500 MB ele faz o download do
+Google Drive toda a vez, não tem como ficar temporário no iPad, e depois de alguns
+dias sem abrir ele volta pro Drive". O que vem do Drive com 16 MB ou mais fica
+também no armazenamento do navegador (`persistence/project-local-copy.js`,
+`window.GeoMineProjectCopy`), em pedaços de 8 MB:
+
+- O **índice** do projeto (o `.ccmgis` pequeno, com a versão) vem sempre do Drive;
+  por isso nunca abre uma versão antiga, e quem perdeu o acesso ao arquivo não
+  abre pela cópia. Só os pacotes da pasta de dados, que não mudam depois de
+  gravados, saem do aparelho.
+- Depois de um Salvar o pacote enviado já fica guardado; de uma versão nova só se
+  baixa o que mudou. Download interrompido continua de onde parou, e um pedaço que
+  não confere é baixado de novo.
+- A cópia sai depois de **7 dias** sem abrir o projeto. Se faltar espaço, sai
+  primeiro a mais antiga; se o aparelho não deixar guardar, o projeto abre pelo
+  Drive como antes. O próprio navegador também pode apagar o armazenamento.
+- O original é sempre o do Drive: a cópia não guarda edição não salva.
+
+Teste em `persistence/project-local-copy.browser.test.cjs`.
 
 ### Entrega pelo banco do GeoMine (não depende do Drive)
 
