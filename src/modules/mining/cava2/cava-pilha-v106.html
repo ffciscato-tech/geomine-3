@@ -10238,7 +10238,7 @@ function taludesDentroDoProjeto(d,p,tipo,fixas,antesDaSaida,gravado=false){
   // (o desenho gravado que já está na medida nas faces abre exatamente como foi gravado)
   let face0=faltaNasFaces(d,p)?.falta||0;if(gravado && face0<=.05)return d;
   let pista0=rampaForaDaMedida(d,p,tipo).falta;
-  if(!gravado && emendaNova() && pista0>.08){
+  if(!gravado && emendaNova() && pista0>.35){
     const q=semBico(d,p,tipo,firmes);
     if(q!==d && (igual(q.aneis[0],d.aneis[0]) || !antesDaSaida || antesDaSaida(d,q.aneis[0].P)!==false)){d=q;face0=faltaNasFaces(d,p)?.falta||0;pista0=rampaForaDaMedida(d,p,tipo).falta;}
   }

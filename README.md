@@ -2128,8 +2128,9 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   lance que vem de fora do limite** (25/12/2026, tarde): ali é terreno, não há talude, e
   a faixa medida dele empurrava as linhas até a ponta de outro lance, o que descartava o
   acerto inteiro (limite em cunha com retorno no canto agudo: faltavam 8,7 m de talude,
-  hoje 0,4 m na emenda da curva). O bico é cortado a partir de 8 cm de falta, não mais de
-  35 (`taludesDentroDoProjeto`). Sobras conhecidas: até 33 cm em um ou dois metros da
+  hoje 0,4 m na emenda da curva). O bico só é cortado com mais de 35 cm de falta
+  (`taludesDentroDoProjeto`): com 8 cm, um bloco já desenhado abria com as linhas 30 m
+  fora do lugar para ganhar centímetros. Sobras conhecidas: até 33 cm em um ou dois metros da
   dobra da pista em alguns arrastos (34,8° no pior caso medido), e a quina da boca da
   rampa num canto muito agudo, com menos de 70 cm de altura. Teste:
   `mining/cava2/cava-pista-lisa-no-retorno.browser.test.cjs`.
