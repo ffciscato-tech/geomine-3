@@ -2482,7 +2482,7 @@ function v3SurfaceMenuSync(preserveSurface){
 (function installAlagisIconTips(){
   const tip=document.createElement('div');tip.className='alagis-icon-tip';document.body.appendChild(tip);
   let atual=null;
-  const seletor='.layoutbar button,#v3dViewControls button,.mtool,.tbtn[aria-label]';
+  const seletor='.layoutbar button,#v3dViewControls button,.mtool,.tbtn[aria-label],.gm-base-option,.gm-base-shortcut';
   const hide=()=>{tip.style.display='none';atual=null;};
   const show=b=>{
     if(!b)return;const novo=b.getAttribute('title');if(novo){b.dataset.alagisTip=novo;b.removeAttribute('title');}

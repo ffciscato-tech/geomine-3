@@ -1,6 +1,24 @@
 /* ============================================================================
    MAPA
    ========================================================================== */
+// Os seis desenhos da paleta do Layout também identificam os mesmos provedores nas outras vistas.
+function gmModeloDeFundo(nome){
+  return document.querySelector('#layoutBasemapControl [data-lo-basemap="'+CSS.escape(nome)+'"]');
+}
+function gmNomesDeFundos(){
+  return Array.from(document.querySelectorAll('#layoutBasemapControl [data-lo-basemap]'),b=>b.dataset.loBasemap);
+}
+function gmDecoraOpcaoDeFundo(label,nome){
+  const modelo=gmModeloDeFundo(nome),icone=modelo?.querySelector('svg');
+  if(!icone)return; // As ortofotos do projeto continuam identificadas pelo nome próprio.
+  const radio=label.querySelector('input[type=radio]');
+  radio.setAttribute('aria-label',nome);
+  label.classList.add('gm-base-option','lo-compacto');
+  label.dataset.fundo=nome;
+  label.dataset.tooltip=nome;
+  radio.nextElementSibling.replaceWith(icone.cloneNode(true));
+}
+
 function initMap(){
   const _rz=(()=>{ try{ return +prefsGet().rodaZoom||160; }catch(e){ return 160; } })();
   map=L2.map('map',{zoomControl:false,attributionControl:false,maxZoom:24,
@@ -82,9 +100,28 @@ function initMap(){
   setBase(curBaseName);
 
   // Controle de camada base (Leaflet) — só os fundos, sem os apelidos internos
-  const ctlBases={}; Object.keys(baseLayers).forEach(n=>{
-    if(n!=='sat'&&n!=='osm') ctlBases[n]=baseLayers[n]; });
-  L2.control.layers(ctlBases,null,{position:'topright',collapsed:true}).addTo(map);
+  const ctlBases={};
+  const provedores=Object.keys(baseLayers).filter(n=>n!=='sat'&&n!=='osm');
+  for(const n of new Set([...gmNomesDeFundos(),...provedores])){
+    if(baseLayers[n])ctlBases[n]=baseLayers[n];
+  }
+  const ControleDeFundos=L2.Control.Layers.extend({
+    _addItem(item){
+      const label=L2.Control.Layers.prototype._addItem.call(this,item);
+      if(!item.overlay)gmDecoraOpcaoDeFundo(label,item.name);
+      return label;
+    }
+  });
+  const controleDeFundos=new ControleDeFundos(ctlBases,null,{position:'topright',collapsed:true}).addTo(map);
+  const listaDeFundos=controleDeFundos.getContainer();
+  // O WebKit também envia mouseenter/mouseleave simulados após o toque.
+  // Mudar a altura do painel nesse instante deslocaria o alvo do clique.
+  L2.DomEvent.off(listaDeFundos,'mouseenter',controleDeFundos._expandSafely,controleDeFundos);
+  L2.DomEvent.off(listaDeFundos,'mouseleave',controleDeFundos.collapse,controleDeFundos);
+  listaDeFundos.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')controleDeFundos.expand();});
+  listaDeFundos.addEventListener('pointerleave',e=>{
+    if(e.pointerType==='mouse'&&!listaDeFundos.contains(document.activeElement))controleDeFundos.collapse();
+  });
   /* Mantém os controles direitos numa pilha real do Leaflet. Dessa forma a
      rosa dos ventos sempre começa depois do seletor de mapas-base, inclusive
      com zoom do navegador, telas menores ou o seletor temporariamente aberto. */

@@ -4613,10 +4613,17 @@ function initBaseToggle(){
   function refresh(){
     const cur=S.getBase?S.getBase():'Satélite (Google)';
     const onOSM = cur==='Ruas (OSM)';
-    btn.textContent = onOSM ? '🛰' : '🗺';
-    btn.title = onOSM ? 'Fundo: OSM · tocar p/ Satélite' : 'Fundo: Satélite · tocar p/ OSM';
-    btn.classList.toggle('on', onOSM);
     if(!onOSM && /Sat|Híbrido/.test(cur)) lastSat=cur;
+    const destino=onOSM?lastSat:'Ruas (OSM)',modelo=gmModeloDeFundo(destino);
+    for(const atalho of document.querySelectorAll('.gm-base-shortcut')){
+      if(atalho.dataset.fundo!==destino&&modelo){
+        atalho.replaceChildren(modelo.querySelector('svg').cloneNode(true));
+        atalho.dataset.fundo=destino;
+      }
+      atalho.dataset.tooltip='Alternar para '+destino;
+      atalho.setAttribute('aria-label',atalho.dataset.tooltip);
+      atalho.classList.toggle('on',onOSM);
+    }
   }
   btn.onclick=()=>{
     if(!S.setBase) return;

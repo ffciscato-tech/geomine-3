@@ -592,7 +592,8 @@ function montaMenuFundoCava(){
       for(const [v,name] of options){
         const label=document.createElement('label'),row=document.createElement('span'),radio=document.createElement('input'),text=document.createElement('span');
         radio.type='radio';radio.name='cava2-base';radio.value=v;radio.className='leaflet-control-layers-selector';
-        text.textContent=' '+name;row.append(radio,text);label.append(row);base.append(label);
+        text.textContent=' '+name;row.append(radio,text);label.append(row);
+        gmDecoraOpcaoDeFundo(label,v);base.append(label);
       }
       signature=key;
     }
@@ -620,7 +621,7 @@ function montaMenuFundoCava(){
   show(false);position();atualizaOpcoesFundoCava();
 }
 
-const FUNDOS_CAVA=['Satélite (Google)','Híbrido (Google)','Satélite (Esri)','Ruas (OSM)','Topográfico (OpenTopo)','Sem fundo'];
+const FUNDOS_CAVA=gmNomesDeFundos();
 const ZOOM_FUNDO_CAVA={'Satélite (Google)':22,'Híbrido (Google)':22,'Satélite (Esri)':19,'Ruas (OSM)':19,'Topográfico (OpenTopo)':17};
 let fundoCavaTimer=0,fundoCavaKey='',fundoCavaOrtoState=[];
 const ORTO_FUNDO_CAVA='ortofoto:';
@@ -628,7 +629,7 @@ function fontesOrtoCava(){return typeof cnOrtoSources==='function'?cnOrtoSources
 function nomeFundoCavaValido(name){return typeof name==='string'&&(FUNDOS_CAVA.includes(name)||name.startsWith(ORTO_FUNDO_CAVA));}
 function atualizaOpcoesFundoCava(){
  if(!menuFundoCava)return;
- const fontes=fontesOrtoCava(),value=fundoCava(),opts=Object.keys(baseLayers).filter(n=>FUNDOS_CAVA.includes(n)).map(n=>[n,n]);
+ const fontes=fontesOrtoCava(),value=fundoCava(),opts=FUNDOS_CAVA.filter(n=>baseLayers[n]).map(n=>[n,n]);
  for(const {id,o} of fontes)opts.push([ORTO_FUNDO_CAVA+id,'Ortofoto · '+(o.name||'Ortofoto')]);
  if(value.startsWith(ORTO_FUNDO_CAVA)&&!opts.some(q=>q[0]===value))opts.push([value,'Ortofoto indisponível']);
  menuFundoCava.sync(opts,value);

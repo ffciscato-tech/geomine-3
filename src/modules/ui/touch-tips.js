@@ -22,7 +22,7 @@ function controle(t){
   if(!t||!t.closest)return null;
   // segurar numa linha da árvore (inclusive nos botões dela) ou no mapa já é o botão direito (touch-workspace.js)
   let mapa=null;try{mapa=typeof map!=='undefined'&&map?map.getContainer():null;}catch(_){}
-  if(t.closest('.layer,.clsrow,.ghead,.grp'))return null;
+  if(t.closest('.layer,.clsrow,.ghead,.grp,.gm-base-option,.gm-base-shortcut,[data-lo-basemap]'))return null;
   const el=t.closest(CONTROLE)||(!(mapa&&mapa.contains(t))?t.closest('[title]'):null);
   if(!el||el.disabled)return null;
   if(mapa&&mapa.contains(el)&&!el.closest('.leaflet-control,button'))return null;

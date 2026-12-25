@@ -3417,7 +3417,7 @@ Valores de PARTIDA — calibrar com ensaios do material real.</i></div>
       </div>
       <div id="a3MapNav" aria-label="Navegação do mapa">
         <button data-a3nav="home" title="Extensão total"><svg viewBox="0 0 24 24"><path d="m4 11 8-7 8 7v9h-6v-6h-4v6H4z"/></svg></button>
-        <button data-a3nav="base" title="Mapa-base"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c4 4 4 14 0 18m0-18c-4 4-4 14 0 18"/></svg></button>
+        <button data-a3nav="base" class="lo-compacto gm-base-shortcut" aria-label="Alternar mapa de fundo"></button>
         <button data-a3nav="full" title="Tela cheia"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></svg></button>
         <button data-a3nav="center" title="Centralizar"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg></button>
         <button data-a3nav="settings" title="Configurações"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2m0-14-2 2M7 17l-2 2"/></svg></button>
@@ -3495,7 +3495,7 @@ Pode usar a mesma linha ou linhas diferentes.</div>
           <div class="mtool" data-tool="measure" title="Régua 2D e 3D"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 16 13-13 5 5L8 21zM8 11l2 2m1-5 2 2m1-5 2 2"/></svg></div>
           <div class="mtool" data-tool="info" title="Informações da feição mais próxima"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v6"/><circle cx="12" cy="7.5" r="1" class="solid"/></svg></div>
           <div class="mtool" data-tool="attr" title="Tabela de atributos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="1.8"/><path d="M3 9h18M8 9v11M3 14.5h18"/></svg></div>
-          <div class="mtool" id="btnBaseToggle" title="Alternar fundo: Satélite ⇄ OSM"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 5 6-2 6 3 6-2v15l-6 2-6-3-6 2zM9 3v15m6-12v15"/></svg></div>
+          <button type="button" class="mtool lo-compacto gm-base-shortcut" id="btnBaseToggle" aria-label="Alternar mapa de fundo"></button>
         </div>
         <button id="a3CmdToggle" class="a3-cmd-toggle" title="Abrir histórico de comandos (F2)">⌨</button>
         <label class="a3-cmdline" title="Linha de comando — Enter executa; F2 abre o histórico">
