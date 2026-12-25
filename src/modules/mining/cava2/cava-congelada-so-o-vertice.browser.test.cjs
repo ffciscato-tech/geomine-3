@@ -79,14 +79,16 @@ for(const antiga of [false,true])test('Cava: linhas congeladas dos dois lados, p
       const p=parametrosDe(k),P=o().base,opcoes={rampaL:p.rampaL,rampaG:p.rampaG,raioMin:p.raioMin,dir:p.dir};
       o().bermas={_rampas:{principal:false,itens:[{id:1,g:0,ponto:{x:P[5].x*.2+P[6].x*.8,y:P[5].y*.2+P[6].y*.8},opcoes,retornos:[]}],proxima:2}};regen();
       const n=o().design.aneis.length,anel=g=>o().design.aneis[n-1-g].P,alcas=()=>alcasDoAnel(k,n-5,true).filter(q=>q.si!=null&&q.si<900),
+        // (ao lado da rampa o número do vértice pode estar no meio da reta: puxa-se a quina dele, que é a que tem alça)
+        quina=si=>{const v=anel(4).find(q=>q.si===si),T=alcasDoAnel(k,n-5,true);return T.find(q=>q.si===si)||T.reduce((a,b)=>h(a,v)<h(b,v)?a:b);},
         copia=()=>o().design.aneis.map(a=>a.P.map(q=>({x:q.x,y:q.y}))).reverse(),semRampa=()=>o().design.aneis.map(a=>linhaSemRampa(a).map(q=>({x:q.x,y:q.y}))).reverse(),
         dv=(X,Y)=>Math.max(...X.map(q=>distAoAnel(Y,q)),...Y.map(q=>distAoAnel(X,q)));
       for(const g of [3,7]){const t=fixaAnel(k,n-1-g,false);delete t.nova;t.fixaPeloLado=true;gravaEdicaoLivre(k,true,true);regen();}
       const puxa=(q,d)=>{const L=anel(4),i=L.findIndex(v=>h(v,q)<1e-6),a=L[(i+L.length-1)%L.length],b=L[(i+1)%L.length],l=h(a,b)||1,para={x:q.x-(b.y-a.y)/l*d,y:q.y+(b.x-a.x)/l*d};return {para,r:arrastaEdicaoLivre(k,n-5,null,q.si,{x:q.x,y:q.y},para)};};
-      puxa(alcas().find(q=>q.si===5),1);
+      puxa(quina(5),1);
       if(antiga){delete o().bermas._sementes?.rampas;delete o().bermas._edicaoLivre;regen();}
       const st=A.estadoAtual();
-      for(const si of [4,5,8]){aplicaEstado(st);regen();const X=copia(),X0=semRampa(),H=alcas(),q=H.find(q=>q.si===si),{para,r}=puxa(q,1.5),Y=copia(),Y0=semRampa();
+      for(const si of [4,5,8]){aplicaEstado(st);regen();const X=copia(),X0=semRampa(),H=alcas(),q=quina(si),{para,r}=puxa(q,1.5),Y=copia(),Y0=semRampa();
         out.push({si,ok:!!r.ok,motivo:r.motivo||null,chegou:Math.min(...Y[4].map(v=>h(v,para))),
           // (puxado o vértice encostado na rampa, a 8, ela anda com ele: na congelada de dentro só a passagem da pista acompanha)
           paradas:Math.max(...[0,1,2,3].map(g=>dv(X[g],Y[g])),si===8?dv(X0[7],Y0[7]):dv(X[7],Y[7])),

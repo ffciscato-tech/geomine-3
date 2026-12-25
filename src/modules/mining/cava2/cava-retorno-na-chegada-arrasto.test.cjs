@@ -34,7 +34,7 @@ for(const tipo of ['pilha','cava'])test('Cava: arrasto com o retorno na chegada 
       out.numeros=objs[b].design.aneis.at(-1).P.filter(q=>q.si!=null).map(q=>Math.hypot(q.x-objs[b].base[q.si].x,q.y-objs[b].base[q.si].y)).reduce((m,x)=>Math.max(m,x),0);
       out.semNumero=objs[b].base.filter(q=>objs[b].design.aneis.at(-1).P.some(v=>v.si==null&&Math.hypot(v.x-q.x,v.y-q.y)<1e-3)).length;out.doArco=objs[b].design.aneis.at(-1).P.filter(q=>q.si==null).length;
       const congela=(a,idx)=>{const t=fixaAnel(a,idx,false);delete t.nova;t.fixaPeloLado=true;gravaEdicaoLivre(a,true,true);regen();};
-      const puxa=(cong,a,g,h,D)=>{aplicaEstado(E0);regen();if(cong)congela(...cong);const E=__api.estadoAtual(),X=linhas(),N=cong?nuas(cong[0])[cong[1]]:null,idx=objs[a].design.aneis.length-1-g,H=alcasDoAnel(a,idx,true).filter(q=>q.si!=null),q=H[h%H.length],L=objs[a].design.aneis[idx].P;
+      const puxa=(cong,a,g,h,D)=>{aplicaEstado(E0);regen();if(cong)congela(...cong);const E=__api.estadoAtual(),X=linhas(),N=cong?nuas(cong[0])[cong[1]]:null,idx=objs[a].design.aneis.length-1-g,H=objs[a].design.aneis[idx].P.filter(q=>q.si!=null),q=H[h%H.length],L=objs[a].design.aneis[idx].P;
         const cx=L.reduce((s,v)=>s+v.x,0)/L.length,cy=L.reduce((s,v)=>s+v.y,0)/L.length,l=Math.hypot(q.x-cx,q.y-cy);
         const R=arrastaEdicaoLivre(a,idx,null,q.si,{x:q.x,y:q.y},{x:q.x+(q.x-cx)/l*D,y:q.y+(q.y-cy)/l*D},null,null);
         const c={onde:[cong?'congelada '+cong.join('/'):'livre',a,g,h,D].join(' '),ok:!!R.ok,andou:+(R.andou||0).toFixed(2),motivo:R.motivo||null,linha:+desvioEntreLinhas(objs[a].design.aneis[idx].P,X[a][idx]).toFixed(2),medida:+medida().toFixed(3),tem:tem()};

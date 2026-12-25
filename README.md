@@ -2101,6 +2101,34 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   com o vértice puxado encostado na rampa ela anda com ele, e então a passagem da
   pista nas congeladas acompanha. `nat`, `pares` e `presa` não vão para o arquivo
   (`comApoio`). Teste: `mining/cava2/cava-congelada-so-o-vertice.browser.test.cjs`.
+- **Na aba Cava, com a crista congelada, todo ponto do pé alarga a berma, e toda quina
+  tem ponto.** Pedidos de 25/12/2026 (print IMG_1194 e sessão compartilhada): "eu tenho
+  que ter essa liberdade de aumentar a berma em qualquer ponto" e "o programa gera
+  vértices onde não precisa e gera quinas, ângulos que não têm ponto para ser editável".
+  Depois de um retorno a linha que se vê é a da rampa, e a gravada passa longe dela:
+  puxar, pôr ("+") ou apagar ali era recusado como "recorte da rampa", ou caía na linha
+  que não se vê. Agora: (1) as três coisas valem na linha da tela (`planejaAnel`,
+  `comUmVertice`; quando a gravada é que encosta na crista, só a da rampa leva o vértice);
+  (2) `alcasDoAnel` mostra um ponto em toda quina a partir de 1,5° (`ANGULO_DE_ALCA`) e
+  nenhum no meio de uma reta, salvo os que a pessoa pôs com o "+" (`bermas._mais`, que
+  vai para o arquivo; `numeraOsPostos` os repete nas linhas de dentro até a próxima
+  congelada; onde já há uma quina, o par é ela); (3) o ponto no meio de uma reta
+  acompanha a ponta dela (`retasEsticadas`), em vez de virar quina. **O patamar pode
+  crescer:** quando alargar a berma leva o fim de um lance para cima de uma quina, o
+  retorno (`comLugarParaOsRetornos`) ou o talude ao lado (`comTaludeNosLances`) não
+  cabiam e o arrasto era recusado; agora o patamar plano antes daquele lance fica mais
+  comprido, com aviso. Largura, inclinação, raio e taludes não mudam, e nada antes dele
+  sai do lugar (`pistaDesde`, `igualAntesDe`); se mudasse, o arrasto é recusado. A busca é
+  cara: `BUSCAS_DE_PATAMAR` tentativas por desenho e o dobro por arrasto, nenhuma na
+  prévia. Busca interrompida vale como "não cabe", para reabrir dar o mesmo desenho.
+  No canto em que um lance começa, o vértice colado nele vai junto (parado, a pista
+  dobrava ali e nasciam dois pontos). No recorte da rampa, uma resposta a mais de meia
+  largura do dedo não vale. Ao descongelar, o recuo que devolve a berma ao projeto só
+  vale se não estreitar outra berma; senão tudo fica como está na tela (`refazTrecho`).
+  Sobras conhecidas: os pontos do recorte da própria rampa andam até onde a largura e a
+  inclinação dela deixam, às vezes com o vértice vizinho; nas linhas de dentro, ao lado da
+  rampa, continuam os degraus de cerca de 1 m que já havia. Teste:
+  `mining/cava2/cava-alarga-a-berma.browser.test.cjs`.
 - **O talude não varia com o arrasto.** O usuário chegou a aprovar que o próprio
   arrasto deixasse o talude mais suave e **anulou em 25/12/2026** ("pode anular"). Nunca
   foi publicado. O talude é sempre o do projeto; o vértice para no último ponto que cabe.

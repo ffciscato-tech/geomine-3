@@ -122,7 +122,7 @@ test('Cava: com o lado de fora congelado, o arrasto redesenha a partir da linha 
       out.boca=[];
       for(const h of [0,1])for(const d of [3,3*out.berma]){
         A.aplicaEstado(congelado0);A.regen();
-        const X=W.alcasDoAnel('pilha',idx,true).map(q=>({x:q.x,y:q.y,si:q.si})),q=X[h],nrm=normal(q);
+        const X=W.alcasDoAnel('pilha',idx,true).map(q=>({x:q.x,y:q.y,si:q.si})),q=X[X.findIndex(v=>v.si===2)-1+h],nrm=normal(q);   // o canto da boca e o vértice 2
         const res=W.arrastaEdicaoLivre('pilha',idx,'fora',q.si,{x:q.x,y:q.y},{x:q.x+nrm.x*d,y:q.y+nrm.y*d}),Y=linhas()[idx];
         out.boca.push({h,d,ok:!!res.ok,andou:res.andou,longe:X.filter(v=>Math.hypot(v.x-q.x,v.y-q.y)>40).map(v=>Math.min(...Y.map(w=>Math.hypot(w.x-v.x,w.y-v.y)))).filter(m=>m>.2)});   // (o canto do pé medido da rampa se ajeita com ela: até 20 cm)
       }

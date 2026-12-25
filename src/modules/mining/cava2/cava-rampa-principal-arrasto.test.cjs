@@ -32,11 +32,12 @@ test('Cava: com a rampa do painel e o lado de fora congelado, o lado livre intei
         for(let i=0;i+1<R.length;i++)if(Math.abs(R[i].z-R[i+1].z)>1e-6)for(let j=0;j<R[i].P.length;j++){const u=R[i].P[j],v=R[i].P[(j+1)%R[i].P.length],q={x:(u.x+v.x)/2,y:(u.y+v.y)/2};if(Math.hypot(u.x-v.x,u.y-v.y)>=1&&!perto(q))face=Math.max(face,Math.abs(distAoAnel(R[i+1].P,q)-L));}
         for(const c of d.corredores)if(!c.gancho)for(let i=0;i<Math.min(c.borda1.length,c.borda2.length);i++)pista=Math.min(pista,Math.hypot(c.borda1[i].x-c.borda2[i].x,c.borda1[i].y-c.borda2[i].y));
         return {face:+face.toFixed(2),pista:+pista.toFixed(2),fora:+rampaForaDaMedida(d,p,k).falta.toFixed(2),lances:d.corredores.filter(c=>!c.gancho).length,ganchos:d.corredores.filter(c=>c.gancho).length};};
-      const alca=si=>alcasDoAnel(k,anda,true).find(q=>q.si===si);
+      // (a alça é a quina: ao lado da rampa o número do vértice pode estar a metros dela, no meio da reta)
+      const alca=si=>{const H=alcasDoAnel(k,anda,true),v=H.find(q=>q.si===si)||objs[k].design.aneis[anda].P.find(q=>q.si===si);return H.reduce((s,q)=>Math.hypot(q.x-v.x,q.y-v.y)<Math.hypot(s.x-v.x,s.y-v.y)?q:s);};
       const puxa=(q,d)=>{const H=alcasDoAnel(k,anda,true),cx=H.reduce((s,v)=>s+v.x,0)/H.length,cy=H.reduce((s,v)=>s+v.y,0)/H.length,l=Math.hypot(cx-q.x,cy-q.y),X=linhas(),R=arrastaEdicaoLivre(k,anda,'fora',q.si,{x:q.x,y:q.y},{x:q.x+(cx-q.x)/l*d,y:q.y+(cy-q.y)/l*d});regen();
         const M=andou(X);return {ok:!!R.ok,andou:+(R.andou||0).toFixed(1),motivo:R.motivo||null,livres:+Math.min(...M.slice(0,anda+1)).toFixed(2),presas:+Math.max(...M.slice(anda+1)).toFixed(3),m:medida()};};
       // cria um vértice no meio do lado que começa no vértice si
-      const cria=si=>{const H=alcasDoAnel(k,anda,true),i=H.findIndex(q=>q.si===si),a=H[i],b=H[(i+1)%H.length],m={x:(a.x+b.x)/2,y:(a.y+b.y)/2};editaTopologiaLivre(k,anda,'fora',{tipo:'insere',em:m});regen();return alcasDoAnel(k,anda,true).reduce((s,v)=>Math.hypot(v.x-m.x,v.y-m.y)<Math.hypot(s.x-m.x,s.y-m.y)?v:s);};
+      const cria=si=>{const H=alcasDoAnel(k,anda,true),v=alca(si),i=H.findIndex(q=>q.x===v.x&&q.y===v.y),a=H[i],b=H[(i+1)%H.length],m={x:(a.x+b.x)/2,y:(a.y+b.y)/2};editaTopologiaLivre(k,anda,'fora',{tipo:'insere',em:m});regen();return alcasDoAnel(k,anda,true).reduce((s,v)=>Math.hypot(v.x-m.x,v.y-m.y)<Math.hypot(s.x-m.x,s.y-m.y)?v:s);};
       const out={larg:parametrosDe(k).rampaL};
       monta();out.antes=medida();
       out.movidos=[[3,40],[3,-20],[7,40]].map(([si,d])=>puxa(alca(si),d));
@@ -44,7 +45,7 @@ test('Cava: com a rampa do painel e o lado de fora congelado, o lado livre intei
       out.criados=[0,1,8].map(si=>{monta();return {si,...puxa(cria(si),40)};});
       monta(true);out.retorno={antes:medida(),r:[[3,30],[7,30]].map(([si,d])=>puxa(alca(si),d))};
       // o desenho torto de antes: os mesmos arrastos pelo caminho antigo
-      out.tortos=[[3,0],[0,8],[1,2]].map(([si,lado])=>{monta();const atual=condicoesDasLinhas;condicoesDasLinhas=()=>null;let torto;try{puxa(alca(si),40);puxa(cria(lado),60);torto=medida();}finally{condicoesDasLinhas=atual;}
+      out.tortos=[[3,0],[1,8],[2,8]].map(([si,lado])=>{monta();const atual=condicoesDasLinhas;condicoesDasLinhas=()=>null;let torto;try{puxa(alca(si),40);puxa(cria(lado),60);torto=medida();}finally{condicoesDasLinhas=atual;}
         const r=puxa(alca(4),10);return {torto,r};});
       return out;
     });
