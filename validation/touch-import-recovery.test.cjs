@@ -1,6 +1,9 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path'),{webcrypto}=require('node:crypto');
-const source=fs.readFileSync(path.join(__dirname,'../src/modules/persistence/import-recovery.js'),'utf8');
+// a página define antes a detecção do tablet (core/parts/03-file-loading-qgis.js)
+const leitura=fs.readFileSync(path.join(__dirname,'../src/core/parts/03-file-loading-qgis.js'),'utf8'),
+ deteccao=['geoMineTabletBrowser','geoMineAndroidRasterBrowser'].map(n=>leitura.match(new RegExp('^function '+n+'\\(\\)\\{[\\s\\S]*?^\\}','m'))[0]).join('\n');
+const source=deteccao+'\n'+fs.readFileSync(path.join(__dirname,'../src/modules/persistence/import-recovery.js'),'utf8');
 function runtime(){
  const store=new Map(),storage=new Map(),state={generation:1,version:1,dirty:true,ownerUid:'alice',booted:false};let data={app:'ALAGIS',projectId:'bn',layers:[{features:[{geom:[[1,2],[3,4]],props:{NAME:'Braço do Norte'}}]}]},fail=false,change=false;
  const c={navigator:{userAgent:'Mozilla Macintosh Safari',platform:'MacIntel',maxTouchPoints:5},crypto:webcrypto,TextEncoder,Blob,DOMException,Date,console,setTimeout,
@@ -32,8 +35,10 @@ test('corrupt and incomplete chunks never replace the open project',async()=>{
  const r=runtime();await r.api.before();const p=JSON.parse([...r.storage.values()][0]);r.store.get(p.key+':0').sha256='invalid';const original=r.data;
  assert.equal(await r.api.recover({manual:true}),false);assert.equal(r.data,original);
 });
-test('quota failure and concurrent edits cannot commit a checkpoint',async()=>{
- for(const mode of ['fail','change']){const r=runtime();r[mode]();await assert.rejects(r.api.before());assert.equal(r.storage.size,0);}
+test('concurrent edits cannot commit a checkpoint; a full device does not refuse the import',async()=>{
+ const r=runtime();r.change();await assert.rejects(r.api.before());assert.equal(r.storage.size,0);
+ // sem espaço para a cópia, a importação segue (pedido de 24/12/2026) e nada fica pela metade
+ const q=runtime();q.fail();assert.equal(await q.api.before(),null);assert.equal(q.storage.size,0);assert.equal(q.store.size,0);
 });
 test('same import control cannot reuse checkpoint from another project',async()=>{
  const r=runtime(),control={};await r.api.before(control);r.data.projectId='new';r.c.S.projectId='new';r.state.generation++;await r.api.before(control);
