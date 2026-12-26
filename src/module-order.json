@@ -1795,6 +1795,8 @@
         "modules/modeling/modeling-blocks.js",
         "modules/modeling/modeling-views.js",
         "modules/modeling/modeling-geostat.js",
+        "modules/modeling/implicit-body-core.js",
+        "modules/modeling/implicit-body.js",
         "modules/modeling/modeling-workspace.js",
         "modules/modeling/solid-attributes-core.js",
         "modules/modeling/solid-attributes.js",

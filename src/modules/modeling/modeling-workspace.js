@@ -7,7 +7,7 @@ const C=root.GeoMineCompositing,B=root.GeoMineBlockModel,geo=()=>root.GeoMineGeo
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=(v,d=0)=>v==null||!Number.isFinite(+v)?'—':(+v).toLocaleString('pt-BR',{minimumFractionDigits:d,maximumFractionDigits:d});
 const num=v=>C.number(v),uid=p=>p+'-'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-const TABS=[['comp','Compósitos'],['stat','Estatística'],['hist','Histograma'],['scat','Dispersão'],['matrix','Correlação'],['vario','Variograma'],['blocks','Modelo de blocos'],['est','Estimativa'],['cv','Validação'],['swath','Swath'],['res','Recursos'],['report','Relatório']];
+const TABS=[['comp','Compósitos'],['stat','Estatística'],['hist','Histograma'],['scat','Dispersão'],['matrix','Correlação'],['vario','Variograma'],['body','Corpo por litologia'],['blocks','Modelo de blocos'],['est','Estimativa'],['cv','Validação'],['swath','Swath'],['res','Recursos'],['report','Relatório']];
 let panel=null,resources=null,returnFocus=null,ui={};
 function state(){
   S.geology=S.geology&&typeof S.geology==='object'?S.geology:{sections:[],settings:{}};
@@ -24,15 +24,19 @@ const slug=t=>String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerC
 const geostat=root.GeoMineModelGeostat({
   panel:ensure,note,download,changed:dirty,slug:()=>slug(S.currentProjectName||S.projectMeta?.name||'geomine'),
   tab(tab){
+    body.sai();
     $('gmModelPark').append($('gmModelEst'));const ctl=$('gsCtl'),view=$('gsView');ctl.onclick=ctl.oninput=null;ctl.replaceChildren();view.replaceChildren();ctl.scrollTop=view.scrollTop=0;
     panel.querySelectorAll('[data-tab]').forEach(b=>{const on=b.dataset.tab===tab;b.setAttribute('aria-selected',on);if(on)b.scrollIntoView({block:'nearest',inline:'nearest'});});
-    panel.dataset.tab=tab;$('gmModelPick').hidden=['comp','blocks','res'].includes(tab);note('');geostat.setModel(active());
+    panel.dataset.tab=tab;$('gmModelPick').hidden=['comp','body','blocks','res'].includes(tab);note('');geostat.setModel(active());
   },
   empty(ctl,view){view.innerHTML='<div class="gmm-empty"><b>Nenhum compósito ainda.</b><p>Regularize as análises dos furos na aba Compósitos. A estatística, o variograma e a estimativa partem dele.</p><button class="btn" id="gmModelGoComp">Ir para Compósitos</button></div>';$('gmModelGoComp').onclick=()=>show('comp');},
   estimated(m,k){m.colorBy=k.out;delete m.palette[k.out];ensurePalette(m);sync(m,true);dirty();if(panel?.dataset.tab==='est')estimateView($('gsView'));},
   resources:()=>resources&&resources.model===active()?.id?resources:null,
-  tabs:{comp:tabComposites,blocks:tabBlocks,est:tabEstimate,res:tabResources}
+  tabs:{comp:tabComposites,body:(ctl,view)=>body.painel(ctl,view),blocks:tabBlocks,est:tabEstimate,res:tabResources}
 });
+/* Corpo por litologia (implicit-body.js): painel próprio dentro desta janela. */
+const body=root.GeoMineImplicitBody({state,esc,fmt,num,note,attempt,show,open,close,changed:dirty,terrains:()=>terrains(),holesOf:L=>holesOf(L),
+  field:(l,h)=>field(l,h),input:(i,v,m)=>input(i,v,m),option:(v,t,s)=>option(v,t,s),mobile:()=>matchMedia('(pointer:coarse)').matches});
 /* ---------------------------------------------------------------- janela -- */
 function ensure(){
   if(panel?.isConnected)return panel;
@@ -52,7 +56,7 @@ function open(tab,options={}){
   returnFocus=document.activeElement;ensure();geostat.setComposites(s.composites);geostat.setModel(active());geostat.refresh();panel.classList.add('on');document.body.classList.add('gm-modeling-open');
   show(tab||(s.composites.length?'stat':'comp'));panel.focus({preventScroll:true});
 }
-function close(){panel?.classList.remove('on');document.body.classList.remove('gm-modeling-open');returnFocus?.focus?.({preventScroll:true});}
+function close(){body.sai();panel?.classList.remove('on');document.body.classList.remove('gm-modeling-open');returnFocus?.focus?.({preventScroll:true});}
 const option=(v,t,sel)=>'<option value="'+esc(v)+'"'+(String(v)===String(sel)?' selected':'')+'>'+esc(t)+'</option>';
 const field=(label,html)=>'<label class="field"><span>'+label+'</span>'+html+'</label>';
 const input=(id,v,more='')=>'<input id="'+id+'" type="text" inputmode="decimal" value="'+esc(v)+'" '+more+'>';
@@ -292,13 +296,14 @@ function drawResources(view,o){
 }
 /* ------------------------------------------------------------ gravação --- */
 function snapshot(){
-  const s=S.geology?.modeling;if(!s||!(s.composites?.length||s.blocks?.length||s.unread?.length))return null;
-  return {version:1,activeBlock:s.activeBlock||null,composites:s.composites,blocks:[...s.blocks.map(B.pack),...(s.unread||[])],geostat:geostat.snapshot()};
+  const s=S.geology?.modeling;if(!s||!(s.composites?.length||s.blocks?.length||s.unread?.length||body.snapshot()))return null;
+  return {version:1,activeBlock:s.activeBlock||null,composites:s.composites,blocks:[...s.blocks.map(B.pack),...(s.unread||[])],geostat:geostat.snapshot(),body:body.snapshot()};
 }
 /* Chamado na abertura do projeto (e com null em projeto sem modelagem). */
 function restore(data){
-  close();panel?.remove();panel=null;resources=null;ui={};
+  body.limpa();close();panel?.remove();panel=null;resources=null;ui={};
   const s={composites:[],blocks:[],activeBlock:data?.activeBlock||null};
+  if(data?.body?.litologias?.length)s.body=data.body;
   for(const c of data?.composites||[])try{s.composites.push(C.measure(c));}catch(e){console.warn('Compósito não pôde ser lido:',e);}
   for(const m of data?.blocks||[])try{s.blocks.push(B.unpack(m));}catch(e){(s.unread=s.unread||[]).push(m);console.warn('Modelo de blocos não pôde ser lido:',e);if(typeof cmdLog==='function')cmdLog('O modelo de blocos “'+(m?.name||'')+'” não pôde ser lido: '+e.message,'warn');}
   geostat.restore(data?.geostat||null);if(data)S.geology.modeling=s;else delete S.geology.modeling;
@@ -306,5 +311,5 @@ function restore(data){
   for(const L of S.layers||[])if(L._geology?.kind==='block-model')try{drawLayer(L);}catch(e){console.warn(e);}
 }
 const active0=s=>s.blocks.find(m=>m.id===s.activeBlock)||s.blocks[0]||null;
-root.GeoMineModeling={open,close,show,snapshot,restore,state,geostat,sync,holesOf};
+root.GeoMineModeling={open,close,show,snapshot,restore,state,geostat,sync,holesOf,corpo:{calcular:body.calcular,gravar:body.gravar,cancelar:body.cancelar,resultado:body.resultado}};
 })(window);
