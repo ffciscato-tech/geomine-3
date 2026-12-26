@@ -1,3 +1,100 @@
+(function(root){
+'use strict';
+const views=()=>root.GeoMineGeology.blockViews;
+const fmt=new Intl.NumberFormat('pt-BR',{maximumFractionDigits:6});
+const safe=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const number=v=>Number.isFinite(v)?fmt.format(v):'Sem dado';
+const visible=o=>o&&treeNodeShown({o});
+// index: posição do bloco no modelo, que pode guardar só parte da grade.
+function regular(layer,index){
+  if(!views().isLayer(layer)||!visible(layer)||(layer.sym?.opacity??1)<=0||!Number.isInteger(index)||index<0)return null;
+  const m=views().modelOf(layer);
+  if(!m||!views().data(m).on[index])return null;
+  const B=root.GeoMineBlockModel,cell=B.cellAt(m,index),i=cell%m.nx,j=Math.floor(cell/m.nx)%m.ny,k=Math.floor(cell/(m.nx*m.ny));
+  const attrs=B.storedFields(m).map(a=>{
+    const raw=B.reader(m,a.value)(index),v=root.GeoMineModeling.graphics.noData(m,a.value).has(raw)?NaN:raw;
+    const option=m.palette[a.value]?.items?.find(c=>c.value===v);
+    return {label:a.label,value:option?.label&&option.label!==String(v)?number(v)+' · '+option.label:v,unit:a.unit};
+  });
+  return {id:cell+1,key:nodeKey('L',layer.id),name:layer.name,ijk:[i+1,j+1,k+1],
+    center:[m.ox+(i+.5)*m.dx,m.oy+(j+.5)*m.dy,m.oz+(k+.5)*m.dz],
+    size:[m.dx,m.dy,m.dz],crs:m.crs||S.workCRS,attrs};
+}
+function looseSource(s){
+  if(!s||s.mesh?.positions?.length||!visible(s)||(s.opa??1)<=0)return null;
+  if(s._blocos?.length)return s._blocos;
+  if(!s._salvo?.some(p=>p.t==='blocos'))return null;
+  return root.GeoMineSolidAttributes.shape(s)?.boxes||null;
+}
+function valid(b){
+  return b&&Number.isFinite(b.x)&&Number.isFinite(b.y)&&Number.isFinite(b.z)&&
+    [b.dx,b.dy,b.dz].every(v=>Number.isFinite(v)&&v>0);
+}
+function loose(s,index,geometry){
+  if(!visible(s)||(s.opa??1)<=0||!Number.isInteger(index)||index<0)return null;
+  const b=geometry||looseSource(s)?.[index];if(!valid(b))return null;
+  const source=s._blocos?.[index],same=source&&['x','y','z','dx','dy','dz'].every(k=>Math.abs(source[k]-b[k])<1e-5);
+  return {id:index+1,key:nodeKey('S',s.id),name:s.nome||s.name,crs:S.workCRS,
+    center:[b.x,b.y,b.z],size:[b.dx,b.dy,b.dz],
+    attrs:Object.entries(b.attrs||(same&&source.attrs)||{}).map(([label,value])=>({label,value}))};
+}
+function atXY(x,y,crs,{cava=false}={}){
+  if(![x,y].every(Number.isFinite))return [];
+  const hits=[];
+  for(const l of S.layers||[]){
+    if(!views().isLayer(l)||!visible(l)||(l.sym?.opacity??1)<=0)continue;
+    const m=views().modelOf(l);if(!m)continue;
+    const target=m.crs||S.workCRS;
+    const [mx,my]=crs===target?[x,y]:reproj(crs,target,x,y);
+    const i=Math.floor((mx-m.ox)/m.dx),j=Math.floor((my-m.oy)/m.dy);
+    if(i>=0&&j>=0&&i<m.nx&&j<m.ny){
+      const hit=regular(l,views().planIndex(m,i,j));if(hit)hits.push(hit);
+    }
+  }
+  // O contexto da Cava desenha as camadas regulares. Os sólidos de Cubagem têm uma camada Leaflet própria.
+  if(!cava){
+    const [mx,my]=crs===S.workCRS?[x,y]:reproj(crs,S.workCRS,x,y);
+    for(const s of S.solidos||[]){
+      if(!s._camada2D||!map.hasLayer(s._camada2D))continue;
+      const list=looseSource(s);if(!list)continue;
+      let index=-1,roof=-Infinity;
+      for(let i=0;i<list.length;i++){
+        const b=list[i];if(!b||Math.abs(mx-b.x)>b.dx/2||Math.abs(my-b.y)>b.dy/2||!valid(b))continue;
+        const top=b.z+b.dz/2;if(top>roof){roof=top;index=i;}
+      }
+      const hit=loose(s,index);if(hit)hits.push(hit);
+    }
+  }
+  const rank=hit=>{const i=(S.stack||[]).indexOf(hit.key);return i<0?Infinity:i;};
+  return hits.sort((a,b)=>rank(a)-rank(b));
+}
+function html(hit){
+  if(!hit)return '';
+  const tr=(k,v)=>'<tr><th scope="row">'+safe(k)+'</th><td>'+safe(v)+'</td></tr>';
+  const {center:c,size:d}=hit;
+  let rows=hit.ijk?tr('Índices I, J, K',hit.ijk.join(', ')):'';
+  rows+=tr('Centro E / N (m)',c.slice(0,2).map(number).join(' / '))+tr('Cota do centro (m)',number(c[2]))+
+    tr('Base / topo (m)',number(c[2]-d[2]/2)+' / '+number(c[2]+d[2]/2))+tr('Dimensões X × Y × Z (m)',d.map(number).join(' × '));
+  if(hit.crs)rows+=tr('CRS',hit.crs);
+  for(const a of hit.attrs){
+    const v=typeof a.value==='number'?number(a.value):a.value==null||a.value===''?'Sem dado':String(a.value);
+    rows+=tr(a.label+(a.unit?' ('+a.unit+')':''),v);
+  }
+  return '<section class="gm-block-info"><strong>'+safe(hit.name)+'</strong><div>Bloco '+safe(hit.id)+'</div><table>'+rows+'</table></section>';
+}
+function open(host,hits){
+  if(!Array.isArray(hits))hits=hits?[hits]:[];
+  const old=host?.querySelector('.gm-block-info-card');if(old)old.remove();
+  if(!host||!hits.length)return;
+  const card=document.createElement('aside');card.className='gm-block-info-card';
+  card.setAttribute('aria-label','Informações do bloco');
+  const close=document.createElement('button');close.type='button';close.textContent='×';close.title=close.ariaLabel='Fechar informações';
+  close.onclick=()=>card.remove();card.append(close);
+  card.insertAdjacentHTML('beforeend',hits.map(html).join(''));host.append(card);
+}
+root.GeoMineBlockInfo=Object.freeze({regular,loose,atXY,html,open});
+})(window);
+
 /* GeoMine — estatística, variografia, estimativa e relatório dos compósitos.
    Adaptado do aplicativo MODELAGEM 3D da CCM (módulo GEOSTAT2 v2.11, 07/09/2026): o cálculo é o
    mesmo e continua conferido com numpy (modeling-geostat.test.cjs). O que mudou é a ligação: as

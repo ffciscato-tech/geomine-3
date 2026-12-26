@@ -544,7 +544,6 @@ function domainMask(m,selection,baseIds){
     if(!choice)throw new Error('A fonte selecionada não está disponível. Escolha outra fonte ou remova a restrição.');
     names[key]=choice.name;
   }
-  if((!selection.lower)!==(!selection.upper))throw new Error('Escolha as superfícies inferior e superior.');
   if(selection.lower&&selection.lower===selection.upper)throw new Error('Escolha duas superfícies diferentes.');
   const low=selection.lower&&domainSurface(m,selection.lower),high=selection.upper&&domainSurface(m,selection.upper);
   const body=selection.solid&&domainSolid(m,selection.solid),mask=B.cellSet(B.total(m)),base=baseIds&&B.cellSet(B.total(m),baseIds),area=m.nx*m.ny;
@@ -553,7 +552,7 @@ function domainMask(m,selection,baseIds){
   for(let j=0;j<m.ny;j++)for(let i=0;i<m.nx;i++){
     const column=i+j*m.nx,x=m.ox+(i+.5)*m.dx,y=m.oy+(j+.5)*m.dy;
     const a=low?low(x,y,column):-Infinity,b=high?high(x,y,column):Infinity;
-    if(low&&(!Number.isFinite(a)||!Number.isFinite(b))){missing++;continue;}
+    if((low&&!Number.isFinite(a))||(high&&!Number.isFinite(b))){missing++;continue;}
     if(a>b+tol){inverted++;continue;}
     validPair++;
     let first=Math.max(0,Math.ceil((a-m.oz-tol)/m.dz-.5));
@@ -569,7 +568,7 @@ function domainMask(m,selection,baseIds){
       if(begin<=finish)put(begin,finish);
     }
   }
-  if(low&&!validPair&&inverted)throw new Error('A superfície inferior está acima da superior em toda a área com dados.');
+  if(low&&high&&!validPair&&inverted)throw new Error('A superfície inferior está acima da superior em toda a área com dados.');
   const warnings=[];
   if(missing)warnings.push(fmt(missing)+(missing===1?' coluna fora das superfícies ou sem cota.':' colunas fora das superfícies ou sem cota.'));
   if(inverted)warnings.push(fmt(inverted)+' colunas com superfícies invertidas foram excluídas.');
@@ -624,12 +623,8 @@ function domainAttributeState(m,domain,warnings){
   }
   return {attributes,rules};
 }
-function gradePredicate(m,rule){
-  const at=m.attrs.find(a=>a.name===rule.attribute),read=B.reader(m,rule.attribute);
-  const stored=m.vals[rule.attribute];
-  // O limiar deve ter a mesma precisão do teor. Evita que um Float32 de 40,2 passe por > 40,2.
-  const precision=stored instanceof Float32Array?Math.fround:Number;
-  const lo=precision(rule.value),hi=precision(rule.max);
+function declaredBlockNoData(m,key){
+  const at=m.attrs.find(a=>a.name===key),precision=m.vals[key] instanceof Float32Array?Math.fround:Number;
   const missing=new Set();
   for(const meta of [at,at?.source]){
     if(!meta)continue;
@@ -639,6 +634,15 @@ function gradePredicate(m,rule){
       try{missing.add(precision(thresholdNumber(v)));}catch(_){/* Metadado não numérico. */}
     }
   }
+  return missing;
+}
+function gradePredicate(m,rule){
+  const read=B.reader(m,rule.attribute);
+  const stored=m.vals[rule.attribute];
+  // O limiar deve ter a mesma precisão do teor. Evita que um Float32 de 40,2 passe por > 40,2.
+  const precision=stored instanceof Float32Array?Math.fround:Number;
+  const lo=precision(rule.value),hi=precision(rule.max);
+  const missing=declaredBlockNoData(m,rule.attribute);
   const tests={'>':v=>v>lo,'>=':v=>v>=lo,'<':v=>v<lo,'<=':v=>v<=lo,'=':v=>v===lo,'between':v=>v>=lo&&v<=hi};
   const check=tests[rule.op];
   return i=>{const v=read(i);return Number.isFinite(v)&&!missing.has(v)&&check(v);};
@@ -711,7 +715,7 @@ function applyDomain(L,options){
   const baseIds=d?B.decodeCells(d.baseMask,m):B.active(m);
   const sameSpatial=d&&['lower','upper','solid'].every(k=>(d[k]||'')===selection[k]);
   let useSavedRegion=false;
-  if(sameSpatial&&(selection.lower||selection.solid)&&JSON.stringify(d.rules||[])!==JSON.stringify(selection.rules)){
+  if(sameSpatial&&(selection.lower||selection.upper||selection.solid)&&JSON.stringify(d.rules||[])!==JSON.stringify(selection.rules)){
     const available=new Set(sources().map(o=>o.key));
     useSavedRegion=[selection.lower,selection.upper,selection.solid].some(v=>v&&!available.has(v));
   }
@@ -931,5 +935,5 @@ function restore(data){
   for(const L of S.layers||[])if(L._geology?.kind==='block-model')try{drawLayer(L);}catch(e){console.warn(e);}
 }
 const active0=s=>s.blocks.find(m=>m.id===s.activeBlock)||s.blocks[0]||null;
-root.GeoMineModeling={graphics:{estimateFrom,read:readGraphics,set:setGraphics,constraints:{read:constraintState,apply:applyDomain},invalidateAssays:L=>assaySchemas.delete(L)},open,close,show,snapshot,restore,state,geostat,sync,holesOf,corpo:{calcular:body.calcular,gravar:body.gravar,cancelar:body.cancelar,resultado:body.resultado}};
+root.GeoMineModeling={graphics:{estimateFrom,noData:declaredBlockNoData,read:readGraphics,set:setGraphics,constraints:{read:constraintState,apply:applyDomain},invalidateAssays:L=>assaySchemas.delete(L)},open,close,show,snapshot,restore,state,geostat,sync,holesOf,corpo:{calcular:body.calcular,gravar:body.gravar,cancelar:body.cancelar,resultado:body.resultado}};
 })(window);

@@ -4468,6 +4468,7 @@ function switchView(v){
      aparece — sem botão de renderizar. */
   if(v==='mina'||v==='cub')v='v3d';
   const vistaAnterior=S._view||'map';
+  if(v!=='v3d'){const panel=document.getElementById('v3dBlockInfo');if(panel){panel.hidden=true;panel.replaceChildren();}}
   if(v!==vistaAnterior&&(vistaAnterior==='perfis'||S.prof?.preview||S.tool==='profile'))profEncerraPrevia();
   if(vistaAnterior==='layout'&&v!=='layout')window.GeoMineLayoutLive?.cancel();
   S._preLayoutMapState=null;
@@ -4552,10 +4553,14 @@ function switchView(v){
   if(v==='geo'){ refreshTinPanel(); refreshGtPanel(); refreshOverlayPanel(); refreshMosaicPanel(); refreshVecOpsPanel();
     if(typeof refreshPilhaPanel==='function') refreshPilhaPanel(); }
   if(v==='v3d'){
-    const layer=activeLayer();
-    if(vistaAnterior!==v&&v3CamadaGeologica(layer)&&treeNodeShown({o:layer})&&
-       V3.focoGeologicoAnterior!==layer&&!window.GeoMineProjectScreen?.cameraForBuild()){
-      V3.focoGeologicoPendente=layer;
+    const candidatos=v3Candidatos(),botao=document.getElementById('btnV3Geologia');
+    if(botao)botao.style.display=candidatos.length?'':'none';
+    if(!V3.focoGeologicoPendente&&!sondagemParaEnquadrar.has(activeLayer())&&(vistaAnterior!==v||!V3.focoGeologicoAnterior)){
+      const alvo=candidatos.find(v3AlvoLigado);
+      if(alvo){
+        V3.focoGeologicoPendente=alvo;
+        V3.forcarFoco=V3.focoGeologicoAnterior!==alvo&&!window.GeoMineProjectScreen?.cameraForBuild();
+      }
     }
     refresh3DPanel();
     v3AbaSync('v3d');

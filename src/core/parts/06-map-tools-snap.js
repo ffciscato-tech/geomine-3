@@ -508,6 +508,7 @@ function mapaPanPadrao(){
   try{ if(S.tool==='selpoly' || !S.touch) map.dragging.disable(); else map.dragging.enable(); }catch(e){}
 }
 function setTool(t){
+  if(t!=='info'){const panel=document.getElementById('v3dBlockInfo');if(panel){panel.hidden=true;panel.replaceChildren();}}
   if(t!=='cad-hatch')window.GeoMineCadHatch?.cancel();
   if(t!=='feature-style-brush')window.GeoMineFeatureStyleBrush?.cancel(false);
   window.GeoMineMouseRotation?.cancel();
@@ -619,7 +620,7 @@ const TOOL_INSTR={
   basin:'BACIA: toque no ponto de saída (exutório) sobre o MDT para delimitar a área de contribuição.',
   measure:'MEDIR: marque dois pontos sobre uma ou duas linhas para obter ΔZ, distância 3D, inclinação e azimute. Esc limpa a medição sem sair da ferramenta.',
   selpoly:'SELEÇÃO por polígono: arraste para desenhar a área; toque duplo conclui e seleciona o que estiver dentro.',
-  info:'INFORMAÇÃO do ponto: toque no mapa para ler coordenadas, cota do MDT, declividade e a feição mais próxima.',
+  info:'INFORMAÇÕES: toque no bloco para ver posição, dimensões e teores. No mapa, consulte também o MDT e as feições.',
   inund:'INUNDAÇÃO: toque no ponto onde a água começa a encher (semente). Defina cota e incremento no painel.',
   barr:'BARRAMENTO: toque para traçar o eixo da barragem; toque duplo conclui. A água não atravessa a linha.',
   lamina:'LÂMINA pela chuva: toque no ponto de saída da bacia para calcular a lâmina do evento de projeto.',

@@ -1600,8 +1600,8 @@ const blockLayerProperties=(()=>{
       saved=state;mode=selectedMode(saved);
       ruleList.replaceChildren();rowId=0;
       for(const rule of state.rules||[])addRuleRow(rule);
-      options(inputs.lower,state.surfaces,saved.lower,'Escolher superfície inferior');
-      options(inputs.upper,state.surfaces,saved.upper,'Escolher superfície superior');
+      options(inputs.lower,state.surfaces,saved.lower,'Sem limite inferior');
+      options(inputs.upper,state.surfaces,saved.upper,'Sem limite superior');
       options(inputs.solid,state.solids,saved.solid,'Escolher corpo ou sólido');
       byId('lpBlockEligible').textContent=format.format(state.eligible)+' de '+format.format(state.total);
       const other=byId('lpBlockConstraintOther'),others=(state.other||[]).map(v=>typeof v==='string'?v:v.label||v.name).filter(Boolean);
@@ -1626,11 +1626,10 @@ const blockLayerProperties=(()=>{
     apply.onclick=async()=>{
       if(busy||target!==layer||!S.layers.includes(target))return;
       const draft=fields();
-      if(useSurface()){
-        if(!draft.lower)return failField('lower','Escolha a superfície inferior.');
-        if(!draft.upper)return failField('upper','Escolha a superfície superior.');
-        if(draft.lower===draft.upper)return failField('upper','Escolha duas superfícies diferentes.');
-      }
+      if(mode==='between'&&!draft.lower&&!draft.upper)
+        return failField('lower','Escolha ao menos uma superfície, inferior ou superior.');
+      if(useSurface()&&draft.lower&&draft.lower===draft.upper)
+        return failField('upper','Escolha duas superfícies diferentes.');
       if(useBody()&&!draft.solid)return failField('solid','Escolha um corpo fechado.');
       for(const [idx,rule] of draft.rules.entries()){
         const row=rows()[idx];
