@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* MODELAGEM › Corpo por litologia, revisão de 26/12/2026: cada defeito achado na tela, com o caminho que o mostrava.
+/* MODELAGEM › Modelo implícito, revisão de 26/12/2026: cada defeito achado na tela, com o caminho que o mostrava.
    Furos e terreno inventados.
      NODE_PATH=$(npm root -g) node validation/implicit-body-review.browser.cjs [ipad] [claro] */
 'use strict';
@@ -82,7 +82,7 @@ try{
  await poe({Az:0,Me:25,R1:'',R2:'',R3:''});await gera();await cancela();assert.deepEqual([await val('Az'),await val('Me')],['0','25']);assert.match(await dir(),/Com 3 furos, o alcance vem da distância entre eles\.$/);diz('três furos');
  // furos com descrição e sem trajetória: a mensagem diz o que falta
  await p.evaluate(()=>{for(const l of S.layers)for(const f of l.features||[])if(f.geologyLog?.length){f.__t=f.boreholeTrace;f.boreholeTrace=[];}GeoMineModeling.show('body');});await lito(['Minério']);await poe({Az:'',Me:'',Gi:0,R1:'',R2:'',R3:''});await toca('#gmlGerar');await parado();assert.match(await nota(),/trajetória vem da importação do collar e do survey/);diz('sem trajetória');
- assert.deepEqual(errs,[]);console.log('Corpo por litologia, revisão: tudo certo ('+(ipad?'ipad':'desktop')+(light?', claro':'')+', '+((Date.now()-T0)/1000).toFixed(0)+' s) · '+feito.join(' · '));
+ assert.deepEqual(errs,[]);console.log('Modelo implícito, revisão: tudo certo ('+(ipad?'ipad':'desktop')+(light?', claro':'')+', '+((Date.now()-T0)/1000).toFixed(0)+' s) · '+feito.join(' · '));
 }catch(e){console.error('FALHOU depois de "'+feito.at(-1)+'"',e.message.slice(0,700),e.stack.split('\n').find(l=>/review/.test(l)),errs,await nota().catch(()=>''));process.exitCode=1;}
 finally{await browser.close();server.close();}
 })();

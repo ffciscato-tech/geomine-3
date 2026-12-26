@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* MODELAGEM › Corpo por litologia, conta (25/12/2026): cubos marchantes, corpo a partir de furos, alcance, trechos
+/* MODELAGEM › Modelo implícito, conta (25/12/2026): cubos marchantes, corpo a partir de furos, alcance, trechos
    sem descrição, trecho mínimo, terreno, direção sugerida e prova com furos escondidos; furos repetidos, terreno
    incompleto, corpo maciço e campanhas grandes. Dados inventados aqui.
      node validation/implicit-body-core.test.cjs */
@@ -130,4 +130,4 @@ const iou=(M,lito,cx)=>{const r=rng(77),d=K.dentroDe(M);let i=0,u=0;for(let k=0;
   const f=(az,prof)=>malha(4,4,60,0,prof,(x,y,z)=>z<-60&&z>-72?'M':'E',Math.PI/3,az*Math.PI/180),certo=f(270,118.5),errado=f(90,120),o={litologias:['M'],azimute:0,mergulho:0,giro:0,alcance:[70,70,25],nosAuto:2e5},x=M=>[Math.min(...M.vertices.map(v=>v[0])),Math.max(...M.vertices.map(v=>v[0]))],A=roda(K.corpo(certo,o)),B=roda(K.corpo([...certo,...errado],o));
   x(B).forEach((v,i)=>perto(v,x(A)[i],1,'posição'));assert.equal(B.trajetorias,16);const P=K.preparaFuros([certo[0],errado[0]],o).furos[0];perto(P.t.at(-1).md,120,1e-9);perto(P.t.at(-1).x,-118.5/2+1.5/2,1e-6);diz('survey corrigido');
 }
-console.log('corpo por litologia (conta): tudo certo');
+console.log('modelo implícito (conta): tudo certo');

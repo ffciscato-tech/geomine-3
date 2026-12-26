@@ -246,7 +246,7 @@ function install(){
     group('Estatística',[stats,take('mineracao','Variograma',{commandId:'analises:variograma',rotuloFaixa:'Vario\u00adgrama'}),
       {...model('variografia','Variografia 3D','vario','Variograma direcional, mapas e ajuste do modelo anisotrópico dos compósitos',['Variograma direcional','Anisotropia']),rotuloFaixa:'Vario\u00adgrafia 3D'}]),
     group('Modelo geológico',[fromGeo('solidos','Superfícies / Sólidos Surpac'),fromGeo('dominio','Domínio Geológico'),fromGeo('secao','Seção Geológica'),
-      model('corpo','Corpo por litologia','body','Gera um sólido fechado da litologia escolhida a partir dos furos de sonda',['Modelagem implícita','Corpo de minério','Leapfrog','RBF','Wireframe','Ore body'])]),
+      model('corpo','Modelo implícito','body','Gera um sólido fechado da litologia escolhida a partir dos furos de sonda',['Corpo por litologia','Modelagem implícita','Corpo de minério','Leapfrog','RBF','Wireframe','Ore body'])]),
     group('Modelo de blocos',[model('blocos','Modelo de blocos','blocks','Cria a grade e a restringe por superfícies, sólidos e polígonos',['Block model']),
       model('estimativa','Estimar teores','est','Krigagem ordinária, ID² ou vizinho mais próximo no modelo de blocos',['Krigagem 3D','Estimativa de teor']),
       model('validacao','Validar estimativa','cv','Validação cruzada e swath plot',['Validação cruzada','Swath plot']),

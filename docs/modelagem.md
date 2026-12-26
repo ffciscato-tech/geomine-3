@@ -14,7 +14,7 @@ geológica**, com estas etapas:
 | Compósitos | Regulariza as análises dos furos do projeto num comprimento fixo; também lê camada de pontos ou CSV |
 | Estatística, Histograma, Dispersão, Correlação | Análise exploratória, com log, filtros e declusterização |
 | Variograma | Omnidirecional ou ao longo do furo (pepita), eixos, mapas e ajuste do modelo |
-| Corpo por litologia | Gera o sólido fechado de uma litologia (ou de várias juntas) a partir dos furos |
+| Modelo implícito | Gera o sólido fechado de uma litologia (ou de várias juntas) a partir dos furos |
 | Modelo de blocos | Cria a grade, aplica restrições (superfície, sólido fechado, sólido da Cubagem, polígono) e controla cores e cortes |
 | Estimativa | Krigagem ordinária, ID² ou vizinho mais próximo, com classificação |
 | Validação, Swath | Validação cruzada e comparação por fatias |
@@ -41,7 +41,7 @@ geológica**, com estas etapas:
 O resultado é estimativa geométrica do modelo. A declaração de recursos exige
 avaliação de pessoa qualificada.
 
-## Corpo por litologia (MODELAGEM › Modelo geológico)
+## Modelo implícito (MODELAGEM › Modelo geológico)
 
 Pedido de 25/12/2026: "algum algoritmo tipo que o leapfrog usa para definir o corpo de minério em função dos furos
 de sonda e de uma litologia". É a primeira etapa da modelagem implícita: um corpo por vez, sem falhas nem dobras (estas
@@ -129,8 +129,8 @@ tempo. O desenho operacional é feito depois, na Cava Paramétrica.
 |---|---|
 | `modeling-compositing.js` | `GeoMineCompositing`: regularização e leitura de tabelas |
 | `modeling-geostat.js` | `GeoMineModelGeostat(host)`: estatística, variografia, krigagem, validação e relatório |
-| `implicit-body-core.js` | `GeoMineImplicitBodyCore`: corpo por litologia, direção sugerida e prova em furos escondidos; o próprio texto é a fonte do Worker |
-| `implicit-body.js` | `GeoMineImplicitBody(host)`: painel do corpo por litologia, prévia e gravação do sólido |
+| `implicit-body-core.js` | `GeoMineImplicitBodyCore`: modelo implícito, direção sugerida e prova em furos escondidos; o próprio texto é a fonte do Worker |
+| `implicit-body.js` | `GeoMineImplicitBody(host)`: painel do modelo implícito, prévia e gravação do sólido |
 | `modeling-blocks.js` | `GeoMineBlockModel`: grade, restrições, recursos, cores, faces, CSV e gravação |
 | `modeling-views.js` | Desenho na planta, na Visão 3D e no Layout; trajetória dos furos na Visão 3D |
 | `solid-attributes-core.js` | Interseção do sólido com os blocos: volume, massa, médias, classes e teor de corte |
@@ -168,6 +168,6 @@ casca fechada e percorrem a tela: campos vazios, tabela, planta, 3D, projeto, Ca
 Paramétrica, cancelar, CSV com sub-blocos e função nativa. Os preços deles são só
 de teste.
 
-Os do corpo por litologia usam corpos inventados de forma conhecida (camada fina, elipsoide, esfera, tubos) e
+Os do modelo implícito usam corpos inventados de forma conhecida (camada fina, elipsoide, esfera, tubos) e
 comparam volume, direção, número de pedaços e casca fechada; o de revisão refaz na tela cada defeito achado em
 26/12/2026.

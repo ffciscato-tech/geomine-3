@@ -55,6 +55,7 @@
     <p class="sub">CCM Engenharia · contas @ccmeng.net</p>
 
     <div id="gmCarregando" class="msg" role="status">Carregando…</div>
+    <button class="bt" type="button" id="gmRecarregarSessao" style="display:none">Tentar novamente</button>
 
     <div id="gmEntrada" style="display:none">
       <label for="gmEmail">E-mail</label>
@@ -95,9 +96,51 @@
   </div>
 </div>
 
-<div id="gmSessao" hidden aria-hidden="true" title="Sair da conta"><img id="gmFoto" alt=""><span id="gmNome"></span></div>
+<!-- GEOMINE_APP_SHELL --><div id="gmSessao" hidden aria-hidden="true" title="Sair da conta"><img id="gmFoto" alt=""><span id="gmNome"></span></div>
 
-<!-- GEOMINE_APP_MODULES --><script type="module">
+<!-- GEOMINE_APP_MODULES --><script type="importmap">
+{
+  "imports": {
+    "https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js": "/__/firebase/12.0.0/firebase-app.js",
+    "https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js": "/__/firebase/12.0.0/firebase-auth.js",
+    "https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js": "/__/firebase/12.0.0/firebase-firestore.js"
+  }
+}
+</script>
+<script>
+(() => {
+  const informacao = document.getElementById('gmCarregando');
+  const repetir = document.getElementById('gmRecarregarSessao');
+  const entrada = document.getElementById('gmEntrada');
+  let terminou = false;
+  function oferecerNovaTentativa(mensagem) {
+    if (terminou || informacao.style.display === 'none') return;
+    informacao.textContent = mensagem;
+    repetir.style.display = '';
+  }
+  const espera = setTimeout(() => {
+    oferecerNovaTentativa('A confirmação da sessão está demorando. Você pode aguardar ou tentar novamente.');
+  }, 12000);
+  repetir.onclick = () => location.reload();
+  window.addEventListener('geomine:sessao-verificada', () => {
+    terminou = true;
+    clearTimeout(espera);
+    repetir.style.display = 'none';
+  }, {once:true});
+  function falha() {
+    if (terminou) return;
+    clearTimeout(espera);
+    entrada.style.display = 'none';
+    informacao.style.display = '';
+    oferecerNovaTentativa('Não foi possível iniciar a autenticação. Confira sua conexão e tente novamente.');
+  }
+  window.addEventListener('geomine:sessao-indisponivel', falha);
+  window.addEventListener('error', e => {
+    if (e.target && e.target.id === 'gmModuloSessao') falha();
+  }, true);
+})();
+</script>
+<script id="gmModuloSessao" type="module">
 /* Portão de sessão da versão publicada — mesmo endereço do aplicativo.
 
    Os controles reproduzem os do BlastPal: e-mail e senha, Entrar, Criar
@@ -646,6 +689,7 @@ try{
   let saindo = false;
   let provedorNuvem = null;
   onAuthStateChanged(auth, u => {
+    window.dispatchEvent(new Event('geomine:sessao-verificada'));
     /* Domínio e posse do endereço são obrigatórios. Durante a criação a UI
        permanece fechada enquanto o próprio fluxo envia o link e desconecta. */
     if(u && (!dominioOk(u.email) || !u.emailVerified)){
@@ -684,7 +728,7 @@ try{
       window.GeoMineCloudProvider = null;
       window.dispatchEvent(new CustomEvent('geomine:cloud-disconnected'));
     }
-  });
+  }, () => window.dispatchEvent(new Event('geomine:sessao-indisponivel')));
 
   el('gmSessao').onclick = async () => {
     /* A sessão compartilhada com o Claude sai do banco antes da conta:
@@ -699,8 +743,6 @@ try{
      coberto. Antes o tratamento de erro retirava o portão e liberava o uso
      justamente quando não era possível validar a identidade. */
   console.error('Não foi possível validar a sessão Firebase:', e);
-  el('gmCarregando').style.display = 'none';
-  el('gmEntrada').style.display = '';
-  aviso('O serviço de autenticação não respondeu. Atualize a página e tente novamente.', 'erro');
+  window.dispatchEvent(new Event('geomine:sessao-indisponivel'));
 }
 </script>

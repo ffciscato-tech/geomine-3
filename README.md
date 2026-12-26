@@ -16,7 +16,7 @@ Os mesmos valores estão em `CURRENT_RELEASE.json` (`distSha256` e
 `publishedSha256`), junto com o histórico de publicações e validações.
 
 **Aba MODELAGEM.** A antiga ANÁLISES reúne agora o banco de furos, compósitos,
-variografia 3D, corpo por litologia, modelo de blocos, krigagem, validação e tonelagem por teor de
+variografia 3D, modelo implícito, modelo de blocos, krigagem, validação e tonelagem por teor de
 corte (`src/modules/modeling/`). Regras de cálculo, gravação no projeto e testes:
 `docs/modelagem.md`.
 
@@ -636,9 +636,9 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   `modeling/solid-attributes.js`. Testes:
   `validation/solid-attributes-core.test.cjs` e
   `validation/solid-attributes.browser.cjs`.
-- **Corpo por litologia.** Pedido de 25/12/2026 (corpo de minério a partir dos
+- **Modelo implícito** (chamado "Corpo por litologia" até 26/12/2026). Pedido de 25/12/2026 (corpo de minério a partir dos
   furos e de uma litologia, "tipo que o leapfrog usa"). MODELAGEM › Modelo
-  geológico › Corpo por litologia gera o sólido fechado por funções de base
+  geológico › Modelo implícito gera o sólido fechado por funções de base
   radial, com direção sugerida pelos furos ou digitada, alcance máximo e limite
   no terreno, e confere em furos escondidos. Falhas e dobras ficam para depois
   do mapeamento geológico. Regras em `docs/modelagem.md`. Testes:

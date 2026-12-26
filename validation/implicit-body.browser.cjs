@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* MODELAGEM › Corpo por litologia no navegador (25/12/2026): achar pelo ícone e pelo nome, campos em branco (direção
+/* MODELAGEM › Modelo implícito no navegador (25/12/2026): achar pelo ícone e pelo nome, campos em branco (direção
    sugerida), cálculo no Worker e sem ele, prévia em 3D, prova dos furos escondidos, cancelar, gravar, uso do sólido na
    seção, no modelo de blocos e na Cava, salvar e reabrir, e o comando por código. Furos e terreno inventados.
      NODE_PATH=$(npm root -g) node validation/implicit-body.browser.cjs [desktop|ipad|retrato] [claro] [--fotos PASTA] */
@@ -24,10 +24,10 @@ try{
  assert.deepEqual(await p.evaluate(()=>GeoMineCommandCatalog.audit().unmapped),[]);
  // ícone na aba MODELAGEM, no grupo do modelo geológico, do tamanho dos outros
  await p.evaluate(()=>[...document.querySelectorAll('body *')].find(b=>!b.children.length&&b.textContent.trim()==='MODELAGEM'&&b.getBoundingClientRect().width)?.click());await rest(400);
- const ic=await p.evaluate(()=>{const L=[...document.querySelectorAll('#ribbon .rbtn')],t=b=>b.textContent.replace(/\u00ad/g,'').replace(/\s+/g,' ').trim(),b=L.find(b=>/^Corpo por ?litologia/.test(t(b))),v=L.find(b=>/^Seção ?Geológica/.test(t(b))),m=L.find(b=>/^Modelo de ?blocos/.test(t(b)));if(!b)return null;b.setAttribute('data-corpo','1');const q=e=>{const r=(e.querySelector('svg,img')||e).getBoundingClientRect();return [Math.round(r.width),Math.round(r.height)];};return {b:q(b),v:q(m),ordem:[L.indexOf(b)-L.indexOf(v),L.indexOf(m)-L.indexOf(b)]};});
+ const ic=await p.evaluate(()=>{const L=[...document.querySelectorAll('#ribbon .rbtn')],t=b=>b.textContent.replace(/\u00ad/g,'').replace(/\s+/g,' ').trim(),b=L.find(b=>/^Modelo ?implícito/.test(t(b))),v=L.find(b=>/^Seção ?Geológica/.test(t(b))),m=L.find(b=>/^Modelo de ?blocos/.test(t(b)));if(!b)return null;b.setAttribute('data-corpo','1');const q=e=>{const r=(e.querySelector('svg,img')||e).getBoundingClientRect();return [Math.round(r.width),Math.round(r.height)];};return {b:q(b),v:q(m),ordem:[L.indexOf(b)-L.indexOf(v),L.indexOf(m)-L.indexOf(b)]};});
  if(modo!=='retrato'||ic){assert.ok(ic,'ícone na faixa');assert.deepEqual(ic.b,ic.v,'ícone no tamanho dos outros');assert.deepEqual(ic.ordem,[1,1],'entre a Seção Geológica e o Modelo de blocos');}
  await shot('1_faixa');
- for(const t of ['corpo por litologia','leapfrog','modelagem implicita','corpo de minerio']){if(!await p.isVisible('#a3CommandSearch'))break;await p.fill('#a3CommandSearch',t);await rest(80);assert.match(await p.innerText('#a3SearchResults'),/Corpo por litologia/,t);}
+ for(const t of ['modelo implicito','corpo por litologia','leapfrog','modelagem implicita','corpo de minerio']){if(!await p.isVisible('#a3CommandSearch'))break;await p.fill('#a3CommandSearch',t);await rest(80);assert.match(await p.innerText('#a3SearchResults'),/Modelo implícito/,t);}
  if(await p.isVisible('#a3CommandSearch'))await p.press('#a3CommandSearch','Escape');
  if(ic)await toca('[data-corpo]');else await p.evaluate(()=>GeoMineModeling.open('body'));await p.waitForSelector('#gmlGerar');
  // nada marcado, número fora da faixa
@@ -43,7 +43,7 @@ try{
  const cabe=await p.evaluate(()=>['gsCtl','gsView','gmModel'].map(i=>{const e=document.getElementById(i);return e.scrollWidth-e.clientWidth;}));assert.ok(cabe.every(v=>v<=1),'largura '+cabe);
  // gravar: sólido fechado, com os parâmetros, uma vez só
  await toca('#gmlGravar');await rest(500);let m=await p.evaluate(()=>{const m=S.geology.meshes.at(-1),A=GeoMineMeshSections.analyze(m);return {n:m.name,f:m.faces.length,fechado:A.closedSolid,torto:A.inconsistentWindingEdges,src:m.source,crs:m.crs,cam:S.layers.filter(l=>/Corpo · Minério/.test(l.name)).map(l=>[l.name,l.src?.name])};});
- assert.equal(m.n,'Corpo · Minério');assert.equal(m.fechado,true);assert.equal(m.torto,0);assert.equal(m.crs,'EPSG:31983');assert.equal(m.src.format,'implicit-body');assert.deepEqual(m.src.litologias,['Minério']);assert.deepEqual(m.src.alcance,r.alcance);assert.equal(m.src.terreno,'MDT');assert.equal(m.cam.length,2);assert.equal(m.cam[0][1],'Corpo por litologia dos furos');assert.equal(await p.isDisabled('#gmlGravar'),true);assert.match(await nota(),/gravado/);await shot('4_gravado');
+ assert.equal(m.n,'Corpo · Minério');assert.equal(m.fechado,true);assert.equal(m.torto,0);assert.equal(m.crs,'EPSG:31983');assert.equal(m.src.format,'implicit-body');assert.deepEqual(m.src.litologias,['Minério']);assert.deepEqual(m.src.alcance,r.alcance);assert.equal(m.src.terreno,'MDT');assert.equal(m.cam.length,2);assert.equal(m.cam[0][1],'Modelo implícito a partir dos furos');assert.equal(await p.isDisabled('#gmlGravar'),true);assert.match(await nota(),/gravado/);await shot('4_gravado');
  // direção digitada, sem Worker: mesma conta em fatias; nome repetido ganha número
  await p.evaluate(()=>{window.__W=window.Worker;window.Worker=function(){throw new Error('sem Worker');};});for(const [i,v] of [['gmlAz','0'],['gmlMe','25'],['gmlR1','120'],['gmlR2','120'],['gmlR3','40']])await p.fill('#'+i,v);assert.match(await p.textContent('#gmlDir'),/^Direção N–S, mergulha 25° para E\.$/);
  await p.evaluate(()=>document.getElementById('gmlResumo').remove());await toca('#gmlGerar');await p.waitForSelector('#gmlGravar',{timeout:60000});await pronto();r=await res();near(r.volume/REAL,1,.15,'volume sem Worker');assert.deepEqual(r.alcance,[120,120,40]);assert.equal(r.azimute,0);await toca('#gmlGravar');await rest(300);assert.equal(await p.evaluate(()=>S.geology.meshes.at(-1).name),'Corpo · Minério (2)');await p.evaluate(()=>{window.Worker=window.__W;});
@@ -65,7 +65,7 @@ try{
  await p.evaluate(()=>GeoMineModeling.open('body'));assert.equal(await p.inputValue('#gmlMe'),'25');assert.equal(await p.inputValue('#gmlNome'),'Corpo de teste');assert.equal(await p.isChecked('.gmlLito[value="Minério"]'),true);assert.equal(await res(),null,'o resultado não é do projeto reaberto');await p.evaluate(()=>GeoMineModeling.close());
  // 3D do projeto
  await p.evaluate(()=>{switchView('v3d');mina3DAuto?.(true);});await rest(3000);await shot('6_3d');
- assert.deepEqual(errs,[]);console.log('Corpo por litologia: tudo certo ('+modo+(light?', claro':'')+') · '+log.join(' · '));
+ assert.deepEqual(errs,[]);console.log('Modelo implícito: tudo certo ('+modo+(light?', claro':'')+') · '+log.join(' · '));
 }catch(e){console.error('FALHOU ('+modo+(light?', claro':'')+')',e.message,errs,log);process.exitCode=1;await shot('erro');}
 finally{await browser.close();server.close();}
 })();

@@ -7,7 +7,7 @@ const C=root.GeoMineCompositing,B=root.GeoMineBlockModel,geo=()=>root.GeoMineGeo
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=(v,d=0)=>v==null||!Number.isFinite(+v)?'—':(+v).toLocaleString('pt-BR',{minimumFractionDigits:d,maximumFractionDigits:d});
 const num=v=>C.number(v),uid=p=>p+'-'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-const TABS=[['comp','Compósitos'],['stat','Estatística'],['hist','Histograma'],['scat','Dispersão'],['matrix','Correlação'],['vario','Variograma'],['body','Corpo por litologia'],['blocks','Modelo de blocos'],['est','Estimativa'],['cv','Validação'],['swath','Swath'],['res','Recursos'],['report','Relatório']];
+const TABS=[['comp','Compósitos'],['stat','Estatística'],['hist','Histograma'],['scat','Dispersão'],['matrix','Correlação'],['vario','Variograma'],['body','Modelo implícito'],['blocks','Modelo de blocos'],['est','Estimativa'],['cv','Validação'],['swath','Swath'],['res','Recursos'],['report','Relatório']];
 let panel=null,resources=null,returnFocus=null,ui={};
 function state(){
   S.geology=S.geology&&typeof S.geology==='object'?S.geology:{sections:[],settings:{}};

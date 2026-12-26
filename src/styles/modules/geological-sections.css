@@ -27,6 +27,24 @@
 }
 #secGeoSection .gsec-layer-row label{display:flex;align-items:center;gap:6px;min-width:0;font-size:12px}
 #secGeoSection .gsec-layer-row label span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#gsecAxisCard .gsec-axis-title,#gsecAxisCard .gsec-axis-row,#gsecAxisCard .gsec-axis-modes,#gsecAxisCard .gsec-axis-actions{display:flex;align-items:center;gap:5px}
+#gsecAxisCard .gsec-axis-title{justify-content:space-between}
+#gsecAxisCard #gsecDrawOptions{display:flex;align-items:center;gap:5px}
+#secGeoSection #gsecAxisCard .gsec-collar-indicator{color:#25795d}
+#secGeoSection #gsecAxisCard .gsec-collar-indicator svg{width:20px;height:20px}
+#gsecAxisCard .gsec-map-magnet{position:relative}
+#secGeoSection #gsecAxisCard #gsecSnap{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+#secGeoSection #gsecAxisCard .gsec-map-magnet:has(input:checked){background:#126da7;color:white;border-color:#085583}
+#gsecAxisCard .gsec-map-magnet:has(input:checked)::after{content:"✓";position:absolute;bottom:-1px;right:0;font-size:10px;font-weight:bold;pointer-events:none}
+#gsecAxisCard .gsec-map-magnet:focus-within{outline:2px solid var(--blue);outline-offset:2px}
+#gsecAxisCard .gsec-axis-row{justify-content:space-between;flex-wrap:wrap;margin:5px 0}
+#gsecAxisCard .gsec-axis-modes{position:relative}
+#gsecAxisCard .gsec-mode{display:inline-grid;place-items:center}
+#secGeoSection #gsecAxisCard .gsec-mode[aria-pressed=true]{background:#126da7;color:white;border-color:#085583;box-shadow:inset 0 0 0 1px currentColor}
+#gsecAxisCard .gsec-panel-btn:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+#gsecAxisCard .gsec-panel-btn svg{width:21px;height:21px;pointer-events:none}
+#gsecAxisCard #gsecLineLayer{position:absolute!important;width:1px!important;min-width:0!important;height:1px!important;min-height:0!important;inset:0 auto auto 0;opacity:0;padding:0;border:0;pointer-events:none}
+#gsecAxisCard [hidden]{display:none!important}
 #secGeoSection .gsec-layer-row input[type=checkbox]{width:auto;accent-color:var(--amber)}
 #secGeoSection .gsec-layer-row select{padding:5px 7px;font-size:11px;min-width:0}
 #secGeoSection .gsec-swatch{width:14px;height:14px;border:1px solid #516170;border-radius:3px;flex:0 0 auto}

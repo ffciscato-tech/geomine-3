@@ -68,7 +68,7 @@
   function createView(m,role,groupId){
     const l=addLayer({name:viewName(m,role),gtype:role==='surface'?'polygon':'line',crs:m.crs,
       color:role==='surface'?m.color:'#25333d',fields:[],features:[],
-      src:{name:m.source?.format==='section-body'?'Interpretação das seções':m.source?.format==='implicit-body'?'Corpo por litologia dos furos':[m.source?.dtmName,m.source?.strName].filter(Boolean).join(' + ')}});
+      src:{name:m.source?.format==='section-body'?'Interpretação das seções':m.source?.format==='implicit-body'?'Modelo implícito a partir dos furos':[m.source?.dtmName,m.source?.strName].filter(Boolean).join(' + ')}});
     configureView(l,m,role);if(groupId!==undefined)l.groupId=groupId;return l;
   }
   function restoreLayers(){

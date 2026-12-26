@@ -30,16 +30,17 @@ def corpo(asset):
 tpl_rel=man['template']; tpl=(root/tpl_rel).read_text(encoding='utf-8')
 por_slot={a['slot']:a for a in man['assets']}
 gate=(root/'web/gate.template.html').read_text(encoding='utf-8'); cfg=json.dumps(json.loads((root/'web/firebase-config.json').read_text(encoding='utf-8')),ensure_ascii=False,indent=2)
-gi=gate.index('<!-- GEOMINE_APP_MODULES -->'); ci=gate.index('__FIREBASE_CONFIG__')
+si=gate.index('<!-- GEOMINE_APP_SHELL -->'); gi=gate.index('<!-- GEOMINE_APP_MODULES -->'); ci=gate.index('__FIREBASE_CONFIG__')
 def poe_gate(a,b):
     if a<=ci<b: poe(gate[a:ci],'file','web/gate.template.html',a); poe(cfg,'fixo','firebase-config'); poe(gate[ci+19:b],'file','web/gate.template.html',ci+19)
     else: poe(gate[a:b],'file','web/gate.template.html',a)
 pos=0
-for m in re.finditer(r'<!-- CCMGIS_MODULE:([^ ]+) -->|<!-- GEOMINE_GATE:(HEAD|SCRIPT) -->',tpl):
+for m in re.finditer(r'<!-- CCMGIS_MODULE:([^ ]+) -->|<!-- GEOMINE_GATE:(OPEN|HEAD|SCRIPT) -->',tpl):
     poe(tpl[pos:m.start()],'file',tpl_rel,pos); pos=m.end()
     if m.group(1):
         a=por_slot[m.group(1)]; poe(a['open_tag'],'fixo','open:'+a['slot']); corpo(a); poe(a['close_tag'],'fixo','close:'+a['slot'])
-    elif m.group(2)=='HEAD': poe_gate(0,gi)
+    elif m.group(2)=='OPEN': poe_gate(0,si)
+    elif m.group(2)=='HEAD': poe_gate(si+len('<!-- GEOMINE_APP_SHELL -->'),gi)
     else: poe_gate(gi+len('<!-- GEOMINE_APP_MODULES -->'),len(gate))
 poe(tpl[pos:],'file',tpl_rel,pos)
 import base64, mimetypes
