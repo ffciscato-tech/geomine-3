@@ -2130,6 +2130,17 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   inclinação dela deixam, às vezes com o vértice vizinho; nas linhas de dentro, ao lado da
   rampa, continuam os degraus de cerca de 1 m que já havia. Teste:
   `mining/cava2/cava-alarga-a-berma.browser.test.cjs`.
+- **Aba Cava: mudar a configuração mantém a geometria do projeto.** Pedidos de
+  25/12/2026 (IMG_1197 e IMG_1199): "sempre que mude uma configuração como
+  apagar uma rampa a geometria se mantenha sempre conforme a de projeto, salvo
+  quando eu não modifiquei". Com linhas editadas, trocar berma, talude, largura
+  ou inclinação da rampa, apagar ou desligar a rampa, descongelar e reabrir
+  levam a edição para a medida nova: berma e talude ficam os do projeto, menos
+  onde a pessoa arrastou. Cada retorno fica no lance dele, e voltar ao valor
+  antigo devolve o mesmo desenho. A linha congelada não anda; se a medida nova
+  não couber ao lado dela, o desenho sai e a tela avisa. Desenho gravado com
+  bermas tortas pela versão anterior volta à medida ao abrir. Teste:
+  `mining/cava2/cava-mantem-projeto.browser.test.cjs`.
 - **O talude não varia com o arrasto.** O usuário chegou a aprovar que o próprio
   arrasto deixasse o talude mais suave e **anulou em 25/12/2026** ("pode anular"). Nunca
   foi publicado. O talude é sempre o do projeto; o vértice para no último ponto que cabe.
