@@ -69,14 +69,16 @@ async function enxuga(M,erroAbs){
 }
 /* A prova dos furos escondidos (`provando`) roda com o corpo já na tela: não trava nada, e um cálculo novo a interrompe. */
 const ocupado=()=>!!tarefa&&!tarefa.provando;
-async function trabalho(fn){
-  if(ocupado())throw new Error('Já há um cálculo em andamento.');cancelar();
+async function trabalho(procura,fn){
+  if(ocupado())throw new Error('Já há um cálculo em andamento.');
+  let o;try{o=le(procura);emMetros();}catch(x){note(x.message||String(x),'warn');x.recusado=true;throw x;}cancelar();
   const job=tarefa={cancelado:false};trava(true);
-  try{return await fn(job);}
+  try{return await fn(job,o);}
   catch(x){if(x?.cancelado){if(tarefa===job)note('Cálculo cancelado. Nada foi alterado.');return null;}if(!x?.aviso)console.warn('Corpo por litologia:',x);note(x.message||String(x),'warn');throw x;}
   finally{if(tarefa===job){tarefa=null;trava(false);}}
 }
-function trava(on){const pega=on&&ocupado();for(const i of ['gmlGerar','gmlSugerir','gmlGravar'])if($(i))$(i).disabled=pega||(i==='gmlGravar'&&!!res?.gravado);document.querySelectorAll('.gmlLito,#gmlFonte').forEach(e=>e.disabled=pega);if($('gmlProg')&&!on)$('gmlProg').hidden=true;}
+/* O que entra na conta fica travado enquanto ela roda: digitar ali seria perdido, ou trocado pela sugestão. O nome fica livre. */
+function trava(on){const pega=on&&ocupado();for(const i of ['gmlGerar','gmlSugerir','gmlGravar'])if($(i))$(i).disabled=pega||(i==='gmlGravar'&&!!res?.gravado);document.querySelectorAll('.gmlLito,#gmlFonte,#gmlTerreno,#gmlMin,#gmlAz,#gmlMe,#gmlGi,#gmlR1,#gmlR2,#gmlR3,#gmlRes,#gmlVol').forEach(e=>e.disabled=pega);if($('gmlProg')&&!on)$('gmlProg').hidden=true;}
 function cancelar(){if(!tarefa)return false;tarefa.cancelado=true;tarefa.para?.();return true;}
 
 /* Lê a tela. Sem direção ou alcance digitados, `falta` diz que é para pedi-los aos furos; com `procura` (botão Sugerir)
@@ -99,17 +101,17 @@ async function sugerir(o,job,completa){
   const tem=i=>completa&&o.alcance[i]!=null&&(dir||g?.alcance?.[i]!==o.alcance[i]),v={azimute:dir?o.azimute:s.azimute,mergulho:dir?o.mergulho:s.mergulho,giro:dir?o.giro:s.giro,alcance:s.alcance.map((a,i)=>tem(i)?o.alcance[i]:a)};
   // `sugerido` guarda o que veio dos furos, campo a campo: é o que sai quando a litologia muda e o que a prova refaz
   const inteira=!dir&&![0,1,2].some(tem);
-  Object.assign(estado(),v,{sugerido:{azimute:dir&&!meu?null:v.azimute,mergulho:dir&&!meu?null:v.mergulho,giro:dir&&!meu?null:v.giro,alcance:v.alcance.map((a,i)=>tem(i)?null:a)},sugestao:dir?undefined:{acerto:inteira?s.acerto:null,sem:s.acertoSem,semDirecao:s.semDirecao,poucos:s.poucos}});if(dir)delete estado().sugestao;preenche();host.changed();return {...o,...v,falta:false};
+  Object.assign(estado(),v,{sugerido:{azimute:dir&&!meu?null:v.azimute,mergulho:dir&&!meu?null:v.mergulho,giro:dir&&!meu?null:v.giro,alcance:v.alcance.map((a,i)=>!tem(i)||g?.alcance?.[i]===a?a:null)},sugestao:{digitada:dir&&!meu,acerto:inteira?s.acerto:null,sem:s.acertoSem,semDirecao:s.semDirecao,poucos:s.poucos}});preenche();host.changed();return {...o,...v,falta:false};
 }
-const gerar=()=>trabalho(async job=>{
-  let o=le();emMetros();const projeto=S.projectId,crs=S.workCRS,t0=Date.now();note('');andamento('Lendo os furos',null);await pausa();
+const gerar=()=>trabalho(false,async(job,o)=>{
+  const projeto=S.projectId,crs=S.workCRS,t0=Date.now();note('');andamento('Lendo os furos',null);await pausa();
   const H=furos(o.fonte);if(o.falta)o=await sugerir(o,job,true);
-  const r=(S.rasters||[]).find(r=>String(r.id)===o.terreno&&r.d),q={litologias:o.litologias,minimo:o.minimo,azimute:o.azimute,mergulho:o.mergulho,giro:o.giro,alcance:o.alcance,resolucao:o.resolucao||0,minVolume:o.minVolume,nosAuto:host.mobile()?1.6e6:2.6e6,maxNos:host.mobile()?9e6:16e6,terreno:r?await lerTerreno(r,H,o,job):null};
+  const r=(S.rasters||[]).find(r=>String(r.id)===o.terreno&&r.d),q={litologias:o.litologias,minimo:o.minimo,azimute:o.azimute,mergulho:o.mergulho,giro:o.giro,alcance:o.alcance,resolucao:o.resolucao||0,minVolume:o.minVolume,nosAuto:host.mobile()?1.6e6:2.6e6,maxNos:host.mobile()?9e6:16e6,facesAuto:Math.floor(geo().meshes.limits.maxFaces*.96),terreno:r?await lerTerreno(r,H,o,job):null};
   const M=await roda('corpo',[H,q],job);if(M.faces.length>900000)throw new Error('O corpo ficaria com '+fmt(M.faces.length)+' triângulos. Use células maiores que '+livre(M.resolucao)+' m.');
   andamento('Conferindo o sólido',null);await pausa();const E=await enxuga(M,M.passo*.05);if(S.projectId!==projeto||job.cancelado)throw {cancelado:true};
   if(!E.topology.closedSolid)throw new Error('O sólido não fechou. Mude um pouco a resolução e gere de novo.');
   const lim=geo().meshes.limits;if(E.faces.length>lim.maxFaces||E.vertices.length>lim.maxVertices)throw new Error('O corpo ficaria com '+fmt(E.faces.length)+' triângulos (limite: '+fmt(lim.maxFaces)+'). Use células maiores que '+livre(M.resolucao)+' m.');
-  const conf=K.confere(E,H,{...q,minimo:0});res={o,q,projeto,crs,M:{...M,vertices:null,faces:null,volume:E.volume??M.volume},malha:E,conf,afere:null,H,segundos:(Date.now()-t0)/1000,terreno:r?.name||'',cor:cor(o.litologias[0])};
+  const conf=K.confere(E,H,{...q,minimo:0});o.nome=estado().nome||'';res={o,q,projeto,crs,M:{...M,vertices:null,faces:null,volume:E.volume??M.volume},malha:E,conf,afere:null,H,segundos:(Date.now()-t0)/1000,terreno:r?.name||'',cor:cor(o.litologias[0])};
   mostra();note('Corpo gerado em '+fmt(res.segundos,1)+' s: '+volume(res.M.volume)+'. Confira na prévia e grave no projeto.','ok');
   // com o corpo já na tela, a prova dos furos escondidos. O que veio da sugestão é procurado de novo sem eles, até onde o tempo deixa
   const atual=res,g=estado().sugerido,meu=g&&{direcao:g.azimute===o.azimute&&g.mergulho===o.mergulho&&g.giro===o.giro,alcance:o.alcance.map((v,i)=>g.alcance?.[i]===v)},veio=!!meu&&(meu.direcao||meu.alcance.some(Boolean)),grosso=H.length>150?{passo:.1,cresce:3,passoMaior:.5}:{};atual.sugerida=veio;job.provando=true;trava(true);andamento('Conferindo em furos escondidos',0);
@@ -138,7 +140,7 @@ function provaTexto(){
   if(!n.nivel)return base+'<small>Há poucos metros '+n.falta+' nos furos para dar nota a esta previsão.</small>';
   return base+' · previsão <b class="gml-'+({boa:'boa',média:'media',fraca:'fraca'})[n.nivel]+'">'+n.nivel+'</b><small>'+(n.nivel!=='boa'&&curto?'O alcance ('+livre(Math.max(...res.o.alcance))+' m) não chega ao furo vizinho, que costuma estar a '+fmt(res.M.vizinho)+' m: o corpo fica só em volta de cada furo.':FRASE[n.nivel])+(res.sugerida&&!a.refeita?' A direção e o alcance foram escolhidos com estes mesmos furos: em furos novos o acerto pode ser menor.':'')+'</small>';
 }
-function resumo(){confere();if(!res)return null;const n=nota(res.afere);return {volume:res.M.volume,corpos:res.M.corpos,triangulos:res.malha.faces.length,resolucao:res.M.resolucao,furos:res.M.furos,furosComLitologia:res.M.furosDentro,azimute:res.o.azimute,mergulho:res.o.mergulho,giro:res.o.giro,alcance:res.o.alcance,dentroCerto:pct(res.conf.dentroCerto,res.conf.dentro),foraCerto:100-pct(res.conf.foraErrado,res.conf.fora),furosEscondidos:n&&{dentro:n.d,fora:n.f,media:n.m,apontado:n.p,nivel:n.nivel||null,refeita:!!res.afere.refeita},terreno:res.terreno||null,semTerreno:res.M.semTerreno,furosRepetidos:res.M.repetidos,gravado:res.gravado||null};}
+function resumo(){confere();if(!res)return null;const n=nota(res.afere);return {litologias:res.o.litologias.slice(),volume:res.M.volume,corpos:res.M.corpos,triangulos:res.malha.faces.length,resolucao:res.M.resolucao,furos:res.M.furos,furosComLitologia:res.M.furosDentro,azimute:res.o.azimute,mergulho:res.o.mergulho,giro:res.o.giro,alcance:res.o.alcance,dentroCerto:pct(res.conf.dentroCerto,res.conf.dentro),foraCerto:100-pct(res.conf.foraErrado,res.conf.fora),furosEscondidos:n&&{dentro:n.d,fora:n.f,media:n.m,apontado:n.p,nivel:n.nivel||null,refeita:!!res.afere.refeita},terreno:res.terreno||null,semTerreno:res.M.semTerreno,furosRepetidos:res.M.repetidos,gravado:res.gravado||null};}
 const VENTOS=['N','NE','E','SE','S','SW','W','NW'];
 const rumo=az=>{const a=((az%180)+180)%180;return a<.5||a>179.5?'N–S':Math.abs(a-90)<.5?'E–W':a<90?'N'+fmt(a)+'°E':'N'+fmt(180-a)+'°W';};
 const igual=l=>l?.length===3&&l.every(v=>Number.isFinite(v)&&v===l[0]);
@@ -152,8 +154,9 @@ function direcaoTexto(az,me,giro=0,al){
 function resultado(){
   const e=$('gmlResumo');if(!e||!res)return;const M=res.M,c=res.conf,l=(a,b)=>'<tr><td>'+a+'</td><td>'+b+'</td></tr>';
   e.innerHTML='<header><b>'+esc(nomeDe(res.o))+'</b><small>'+esc(res.crs||'')+'</small></header><table class="gmm-kv">'+
+    l('Litologia',esc(res.o.litologias.join(' + ')))+
     l('Volume',volume(M.volume)+(M.corpos>1?' em '+fmt(M.corpos)+' pedaços':'')+(M.retirados?' · '+fmt(M.retirados)+' pedaços pequenos descartados':''))+
-    l('Furos usados',fmt(M.furos)+', '+fmt(M.furosDentro)+' com a litologia'+(M.semLog?' · '+fmt(M.semLog)+' sem descrição ficaram de fora':'')+(M.semTraco?' · '+fmt(M.semTraco)+' sem trajetória':'')+(M.repetidos?' · '+fmt(M.repetidos)+' repetidos em outra camada contam uma vez, com a descrição da camada mais nova'+(M.discordam>1?' (as descrições discordam em '+fmt(M.discordam)+' m)':''):''))+
+    l('Furos usados',fmt(M.furos)+', '+fmt(M.furosDentro)+' com a litologia'+(M.semLog?' · '+fmt(M.semLog)+' sem descrição ficaram de fora':'')+(M.semTraco?' · '+fmt(M.semTraco)+' sem trajetória':'')+(M.repetidos?' · '+fmt(M.repetidos)+' repetidos em outra camada contam uma vez, com a descrição da camada mais nova'+(M.completados>=1?' e, onde ela não descreve, a da mais antiga ('+fmt(M.completados)+' m)':'')+(M.discordam>1?' (as descrições discordam em '+fmt(M.discordam)+' m)':''):''))+
     (M.ignorados?l('Trechos ignorados',fmt(M.ignorados)+' ('+fmt(M.metrosIgnorados,1)+' m)'):'')+
     l('Direção e alcance',esc(direcaoTexto(res.o.azimute,res.o.mergulho,res.o.giro,res.o.alcance).replace(/\.$/,''))+' · '+res.o.alcance.map(livre).join(' × ')+' m')+
     l('Dentro do sólido',fmt(pct(c.dentroCerto,c.dentro),1)+'\u00a0% dos metros da litologia'+(c.fora?' e '+fmt(pct(c.foraErrado,c.fora),1)+'\u00a0% dos outros':'')+(c.acima>1?' (sem os '+fmt(c.acima)+' m acima do terreno)':''))+
@@ -213,7 +216,7 @@ function preenche(){
 }
 function explica(){
   const e=$('gmlDir');if(!e)return;const v=id=>{const t=$(id).value.trim();return t?num(t):NaN;},f=estado(),g=f.sugestao,veio=g&&v('gmlAz')===f.azimute&&v('gmlMe')===f.mergulho,al=['gmlR1','gmlR2','gmlR3'].map(v),d=direcaoTexto(v('gmlAz'),v('gmlMe'),v('gmlGi')||0,al);
-  e.textContent=!veio?d:g.poucos?d+' Com '+g.poucos+' furos não dá para procurar a direção: o alcance vem da distância entre eles.':g.semDirecao?d+' Pelos furos, nenhuma direção ajuda de verdade.':d+' Sugerida pelos furos'+(Number.isFinite(g.acerto)&&Number.isFinite(g.sem)?': escondendo parte deles, acerta em média '+fmt(g.acerto*100)+'\u00a0%, contra '+fmt(g.sem*100)+'\u00a0% sem direção.':'.');
+  e.textContent=!veio?d:g.digitada?d+(g.poucos?' Com '+g.poucos+' furos, o alcance vem da distância entre eles.':g.semDirecao?' Pelos furos, o corpo é tão grosso quanto comprido, e a direção digitada não muda a forma dele.':''):g.poucos?d+' Com '+g.poucos+' furos não dá para procurar a direção: o alcance vem da distância entre eles.':g.semDirecao?d+' Pelos furos, nenhuma direção ajuda de verdade.':d+' Sugerida pelos furos'+(Number.isFinite(g.acerto)&&Number.isFinite(g.sem)?': escondendo parte deles, acerta em média '+fmt(g.acerto*100)+'\u00a0%, contra '+fmt(g.sem*100)+'\u00a0% sem direção.':'.');
 }
 function painel(ctl,view){
   confere();const L=camadas(),f=estado();
@@ -234,14 +237,15 @@ function painel(ctl,view){
   // o que se digita fica guardado, para não sumir ao trocar de aba ou fechar a janela
   const guarda=()=>{const n=id=>{const t=$(id).value.trim(),v=t?num(t):NaN;return Number.isFinite(v)?v:null;};Object.assign(f,{minimo:n('gmlMin')||0,azimute:n('gmlAz'),mergulho:n('gmlMe'),giro:n('gmlGi')||0,alcance:['gmlR1','gmlR2','gmlR3'].map(n),resolucao:n('gmlRes'),minVolume:n('gmlVol')||0,terreno:$('gmlTerreno').value,nome:$('gmlNome').value.trim()});};
   for(const id of ['gmlMin','gmlAz','gmlMe','gmlGi','gmlR1','gmlR2','gmlR3','gmlRes','gmlVol'])$(id).addEventListener('input',guarda);$('gmlTerreno').addEventListener('change',guarda);
-  // o nome escrito depois de gerar vale para o corpo que está na tela
-  $('gmlNome').addEventListener('input',()=>{guarda();if(res&&!res.gravado){res.o.nome=f.nome;const b=document.querySelector('#gmlResumo header b');if(b)b.textContent=nomeDe(res.o);}});
+  // o nome escrito depois de gerar vale para o corpo que está na tela, se as litologias marcadas ainda forem as dele
+  const mesmo=o=>{const l=[...ctl.querySelectorAll('.gmlLito:checked')].map(e=>e.value);return ($('gmlFonte')?.value||'*')===String(o.fonte)&&l.length===o.litologias.length&&l.every(n=>o.litologias.includes(n));};
+  $('gmlNome').addEventListener('input',()=>{guarda();if(res&&!res.gravado&&mesmo(res.o)){res.o.nome=f.nome;const b=document.querySelector('#gmlResumo header b');if(b)b.textContent=nomeDe(res.o);}});
   // outra litologia tem outra direção: o que veio da sugestão sai, o que foi digitado fica
   ctl.querySelectorAll('.gmlLito').forEach(e=>e.onchange=()=>{f.litologias=[...ctl.querySelectorAll('.gmlLito:checked')].map(q=>q.value);const g=f.sugerido;if(!g)return;delete f.sugestao;delete f.sugerido;
     if(g.azimute!=null&&g.azimute===f.azimute&&g.mergulho===f.mergulho){f.azimute=f.mergulho=null;f.giro=0;}f.alcance=(f.alcance||[null,null,null]).map((v,i)=>g.alcance?.[i]!=null&&g.alcance[i]===v?null:v);preenche();});
   for(const id of ['gmlAz','gmlMe'])$(id).addEventListener('input',explica);
   for(const id of ['gmlAz','gmlMe','gmlGi','gmlR1','gmlR2','gmlR3'])$(id).addEventListener('input',()=>{delete f.sugestao;explica();});
-  $('gmlSugerir').onclick=()=>trabalho(async job=>{const o=le(true);emMetros();andamento('Lendo os furos',null);await sugerir(o,job);note(direcaoTexto(estado().azimute,estado().mergulho,estado().giro,estado().alcance)+' Alcance sugerido: '+estado().alcance.map(livre).join(' × ')+' m.','ok');}).catch(()=>{});
+  $('gmlSugerir').onclick=()=>trabalho(true,async(job,o)=>{andamento('Lendo os furos',null);await sugerir(o,job);note(direcaoTexto(estado().azimute,estado().mergulho,estado().giro,estado().alcance)+' Alcance sugerido: '+estado().alcance.map(livre).join(' × ')+' m.','ok');}).catch(()=>{});
   $('gmlGerar').onclick=()=>gerar().catch(()=>{});$('gmlCancelar').onclick=cancelar;trava(!!tarefa);if(tarefa)andamento(tarefa.provando?'Conferindo em furos escondidos':'Calculando',null);mostra();
 }
 function confere(){if(res&&(res.projeto!==S.projectId||(res.gravado&&!(geo()?.meshes?.list()||[]).some(m=>m.id===res.gravado.id))))res.projeto!==S.projectId?res=null:delete res.gravado;}
@@ -255,7 +259,8 @@ async function calcular(p={}){
   if(p.alcance!=null&&!(Array.isArray(p.alcance)&&p.alcance.length===3&&p.alcance.every(v=>v==null||Number.isFinite(v))))throw new Error('alcance: informe três números em metros [na direção, no mergulho, na espessura]; null deixa o GeoMine procurar.');
   for(const k of ['azimute','mergulho','giro','minimo','resolucao','minVolume'])if(p[k]!=null&&!Number.isFinite(p[k]))throw new Error(k+': informe um número.');
   const q={...p};if(p.terreno!=null){q.terreno=String(p.terreno).replace(/^R:/,'');if(q.terreno&&!terrenoDe(q.terreno))throw new Error('Terreno não encontrado: '+p.terreno+'. Há: '+(host.terrains().map(r=>r.id+' ('+r.name+')').join(', ')||'nenhum')+'.');}
-  host.state().body=q;host.open('body');return gerar();
+  const antes=host.state().body;host.state().body=q;host.open('body');
+  return gerar().catch(x=>{if(x?.recusado){host.state().body=antes;host.show('body');note(x.message,'warn');}throw x;});
 }
 return {painel,sai:()=>fechaCena(),calcular,gravar,cancelar,resultado:resumo,limpa(){cancelar();fechaCena();res=null;},get atual(){return res;},
   snapshot(){const b=host.state().body;return b&&b.litologias?.length?b:null;}};

@@ -38,6 +38,16 @@ try{
  // cancelar logo depois de Gerar vale na hora
  await p.evaluate(()=>{document.getElementById('gmlGerar').click();document.getElementById('gmlCancelar').click();});await parado();assert.match(await nota(),/Cálculo cancelado/);
 
+ // --- segunda conferência de 26/12/2026 ---
+ // um pedido recusado (só o azimute) não derruba a prova que está rodando, nem a nota do sólido já gravado
+ await poe({Az:'',Me:'',Gi:0,R1:'',R2:'',R3:'',Nome:'Lente B'});await gera();await toca('#gmlGravar');const mergulho=await val('Me');await poe({Me:''});await toca('#gmlGerar');await rest(150);assert.match(await nota(),/azimute e o mergulho juntos/);assert.equal(await p.isVisible('#gmlCancelar'),true,'a prova continua');await parado();assert.ok(+mergulho>0);assert.match(await linha('Furos escondidos'),/acerta/);assert.ok(await p.evaluate(()=>S.geology.meshes.find(m=>m.name==='Lente B').source.furosEscondidos));diz('recusa não cancela a prova');
+ // nome escrito para o próximo corpo, de outra litologia, não renomeia o que está na tela; a linha Litologia diz do que ele é
+ await poe({...N25,Nome:''});await gera();await cancela();await lito(['Encaixante']);await poe({Nome:'Encaixante norte'});assert.equal(await p.textContent('#gmlResumo header b'),'Corpo · Minério');assert.equal(await linha('Litologia'),'Minério');await lito(['Minério']);await poe({Nome:'Lente A'});assert.equal(await p.textContent('#gmlResumo header b'),'Lente A');diz('nome do próximo corpo');
+ // durante a procura, direção e alcance ficam travados (seriam trocados pela sugestão) e o nome não
+ await poe({Az:'',Me:'',R1:'',R2:'',R3:'',Nome:''});await p.evaluate(()=>{window.__ant=document.getElementById('gmlResumo');});await toca('#gmlGerar');await rest(60);const presos=await p.evaluate(()=>['gmlAz','gmlMe','gmlR1','gmlR3','gmlTerreno','gmlRes','gmlNome'].map(i=>document.getElementById(i).disabled));assert.deepEqual(presos,[true,true,true,true,true,true,false]);await p.fill('#gmlNome','Durante a conta');await p.waitForFunction(()=>document.getElementById('gmlResumo')!==window.__ant,null,{timeout:40000});assert.equal(await p.textContent('#gmlResumo header b'),'Durante a conta');assert.equal(await p.isDisabled('#gmlAz'),false,'durante a prova os campos voltam');await cancela();
+ // apagar um só alcance sugerido e gerar não transforma os outros em digitados
+ await poe({R2:''});await gera();await cancela();await lito(['Encaixante']);assert.deepEqual([await val('Az'),await val('R1'),await val('R2'),await val('R3')],['','','','']);await lito(['Minério']);diz('campos durante a conta');
+
  // o que se digita fica ao trocar de aba e ao fechar a janela
  await poe({Az:33,Me:44,R1:111,R2:99,R3:22,Nome:'Digitado'});await p.evaluate(()=>{GeoMineModeling.show('blocks');GeoMineModeling.show('body');});assert.deepEqual([await val('Az'),await val('R1'),await val('Nome')],['33','111','Digitado']);await p.evaluate(()=>{GeoMineModeling.close();GeoMineModeling.open('body');});assert.deepEqual([await val('Me'),await val('R3'),await val('Nome')],['44','22','Digitado']);diz('digitado fica');
 
@@ -61,7 +71,7 @@ try{
  await p.evaluate(()=>{window.__crs=S.workCRS;S.workCRS='EPSG:4674';});await toca('#gmlGerar');await rest(200);assert.match(await nota(),/não é em metros/);await toca('#gmlSugerir');await rest(200);assert.match(await nota(),/não é em metros/);await p.evaluate(()=>{S.workCRS=window.__crs;});diz('graus');
 
  // por código: pedido recusado não mexe nos parâmetros guardados; sólido apagado é gravado de novo
- const g=()=>p.evaluate(()=>JSON.stringify(GeoMineModeling.state().body)),g0=await g();for(const [o,m] of [[{litologias:['Xisto']},/não encontrada/],[{litologias:['Minério'],alcance:100},/três números/],[{litologias:['Minério'],terreno:'777'},/Terreno não encontrado/],[{litologias:'Minério'},/lista de nomes/]])assert.match(await p.evaluate(o=>GeoMineModeling.corpo.calcular(o).then(()=>'aceitou',e=>e.message),o),m);assert.equal(await g(),g0);
+ const g=()=>p.evaluate(()=>JSON.stringify(GeoMineModeling.state().body)),g0=await g();for(const [o,m] of [[{litologias:['Xisto']},/não encontrada/],[{litologias:['Minério'],alcance:100},/três números/],[{litologias:['Minério'],terreno:'777'},/Terreno não encontrado/],[{litologias:'Minério'},/lista de nomes/],[{litologias:['Minério'],azimute:45},/azimute e o mergulho juntos/],[{},/Marque a litologia/],[{litologias:['Minério'],azimute:1,mergulho:120},/entre 0 e 90/]])assert.match(await p.evaluate(o=>GeoMineModeling.corpo.calcular(o).then(()=>'aceitou',e=>e.message),o),m);assert.equal(await g(),g0);
  const [a,b,n]=await p.evaluate(()=>{const c=GeoMineModeling.corpo,a=c.gravar().id;for(const l of S.layers.filter(l=>l._geology?.meshId===a))S.layers.splice(S.layers.indexOf(l),1);S.geology.meshes=S.geology.meshes.filter(m=>m.id!==a);const r=c.resultado().gravado,b=c.gravar().id;return [a,b,r];});assert.notEqual(a,b);assert.equal(n,null);diz('por código');
 
  // "Corpo · Solo" não vira o corpo de minério da Cava só por causa do prefixo

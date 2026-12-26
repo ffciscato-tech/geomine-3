@@ -55,17 +55,21 @@ esperam o mapeamento geológico). Conta em `modeling/implicit-body-core.js` (rod
 - **Direção.** Azimute é a direção da camada (o mergulho cai para a direita dela). Os dois são informados juntos ou
   ficam em branco para o GeoMine procurar nos furos. A direção só entra quando melhora de verdade o acerto em furos
   escondidos; se não, o alcance é igual para todos os lados. Direção digitada nunca é trocada: com o alcance em
-  branco, ele é procurado naquela direção.
+  branco, ele é procurado naquela direção, com folga para uns 5° de erro na medida de campo. Com dois ou três furos não
+  se procura direção, mas a digitada vale.
 - **Alcance.** É a distância máxima do corpo além dos furos com a litologia, e **o volume depende dele**. Em camada
-  fina, na espessura, até o dobro da espessura dela.
+  fina, na espessura, até o dobro da espessura dela. O sugerido no plano não passa de 2 vezes a distância entre furos
+  (1,6 vez em corpo grosso), senão uma chaminé furada na vertical sairia em lâminas compridas.
 - **Furos escondidos.** Grupos de furos são tirados e o corpo é refeito para dizer se eles cairiam dentro ou fora. O
   que veio da sugestão é procurado de novo sem esses furos; sem isso a nota sai alta demais (com litologia sorteada, a
   prova comum dá perto de 60 % e a refeita perto de 50 %, que é o acaso). A nota pede acerto nos metros da litologia,
   nos outros e na precisão, e não sai quando há poucos metros de uma das partes. A prova roda com o corpo já na tela:
   dá para gravar, gerar outro ou cancelar sem esperar, e a nota entra no sólido quando ela termina.
-- **Furos repetidos.** A mesma campanha em duas camadas conta uma vez, com a descrição da camada mais nova.
-- **Terreno incompleto.** Onde o MDT não cobre, vale a cota mais próxima (borda do MDT ou boca de furo), e o resumo
-  diz quanto do corpo está nessa condição. Terreno apagado do projeto gera aviso.
+- **Furos repetidos.** A mesma campanha em duas camadas conta uma vez, com a descrição da camada mais nova; onde ela não
+  descreve, vale a da mais antiga. O resumo diz quantos metros vieram dela.
+- **Terreno incompleto.** Onde o MDT não cobre, vale a cota mais próxima (borda do MDT ou boca de furo de superfície;
+  boca de galeria não conta como chão), e o resumo diz quanto do corpo está nessa condição. Terreno apagado do projeto gera aviso.
+- **Célula.** A automática cresce sozinha quando a malha passaria do limite de triângulos; a digitada é respeitada.
 - **Projeto em graus** é recusado antes de calcular: distâncias e volumes precisam de sistema em metros.
 - **Gravação.** O sólido entra como malha fechada, igual a um importado: planta, 3D, seções, modelo de blocos, fatia
   da Cava e cava ótima. Os parâmetros ficam em `geology.modeling.body` e a procedência em `source` da malha.
