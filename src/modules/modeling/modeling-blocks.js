@@ -29,8 +29,9 @@ const ones=v=>{v-=v>>>1&0x55555555;v=(v&0x33333333)+(v>>>2&0x33333333);return Ma
 function cellSet(n,ids){
   const bits=new Uint32Array((n>>>5)+1),add=c=>{bits[c>>>5]|=1<<(c&31);};
   if(ids)for(let i=0;i<ids.length;i++)add(ids[i]);
-  return {add,has:c=>bits[c>>>5]>>>(c&31)&1,
-    list(){let q=0;for(let w=0;w<bits.length;w++)q+=ones(bits[w]);const out=new Int32Array(q);
+  const count=()=>{let q=0;for(let w=0;w<bits.length;w++)q+=ones(bits[w]);return q;};
+  return {add,has:c=>bits[c>>>5]>>>(c&31)&1,count,
+    list(){const out=new Int32Array(count());
       for(let w=0,p=0;w<bits.length;w++)for(let v=bits[w];v;v&=v-1)out[p++]=w*32+31-Math.clz32(v&-v);return out;},
     /* célula → ordem dela no conjunto (−1 = fora) */
     rank(){const before=new Uint32Array(bits.length);for(let w=1;w<bits.length;w++)before[w]=before[w-1]+ones(bits[w-1]);
@@ -68,7 +69,8 @@ function flags(keep,ids){
 }
 /* Células com algum valor gravado. */
 function valued(m){
-  const v=m.attrs.map(a=>m.vals[a.name]).filter(ArrayBuffer.isView),n=size(m),hit=new Uint8Array(n);let q=0;
+  const v=m.attrs.map(a=>m.vals[a.name]).filter(ArrayBuffer.isView),n=size(m);if(!v.length)return new Int32Array(0);
+  const hit=new Uint8Array(n);let q=0;
   for(const a of v)for(let p=0;p<n;p++)if(!hit[p]&&Number.isFinite(a[p])){hit[p]=1;q++;}
   const out=new Int32Array(q);for(let p=0,o=0;p<n;p++)if(hit[p])out[o++]=cellAt(m,p);return out;
 }
@@ -82,11 +84,12 @@ function rehouse(m,keep){
     vals[a.name]=w;}
   Object.assign(m.vals,vals);m.ids=keep;
 }
+const excess=n=>fail('Ficariam '+pt(n)+' blocos dentro das restrições; o limite no aparelho é '+pt(MAX)+'. Aumente o bloco ou restrinja mais.');
 /* Define os blocos ativos (células em ordem, ou null = a grade inteira). Nada muda se passar do limite. */
 function activate(m,ids){
   const n=total(m);if(ids&&ids.length===n)ids=null;
-  if(!ids){if(n>MAX)fail('Sem restrição o modelo teria '+pt(n)+' blocos; o limite no aparelho é '+pt(MAX)+'. Mantenha o corpo ou crie um modelo com blocos maiores.');rehouse(m,null);m.mask=null;return m;}
-  if(ids.length>MAX)fail('Ficariam '+pt(ids.length)+' blocos dentro das restrições; o limite no aparelho é '+pt(MAX)+'. Aumente o bloco ou restrinja mais.');
+  if(!ids){if(n>MAX)fail('Sem restrição o modelo teria '+pt(n)+' blocos; o limite no aparelho é '+pt(MAX)+'. Mantenha o corpo, aplique outro no lugar dele ou crie um modelo com blocos maiores.');rehouse(m,null);m.mask=null;return m;}
+  if(ids.length>MAX)excess(ids.length);
   const has=valued(m),keep=has.length?union(ids,has):ids;
   if(keep.length>MAX)fail('Com os teores já calculados fora destas restrições seriam '+pt(keep.length)+' blocos; o limite no aparelho é '+pt(MAX)+'. Exclua os atributos que não usa mais ou crie outro modelo.');
   rehouse(m,keep);m.mask=flags(keep,ids);return m;
@@ -171,8 +174,9 @@ function solidRule(m,mode,mesh){
   };
 }
 /* list: [{type:'surface'|'solid'|'polygon',mode,name,z|mesh|polygons}] → {ids,active,notes}; ids = células
-   que passam em todas (null = a grade inteira), prontas para activate(). */
-function restrict(m,list){
+   que passam em todas (null = a grade inteira), prontas para activate(). A contagem vem antes da lista:
+   numa grade grande, a lista de tudo o que sobra ocuparia centenas de MB só para ser recusada. */
+function restrict(m,list,max=MAX){
   if(!list.length)return {ids:null,active:total(m),notes:[]};
   const nxy=m.nx*m.ny,set=cellSet(total(m)),ok=new Uint8Array(m.nz),bad=new Float64Array(list.length),notes=[],
     rules=list.map(r=>r.type==='surface'?surfaceRule(m,r.mode,r.z,r.mesh):r.type==='solid'?solidRule(m,r.mode,r.mesh):polygonRule(m,r.mode,r.polygons));
@@ -182,7 +186,8 @@ function restrict(m,list){
     if(live)for(let k=0;k<m.nz;k++)if(ok[k])set.add(c+k*nxy);
   }
   list.forEach((r,q)=>{if(bad[q])notes.push(r.name+': '+pt(bad[q])+(r.type==='surface'?' colunas de blocos fora da superfície foram excluídas':' colunas cruzam um número ímpar de faces; confira se o sólido é fechado'));});
-  const ids=set.list();return {ids,active:ids.length,notes};
+  const q=set.count();if(q>max)excess(q);
+  return {ids:set.list(),active:q,notes};
 }
 const valid=(m,v,i)=>(!m.mask||m.mask[i])&&Number.isFinite(v[i]);
 function range(m,name){const v=m.vals[name];let min=Infinity,max=-Infinity,n=0,sum=0;if(v)for(let i=0;i<v.length;i++)if(valid(m,v,i)){n++;sum+=v[i];if(v[i]<min)min=v[i];if(v[i]>max)max=v[i];}return {n,min,max,mean:n?sum/n:NaN};}
@@ -443,7 +448,8 @@ function decodeArray(e,n){
   encoded.set(v,e);return v;
 }
 /* Versões antigas do GeoMine não conhecem `cells` e leriam os valores nos blocos errados. ALL não é
-   base64: nelas o modelo falha na leitura e é conservado como veio, em vez de aparecer trocado. */
+   base64: nelas o modelo falha na leitura e é conservado como veio, em vez de aparecer trocado. Vai
+   sempre que há `cells`, com a máscara das posições logo depois, quando existe. */
 const ALL='-';
 function pack(m){
   const {vals,mask,ids,...rest}=m;
@@ -451,15 +457,16 @@ function pack(m){
   if(typeof mask==='string'||m.attrs.some(a=>!ArrayBuffer.isView(vals[a.name])))return m;
   let em=null;
   if(mask){em=encoded.get(mask);if(!em){em=b64(bits(mask.length,i=>mask[i]));encoded.set(mask,em);}}
-  return {...rest,...(ids?{cells:encodeCells(ids)}:{}),mask:em||(ids?ALL:null),vals:Object.fromEntries(m.attrs.map(a=>[a.name,encodeArray(vals[a.name])]))};
+  return {...rest,...(ids?{cells:encodeCells(ids)}:{}),mask:ids?ALL+(em||''):em,vals:Object.fromEntries(m.attrs.map(a=>[a.name,encodeArray(vals[a.name])]))};
 }
 function unpack(o){
   const {cells,...rest}=o,m={...create(o,!!cells),...rest,vals:{},ids:null,mask:null};
   if(cells)m.ids=decodeCells(cells,m);
   const n=size(m);if(n>MAX)fail('O modelo tem '+pt(n)+' blocos; o limite no aparelho é '+pt(MAX)+'.');
-  if(o.mask&&!(cells&&o.mask===ALL)){
-    const u=unb64(o.mask);if(u.length!==Math.ceil(n/8))fail('A máscara de blocos tem tamanho incompatível com a grade.');
-    m.mask=Uint8Array.from({length:n},(_,i)=>u[i>>3]>>(i&7)&1);encoded.set(m.mask,o.mask);
+  const mask=cells&&typeof o.mask==='string'&&o.mask.startsWith(ALL)?o.mask.slice(ALL.length):o.mask;
+  if(mask){
+    const u=unb64(mask);if(u.length!==Math.ceil(n/8))fail('A máscara de blocos tem tamanho incompatível com a grade.');
+    m.mask=Uint8Array.from({length:n},(_,i)=>u[i>>3]>>(i&7)&1);encoded.set(m.mask,mask);
   }
   const values=o.vals||{},attrs=new Map();
   for(const a of o.attrs||[]){

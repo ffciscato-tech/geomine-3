@@ -61,7 +61,9 @@ function restore(d){
  if(typeof p.commands==='boolean')cmdToggle(p.commands);
  for(const id of controls){const e=el(id),v=q.controls?.[id];if(!e||v==null)continue;
   if(e.type==='checkbox'){if(typeof v==='boolean')e.checked=v;}
-  else if(typeof v==='string'&&v.length<100){if(e.tagName==='SELECT'&&![...e.options].some(o=>o.value===v))continue;if(e.type==='number'&&!finite(Number(v)))continue;e.value=v;}
+  else if(typeof v==='string'&&v.length<100){if(e.tagName==='SELECT'&&![...e.options].some(o=>o.value===v)){
+   // Fundo do tema (projetos até 26/12/2026): a perspectiva agora é sempre em branco.
+   if(id==='v3dBg')e.value='#ffffff';continue;}if(e.type==='number'&&!finite(Number(v)))continue;e.value=v;}
  }
  if(typeof v3SetVE==='function')v3SetVE(q.controls?.v3dVE??1);
  if(typeof v3dApplyCurrentBg==='function')v3dApplyCurrentBg(false);

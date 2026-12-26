@@ -223,15 +223,14 @@ function instancedSurface(T,m,c,shell,L,ctx,order,xy){
   shape.setAttribute('position',new T.Float32BufferAttribute(block,3));
   shape.setAttribute('normal',new T.Int8BufferAttribute(normals,3,true));shape.setAttribute('sideBit',new T.Float32BufferAttribute(bits,1));
   shape.setIndex(index);
-  const n=shell.cells,ids=new Float32Array(2*n),masks=new Uint8Array(n),colors=new Uint8Array(3*n);
-  // Coluna e banco vão separados: o índice da grade inteira passaria da precisão da placa (2^24).
-  // No mesmo CRS o índice basta; nas outras projeções mantenha as quatro quinas XY reais.
+  const n=shell.cells,ids=new Float32Array(3*n),masks=new Uint8Array(n),colors=new Uint8Array(3*n);
+  // Coluna, linha e banco vão separados: o índice da grade inteira passaria da precisão da placa (2^24).
+  // No mesmo CRS eles bastam; nas outras projeções mantenha as quatro quinas XY reais.
   const bottom=native?null:new Float32Array(n*4),top=native?null:new Float32Array(n*4);
   for(let id=0,e=0;id<shell.mask.length;id++)if(shell.mask[id]){
-    const cell=B.cellAt(m,id),bank=Math.floor(cell/area);
-    ids[2*e]=cell-bank*area;ids[2*e+1]=bank;masks[e]=shell.mask[id];colors.set(c.color(id),3*e);
+    const cell=B.cellAt(m,id),i=cell%m.nx,j=Math.floor(cell/m.nx)%m.ny;
+    ids[3*e]=i;ids[3*e+1]=j;ids[3*e+2]=Math.floor(cell/area);masks[e]=shell.mask[id];colors.set(c.color(id),3*e);
     if(!native){
-      const i=cell%m.nx,j=Math.floor(cell/m.nx)%m.ny;
       for(const [row,dj] of [[bottom,0],[top,1]]){
         const a=xy(i,j+dj),b=xy(i+1,j+dj);
         row.set([a[0]-ctx.OX,ctx.OY-a[1],b[0]-ctx.OX,ctx.OY-b[1]],e*4);
@@ -239,7 +238,7 @@ function instancedSurface(T,m,c,shell,L,ctx,order,xy){
     }
     e++;
   }
-  shape.setAttribute('cellId',new T.InstancedBufferAttribute(ids,2));
+  shape.setAttribute('cellId',new T.InstancedBufferAttribute(ids,3));
   shape.setAttribute('openSides',new T.InstancedBufferAttribute(masks,1));
   shape.setAttribute('color',new T.InstancedBufferAttribute(colors,3,true));shape.instanceCount=n;
   if(!native){
@@ -248,18 +247,14 @@ function instancedSurface(T,m,c,shell,L,ctx,order,xy){
   const material=blockMaterial(T,opacity(L));
   material.customProgramCacheKey=()=>native?'gmBlockSurfaceLocal':'gmBlockSurfaceProjected';
   material.onBeforeCompile=shader=>{
-    shader.uniforms.gmGrid={value:m.nx};
     shader.uniforms.gmOrigin={value:new T.Vector3(m.ox-ctx.OX,(m.oz-ctx.zmnG)*ctx.VE,ctx.OY-m.oy)};
     shader.uniforms.gmStep={value:new T.Vector3(m.dx,m.dz*ctx.VE,-m.dy)};
-    shader.vertexShader='attribute vec2 cellId;\nattribute float openSides, sideBit;\nuniform float gmGrid;\nuniform vec3 gmOrigin, gmStep;\n'+
+    shader.vertexShader='attribute vec3 cellId;\nattribute float openSides, sideBit;\nuniform vec3 gmOrigin, gmStep;\n'+
       (native?'':'attribute vec4 southCorners, northCorners;\n')+shader.vertexShader;
     shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`
-      float bank=cellId.y;
-      float j=floor((cellId.x+0.5)/gmGrid);
-      float i=cellId.x-j*gmGrid;
-      ${native?'vec2 mapXY=gmOrigin.xz+(vec2(i,j)+position.xy)*gmStep.xz;':
+      ${native?'vec2 mapXY=gmOrigin.xz+(cellId.xy+position.xy)*gmStep.xz;':
         'vec4 edge=mix(southCorners,northCorners,position.y); vec2 mapXY=mix(edge.xy,edge.zw,position.x);'}
-      vec3 transformed=vec3(mapXY.x,gmOrigin.y+(bank+position.z)*gmStep.y,mapXY.y);
+      vec3 transformed=vec3(mapXY.x,gmOrigin.y+(cellId.z+position.z)*gmStep.y,mapXY.y);
       if(mod(floor(openSides/sideBit),2.0)<0.5)transformed=vec3(0.0);
     `);
   };

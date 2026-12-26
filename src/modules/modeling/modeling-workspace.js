@@ -574,6 +574,8 @@ function domainMask(m,selection,baseIds){
   if(missing)warnings.push(fmt(missing)+(missing===1?' coluna fora das superfícies ou sem cota.':' colunas fora das superfícies ou sem cota.'));
   if(inverted)warnings.push(fmt(inverted)+' colunas com superfícies invertidas foram excluídas.');
   if(odd)warnings.push(fmt(odd)+' colunas sem intervalo fechado no corpo foram excluídas.');
+  const found=mask.count();
+  if(found>10*B.MAX)throw new Error('A região tem '+fmt(found)+' blocos, demais para este aparelho. Escolha também um corpo ou aumente o bloco.');
   const ids=mask.list();
   if(!ids.length)warnings.push('Nenhum centro de bloco atende às restrições.');
   return {ids,names,warnings};
@@ -726,13 +728,14 @@ function polygonRings(L){
   return L.features.map(f=>{const rings=[];(function walk(g){if(!Array.isArray(g)||!g.length)return;if(Array.isArray(g[0])&&typeof g[0][0]==='number')rings.push(g.map(conv));else g.forEach(walk);})(f.geom);return rings.filter(r=>r.length>2);}).filter(r=>r.length);
 }
 function resolve(r){
-  const id=r.key.slice(2),gone=()=>{throw new Error('A restrição “'+r.name+'” não está mais no projeto. Retire-a da lista ou traga a camada de volta.');};
+  const id=r.key.slice(2),gone=()=>{throw new Error('A restrição “'+r.name+'” não está mais no projeto. Traga a camada de volta, retire a restrição da lista ou, se era um corpo, aplique o novo no lugar dele.');};
   if(r.key[0]==='R'){const t=terrains().find(t=>String(t.id)===id)||gone();return {...r,z:(x,y)=>sampleZbil(t.d,x,y)};}
   if(r.key[0]==='M'){if(!(S.geology?.meshes||[]).some(m=>m.id===id))gone();return {...r,mesh:geo().meshes.getWorkMesh(id)};}
   if(r.key[0]==='V'){const s=solids().find(s=>String(s.id)===id)||gone(),mesh=root.GeoMineSolidAttributes.restriction(s);if(!mesh)throw new Error('A geometria do sólido “'+r.name+'” não está disponível. Abra a Visão 3D ou gere o sólido novamente.');return {...r,mesh};}
   const L=(S.layers||[]).find(L=>String(L.id)===id)||gone();return {...r,polygons:polygonRings(L)};
 }
-function applyRestrictions(m,list){const r=B.restrict(m,list.map(resolve));if(!r.active)throw new Error('Nenhum bloco passaria por esta combinação; nada foi alterado.');if(m.blockDomain)writeDomain(m,m.blockDomain,r.ids);else B.activate(m,r.ids);m.restrictions=list;note(fmt(r.active)+' de '+fmt(B.total(m))+' blocos passam nas restrições.'+(r.notes.length?' '+r.notes.join('; ')+'.':''),r.notes.length?'warn':'ok');}
+// Com regra de teor ou região, a lista ainda diminui depois: a folga evita recusar o que caberia.
+function applyRestrictions(m,list){const r=B.restrict(m,list.map(resolve),m.blockDomain?10*B.MAX:B.MAX);if(!r.active)throw new Error('Nenhum bloco passaria por esta combinação; nada foi alterado.');if(m.blockDomain)writeDomain(m,m.blockDomain,r.ids);else B.activate(m,r.ids);m.restrictions=list;note(fmt(r.active)+' de '+fmt(B.total(m))+' blocos passam nas restrições.'+(r.notes.length?' '+r.notes.join('; ')+'.':''),r.notes.length?'warn':'ok');}
 function extents(){
   const out=state().composites.map(c=>['C:'+c.id,'Compósito · '+c.name,c.bounds]);
   for(const m of closedMeshes().concat(openMeshes())){const b=m.bounds;if(b)out.push(['M:'+m.id,'Malha · '+m.name,{minX:b.min[0],maxX:b.max[0],minY:b.min[1],maxY:b.max[1],minZ:b.min[2],maxZ:b.max[2]}]);}
@@ -764,9 +767,9 @@ function blockForm(box,m){
   box.querySelectorAll('input,select').forEach(e=>e.addEventListener('input',info));info();
   $('gmbCreate').onclick=()=>attempt(()=>{
     const s=state(),body=bodies.find(q=>q.key===kept()),n=B.create({...read(),id:uid('BM'),name:$('gmbName').value.trim()||'Modelo de blocos'},!!body);
-    if(body)applyRestrictions(n,[{...body,mode:'in'}]);
+    let odd='';if(body){applyRestrictions(n,[{...body,mode:'in'}]);const box=$('gmModelNote');if(box.dataset.kind==='warn')odd=box.textContent;}
     s.blocks.push(n);s.activeBlock=n.id;ui.newBlock=false;sync(n,true);dirty();show('blocks');
-    note(body?fmt(B.activeCount(n))+' blocos dentro de “'+body.name+'”. Siga para Estimativa.':fmt(B.total(n))+' blocos criados. Restrinja o modelo e siga para Estimativa.','ok');
+    if(odd)note(odd,'warn');else note(body?fmt(B.activeCount(n))+' blocos dentro de “'+body.name+'”. Siga para Estimativa.':fmt(B.total(n))+' blocos criados. Restrinja o modelo e siga para Estimativa.','ok');
   });
   if(m)$('gmbBack').onclick=()=>{ui.newBlock=false;show('blocks');};
 }
@@ -801,8 +804,12 @@ function tabBlocks(ctl,view){
     refreshUI();dirty();show('blocks');$('gmbRename').focus();
   };
   $('gmbDelete').onclick=()=>{if(!confirm('Excluir o modelo “'+m.name+'” com '+m.attrs.length+' atributos? A camada sai da árvore. Não há como desfazer.'))return;geostat.cancel();s.blocks.splice(s.blocks.indexOf(m),1);s.activeBlock=null;const L=layerOf(m);if(L){if(L.llayer)map.removeLayer(L.llayer);S.layers=S.layers.filter(l=>l!==L);S.stack=(S.stack||[]).filter(k=>k!=='L:'+L.id);if(S.activeId===L.id)S.activeId=null;refreshUI();if(typeof mina3DAuto==='function')mina3DAuto(false);}dirty();show('blocks');};
-  const apply=list=>attempt(()=>{applyRestrictions(m,list);const t=$('gmModelNote').textContent,k=$('gmModelNote').dataset.kind;sync(m);dirty();show('blocks');note(t,k);});
-  if(src.length){const modes=()=>{$('gmbMode').innerHTML=MODES[src[+$('gmbSrc').value].type].map(q=>option(q[0],q[1])).join('');};$('gmbSrc').onchange=modes;modes();$('gmbAdd').onclick=()=>{const q=src[+$('gmbSrc').value];apply([...m.restrictions.filter(r=>r.key!==q.key),{...q,mode:$('gmbMode').value}]);};}
+  const apply=(list,extra='')=>attempt(()=>{applyRestrictions(m,list);const t=$('gmModelNote').textContent+extra,k=$('gmModelNote').dataset.kind;sync(m);dirty();show('blocks');note(t,k);});
+  if(src.length){const modes=()=>{$('gmbMode').innerHTML=MODES[src[+$('gmbSrc').value].type].map(q=>option(q[0],q[1])).join('');};$('gmbSrc').onchange=modes;modes();$('gmbAdd').onclick=()=>{
+    const q=src[+$('gmbSrc').value],mode=$('gmbMode').value;
+    // O corpo novo entra no lugar do corpo que saiu do projeto: numa grade grande, o antigo não pode só ser retirado.
+    const gone=r=>q.type==='solid'&&mode==='in'&&r.type==='solid'&&r.mode==='in'&&r.key!==q.key&&!src.some(s=>s.key===r.key),old=m.restrictions.filter(gone);
+    apply([...m.restrictions.filter(r=>r.key!==q.key&&!gone(r)),{...q,mode}],old.length?' “'+q.name+'” entrou no lugar de “'+old.map(r=>r.name).join('”, “')+'”, que não está mais no projeto.':'');};}
   ctl.querySelectorAll('[data-drop]').forEach(b=>b.onclick=()=>apply(m.restrictions.filter((_,i)=>i!==+b.dataset.drop)));if($('gmbAgain'))$('gmbAgain').onclick=()=>apply(m.restrictions);
   const redraw=()=>{sync(m);dirty();blockView(view,m);};
   $('gmbColor').onchange=e=>{m.colorBy=e.target.value;m.view.min=m.view.max='';redraw();$('gmbMin').value=$('gmbMax').value='';};

@@ -132,3 +132,17 @@ test('projeto antigo, com a grade inteira gravada, abre compacto e com os mesmos
   const bits=new Uint8Array(Math.ceil(n/8));for(const c of ids)bits[c>>3]|=1<<(c&7);assert.deepEqual(list(B.decodeCells(btoa(String.fromCharCode(...bits)),dense)),list(ids));
   const free=make({nx:4,ny:3,nz:2});free.attrs=[{name:'a'}];free.vals={a:Float32Array.from({length:24},(_,i)=>i)};const f=B.unpack(plain(B.pack(free)));assert.equal(f.ids,null);assert.equal(f.mask,null);assert.deepEqual(list(f.vals.a),list(free.vals.a));
 });
+test('lista de células com máscara: versão antiga da página recusa em vez de ler trocado',()=>{
+  // 3 blocos guardados a menos que a grade: a máscara tem o mesmo número de bytes da grade inteira.
+  const m=make({nx:40,ny:40,nz:20}),n=B.total(m),keep=Int32Array.from({length:n-3},(_,i)=>i<41?i:i+3);B.activate(m,keep);
+  m.attrs=[{name:'au'}];m.vals={au:Float32Array.from({length:B.size(m)},(_,p)=>B.cellAt(m,p))};B.activate(m,keep.filter(c=>c%7));
+  const file=plain(B.pack(m));assert.ok(file.cells&&file.mask.startsWith('-'));assert.throws(()=>atob(file.mask));
+  const check=o=>{const b=B.unpack(o);assert.deepEqual(list(b.ids),list(m.ids));assert.deepEqual(list(b.mask),list(m.mask));assert.deepEqual(list(b.vals.au),list(m.vals.au));};
+  check(file);check({...file,mask:file.mask.slice(1)});
+});
+test('grade grande: recusa antes de listar tudo o que sobra',()=>{
+  const m=make({nx:500,ny:400,nz:500},true),before=process.memoryUsage().arrayBuffers;
+  assert.throws(()=>B.restrict(m,[{type:'surface',mode:'below',name:'z',z:()=>100+480*2.5}]),/Ficariam 96\.000\.000 blocos/);
+  B.activate(m,Int32Array.from({length:1000},(_,i)=>i*7));assert.equal(B.size(m),1000);
+  assert.ok(process.memoryUsage().arrayBuffers-before<60e6,'memória: '+(process.memoryUsage().arrayBuffers-before));
+});

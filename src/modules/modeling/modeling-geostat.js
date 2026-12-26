@@ -884,11 +884,13 @@ root.GeoMineModelGeostat=function(host){
     var C = kgCheck(); if (!C) return; var p = C.p, S = C.S, mult = p.mult, multi = mult.x > 1 || mult.y > 1 || mult.z > 1;
     /* painéis = múltiplos do bloco, alinhados à grade; sem múltiplos cada bloco é o seu painel. Só painéis com bloco vivo vão ao motor. */
     var gx = Math.ceil(m.nx / mult.x), gy = Math.ceil(m.ny / mult.y), gz = Math.ceil(m.nz / mult.z), gxy = gx * gy, nxy = m.nx * m.ny, targets;
-    try { targets = p.useRestr ? (host.estimateDomainMask ? host.estimateDomainMask(m, p) : BM.active(m)) : null; BM.hold(m, targets); }
+    try { targets = p.useRestr ? (host.estimateDomainMask ? host.estimateDomainMask(m, p) : BM.active(m)) : null;
+      /* só confere se cabe: o lugar no modelo é aberto na hora de gravar, para que cor, opacidade ou cancelar durante o cálculo não mexam nele */
+      BM.hold(Object.assign({}, m, { attrs: [], vals: {} }), targets); }
     catch (e) { setFileNote(e.message || String(e), 'warn'); return; }
-    /* só os blocos a estimar: lugar deles no modelo e o painel de cada um */
-    var total = BM.size(m), live = targets ? targets.length : total, place = BM.locator(m), at = new Int32Array(live), own = new Int32Array(live), set = BM.cellSet(gxy * gz), q;
-    for (q = 0; q < live; q++) { var id = targets ? targets[q] : q, k0 = Math.floor(id / nxy), r0 = id - k0 * nxy, j0 = Math.floor(r0 / m.nx), i0 = r0 - j0 * m.nx; at[q] = place(id); own[q] = multi ? Math.floor(i0 / mult.x) + Math.floor(j0 / mult.y) * gx + Math.floor(k0 / mult.z) * gxy : id; set.add(own[q]); }
+    /* só os blocos a estimar e o painel de cada um */
+    var total, live = targets ? targets.length : BM.total(m), at = new Int32Array(live), own = new Int32Array(live), set = BM.cellSet(gxy * gz), q;
+    for (q = 0; q < live; q++) { var id = targets ? targets[q] : q, k0 = Math.floor(id / nxy), r0 = id - k0 * nxy, j0 = Math.floor(r0 / m.nx), i0 = r0 - j0 * m.nx; own[q] = multi ? Math.floor(i0 / mult.x) + Math.floor(j0 / mult.y) * gx + Math.floor(k0 / mult.z) * gxy : id; set.add(own[q]); }
     var panels = set.list(), np = panels.length, rank = set.rank(), idsAtStart = m.ids, domainAtStart = m.blockDomain, maskAtStart = m.mask;
     if (!np) { setFileNote('Nenhum bloco passa pelas restrições do modelo.', 'warn'); return; }
     var bx = new Float64Array(np), by = new Float64Array(np), bz = new Float64Array(np), PX = m.dx * mult.x, PY = m.dy * mult.y, PZ = m.dz * mult.z;
@@ -902,13 +904,15 @@ root.GeoMineModelGeostat=function(host){
       function (R) {
         kgJob = null; busy(false);
         if (bmodel !== m) { $('kgMsg').textContent = 'O modelo de blocos mudou durante o cálculo; nada foi gravado.'; return; }
-        if(m.ids!==idsAtStart||p.useRestr&&(m.blockDomain!==domainAtStart||m.mask!==maskAtStart)){
+        if(p.useRestr&&(m.ids!==idsAtStart||m.blockDomain!==domainAtStart||m.mask!==maskAtStart)){
           setFileNote('As restrições mudaram durante o cálculo. Execute a estimativa novamente.','warn');return;
         }
         if(host.assaySourceCurrent&&!host.assaySourceCurrent(m,C.L)){
           setFileNote('A camada de origem ou o modelo mudou. Reabra os atributos da camada.','warn');return;
         }
         if(!R.nEst&&host.fromGraphicPicker?.(m,C.L)){setFileNote('Nenhum bloco foi estimado. Confira as amostras mínimas, as restrições e os raios da busca.','warn');return;}
+        try { BM.hold(m, targets); } catch (e) { $('kgMsg').textContent = 'Nada foi gravado.'; setFileNote(e.message || String(e), 'warn'); return; }
+        total = BM.size(m); for (var place = BM.locator(m), a = 0; a < live; a++) at[a] = place(targets ? targets[a] : a);
         var out = p.out, ok = p.method === 'ok', cls = [0, 0, 0, 0], mean = 0, cnt = 0, emin = Infinity, emax = -Infinity;
         /* bloco não estimado fica sem valor (NaN), nunca zero */
         function put(name, type, dec, get) {
