@@ -50,13 +50,17 @@ function holesOf(crs,attr,layers){
 const cache={};
 function memo(name,key,make){const e=cache[name];if(e&&e.key.length===key.length&&key.every((v,i)=>Object.is(v,e.key[i])))return e.value;const value=make();cache[name]={key,value};return value;}
 const bodyMesh=(solid,crs)=>memo('mesh',[solid.id,solid.vertices,crs,S.workCRS],()=>{const w=root.GeoMineGeology.meshes.getWorkMesh(solid.id),v=convert(S.workCRS,crs);return v?{...w,vertices:w.vertices.map(p=>[...v(p[0],p[1]),p[2]])}:w;});
+function shellLevels(st,designs,base,mesh,blocks,surfaceFloor){
+  let floor=surfaceFloor??Infinity;if(mesh)for(const p of mesh.vertices)floor=Math.min(floor,p[2]);if(blocks?.count)floor=Math.min(floor,blocks.zmin);
+  for(const q of designs)for(const a of q.aneis)floor=Math.min(floor,a.z+base);
+  const ground=+(st?.mxAbs??st?.mx),top=K.topLevel(ground),bottom=Number.isFinite(floor)?K.bottomLevel(floor):K.bottomLevel(+(st?.mnAbs??st?.mn));
+  return {top,bottom};
+}
 function prepare(d){
   const R=raster(d),crs=d.crs||S.workCRS,c=chosen(d),B=root.GeoMineBlockModel,m=c.model,st=R._st||(R._st=rasterStats(R.d));
   const mesh=c.solid?bodyMesh(c.solid,crs):null;
   const blocks=m?memo('blocks',[m,m.vals[c.attr],m.mask,c.cutoff],()=>K.blockOre(m,c.attr,c.cutoff)):null;
-  let floor=Infinity;if(mesh)for(const p of mesh.vertices)floor=Math.min(floor,p[2]);if(blocks?.count)floor=Math.min(floor,blocks.zmin);
-  for(const q of pits())for(const a of q.aneis)floor=Math.min(floor,a.z+(+d.baseZ||0));
-  const ground=+(st?.mxAbs??st?.mx),top=K.topLevel(ground),bottom=Number.isFinite(floor)?K.bottomLevel(floor):K.bottomLevel(+(st?.mnAbs??st?.mn));
+  const {top,bottom}=shellLevels(st,pits(),+d.baseZ||0,mesh,blocks);
   const f=d.fatia||{},zt=Number.isFinite(f.zt)?f.zt:top,zb=Number.isFinite(f.zb)&&f.zb<zt?f.zb:Math.min(bottom,zt-1);
   const layer=m&&modelLayer(m),campaigns=[],holeKey=[crs,S.workCRS,c.attr];
   for(const L of S.layers||[]){
@@ -117,6 +121,15 @@ function smooth(e){
   return {points:P,closed:e.closed};
 }
 const sheet=(name,w,h)=>{const e=sheet[name]||(sheet[name]=document.createElement('canvas'));if(e.width!==w||e.height!==h){e.width=w;e.height=h;}return e;};
+function shellImage(name,L,pit,ground,options){
+  const img=sheet(name,L.nx,L.ny);
+  img.getContext('2d').putImageData(new ImageData(K.shell(L,pit,ground,options),L.nx,L.ny),0,0);
+  return img;
+}
+function drawShell(f,img,px){
+  f.ctx.imageSmoothingEnabled=true;f.ctx.imageSmoothingQuality='high';
+  f.ctx.drawImage(img,0,0,img.width*px,img.height*px);
+}
 function picture(f,ds,sig){
   const c=cur,now=performance.now(),light=document.body.classList.contains('light'),
     pose=[f.W,f.H,f.escala,f.ox,f.oy].join('|'),key=[pose,sig,c.zb,c.zt,c.side,c.by,c.attr,c.cutoff,c.d.id,c.crs,light].join('|');
@@ -124,8 +137,7 @@ function picture(f,ds,sig){
   const moving=f.previa||view&&(view.pose!==pose||view.sig!==sig)&&now-view.at<SETTLE*2,px=moving?4:2,s=px/f.escala;
   const L={x0:-f.ox/f.escala,y0:f.oy/f.escala,sx:s,sy:-s,nx:Math.max(2,Math.ceil(f.W/px)),ny:Math.max(2,Math.ceil(f.H/px))};
   const far=convert(c.crs,c.R.crs||c.R.d.crs||S.workCRS),ground=memo('viewGround',[c.R.d,c.R.d.z,pose,px,c.crs],()=>K.sample(L,groundOf(c),far?8:1)),pit=K.surface(ds,L,+c.d.baseZ||0);
-  const img=sheet('shell',L.nx,L.ny),g=img.getContext('2d'),z=plane(c);
-  g.putImageData(new ImageData(K.shell(L,pit,ground,{from:fromTop(c)?'top':'bottom',zb:c.zb,zt:c.zt,light,exposed:exposure(c,L)}),L.nx,L.ny),0,0);
+  const z=plane(c),img=shellImage('shell',L,pit,ground,{from:fromTop(c)?'top':'bottom',zb:c.zb,zt:c.zt,light,exposed:exposure(c,L)});
   const edge=K.contours(pit,L,z+(fromTop(c)?.01:0),(q,p)=>!p.out&&ground[q]>z).map(smooth),cut=K.skirted(pit,ds,L,+c.d.baseZ||0).map((v,i)=>v-ground[i]),
     meet=K.contours(cut,L,0,(q,p)=>!p.out&&ground[q]<=c.zt&&ground[q]>=c.zb).map(smooth),
     ore=oreLines(c,L,pit,ground,z=>z<=c.zt+.01&&z>=c.zb-.01);
@@ -228,8 +240,8 @@ function pinta(moment,f){
   const d=design();if(!cur||cur.d!==d){queueMicrotask(()=>safeSync(true));return;}
   const ds=pits(),c=cur;if(!ds.length){readout(null,false);return;}
   if(moment==='antes'){
-    const sig=K.signature(ds,+d.baseZ||0),w=measure(ds,sig),v=picture(f,ds,sig),{ctx}=f;
-    ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(v.img,0,0,v.L.nx*v.px,v.L.ny*v.px);
+    const sig=K.signature(ds,+d.baseZ||0),w=measure(ds,sig),v=picture(f,ds,sig);
+    drawShell(f,v.img,v.px);
     if(c.blocks&&c.showBlocks)drawBlocks(f,c,w);readout(w,f.previa);return;
   }
   if(!view||!world)return;
@@ -248,15 +260,27 @@ function pinta(moment,f){
 /* ------------------------------------------------- interseções ao vivo, sem a fatia -- */
 /* O que as linhas ao vivo precisam: o terreno, a aparência da Interseção no desenho e, na cava, o
    minério que está visível na árvore. Sem minério visível nada é calculado com o desenho parado. */
-function contactStyle(d){
-  const A=cava(),L=A.lineLayer(d),f={props:{ELEMENTO:'Interseção',CLASSE:'daylight',TIPO:CONTACT.label}};
-  if(A.outputRemoved?.(d,'intersection')||L&&(!treeNodeShown({o:L})||!featureVisible(L,f)))return null;
+function contactStyle(d,L=cava().lineLayer(d)){
+  const A=cava(),f={props:{ELEMENTO:'Interseção',CLASSE:'daylight',TIPO:CONTACT.label}};
+  if(d.variante!=='recortada'&&A.outputRemoved?.(d,'intersection')||L&&(!treeNodeShown({o:L})||!featureVisible(L,f)))return null;
   const s=L?featureStyle(L,f):CONTACT,opacity=Number(L?.sym?.opacity??1),width=Number(s.weight??CONTACT.weight);
   if(!(width>0&&opacity>0))return null;
   const dash=String(s.dash||'').split(/[ ,]+/).map(Number).filter(v=>v>0);
   return {color:s.stroke||s.color||CONTACT.color,width,dash:dash.length?dash:undefined,opacity,halo:CONTACT.halo};
 }
 function prepareLive(d){
+  if(d.variante==='recortada'||d.somenteRecortada){
+    if(d.tipo!=='cava')return null;
+    const result=d.resultadoCorte;
+    if(!result)return null;
+    const line=S.layers.find(l=>l._cava2SnapshotRole==='line'&&l._cava2CutSnapshotId===result.id);
+    const cut=S.rasters.find(r=>r.d?.z&&String(r.id)===String(result.surfaceId)&&r.src?.kind!=='cava2-clipped-terrain')
+      ||S.rasters.find(r=>r.d?.z&&r.src?.kind==='cava2-clipped'&&r.src.designId===d.id);
+    const style=line&&contactStyle(d,line);
+    if(!style||!cut)return null;
+    const R=S.rasters.find(r=>r.d?.z&&String(r.id)===String(result.mdtId))||cut;
+    return {d,R,cut,crs:d.crs||S.workCRS,style,by:'',up:false};
+  }
   const R=raster(d);if(!R)return null;
   const up=d.tipo==='pilha',crs=d.crs||S.workCRS,style=contactStyle(d);
   const c={d,R,crs,up,style,gone:(d.contatosApagados||[]).map(r=>r.geom||r.p).filter(l=>l?.length>1),by:''};
@@ -274,19 +298,38 @@ const removed=(c,P,tol)=>c.gone.some(G=>{let hit=0,n=0;for(let i=0;i<P.length;i+
   if(best<=tol)hit++;}return hit>=.8*n;});
 /* Chamado pelo motor a cada quadro. f.novo: a linha publicada ainda é a do desenho anterior.
    Devolve true quando o contato com o terreno já foi pintado aqui. */
+function sampleCutSurface(c,L){
+  const g=c.cut.d,convertXY=convert(c.crs,c.cut.crs||g.crs||S.workCRS);
+  return K.sample(L,(x,y)=>{
+    if(convertXY)[x,y]=convertXY(x,y);
+    return cava2CotaMdt(g,x,y);
+  });
+}
 function paintLive(f){
   const c=live,d=design();if(!c||c.d!==d)return false;
-  const ds=pits(c.up?'pilha':'cava'),meet=f.novo&&c.style;if(!ds.length||!meet&&!c.by){liveView=null;return false;}
-  const now=performance.now(),base=+d.baseZ||0,sig=K.signature(ds,base),pose=[f.W,f.H,f.escala,f.ox,f.oy].join('|'),key=[pose,sig,c.by,c.attr,c.cutoff,d.id,c.crs,!!meet].join('|');let v=liveView;
-  if(!(v&&v.key===key&&v.g===c.R.d.z&&v.src===(c.mesh||c.blocks)&&(v.fine||now<busyUntil))){
+  const shade=!c.up&&!!c.style,meet=!c.cut&&f.novo&&c.style;
+  if(f.fundo?!shade:!meet&&!c.by)return false;
+  const ds=c.cut?[]:pits(c.up?'pilha':'cava');if(!c.cut&&!ds.length){liveView=null;return false;}
+  const now=performance.now(),base=+d.baseZ||0,sig=c.cut?d.resultadoCorte.id:K.signature(ds,base),light=document.body.classList.contains('light'),
+    pose=[f.W,f.H,f.escala,f.ox,f.oy].join('|'),key=[pose,sig,c.by,c.attr,c.cutoff,d.id,c.crs,!!meet,shade,light,c.cut?._dataRev,c.R._dataRev,c.solid?.color].join('|');let v=liveView;
+  if(!(v&&v.key===key&&v.cutGrid===c.cut?.d.z&&v.g===c.R.d.z&&v.src===(c.mesh||c.blocks)&&(v.fine||now<busyUntil))){
     const moving=f.previa||v&&(v.pose!==pose||v.sig!==sig)&&now-v.at<SETTLE*2,px=moving?4:2,s=px/f.escala,
       L={x0:-f.ox/f.escala,y0:f.oy/f.escala,sx:s,sy:-s,nx:Math.max(2,Math.ceil(f.W/px)),ny:Math.max(2,Math.ceil(f.H/px))},
-      far=convert(c.crs,c.R.crs||c.R.d.crs||S.workCRS),ground=memo('viewGround',[c.R.d,c.R.d.z,pose,px,c.crs],()=>K.sample(L,groundOf(c),far?8:1)),pit=K.surface(ds,L,base,c.up),
+      far=convert(c.crs,c.R.crs||c.R.d.crs||S.workCRS),
+      ground=c.cut?null:memo('viewGround',[c.R.d,c.R.d.z,pose,px,c.crs],()=>K.sample(L,groundOf(c),far?8:1)),
+      pit=c.cut?sampleCutSurface(c,L):K.surface(ds,L,base,c.up),
       gap=meet&&K.skirted(pit,ds,L,base,c.up).map((v,i)=>c.up?ground[i]-v:v-ground[i]),tol=Math.max(.5,3*s,.5*Math.abs(+c.R.d.cs||0));
-    v=liveView={key,pose,sig,at:now,fine:!moving,g:c.R.d.z,src:c.mesh||c.blocks,ore:c.by?oreLines(c,L,pit,ground):[],
+    let img=null;
+    if(shade){
+      const st=c.R._st||(c.R._st=rasterStats(c.R.d)),cs=c.cut&&(c.cut._st||(c.cut._st=rasterStats(c.cut.d)));
+      const {top,bottom}=shellLevels(st,ds,base,c.mesh,c.blocks,cs?.mnAbs??cs?.mn);
+      img=shellImage('contactShell',L,pit,ground,{from:'top',zb:bottom,zt:top,light,onlyDug:true,exposed:c.by?exposure(c,L):null});
+    }
+    v=liveView={img,px,cutGrid:c.cut?.d.z,key,pose,sig,at:now,fine:!moving,g:c.R.d.z,src:c.mesh||c.blocks,ore:c.by?oreLines(c,L,pit,ground):[],
       meet:meet?K.contours(gap,L,0,(q,p)=>!p.out).filter(e=>!c.gone.length||!removed(c,e.points,tol)).map(smooth):[]};
     if(moving){busyUntil=now+SETTLE;clearTimeout(settle);settle=setTimeout(()=>{busyUntil=0;api()?.redesenha();},SETTLE+20);}
   }
+  if(f.fundo){if(v.img){f.ctx.globalAlpha=c.style.opacity;drawShell(f,v.img,v.px);}return false;}
   for(const e of v.ore)rings(f,[e.points],{color:ONPIT,width:2.6,halo:'rgba(255,255,255,.75)'},e.closed);
   if(meet){f.ctx.globalAlpha=c.style.opacity;for(const e of v.meet)rings(f,[e.points],c.style,e.closed);f.ctx.globalAlpha=1;}
   if(meet&&v.meet.length)f.legenda.push([c.style.color,c.style.dash||[],cava().terrainContactLabel(d.tipo),c.style.width]);
@@ -374,7 +417,7 @@ function sync(redraw=false){
   if(b){b.disabled=!can;b.classList.toggle('ativa',show);b.setAttribute('aria-pressed',String(show));}
   if(!show){
     if(bar)bar.hidden=true;if(cur){cur=null;view=null;world=null;for(const k of Object.keys(cache))delete cache[k];A.setSlice(null,false);}
-    live=d&&!d.somenteRecortada&&d.variante!=='recortada'?prepareLive(d):null;if(!live)liveView=null;
+    live=d?prepareLive(d):null;if(!live)liveView=null;
     A.setLive?.(live?paintLive:null);if(redraw)A.redesenha();return;}
   live=liveView=null;A.setLive?.(null);build();const first=bar.hidden||!cur;cur=prepare(d);bar.hidden=false;if(first)shownKey='';paintBar();
   A.setSlice({zb:cur.zb,zt:cur.zt,baixo:cur.side==='baixo',oculta:cur.hidden,pinta},redraw);

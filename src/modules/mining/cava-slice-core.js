@@ -241,11 +241,12 @@ function blockLevel(m,z,below){const u=(z-m.oz)/m.dz,k=below?Math.floor(u+1e-9):
 /* Pinta rocha cortada e casca da cava. from: 'top' (olhando para baixo a partir de zt) ou
    'bottom' (olhando para cima a partir de zb). exposed(c,z): cor [r,g,b] do minério que a cava
    corta naquele ponto, ou null. Devolve RGBA; alfa 0 = nada a cobrir. */
-function shell(L,pit,ground,{from,zb,zt,light,exposed}){
+function shell(L,pit,ground,{from,zb,zt,light,exposed,onlyDug=false}){
   const n=cells(L),px=new Uint8ClampedArray(4*n),top=from!=='bottom',nx=L.nx,rock=light?[206,202,196]:[190,187,182],tone=top?[226,205,170]:[176,196,214],deep=top?[150,128,100]:[96,122,148],range=Math.max(1,zt-zb);
   const paint=(q,r,g,b,a)=>{px[q]=r;px[q+1]=g;px[q+2]=b;px[q+3]=a;};
   for(let j=0,c=0;j<L.ny;j++)for(let i=0;i<nx;i++,c++){
-    const p=pit[c],t=ground[c],q=4*c,dug=p<t;
+    const p=pit[c],t=ground?ground[c]:p,q=4*c,dug=ground?p<t:Number.isFinite(p);
+    if(onlyDug&&!dug)continue;
     if(top){if(t>zt&&!(dug&&p<=zt+.01)){paint(q,...rock,255);continue;}if(!dug)continue;}
     else{if(!(t>zb))continue;if(!dug||p>zt){paint(q,...rock,235);continue;}}
     if(p<zb-.01){if(top)paint(q,112,98,82,255);else paint(q,250,252,253,255);continue;}

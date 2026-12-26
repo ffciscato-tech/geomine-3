@@ -13547,10 +13547,11 @@ function desenhaImagemContexto(item,im){
    pinta a linha cava × minério e, enquanto a linha publicada ainda é a do desenho anterior (durante
    o arrasto e até o recálculo), o contato com o terreno no lugar dela. */
 let aoVivo=null, previaAtiva=false, contatoVelho=false, legendaAoVivo=[];
-function pintaAoVivo(){
-  legendaAoVivo=[];if(!aoVivo)return false;
+function pintaAoVivo(fundo=false){
+  if(!fundo)legendaAoVivo=[];
+  if(!aoVivo)return false;
   ctx.save();
-  try{return !!aoVivo({ctx,W:cv.clientWidth,H:cv.clientHeight,escala,ox,oy,previa:previaAtiva,novo:previaAtiva||contatoVelho,legenda:legendaAoVivo});}
+  try{return !!aoVivo({ctx,fundo,W:cv.clientWidth,H:cv.clientHeight,escala,ox,oy,previa:previaAtiva,novo:previaAtiva||contatoVelho,legenda:legendaAoVivo});}
   catch(e){console.warn("Cava: interseção ao vivo",e);return false;}finally{ctx.restore();}
 }
 function desenhaContexto(frente,apenasFuros=false){
@@ -13574,6 +13575,7 @@ function desenhaContexto(frente,apenasFuros=false){
   imagens(true);
   if(!primeiroPlano&&window.GeoMineCavaBasemap?.draw()){grade();}
   imagens(false);
+  if(!primeiroPlano&&!fatia)pintaAoVivo(true);
   ctx.globalAlpha=1;
   for(const item of contexto){
     if(apenasFuros&&!item.borehole||!!item.foreground!==primeiroPlano||semContato&&item.contato||fatia?.oculta?.has(item.layerId))continue;
