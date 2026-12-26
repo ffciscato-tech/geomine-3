@@ -167,11 +167,15 @@ function enquadrarSondagemImportada(){
   if(!V3.vecGroup?.children.some(o=>o.userData.layerId===layer.id&&o.visible))return;
   if(v3ZoomCamadaAtiva())sondagemParaEnquadrar.delete(layer);
 }
+function v3RasterSelecionado(){
+  const id=S.selRaster?.id??S.selRaster;
+  return id==null?null:(S.rasters||[]).find(r=>String(r.id)===String(id))||null;
+}
 function v3ZoomCamadaAtiva(target,quiet=false){
   if(!window.THREE||!V3.scene||!V3.cam){toast('Abra a Visão 3D e monte a cena primeiro');return false;}
-  const L=target||activeLayer()||(!S.selRaster&&(S.solidos||[]).find(s=>String(s.id)===String(S._solSel)));
-  const rid=S.selRaster&&(S.selRaster.id??S.selRaster);
-  const R=L?null:(S.rasters||[]).find(r=>String(r.id)===String(rid));
+  const rasterAlvo=(S.rasters||[]).includes(target)?target:null;
+  const L=rasterAlvo?null:target||activeLayer()||(!S.selRaster&&(S.solidos||[]).find(s=>String(s.id)===String(S._solSel)));
+  const R=rasterAlvo||(!L&&v3RasterSelecionado());
   if(!L&&!R){toast('Selecione uma camada na árvore para dar zoom nela');return false;}
   const sondagem=L?._geology?.importedBoreholes===true||L?.features?.[0]?.boreholeTrace?.length>0;
   const vetores=document.getElementById('v3dVec');
@@ -272,7 +276,7 @@ function v3MostrarSubsolo(){
   const rasters=new Set((S.rasters||[]).filter(r=>treeNodeShown({o:r})).map(r=>String(r.id)));
   const hasTerrain=(V3.meshes||[]).some(o=>rasters.has(String(o.userData.rasterId)));
   const available=(hasBlocks||hasMesh)&&(hasTerrain||hasBlocks&&hasMesh);
-  const enabled=available&&(V3.subsolo??v3Candidatos().some(o=>v3CorpoOuGrade(o)&&v3AlvoLigado(o)));
+  const enabled=available&&V3.subsolo===true;
   const button=document.getElementById('btnV3Subsolo');
   if(button){
     button.hidden=!available;
@@ -341,7 +345,11 @@ function v3CaixaObjeto(alvo,chave){
   return box;
 }
 function v3AlvoEmVista(alvo){
-  const box=v3CaixaObjeto(alvo,v3TipoAlvo(alvo)==='S'?'ccmSolidId':'layerId');
+  const raster=(S.rasters||[]).includes(alvo);
+  const box=v3CaixaObjeto(alvo,raster?'rasterId':v3TipoAlvo(alvo)==='S'?'ccmSolidId':'layerId');
+  return v3CaixaEmVista(box);
+}
+function v3CaixaEmVista(box){
   if(box.isEmpty())return false;
   const camera=V3.cam;
   camera.updateMatrixWorld(true);
@@ -361,7 +369,7 @@ function v3VerCamadaGeologica(alvo){
   const tipo=v3TipoAlvo(alvo);if(!tipo)return;
   S.activeId=tipo==='L'?alvo.id:null;S._solSel=tipo==='S'?alvo.id:null;S.selRaster=null;
   treeSetDisplayVisibility({t:tipo,id:alvo.id,o:alvo},true);
-  V3.subsolo=true;V3.focoGeologicoPendente=alvo;V3.forcarFoco=true;
+  V3.focoGeologicoPendente=alvo;V3.forcarFoco=true;
   refreshUI();switchView('v3d');
 }
 document.getElementById('btnV3Geologia')?.addEventListener('click',()=>{
@@ -1763,7 +1771,10 @@ async function build3D(){
         point.fromBufferAttribute(position,i);
         if(Number.isFinite(point.x)&&Number.isFinite(point.y)&&Number.isFinite(point.z))local.expandByPoint(point);
       }
-      if(!local.isEmpty())surfaceBox.union(local.applyMatrix4(mesh.matrixWorld));
+      if(!local.isEmpty()){
+        g.boundingBox=local.clone();
+        surfaceBox.union(local.applyMatrix4(mesh.matrixWorld));
+      }
     });
   }
   const sceneBox=new THREE.Box3(
@@ -1785,6 +1796,16 @@ async function build3D(){
   }
   V3.cam.far=Math.max(span*40,V3.radius*12,100); V3.cam.updateProjectionMatrix();
   v3Resize(); v3ApplyCam();
+  if(savedCamera&&frame.restore&&!vecExt&&!solExt&&!surfaceBox.isEmpty()){
+    // Um MDT quase de perfil ainda pode tocar o horizonte mesmo com o pivô
+    // salvo dezenas de quilômetros além de toda a superfície.
+    const pivotDistance=surfaceBox.distanceToPoint(new THREE.Vector3(...V3.tgt));
+    if(!v3CaixaEmVista(surfaceBox)||pivotDistance>2*Math.max(frame.span,V3.radius)){
+      V3.size=frame.span;V3.tgt=frame.center.toArray();V3.radius=frame.span*1.1;
+      V3.theta=Math.PI*.75;V3.phi=Math.PI*.22;V3.topNorth=false;
+      v3ApplyCam();
+    }
+  }
   window.GeoMineProjectScreen?.cameraApplied(savedCamera);
   /* A câmera precisa existir antes de qualquer reconstrução de vetores:
      v3BuildVectors pode solicitar um frame imediato quando a exibição
@@ -2421,10 +2442,8 @@ function v3SyncTreeVisibility(n,vis){
       V3.vecGroup.traverse(o=>{
         if(o.userData&&String(o.userData.layerId)===String(n.id))o.visible=vis;
       });
-    }else if(n.t==='R'&&Array.isArray(V3.meshes)){
-      V3.meshes.forEach(o=>{
-        if(o&&o.userData&&String(o.userData.rasterId)===String(n.id))o.visible=vis;
-      });
+    }else if(n.t==='R'){
+      v3MostrarSubsolo();
     }
     if(V3.ren&&V3.scene&&V3.cam)V3.ren.render(V3.scene,V3.cam);
   }catch(e){console.warn('visibilidade 3D imediata',e);}
@@ -2473,8 +2492,13 @@ function v3SuperficiesAtivas(){
   S._v3SurfOn=S._v3SurfOn||{};
   const ids=new Set(todos.map(r=>String(r.id)));
   Object.keys(S._v3SurfOn).forEach(k=>{if(!ids.has(String(k)))delete S._v3SurfOn[k];});
-  todos.forEach(r=>{S._v3SurfOn[String(r.id)]=r.visible!==false;});
-  return todos.filter(r=>r.visible!==false);
+  const ativas=[];
+  for(const r of todos){
+    const ligada=treeNodeShown({o:r});
+    S._v3SurfOn[String(r.id)]=ligada;
+    if(ligada)ativas.push(r);
+  }
+  return ativas;
 }
 function refresh3DPanel(){
   refresh3DVecList();
@@ -2583,7 +2607,7 @@ function refresh3DPanel(){
   /* A caixa do painel 3D é o espelho do mesmo olho existente na árvore. */
   box.querySelectorAll('input[type=checkbox][data-rid]').forEach(cb=>cb.onchange=()=>{
     const r=(S.rasters||[]).find(x=>String(x.id)===String(cb.dataset.rid));if(!r)return;
-    nodeSetVis({t:'R',id:r.id,o:r},cb.checked);
+    treeSetDisplayVisibility({t:'R',id:r.id,o:r},cb.checked);
     try{if(typeof zApply==='function')zApply();refreshUI();}catch(e){}
   });
   box.querySelectorAll('[data-v3cor]').forEach(ci=>{
@@ -2742,7 +2766,7 @@ function v3SurfaceMenuSync(preserveSurface){
     v3ImagemEstado();
     r._exactClipRings=null;
     try{if(typeof renderRaster==='function')renderRaster(r);}catch(e){}
-    nodeSetVis({t:'R',id:r.id,o:r},true);
+    treeSetDisplayVisibility({t:'R',id:r.id,o:r},true);
     try{if(typeof zApply==='function')zApply();refreshUI();refresh3DPanel();}catch(e){}
     v3RenderAgora();
     toast(r._v3.limId?'Recorte 3D aplicado na linha limite':'Superfície 3D aplicada sem recorte');

@@ -4556,10 +4556,11 @@ function switchView(v){
     const candidatos=v3Candidatos(),botao=document.getElementById('btnV3Geologia');
     if(botao)botao.style.display=candidatos.length?'':'none';
     if(!V3.focoGeologicoPendente&&!sondagemParaEnquadrar.has(activeLayer())&&(vistaAnterior!==v||!V3.focoGeologicoAnterior)){
-      const alvo=candidatos.find(v3AlvoLigado);
+      const raster=!activeLayer()&&V3.subsolo!==true?v3RasterSelecionado():null;
+      const alvo=raster&&treeNodeShown({o:raster})&&v3RasterOpacity(raster)>0?raster:candidatos.find(v3AlvoLigado);
       if(alvo){
         V3.focoGeologicoPendente=alvo;
-        V3.forcarFoco=V3.focoGeologicoAnterior!==alvo&&!window.GeoMineProjectScreen?.cameraForBuild();
+        V3.forcarFoco=alvo!==raster&&V3.focoGeologicoAnterior!==alvo&&!window.GeoMineProjectScreen?.cameraForBuild();
       }
     }
     refresh3DPanel();

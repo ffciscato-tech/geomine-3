@@ -145,6 +145,7 @@ function treeEyeTitle(n){
   return treeNodeShown(n)?'Ocultar camada':'Mostrar camada';
 }
 function treeSetNodeVisibility(n,visible){
+  if(n.t==='R'&&visible&&S._view==='v3d')V3.subsolo=false;
   if(n.t==='L'||n.t==='R')n.o.treeEyeOff=!visible;
   treeRememberVisibility(n,visible);
   nodeSetVis(n,visible);
