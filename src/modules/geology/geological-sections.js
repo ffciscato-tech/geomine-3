@@ -1640,43 +1640,56 @@ window.GeoMineSectionBlocks=(()=>{
   function drawSection(result,cv=document.getElementById('gsecCanvas'),view=null){
     if(!cv||!cv.getContext)return;
     const projects=result.projects||[],meshes=result.meshSections||[],ctx=cv.getContext('2d'),W=1100,mL=72,mR=24,mT=42,dist=result.profile.dist,
-      topo=result.profile.series[0].z,valid=topo.filter(Number.isFinite),extra=[],
+      topo=result.profile.series[0].z,valid=topo.filter(Number.isFinite),
       lines=sectionLines(result),styles=new Map(lines.map(row=>[row.key,row.style])),legend=lines.filter(row=>row.style.visible),
       mB=62+22*(legend.length+(result.blockSections||[]).length);
-    for(const c of result.blockSections||[])extra.push(c.zmin,c.zmax);
-    let lowestHoleZ=Infinity;
-    for(const hole of result.holes){
-      for(const point of hole.trace){
-        if(!Number.isFinite(point.z))continue;
-        extra.push(point.z);lowestHoleZ=Math.min(lowestHoleZ,point.z);
-      }
+    let zMin=Infinity,zMax=-Infinity,lowestHoleZ=Infinity,lowestBodyZ=Infinity;
+    const incluir=z=>{
+      if(!Number.isFinite(z))return;
+      if(z<zMin)zMin=z;if(z>zMax)zMax=z;
+    };
+    // As camadas usam o mesmo estilo para o enquadramento e para o desenho.
+    // Um perfil secundário desligado pode ter cotas muito distantes do MDT.
+    const visivel=key=>styles.get(key)?.visible!==false;
+    if(visivel('raster:'+result.rasterId)||result.runs.length||
+       result.shearzones?.some(s=>s.extentType==='mapped-surface'))valid.forEach(incluir);
+    for(const c of result.blockSections||[]){incluir(c.zmin);incluir(c.zmax);}
+    for(const hole of result.holes)for(const p of hole.trace){
+      if(!Number.isFinite(p.z))continue;
+      incluir(p.z);lowestHoleZ=Math.min(lowestHoleZ,p.z);
     }
-    const holeFloor=Number.isFinite(lowestHoleZ)?lowestHoleZ-10:-Infinity;
-    sectionEvents(result).forEach(p=>{if(Number.isFinite(p.z))extra.push(p.z);});
-    sectionEvents(result).forEach(p=>{const i=p.interpretation;if(i&&Number.isFinite(i.endZ))extra.push(i.endZ);});
-    (result.fieldMarks||[]).forEach(p=>{if(Number.isFinite(p.z))extra.push(p.z);});
-    projects.forEach(project=>[...(project.points||[]),...(project.segments||[]).flat()].forEach(p=>{if(Number.isFinite(p.z))extra.push(p.z);}));
-    meshes.forEach(mesh=>mesh.polylines.forEach(line=>line.points.forEach(p=>extra.push(p[1]))));
-    meshes.forEach(mesh=>(mesh.fillPolygons||[]).forEach(points=>points.forEach(p=>extra.push(p[1]))));
-    (result.rasterProfiles||[]).forEach(p=>p.z.forEach(z=>{if(Number.isFinite(z))extra.push(z);}));
-    if(!valid.length&&!extra.length)return;
-    let zMin=Infinity,zMax=-Infinity;
-    for(const z of valid.concat(extra)){if(z<zMin)zMin=z;if(z>zMax)zMax=z;}
-    const dataMin=zMin,fixedBase=Number.isFinite(result.geologyBase);
+    for(const p of sectionEvents(result)){incluir(p.z);incluir(p.interpretation?.endZ);}
+    for(const p of result.fieldMarks||[])incluir(p.z);
+    for(const p of projects)if(visivel('project:'+p.key)){
+      for(const point of p.points||[])incluir(point.z);
+      for(const line of p.segments||[])for(const point of line)incluir(point.z);
+    }
+    const incluirContato=z=>{
+      if(Number.isFinite(z)){incluir(z);lowestBodyZ=Math.min(lowestBodyZ,z);}
+    };
+    for(const m of meshes)if(visivel('mesh:'+m.id)){
+      for(const line of m.polylines||[])for(const point of line.points)incluirContato(point[1]);
+      if(m.closedSolid)for(const line of m.fillPolygons||[])for(const point of line)incluirContato(point[1]);
+    }
+    for(const p of result.rasterProfiles||[])if(visivel(p.key))p.z.forEach(incluir);
+    for(const s of result.sketches||[])for(const point of s.points||[]){
+      if(s.kind==='body')incluirContato(point[1]);else incluir(point[1]);
+    }
+    const fixedBase=Number.isFinite(result.geologyBase);
+    if(!Number.isFinite(zMin)){zMin=fixedBase?result.geologyBase:0;zMax=zMin+1;}
+    const dataMin=zMin,lowestGeology=Math.min(lowestHoleZ,lowestBodyZ),
+      floor=Number.isFinite(lowestGeology)?lowestGeology-10:-Infinity;
     if(fixedBase)zMin=Math.min(zMin,result.geologyBase);
-    zMin=Math.max(holeFloor,zMin);
+    zMin=Math.max(floor,zMin);
     let zr=Math.max(1,zMax-zMin);
-    zMin=Math.max(holeFloor,fixedBase?result.geologyBase:zMin-Math.max(5,zr*.08));
-    zMax+=Math.max(3,zr*.04);zr=Math.max(1,zMax-zMin);
+    const pad=Math.max(5,zr*.08);
+    const base=fixedBase?Math.min(result.geologyBase,lowestBodyZ-Math.min(10,pad)):zMin-pad;
+    zMin=Math.max(floor,base);
+    zMax+=Math.min(10,Math.max(3,zr*.04));zr=Math.max(1,zMax-zMin);
     const margins=sectionMargins(result.holes,result.met.total),
       span=result.met.total+margins.left+margins.right,
-      plotH=clamp(zr*(W-mL-mR)/(span||1),250,760),
-      H=Math.ceil(mT+plotH+mB),xScale=Math.min((W-mL-mR)/(span||1),plotH/zr),
-      yScale=xScale,plotW=span*xScale;
-    // Distribua a altura mínima do gráfico sem ampliar a folga sob os furos.
-    if(!fixedBase)zMin=Math.max(holeFloor,zMax-plotH/yScale);
-    zMax=zMin+plotH/yScale;
-    zr=zMax-zMin;
+      xScale=Math.min((W-mL-mR)/(span||1),760/zr),yScale=xScale,
+      plotW=span*xScale,plotH=zr*yScale,H=Math.ceil(mT+plotH+mB);
     result.renderGeometry={xScale,yScale,ve:yScale/xScale,plotW,plotH,zMin,zMax,margins,leftPx:mL,topPx:mT,
       clippedBelowBase:dataMin<zMin-1e-8};
     const k=view?.k||1,ox=view?.ox||0,oy=view?.oy||0,density=view?.density||1;
@@ -3154,7 +3167,9 @@ window.GeoMineSectionBlocks=(()=>{
   function savePlot(feature,q){
     const cv=viewEl('gsecCanvas');
     if(!q.result||!cv||cv.style.display==='none')return;
-    if(q.result.name!==q.name){q.result.name=q.name;drawSection(q.result);}
+    if(q.result.name!==q.name||feature.geologicalSketch?.length){
+      q.result.name=q.name;q.result.sketches=feature.geologicalSketch;drawSection(q.result);
+    }
     const png=cv.toDataURL('image/png');
     if(!png.startsWith('data:image/png;base64,'))return;
     feature.geologicalSectionPlot={png,plotVersion:4,holeVisibility:campaignVisibility(),frame:sketchMapping(q.result,cv),holeBounds:focusHoles(q.result),units:sketchUnits(q.result),length:q.result.met.total,holes:q.result.holes.length,emptyNote:emptyProfileNote(q.result)};
@@ -3259,6 +3274,7 @@ window.GeoMineSectionBlocks=(()=>{
     let mapping,units,bounds,note='';
     if(result){
       if(current)liveSectionFeatures.add(current.feature);
+      if(current&&!temporaryPlot)result.sketches=current.feature.geologicalSketch;
       if(temporaryPlot)temporaryPlot.result=result;
       drawSection(result,canvas);canvas.hidden=false;canvas.setAttribute('aria-label','Perfil da seção '+name);
       mapping=sketchMapping(result,canvas);units=sketchUnits(result);bounds=focusHoles(result);

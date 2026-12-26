@@ -811,12 +811,13 @@ async function infoClick(latlng){
     S.activeId=L.id; S.selFeat={layer:L, layerId:L.id, idx};
   }
 
+  const infoBlocks=q?GeoMineBlockInfo.atXY(q[0],q[1],S.workCRS).map(GeoMineBlockInfo.html).join(''):'';
   const wmsAtivas=wmsCamadasVisiveis();
   if(!linhasPt.length && !blocoFeic && !wmsAtivas.length){ toast('Nada sob o toque'); return; }
   const baseHtml=`<div style="font:12px Signika,sans-serif;max-width:300px">`+
-    (linhasPt.length? `<table style="border-collapse:collapse;width:100%">${linhasPt.join('')}</table>`:'')+
+    infoBlocks+(linhasPt.length? `<table style="border-collapse:collapse;width:100%">${linhasPt.join('')}</table>`:'')+
     (cotas.length||b?.L.gtype==='line'? '' : '<div style="color:#666;margin-top:4px"><i>nenhuma superfície visível sob o ponto</i></div>')+
-    (blocoFeic||'<div style="color:#666;margin-top:2px"><i>nenhuma feição sob o ponto</i></div>');
+    (blocoFeic||(infoBlocks?'':'<div style="color:#666;margin-top:2px"><i>nenhuma feição sob o ponto</i></div>'));
   const html=baseHtml+(wmsAtivas.length?
     `<div id="alagisWmsInfoLoad" style="border-top:1px solid #ddd;margin-top:6px;padding-top:5px;color:#666">`+
     `Consultando ${wmsAtivas.length} camada${wmsAtivas.length===1?'':'s'} WMS…</div>`:'')+`</div>`;

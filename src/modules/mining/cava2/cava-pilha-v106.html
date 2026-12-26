@@ -14685,8 +14685,10 @@ function terminaAcao(){
   }
   defineTool("mover");
 }
+let consultaBloco=false;
 function defineTool(t){
   if(!Object.prototype.hasOwnProperty.call(DICAS,t))return false;
+  consultaBloco=false;
   if(maoTemp){ maoTemp=false; const b=$("b_mao"); if(b){ b.classList.remove("on"); b.setAttribute("aria-pressed","false"); } }
   if(editando || arrasto)cancelaArrasteCava();
   if(t!=="editar")modoLinha=null;
@@ -14965,6 +14967,7 @@ function aoPressionar(e,semBotoes){
   }
   if(e.button!==0) return;
   const q=S2W(e.offsetX,e.offsetY);
+  if(consultaBloco&&!window.dispatchEvent(new CustomEvent("cava2:identificar-bloco",{cancelable:true,detail:{x:q.x,y:q.y}})))return;
   if(ferramenta==="cava"||ferramenta==="pilha"){
     if(!desenho)desenho={alvo:ferramenta,pts:[]};
     if(!desenho.pts.length)vistaManual=true;
@@ -16137,7 +16140,8 @@ window.__api={get gridVisible(){return mostraGrade;},get drawingInProgress(){ret
               activateExternalTool(tool,tipo){
                 if((tipo==="pilha"||tipo==="cava")&&(!objs[blocoAtivo]||tipoDe(blocoAtivo)!==tipo))blocoAtivo=tipo;
                 if(tool==="selpoly")return iniciaSelecaoPoligono();
-                if(tool==="select"||tool==="vertex"||tool==="info"){
+                if(tool==="info"){defineTool("editar");consultaBloco=true;return true;}
+                if(tool==="select"||tool==="vertex"){
                   selecaoMultipla=[];poligonoSelecao=[];defineTool("editar");return true;
                 }
                 if(tool==="point"){defineTool("rampa");return true;}

@@ -251,6 +251,11 @@ function criaInterface(){
       // outra ferramenta escolhida (aqui ou na barra do próprio desenho): a régua da Cava se encerra
       if(estado.regua&&e.detail?.tool!=='medir'){encerraReguaDaCava(false);try{clearMeas();}catch(_){}}
     });}catch(e){}
+    estado.frame.contentWindow.addEventListener('cava2:identificar-bloco',e=>{
+      const hits=GeoMineBlockInfo.atXY(e.detail.x,e.detail.y,estado.crs||S.workCRS,{cava:true});
+      GeoMineBlockInfo.open(workspace(),hits);
+      if(hits.length||desenhoAtual()?.variante==='recortada')e.preventDefault();
+    });
     try{estado.frame.contentWindow.addEventListener('cava2:measure-changed',e=>recebeMedicaoDaCava(e.detail?.pts));}catch(e){}
     try{estado.frame.contentWindow.addEventListener('cava2:selection-changed',e=>{
       const total=+e.detail?.count||0;status(total?`${total} string(s) selecionada(s) por polígono.`:'Nenhuma string encontrada dentro do polígono.',!total);
@@ -365,7 +370,7 @@ function atualizaBarraGlobalCava(ativa){
   const box=document.getElementById('mapTools');if(!box)return;
   const titulos={select:'Selecionar string',selpoly:'Selecionar strings por polígono',vertex:'Editar vértices',
     point:'Definir início da rampa',poly:'Desenhar limite da cava/DCE',
-    del:'Limpar tudo da cava/DCE',measure:'Régua — medir distância',info:'Selecionar e inspecionar string'},
+    del:'Limpar tudo da cava/DCE',measure:'Régua — medir distância',info:'Identificar bloco ou string'},
     cores={select:'#087bb5',selpoly:'#007f7b',vertex:'#7447c6',point:'#c61f70',
       poly:'#bd5c00',del:'#c92d35',measure:'#087c51',info:'#3b61b5'};
   for(const b of box.querySelectorAll('.mtool[data-tool]')){
@@ -397,7 +402,7 @@ function ligaFerramentasGlobais(){
       e.preventDefault();e.stopImmediatePropagation();
       if(iniciaDesenho(alvoAtual())!==false)marcaFerramentaGlobalCava(tool);return;
     }
-    if(desenhoAtual()?.variante==='recortada'){
+    if(tool!=='info'&&desenhoAtual()?.variante==='recortada'){
       e.preventDefault();e.stopImmediatePropagation();status('Abra a aba Bruta para editar a cava.');return;
     }
     if(tool==='point'&&!rasterDoDesenho(desenhoAtual())){

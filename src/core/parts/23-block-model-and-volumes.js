@@ -1352,12 +1352,7 @@ function cubCenaMinima(C, VE){
     V3.ren=v3CriaRendererSeguro();
     V3.ren.setPixelRatio(Math.min(alagisPerf3D().pixelRatio,window.devicePixelRatio||1));
     wrap.innerHTML=''; wrap.appendChild(V3.ren.domElement);
-    V3.ren.domElement.addEventListener('webglcontextlost',ev=>{
-      ev.preventDefault();                    // permite a restauração pelo navegador
-      if(ev.currentTarget&&ev.currentTarget._alagisDiscarding)return;
-      if(V3.raf){ cancelAnimationFrame(V3.raf); V3.raf=null; }
-      toast('⚠ Contexto 3D perdido — renderize novamente');
-    },false);
+    V3.ren.domElement.addEventListener('webglcontextlost',v3ContextoPerdido,false);
   } else if(V3.ren.domElement.parentNode!==wrap){ wrap.innerHTML=''; wrap.appendChild(V3.ren.domElement); }
   // liga os controles UMA vez por canvas (o build3D usa a mesma guarda)
   if(V3.ren.domElement && !V3.ren.domElement._alagisBound){
@@ -1470,8 +1465,13 @@ async function cubRenderBlocos(reexibir=false){
   const modoCor=document.getElementById('cubColorMode').value;
   const corFixa=hexToRGB01(document.getElementById('cubColor').value);
   const geo=new THREE.BoxGeometry(1,1,1);
-  const mat=new THREE.MeshLambertMaterial({vertexColors:true});
+  const mat=new THREE.MeshLambertMaterial({color:0xffffff});
   const mesh=new THREE.InstancedMesh(geo,mat,usados.length);
+  const indicesOriginais=new Uint32Array(usados.length);
+  for(let i=0,j=0;i<C.blocos.length&&j<usados.length;i++){
+    if(C.blocos[i]===usados[j])indicesOriginais[j++]=i;
+  }
+  mesh.userData.ccmBlockIndices=indicesOriginais;
   const m4=new THREE.Matrix4(), q=new THREE.Quaternion(),
         pos=new THREE.Vector3(), scl=new THREE.Vector3(), cor=new THREE.Color();
   usados.forEach((b,i)=>{
@@ -1493,6 +1493,7 @@ async function cubRenderBlocos(reexibir=false){
   if(chk('cubWire',false)){
     const wf=new THREE.MeshBasicMaterial({color:0x1a1a1a,wireframe:true,transparent:true,opacity:0.30});
     const wm=new THREE.InstancedMesh(geo,wf,usados.length);
+    wm.userData.ccmBlockIndices=indicesOriginais;
     usados.forEach((b,i)=>{ pos.set(b.x-OX,(b.z-z0)*ve,-(b.y-OY)); scl.set(b.dx,b.dz*ve,b.dy);
       m4.compose(pos,q,scl); wm.setMatrixAt(i,m4); });
     wm.instanceMatrix.needsUpdate=true; grupo.add(wm);

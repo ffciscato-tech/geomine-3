@@ -423,7 +423,8 @@ async function lidarImporta(){
    dos triângulos se cancelam antes do desenho. Os ciclos restantes preservam
    vazios e corpos separados; um único preenchimento não acumula opacidade. */
 function solPlano2D(sol){
-  const fonte=sol.mesh||sol._salvo||sol._grp;
+  const lista=!sol.mesh&&!sol._salvo&&(!sol._grp||sol._grp.userData?.ccmListaBlocos)?sol._blocos:null;
+  const fonte=sol.mesh||sol._salvo||lista||sol._grp;
   if(!fonte)return null;
   const crs=S.workCRS,anterior=sol._plano2D;
   if(anterior&&anterior.fonte===fonte&&anterior.crs===crs)return anterior;
@@ -460,6 +461,18 @@ function solPlano2D(sol){
         if(ix)for(let i=0;i+2<ix.length;i+=3)triangulo(P(ix[i]),P(ix[i+1]),P(ix[i+2]));
         else for(let i=0;i+8<p.length;i+=9)triangulo([p[i],p[i+1]],[p[i+3],p[i+4]],[p[i+6],p[i+7]]);
       }
+    }
+  }else if(lista?.length){
+    // O mesmo prisma em várias bancadas tem uma única pegada em planta.
+    const celulas=new Set();
+    for(const b of lista){
+      if(!solBlocoValido3D(b))continue;
+      const k=b.x+','+b.y+','+b.dx+','+b.dy;
+      if(celulas.has(k))continue;
+      celulas.add(k);
+      const x=b.x,y=b.y,hx=b.dx/2,hy=b.dy/2;
+      const a=[x-hx,y-hy],c=[x+hx,y+hy];
+      triangulo(a,[x+hx,y-hy],c);triangulo(a,c,[x-hx,y+hy]);
     }
   }else solTriangulos(sol,triangulo);
   const saidas=new Map(),mdc=(a,b)=>{while(b){const t=a%b;a=b;b=t;}return a;};
@@ -558,6 +571,39 @@ function solMarcaGrupo(sol, grupo){
   if(!sol||!grupo)return;
   grupo.userData=grupo.userData||{};
   grupo.userData.ccmSolidId=String(sol.id);
+}
+function solVisivel3D(sol){
+  return !!sol && treeNodeShown({o:sol}) && (sol.opa??1)>0;
+}
+function solGrade3D(sol){
+  if(!sol||sol.mesh?.positions?.length)return false;
+  if(sol._salvo?.length)return sol._salvo.some(p=>p.t==='blocos');
+  return sol.modo==='blocos'||(!sol._grp&&!!sol._blocos?.length)||!!sol._grp?.userData?.ccmListaBlocos;
+}
+function solBlocoValido3D(b){
+  return b&&Number.isFinite(b.x)&&Number.isFinite(b.y)&&Number.isFinite(b.z)&&
+    Number.isFinite(b.dx)&&b.dx>0&&Number.isFinite(b.dy)&&b.dy>0&&Number.isFinite(b.dz)&&b.dz>0;
+}
+function solBlocoDoAcerto(sol,hit){
+  const obj=hit?.object,id=hit?.instanceId;
+  if(!sol||!obj?.isInstancedMesh||!Number.isInteger(id)||id<0||id>=obj.count)return null;
+  let root=obj;
+  while(root&&root!==sol._grp)root=root.parent;
+  if(!root)return null;
+  const meta=obj.userData||{},direct=meta.ccmBlockIndices?.[id];
+  if(Number.isInteger(direct)&&sol._blocos?.[direct])return {index:direct,block:sol._blocos[direct]};
+  const part=sol._salvo?.[meta.ccmBlockPart],k=3*id;
+  if(part?.t!=='blocos'||k>=part.cen.length)return null;
+  const [x,y,z]=part.cen.subarray(k,k+3),[dx,dy,dz]=part.tam.subarray(k,k+3);
+  if(sol._blocos?.length){
+    // As instâncias gravadas podem representar só a amostra exibida. Procure
+    // o centro e as dimensões originais, em vez de usar o índice da amostra.
+    // Cada série foi salva como Float32 relativo a sua própria origem XY.
+    const match=b=>Math.abs(b.x-x)<.001&&Math.abs(b.y-y)<.001&&b.z===z&&b.dx===dx&&b.dy===dy&&b.dz===dz;
+    const index=sol._blocos.findIndex(match);
+    if(index>=0)return {index,block:sol._blocos[index]};
+  }
+  return {index:meta.ccmBlockOffset+id,block:{x,y,z,dx,dy,dz},displayOnly:true};
 }
 function solGrupoEhDoItem(grupo, sol){
   return !!(grupo&&sol&&(
@@ -739,7 +785,7 @@ function solRestaura(){
       try{
         solMarcaGrupo(sol,sol._grp);
         V3.scene.add(sol._grp);
-        sol._grp.visible=sol.visible!==false;
+        sol._grp.visible=solVisivel3D(sol);
       }catch(e){}
     }
   });
@@ -761,7 +807,15 @@ function solPosiciona(sol){
   g.updateMatrixWorld(true);
 }
 function solPosicionaTodos(){
-  (S.solidos||[]).forEach(s=>{ try{ solGarantaGrupo(s); solPosiciona(s); }catch(e){} });
+  for(const s of S.solidos||[]){
+    if(!solVisivel3D(s)){if(s._grp)s._grp.visible=false;continue;}
+    solGarantaGrupo(s);
+    if(s._grp){
+      if(s._grp.parent!==V3.scene)V3.scene.add(s._grp);
+      s._grp.visible=true;
+      solPosiciona(s);
+    }
+  }
 }
 /* Sólido fechado calculado fora do 3D (ex.: DCE das projeções de taludes):
    a casca vem em coordenadas reais (sol.mesh) e ganha o seu próprio objeto
@@ -771,8 +825,9 @@ function solGarantaGrupo(sol){
   if(!sol||sol._grp||!window.THREE||typeof V3==='undefined'||!V3.scene)return false;
   if(!Number.isFinite(V3.OX)||!Number.isFinite(V3.OY)||!Number.isFinite(V3.z0))return false;
   /* casca fechada (DCE) ou partes lidas do arquivo do projeto, em coordenadas reais */
-  const partes=sol.mesh&&sol.mesh.positions?[{t:'malha',pos:sol.mesh.positions,idx:sol.mesh.indices||null,casca:true}]:sol._salvo;
-  if(!partes||!partes.length)return false;
+  const partes=sol.mesh&&sol.mesh.positions?[{t:'malha',pos:sol.mesh.positions,idx:sol.mesh.indices||null,casca:true}]:sol._salvo?.length?sol._salvo:
+    sol._blocos?.length?[{t:'blocos',lista:sol._blocos}]:null;
+  if(!partes?.length)return false;
   const ve=V3.VE||1,cor=sol.cor||'#f59f00',g=new THREE.Group();
   const loc=(x,y,z,out,i)=>{ out[i]=x-V3.OX; out[i+1]=(z-V3.z0)*ve; out[i+2]=-(y-V3.OY); };
   const material=(params,casca)=>{
@@ -781,7 +836,8 @@ function solGarantaGrupo(sol){
     if(casca){ m.polygonOffset=true; m.polygonOffsetFactor=1; m.polygonOffsetUnits=1; }
     return m;
   };
-  for(const p of partes){
+  let blocoExibido=0;
+  for(const [parte,p] of partes.entries()){
     if(p.t==='malha'){
       const n=p.pos.length/3,L=new Float32Array(p.pos.length);
       for(let i=0;i<n;i++) loc(p.pos[3*i],p.pos[3*i+1],p.pos[3*i+2],L,3*i);
@@ -801,15 +857,30 @@ function solGarantaGrupo(sol){
       geo.computeVertexNormals();
       g.add(new THREE.Mesh(geo,material(porCota?{vertexColors:true,side:THREE.DoubleSide}:{color:cor,side:THREE.DoubleSide},p.casca)));
     }else if(p.t==='blocos'){
-      const n=p.cen.length/3,geo=new THREE.BoxGeometry(1,1,1),
-        mat=new THREE.MeshLambertMaterial(p.rgb?{vertexColors:true}:{color:cor}),
+      const n=p.lista?p.lista.length:p.cen.length/3,geo=new THREE.BoxGeometry(1,1,1),
+        mat=new THREE.MeshLambertMaterial({color:p.rgb?0xffffff:cor}),
         im=new THREE.InstancedMesh(geo,mat,n),m4=new THREE.Matrix4(),q=new THREE.Quaternion(),
         pos=new THREE.Vector3(),scl=new THREE.Vector3(),c=new THREE.Color(),t=[0,0,0];
+      if(p.lista)im.userData.ccmBlockIndices=new Uint32Array(n);
+      else{im.userData.ccmBlockPart=parte;im.userData.ccmBlockOffset=blocoExibido;}
+      blocoExibido+=n;
+      let validos=0;
       for(let i=0;i<n;i++){
-        loc(p.cen[3*i],p.cen[3*i+1],p.cen[3*i+2],t,0); pos.set(t[0],t[1],t[2]);
-        scl.set(p.tam[3*i],p.tam[3*i+2]*ve,p.tam[3*i+1]); m4.compose(pos,q,scl); im.setMatrixAt(i,m4);
-        if(p.rgb){ c.setRGB(p.rgb[3*i]/255,p.rgb[3*i+1]/255,p.rgb[3*i+2]/255); im.setColorAt(i,c); }
+        if(p.lista){
+          const b=p.lista[i];if(!solBlocoValido3D(b))continue;
+          im.userData.ccmBlockIndices[validos]=i;
+          loc(b.x,b.y,b.z,t,0);scl.set(b.dx,b.dz*ve,b.dy);
+        }else{
+          const k=3*i;loc(p.cen[k],p.cen[k+1],p.cen[k+2],t,0);
+          scl.set(p.tam[k],p.tam[k+2]*ve,p.tam[k+1]);
+        }
+        pos.set(t[0],t[1],t[2]);
+        m4.compose(pos,q,scl); im.setMatrixAt(validos,m4);
+        if(p.rgb){ c.setRGB(p.rgb[3*i]/255,p.rgb[3*i+1]/255,p.rgb[3*i+2]/255); im.setColorAt(validos,c); }
+        validos++;
       }
+      im.count=validos;
+      if(p.lista)g.userData.ccmListaBlocos=true;
       im.instanceMatrix.needsUpdate=true; if(im.instanceColor)im.instanceColor.needsUpdate=true;
       g.add(im);
     }
@@ -817,19 +888,19 @@ function solGarantaGrupo(sol){
   g.userData.ccmOrigin={OX:V3.OX,OY:V3.OY,z0:V3.z0,VE:ve};
   g.userData.ccmDoArquivo=!sol.mesh;   // montado da geometria lida: regrava a mesma, sem recodificar
   solMarcaGrupo(sol,g); sol._grp=g; V3.scene.add(g);
-  g.visible=sol.visible!==false;
+  g.visible=solVisivel3D(sol);
   if(sol.cor||sol.opa!=null) solAplicaRender(sol);
   return true;
 }
 /* Extensão real (E, N, cota) dos sólidos visíveis: permite montar a cena 3D
    só com sólidos, sem MDT nem vetor 3D ligado. */
-function solExtensao(){
+function solExtensao(alvo=null){
   let e=null;
   const add=(x,y,z)=>{ if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(z))return;
     if(!e)e={xmin:x,ymin:y,zmin:z,xmax:x,ymax:y,zmax:z};
     else{ if(x<e.xmin)e.xmin=x; if(x>e.xmax)e.xmax=x; if(y<e.ymin)e.ymin=y; if(y>e.ymax)e.ymax=y; if(z<e.zmin)e.zmin=z; if(z>e.zmax)e.zmax=z; } };
-  for(const s of S.solidos||[]){
-    if(s.visible===false)continue;
+  for(const s of alvo?[alvo]:(S.solidos||[])){
+    if(!solVisivel3D(s))continue;
     if(s.mesh&&s.mesh.positions){ const p=s.mesh.positions; for(let i=0;i<p.length;i+=3)add(p[i],p[i+1],p[i+2]); continue; }
     if(s._salvo){
       for(const p of s._salvo){
@@ -839,12 +910,29 @@ function solExtensao(){
       }
       continue;
     }
+    if(s._blocos?.length&&(!s._grp||s._grp.userData?.ccmListaBlocos)){
+      for(const b of s._blocos)if(solBlocoValido3D(b)){
+        add(b.x-b.dx/2,b.y-b.dy/2,b.z-b.dz/2);
+        add(b.x+b.dx/2,b.y+b.dy/2,b.z+b.dz/2);
+      }
+      continue;
+    }
     const g=s._grp,o=g&&g.userData&&g.userData.ccmOrigin; let achou=false;
     if(o) g.traverse(c=>{
-      const geo=c.geometry; if(c.isInstancedMesh||!geo||!geo.attributes||!geo.attributes.position)return;
+      const geo=c.geometry;if(!geo?.attributes?.position)return;
       if(!geo.boundingBox)geo.computeBoundingBox();
-      const b=geo.boundingBox; if(!b||b.isEmpty())return; achou=true;
-      [b.min,b.max].forEach(v=>add(v.x+o.OX,o.OY-v.z,v.y/(o.VE||1)+o.z0));
+      if(!geo.boundingBox||geo.boundingBox.isEmpty())return;
+      const bounds=geo.boundingBox.clone();
+      if(c.isInstancedMesh){
+        const instance=new THREE.Matrix4(),box=new THREE.Box3();bounds.makeEmpty();
+        for(let i=0;i<c.count;i++){
+          c.getMatrixAt(i,instance);bounds.union(box.copy(geo.boundingBox).applyMatrix4(instance));
+        }
+      }
+      if(bounds.isEmpty())return;
+      for(let p=c;p&&p!==g;p=p.parent){p.updateMatrix();bounds.applyMatrix4(p.matrix);}
+      achou=true;
+      for(const v of [bounds.min,bounds.max])add(v.x+o.OX,o.OY-v.z,v.y/(o.VE||1)+o.z0);
     });
     if(!achou&&s.dom&&Number.isFinite(s.zmin)&&Number.isFinite(s.zmax)){ add(s.dom.x0,s.dom.y0,s.zmin); add(s.dom.x1,s.dom.y1,s.zmax); }
   }
@@ -933,7 +1021,7 @@ function solVolumePorCota(sol,c){
    árvore e à cena 3D na posição real.
    =========================================================================== */
 const SOL_CAMPOS=['id','nome','groupId','tipo','modo','origem','recorteCava2','nomeDoRecorte','visible','nBlocos','volume','densidade','zmin','zmax','dom','res','fontes',
-  'cor','opa','regras','regrasSig','modeloBlocos','criado','atualizado','cotaCorte','atributosBlocos','fechado','concluido','iteracoes','altura','areaXY'];
+  'cor','opa','corUnicaBlocos','regras','regrasSig','modeloBlocos','criado','atualizado','cotaCorte','atributosBlocos','fechado','concluido','iteracoes','altura','areaXY'];
 const solGeoCache=new WeakMap();   // a geometria só é recodificada quando muda
 function solU8(b64){ const bin=atob(b64),u=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i); return u; }
 /* Malha em coordenadas reais → partes gravadas: vértices relativos a uma
@@ -975,14 +1063,14 @@ function solGeoParaSalvar(s){
       const chave=c.isInstancedMesh?c:c.geometry; if(vistos.has(chave))return; vistos.add(chave);
       const base=c.parent===g?c.matrix:null;
       if(c.isInstancedMesh){
-        const n=c.count,cen=new Float64Array(3*n),tam=new Float32Array(3*n),rgb=c.instanceColor?new Uint8Array(3*n):null;
+        const n=c.count,cen=new Float64Array(3*n),tam=new Float32Array(3*n),cores=c.instanceColor||c.userData.ccmCoresDosBlocos,rgb=cores?new Uint8Array(3*n):null;
         let ox=Infinity,oy=Infinity;
         for(let i=0;i<n;i++){
           c.getMatrixAt(i,mi); m.copy(base||new THREE.Matrix4()).multiply(mi); m.decompose(pv,qv,sv);
           cen[3*i]=pv.x+o.OX; cen[3*i+1]=o.OY-pv.z; cen[3*i+2]=pv.y/(o.VE||1)+o.z0;
           tam[3*i]=Math.abs(sv.x); tam[3*i+1]=Math.abs(sv.z); tam[3*i+2]=Math.abs(sv.y)/(o.VE||1);
           if(cen[3*i]<ox)ox=cen[3*i]; if(cen[3*i+1]<oy)oy=cen[3*i+1];
-          if(rgb){ const a=c.instanceColor.array; rgb[3*i]=Math.round(a[3*i]*255); rgb[3*i+1]=Math.round(a[3*i+1]*255); rgb[3*i+2]=Math.round(a[3*i+2]*255); }
+          if(rgb){ const a=cores.array; rgb[3*i]=Math.round(a[3*i]*255); rgb[3*i+1]=Math.round(a[3*i+1]*255); rgb[3*i+2]=Math.round(a[3*i+2]*255); }
         }
         ox=Math.floor(ox); oy=Math.floor(oy);
         const rel=new Float32Array(3*n); for(let i=0;i<3*n;i+=3){ rel[i]=cen[i]-ox; rel[i+1]=cen[i+1]-oy; rel[i+2]=cen[i+2]; }
@@ -2178,7 +2266,12 @@ function solAplicaRender(sol){
   sol._grp.traverse(o=>{
     if(!o.material)return;
     (Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{
-      if(cor&&m.color){ try{ m.color.set(cor); }catch(e){} }
+      if(cor&&m.color){
+        if(sol.corUnicaBlocos&&o.instanceColor){
+          o.userData.ccmCoresDosBlocos=o.instanceColor;o.instanceColor=null;
+        }
+        m.color.set(o.instanceColor?0xffffff:cor);
+      }
       m.transparent=opa<0.999; m.opacity=opa; m.needsUpdate=true;
     });
   });
@@ -2212,6 +2305,7 @@ function solSetVis(sol, vis){
     sol._grp=V3.cubGroup;
     solMarcaGrupo(sol,sol._grp);
   }
+  if(vis&&S._view==='v3d'&&V3.scene&&!sol._grp){solGarantaGrupo(sol);solPosiciona(sol);}
   inclui(sol._grp);
   if(solGrupoEhDoItem(V3.cubGroup,sol)||
      (cubSemId&&(S.solidos||[]).length===1)) inclui(V3.cubGroup);
@@ -2231,6 +2325,10 @@ function solSetVis(sol, vis){
        ligá-lo novamente depois que build3D reconstrói a cena. */
     if(vis&&V3.scene&&g.parent!==V3.scene){ try{ V3.scene.add(g); }catch(e){} }
   });
+  if(S._view==='v3d'){
+    if(V3.scene)v3AbaSync('v3d');
+    if(!V3.scene||!V3._ctx)mina3DAuto(false);
+  }
   try{ if(V3.ren&&V3.scene&&V3.cam) V3.ren.render(V3.scene,V3.cam); }catch(e){}
 }
 function solApaga(sol,peloUsuario=false){
@@ -2349,18 +2447,21 @@ function solProps(sol){
     `<input type="range" id="solOpa" min="10" max="100" step="5" value="${Math.round((sol.opa!=null?sol.opa:1)*100)}" style="width:100%"></div>`+
     '</div>'+
     '<div class="row2" style="margin-top:10px">'+
+    '<button class="tbtn" id="solVer3D" style="justify-content:center">Ver no 3D</button>'+
     '<button class="tbtn" id="solRenomear" style="justify-content:center">✎ Renomear</button>'+
     '<button class="tbtn" id="solRemover" style="justify-content:center">✕ Remover sólido</button>'+
     '</div>';
   bg.classList.add('on');
   try{ window.GeoMineSolidAttributes?.render(document.getElementById('solAtributos'),sol,{density:dens}); }catch(e){ console.warn('atributos do sólido',e); }
   const fecha=()=>bg.classList.remove('on');
+  document.getElementById('solVer3D').onclick=()=>{fecha();v3VerCamadaGeologica(sol);};
   const bc=document.getElementById('solModalClose'); if(bc)bc.onclick=fecha;
   bg.onclick=e=>{ if(e.target===bg)fecha(); };
   {
     const sc=document.getElementById('solCor'), so=document.getElementById('solOpa'),
       sv=document.getElementById('solOpaV');
-    const aplica=()=>{
+    const aplica=event=>{
+      if(event?.currentTarget===sc&&solGrade3D(sol))sol.corUnicaBlocos=true;
       if(sc)sol.cor=sc.value;
       if(so){ sol.opa=(+so.value)/100; if(sv)sv.textContent=so.value+'%'; }
       solAplicaRender(sol);
@@ -2415,6 +2516,7 @@ function solLinhaNaArvore(list,it,di){
   const acoes={
     props:()=>{if(treeNodeActive(it.n)&&S.solidos.includes(sol))solProps(sol);},
     zoom:()=>{
+      if(S._view==='v3d'){v3ZoomCamadaAtiva(sol);return;}
       const bounds=solPlano2D(sol)?.bounds;
       if(S._view==='cava2')zoomArvoreNaCava(bounds);
       else if(bounds?.isValid())safeFit(bounds);

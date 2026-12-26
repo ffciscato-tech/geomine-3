@@ -207,7 +207,7 @@ function blockFaceMeshes(T,m,c,shell,L,ctx,order,xy){
   let id=0,side=0;
   for(let offset=0;offset<shell.count;offset+=batch){
     const n=Math.min(batch,shell.count-offset),pos=new Float32Array(n*12),nor=new Int8Array(n*12),col=new Uint8Array(n*12);
-    const tri=new Uint16Array(n*6),edge=new Uint16Array(n*8);
+    const tri=new Uint16Array(n*6),edge=new Uint16Array(n*8),faceCells=new Uint32Array(n);
     for(let f=0;f<n;f++){
       while(!(shell.mask[id]&(1<<side))){if(!shell.mask[id]||++side===6){id++;side=0;}}
       const k=Math.floor(id/nxy),i=id%m.nx,j=Math.floor(id/m.nx)%m.ny,rgb=c.color(id),o=f*4;
@@ -216,12 +216,13 @@ function blockFaceMeshes(T,m,c,shell,L,ctx,order,xy){
         pos[p]=x-ctx.OX;pos[p+1]=(m.oz+(k+v[2])*m.dz-ctx.zmnG)*ctx.VE;pos[p+2]=ctx.OY-y;
         col.set(rgb,p);nor.set(NORMAL[side],p);
       }
-      tri.set([o,o+1,o+2,o,o+2,o+3],f*6);edge.set([o,o+1,o+1,o+2,o+2,o+3,o+3,o],f*8);
+      faceCells[f]=id;tri.set([o,o+1,o+2,o,o+2,o+3],f*6);edge.set([o,o+1,o+1,o+2,o+2,o+3,o+3,o],f*8);
       if(++side===6){side=0;id++;}
     }
     const geom=new T.BufferGeometry(),position=new T.BufferAttribute(pos,3);
     geom.setAttribute('position',position);geom.setAttribute('normal',new T.BufferAttribute(nor,3,true));
     geom.setAttribute('color',new T.BufferAttribute(col,3,true));geom.setIndex(new T.BufferAttribute(tri,1));
+    geom.userData.blockCells=faceCells;
     objects.push(blockObject(new T.Mesh(geom,blockMaterial(T,alpha)),L,m,order,'faces'));
     const wire=new T.BufferGeometry();
     wire.setAttribute('position',position);wire.setIndex(new T.BufferAttribute(edge,1));
@@ -231,6 +232,61 @@ function blockFaceMeshes(T,m,c,shell,L,ctx,order,xy){
   return objects;
 }
 // Cada instância representa uma célula da casca. O shader elimina as faces internas pela máscara.
+// O shader desenha as células em suas posições reais. O raycast do Three para
+// a geometria unitária não conhece esses deslocamentos nem as faces removidas.
+function blockInstancePicking(T,mesh,m,c,ctx){
+  const g=mesh.geometry,attrs=g.attributes,ids=attrs.cellId.array,sides=attrs.openSides.array;
+  const south=attrs.southCorners?.array,north=attrs.northCorners?.array;
+  const x0=m.ox-ctx.OX,z0=ctx.OY-m.oy,y0=(m.oz-ctx.zmnG)*ctx.VE;
+  const dx=m.dx,dn=m.dy,dh=m.dz*ctx.VE,area=m.nx*m.ny;
+  const extent=new T.Box3(),bounds=c.box;
+  extent.min.y=y0+bounds.k0*dh;extent.max.y=y0+(bounds.k1+1)*dh;
+  if(south){
+    for(const row of [south,north])for(let p=0;p<row.length;p+=2){
+      extent.min.x=Math.min(extent.min.x,row[p]);extent.max.x=Math.max(extent.max.x,row[p]);
+      extent.min.z=Math.min(extent.min.z,row[p+1]);extent.max.z=Math.max(extent.max.z,row[p+1]);
+    }
+  }else{
+    extent.min.x=x0+bounds.i0*dx;extent.max.x=x0+(bounds.i1+1)*dx;
+    extent.min.z=z0-(bounds.j1+1)*dn;extent.max.z=z0-bounds.j0*dn;
+  }
+  g.boundingBox=extent;
+  g.boundingSphere=extent.getBoundingSphere(new T.Sphere());
+  mesh.raycast=function(caster,hits){
+    const ray=caster.ray.clone().applyMatrix4(new T.Matrix4().copy(mesh.matrixWorld).invert());
+    if(!ray.intersectsBox(extent))return;
+    const box=new T.Box3(),corner=Array.from({length:8},()=>new T.Vector3()),point=new T.Vector3();
+    const faces=FACE.map(face=>face.map(v=>v[0]+2*v[1]+4*v[2]));
+    let best=null;
+    for(let n=0;n<ids.length;n++){
+      const id=ids[n],i=id%m.nx,j=Math.floor(id/m.nx)%m.ny,k=Math.floor(id/area),p=n*4;
+      const low=y0+k*dh,high=low+dh;
+      if(south){
+        box.min.set(Math.min(south[p],south[p+2],north[p],north[p+2]),low,Math.min(south[p+1],south[p+3],north[p+1],north[p+3]));
+        box.max.set(Math.max(south[p],south[p+2],north[p],north[p+2]),high,Math.max(south[p+1],south[p+3],north[p+1],north[p+3]));
+      }else{
+        box.min.set(x0+i*dx,low,z0-(j+1)*dn);
+        box.max.set(x0+(i+1)*dx,high,z0-j*dn);
+      }
+      if(!ray.intersectsBox(box))continue;
+      for(let v=0;v<8;v++){
+        const east=v&1,nth=(v>>1)&1,row=nth?north:south,offset=p+2*east;
+        corner[v].set(row?row[offset]:x0+(i+east)*dx,v&4?high:low,row?row[offset+1]:z0-(j+nth)*dn);
+      }
+      for(let f=0;f<6;f++)if(sides[n]&(1<<f)){
+        const [a,b,d,e]=faces[f];
+        if(!ray.intersectTriangle(corner[a],corner[b],corner[d],false,point)&&
+           !ray.intersectTriangle(corner[a],corner[d],corner[e],false,point))continue;
+        point.applyMatrix4(mesh.matrixWorld);
+        const distance=caster.ray.origin.distanceTo(point);
+        if(distance<caster.near||distance>caster.far||best&&best.distance<=distance)continue;
+        best={distance,point:point.clone(),object:mesh,blockCell:id,instanceId:n};
+      }
+    }
+    if(best)hits.push(best);
+  };
+}
+
 function instancedSurface(T,m,c,shell,L,ctx,order,xy){
   const native=!m.crs||m.crs===S.workCRS,shape=new T.InstancedBufferGeometry(),area=m.nx*m.ny;
   const corners=[],normals=[],bits=[],index=[];
@@ -281,6 +337,7 @@ function instancedSurface(T,m,c,shell,L,ctx,order,xy){
     `);
   };
   const mesh=blockObject(new T.Mesh(shape,material),L,m,order,'instanced');
+  blockInstancePicking(T,mesh,m,c,ctx);
   // A geometria compartilhada mede só um bloco; a moldura do modelo já foi calculada na cena.
   mesh.frustumCulled=false;
   return mesh;
@@ -413,5 +470,5 @@ function cavaLayer(L,crs){
     }};
 }
 
-api.blockViews={isLayer:isBlocks,modelOf,touch,data,inLayout,cavaLayer,signature3D:modelSignature3D};
+api.blockViews={isLayer:isBlocks,modelOf,touch,data,planIndex:(m,i,j)=>planImage(m).top[i+j*m.nx],inLayout,cavaLayer,signature3D:modelSignature3D};
 })(window);
