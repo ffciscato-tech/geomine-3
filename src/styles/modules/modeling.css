@@ -75,6 +75,45 @@ body.gm-modeling-open #attrPanel{visibility:hidden!important;pointer-events:none
 .gmm-chart .gmm-actions{margin:0 0 6px;justify-content:space-between}
 #gsView canvas{max-width:100%;height:auto}
 #gsView .gsCard{max-width:100%}
+.gsSwLayout{container:gm-sw-layout / inline-size;min-width:0}
+.gsSwGrid{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
+@container gm-sw-layout (min-width:732px){
+  .gsSwGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+#gmModel .gsSwStatus{margin:0 0 12px;color:var(--ink-dim);font-size:13px;overflow-wrap:anywhere}
+#gmModel .gsSwStatus:empty{display:none}
+.gsSwCard{box-sizing:border-box;min-width:0;container:gm-sw-card / inline-size;background:white;color:#203344;
+  border:1px solid #ccd7df;border-radius:8px;overflow:hidden}
+.gsSwHead{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 10px;border-bottom:1px solid #dfe6eb}
+.gsSwHead b{font-size:14px;line-height:1.35;font-weight:650;color:#203344}
+#gmModel .gsSwPng{margin:0;display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  min-height:30px;padding:3px 7px;border-radius:5px;border:1px solid #c9d6df;
+  color:#204b67;background:#f2f7fa;font-size:11.5px;line-height:1.2;font-weight:600}
+#gmModel .gsSwPng:hover{background:#e3eff6;border-color:#7ba8c1}
+#gmModel .gsSwPng svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+@media(pointer:coarse){#gmModel .gsSwPng{min-height:38px;min-width:50px}}
+.gsSwPlot{position:relative;width:100%;height:275px;background:white}
+@container gm-sw-card (min-width:440px){.gsSwPlot{height:305px}}
+@container gm-sw-card (min-width:560px){.gsSwPlot{height:340px}}
+#gsView .gsSwPlot>canvas{position:absolute;inset:0;display:block;box-sizing:border-box;width:100%;height:100%;padding:0;margin:0;border:0;background:white}
+.gsSwCard .sw-summary{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px 12px;
+  padding:8px 10px;color:#40596b;background:#f5f8fa;border-top:1px solid #dfe6eb;font-size:12px;line-height:1.4;
+  font-variant-numeric:tabular-nums}
+.gsSwCard .sw-summary:empty{display:none}
+.sw-summary dl{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 6px;margin:0}
+.sw-summary dl>div{display:inline-flex;align-items:baseline;gap:4px}
+.sw-summary dd{margin:0 8px 0 0;color:#203344;font-weight:650}
+.sw-summary dd:last-child{margin-right:0}
+.gsSwEmpty{padding:10px;margin:0;color:#536b7b;font-size:12px}
+#gsView .gsSwLayout [hidden]{display:none!important}
+.gsSwControls{display:grid;gap:10px}
+.gsSwInputs{min-width:0;display:grid;gap:8px;padding:8px 10px 11px;margin:0;border:1px solid var(--line);border-radius:7px}
+.gsSwInputs legend{padding:0 4px;color:var(--ink);font-size:13px;font-weight:600}
+#gmModel .gsSwInputs .field,#gmModel .gsSwInputs .row{margin-top:0}
+#gmModel .gsSwInputs .row{align-items:center;font-size:12px}
+.gsSwActions{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+#gmModel .gsSwActions button{margin:0}
+
 #kgProg{height:6px;margin-top:8px;border-radius:3px;overflow:hidden;background:var(--panel2)}
 #kgProgBar{height:100%;width:0;background:var(--amber)}
 /* Corpo por litologia (implicit-body.js) */

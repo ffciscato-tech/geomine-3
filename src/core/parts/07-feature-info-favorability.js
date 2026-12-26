@@ -822,7 +822,7 @@ async function infoClick(latlng){
     `<div id="alagisWmsInfoLoad" style="border-top:1px solid #ddd;margin-top:6px;padding-top:5px;color:#666">`+
     `Consultando ${wmsAtivas.length} camada${wmsAtivas.length===1?'':'s'} WMS…</div>`:'')+`</div>`;
   infoFecha();
-  infoPop=L2.popup({maxWidth:340, autoPan:true}).setLatLng(latlng).setContent(html).openOn(map);
+  infoPop=L2.popup({maxWidth:340,autoPan:true,className:infoBlocks?'gm-block-popup':''}).setLatLng(latlng).setContent(html).openOn(map);
   try{ if(b) highlightSel(); }catch(e){}
   try{ if(typeof propRefresh==='function') propRefresh(); }catch(e){}
   if(wmsAtivas.length){
