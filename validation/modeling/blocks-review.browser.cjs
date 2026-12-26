@@ -9,7 +9,7 @@ const {chromium}=require('playwright'),D=require('./campaign.cjs'),light=process
 (async()=>{
 const server=http.createServer((q,a)=>{if(q.url.split('?')[0]!=='/GeoMine.html'){a.writeHead(404);return a.end();}a.writeHead(200,{'content-type':'text/html; charset=utf-8'});fs.createReadStream(file).pipe(a);});await new Promise(r=>server.listen(0,r));
 const browser=await chromium.launch({args:['--use-gl=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']}),p=await (await browser.newContext({viewport:{width:1366,height:900}})).newPage(),errs=[];
-p.on('pageerror',e=>errs.push(e.message));p.on('dialog',d=>d.accept());p.setDefaultTimeout(25000);
+p.on('pageerror',e=>errs.push(e.message));let answer=true;const asked=[];p.on('dialog',d=>{asked.push(d.message());answer?d.accept():d.dismiss();});p.setDefaultTimeout(25000);
 const tab=async t=>{await p.click('#gmModel [data-tab='+t+']');await p.waitForTimeout(120);},note=()=>p.textContent('#gmModelNote'),
  set=(o)=>p.evaluate(o=>{for(const [k,v] of Object.entries(o)){const e=document.getElementById(k);if(typeof v==='boolean')e.checked=v;else e.value=String(v);e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));}},o),
  restr=async(k,m)=>{await p.selectOption('#gmbSrc',{label:k});await p.selectOption('#gmbMode',m);await p.click('#gmbAdd');await p.waitForTimeout(200);return note();},
@@ -40,6 +40,9 @@ try{
  await constrain({rules:[{attribute:'ok_au',op:'>=',value:'0,8'}]});await tab('est');const ruled=await state();assert.ok(ruled.active<first);
  await set({kgR1:120,kgR2:100,kgR3:40});await p.click('#kgRun');await p.waitForTimeout(120);assert.equal(await p.evaluate(()=>document.getElementById('kgCancel').hidden),false,'a conta ainda roda');await opacity(.5);await p.waitForTimeout(60);await opacity(1);
  assert.match(await done(),/blocos estimados/);assert.equal((await state()).n.ok_au,inside,'todos os blocos do corpo recebem teor');
+ // o mesmo logo depois de reabrir o projeto com a regra de teor
+ await p.evaluate(async()=>{GeoMineModeling.close();loadProject(JSON.parse(JSON.stringify(projectData())));await new Promise(r=>setTimeout(r,1500));GeoMineModeling.open('est');});await p.selectOption('#gsVar',{label:'AU'});await p.waitForTimeout(200);const opened=await state();assert.ok(opened.active<inside&&opened.n.ok_au===inside);
+ await set({kgMethod:'ok',kgR1:120,kgR2:100,kgR3:40});await p.click('#kgRun');await p.waitForTimeout(120);await opacity(.5);await p.waitForTimeout(60);await opacity(1);assert.match(await done(),/blocos estimados/,'reaberto: '+await note());
 
  // 2) cancelar não mexe no que o modelo guarda; restrição trocada durante a conta descarta o resultado
  const before=await state();await set({kgOut:'x',kgUseRestr:false});await p.click('#kgRun');await p.waitForTimeout(120);assert.deepEqual(await state(),before,'durante a conta');await p.click('#kgCancel');await done();assert.deepEqual(await state(),before,'depois de cancelar');
@@ -49,9 +52,12 @@ try{
 
  // 3) grade grande com o corpo fora do projeto: o corpo novo entra no lugar
  await grid(3,3,1);await p.selectOption('#gmbFrom',{label:'Malha · Minério'});await p.click('#gmbCreate');await p.waitForTimeout(400);const big=await state();assert.ok(big.total>2e6&&big.size<1e6);assert.match(await note(),/blocos dentro de “Minério”/);
- await p.evaluate(()=>{const id=S.geology.meshes[0].id;S.layers=S.layers.filter(l=>l._geology?.meshId!==id);S.stack=(S.stack||[]).filter(k=>S.layers.some(l=>'L:'+l.id===k));S.geology.meshes=S.geology.meshes.filter(m=>m.id!==id);__body('Minério v2',3);GeoMineModeling.show('blocks');});
+ await p.evaluate(()=>{const m=S.geology.meshes[0];for(const l of GeoMineGeology.meshes.views(m).slice()){l.locked=false;deleteVectorLayer(l);}__body('Minério v2',3);GeoMineModeling.open('blocks');});
+ await p.click('#gmbAgain');await p.waitForTimeout(150);assert.match(await note(),/A restrição “Minério” não está mais no projeto.*aplique o novo no lugar dele/);
  await p.click('[data-drop="0"]');await p.waitForTimeout(150);assert.match(await note(),/aplique outro no lugar dele/);
- assert.match(await restr('Sólido · Minério v2','in'),/“Minério v2” entrou no lugar de “Minério”/);const swapped=await state();assert.ok(Math.abs(swapped.size-big.size)<big.size*.01);
+ // sem confirmar, nada é trocado: o sólido escolhido pode ser só mais um limite
+ answer=false;asked.length=0;assert.match(await restr('Sólido · Minério v2','in'),/não está mais no projeto/);assert.deepEqual(asked,['O corpo “Minério”, que limita este modelo, não está mais no projeto. Colocar “Minério v2” no lugar dele?']);assert.equal((await state()).size,big.size);answer=true;
+ assert.match(await restr('Sólido · Minério v2','in'),/“Minério v2” entrou no lugar de “Minério”/);const swapped=await state();asked.length=0;await restr('Sólido · Minério v2','in');assert.deepEqual(asked,[],'corpo que está no projeto não é trocado');assert.ok(Math.abs(swapped.size-big.size)<big.size*.01);
 
  // 4) corpo que não fecha: o aviso fica na tela
  await p.evaluate(()=>{__body('Furado',0,true);GeoMineModeling.show('blocks');});await grid(10,10,5);await p.selectOption('#gmbFrom',{label:'Malha · Furado'});await p.click('#gmbCreate');await p.waitForTimeout(300);assert.match(await note(),/confira se o sólido é fechado/);

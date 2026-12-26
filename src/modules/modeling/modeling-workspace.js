@@ -731,11 +731,14 @@ function polygonRings(L){
   const conv=p=>{const q=reproj(L.crs||S.workCRS,S.workCRS,p[0],p[1]);return [q[0],q[1]];};
   return L.features.map(f=>{const rings=[];(function walk(g){if(!Array.isArray(g)||!g.length)return;if(Array.isArray(g[0])&&typeof g[0][0]==='number')rings.push(g.map(conv));else g.forEach(walk);})(f.geom);return rings.filter(r=>r.length>2);}).filter(r=>r.length);
 }
+// Corpo que saiu mesmo do projeto: a malha apagada da árvore continua em S.geology.meshes, sem camadas.
+const bodyGone=r=>r.key[0]==='M'?!(S.geology?.meshes||[]).some(m=>'M:'+m.id===r.key&&geo().meshes.views?.(m)?.length!==0):
+  r.key[0]==='V'&&!(S.solidos||[]).some(s=>'V:'+s.id===r.key);
 function resolve(r){
   const id=r.key.slice(2),gone=()=>{throw new Error('A restrição “'+r.name+'” não está mais no projeto. Traga a camada de volta, retire a restrição da lista ou, se era um corpo, aplique o novo no lugar dele.');};
   if(r.key[0]==='R'){const t=terrains().find(t=>String(t.id)===id)||gone();return {...r,z:(x,y)=>sampleZbil(t.d,x,y)};}
-  if(r.key[0]==='M'){if(!(S.geology?.meshes||[]).some(m=>m.id===id))gone();return {...r,mesh:geo().meshes.getWorkMesh(id)};}
-  if(r.key[0]==='V'){const s=solids().find(s=>String(s.id)===id)||gone(),mesh=root.GeoMineSolidAttributes.restriction(s);if(!mesh)throw new Error('A geometria do sólido “'+r.name+'” não está disponível. Abra a Visão 3D ou gere o sólido novamente.');return {...r,mesh};}
+  if(r.key[0]==='M'){if(bodyGone(r))gone();return {...r,mesh:geo().meshes.getWorkMesh(id)};}
+  if(r.key[0]==='V'){if(bodyGone(r))gone();const s=solids().find(s=>String(s.id)===id),mesh=s&&root.GeoMineSolidAttributes.restriction(s);if(!mesh)throw new Error('A geometria do sólido “'+r.name+'” não está disponível. Abra a Visão 3D ou gere o sólido novamente.');return {...r,mesh};}
   const L=(S.layers||[]).find(L=>String(L.id)===id)||gone();return {...r,polygons:polygonRings(L)};
 }
 // Com regra de teor ou região, a lista ainda diminui depois: a folga evita recusar o que caberia.
@@ -811,9 +814,11 @@ function tabBlocks(ctl,view){
   const apply=(list,extra='')=>attempt(()=>{applyRestrictions(m,list);const t=$('gmModelNote').textContent+extra,k=$('gmModelNote').dataset.kind;sync(m);dirty();show('blocks');note(t,k);});
   if(src.length){const modes=()=>{$('gmbMode').innerHTML=MODES[src[+$('gmbSrc').value].type].map(q=>option(q[0],q[1])).join('');};$('gmbSrc').onchange=modes;modes();$('gmbAdd').onclick=()=>{
     const q=src[+$('gmbSrc').value],mode=$('gmbMode').value;
-    // O corpo novo entra no lugar do corpo que saiu do projeto: numa grade grande, o antigo não pode só ser retirado.
-    const gone=r=>q.type==='solid'&&mode==='in'&&r.type==='solid'&&r.mode==='in'&&r.key!==q.key&&!src.some(s=>s.key===r.key),old=m.restrictions.filter(gone);
-    apply([...m.restrictions.filter(r=>r.key!==q.key&&!gone(r)),{...q,mode}],old.length?' “'+q.name+'” entrou no lugar de “'+old.map(r=>r.name).join('”, “')+'”, que não está mais no projeto.':'');};}
+    // Um corpo que saiu do projeto não pode só ser retirado numa grade grande: o novo pode entrar no lugar dele.
+    // Pergunta sempre, porque o sólido escolhido também pode ser mais um limite (a cava, por exemplo).
+    const old=q.type!=='solid'||mode!=='in'?[]:m.restrictions.filter(r=>r.type==='solid'&&r.mode==='in'&&r.key!==q.key&&bodyGone(r)&&
+      confirm('O corpo “'+r.name+'”, que limita este modelo, não está mais no projeto. Colocar “'+q.name+'” no lugar dele?'));
+    apply([...m.restrictions.filter(r=>r.key!==q.key&&!old.includes(r)),{...q,mode}],old.length?' “'+q.name+'” entrou no lugar de “'+old.map(r=>r.name).join('”, “')+'”, que não está mais no projeto.':'');};}
   ctl.querySelectorAll('[data-drop]').forEach(b=>b.onclick=()=>apply(m.restrictions.filter((_,i)=>i!==+b.dataset.drop)));if($('gmbAgain'))$('gmbAgain').onclick=()=>apply(m.restrictions);
   const redraw=()=>{sync(m);dirty();blockView(view,m);};
   $('gmbColor').onchange=e=>{m.colorBy=e.target.value;m.view.min=m.view.max='';redraw();$('gmbMin').value=$('gmbMax').value='';};
@@ -929,6 +934,8 @@ function restore(data){
   if(data?.body?.litologias?.length)s.body=data.body;
   for(const c of data?.composites||[])try{s.composites.push(C.measure(c));}catch(e){console.warn('Compósito não pôde ser lido:',e);}
   for(const m of data?.blocks||[])try{s.blocks.push(B.unpack(m));}catch(e){(s.unread=s.unread||[]).push(m);console.warn('Modelo de blocos não pôde ser lido:',e);if(typeof cmdLog==='function')cmdLog('O modelo de blocos “'+(m?.name||'')+'” não pôde ser lido: '+e.message,'warn');}
+  // A regra de teor é conferida já na abertura: refeita no meio de uma estimativa, ela pareceria outra restrição.
+  for(const m of s.blocks)try{refreshGradeDomain(m);}catch(e){console.warn('Regra de teor:',e);}
   restoreBlockEstimate(s,data?.geostat?.krig);
   geostat.restore(data?.geostat||null);if(data)S.geology.modeling=s;else delete S.geology.modeling;
   geostat.setComposites(s.composites);geostat.setModel(active0(s));

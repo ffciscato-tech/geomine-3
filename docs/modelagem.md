@@ -63,7 +63,13 @@ limite chegava antes de o bloco ficar pequeno.
   antiga da página não lê o formato novo: mantém o modelo como veio e avisa.
 - A Visão 3D desenha só a casca. Acima de 130.000 faces, o desenho é feito pela
   placa de vídeo; a caixa e o toque nos blocos são calculados à parte
-  (`blockRaycast`), porque a geometria ali é a de um bloco só.
+  (`blockInstancePicking`), porque a geometria ali é a de um bloco só.
+- **Identificar bloco** (ferramenta "i" na planta, no 3D e na Cava) recebe a
+  posição do bloco e mostra o número da célula na grade inteira.
+- O lugar dos valores é aberto quando a estimativa é gravada, não quando começa:
+  mexer na cor ou na opacidade durante a conta, ou cancelar, não altera o modelo.
+- Se o corpo da restrição saiu do projeto, aplicar outro sólido como "dentro"
+  pergunta se ele entra no lugar do antigo. Sem confirmar, nada é trocado.
 
 ## Modelo implícito (MODELAGEM › Modelo geológico)
 
@@ -175,6 +181,8 @@ node --test validation/modeling-geostat.test.cjs validation/modeling-core.test.c
 NODE_PATH=$(npm root -g) node validation/modeling/browser.cjs [desktop|ipad|retrato] [claro]
 node --test validation/compact-blocks.test.cjs
 NODE_PATH=$(npm root -g) node validation/blocks-3d.browser.cjs [ipad] [claro]
+NODE_PATH=$(npm root -g) node validation/modeling/blocks-review.browser.cjs [claro]
+NODE_PATH=$(npm root -g) node validation/modeling/block-info.browser.cjs [ipad] [claro]
 node validation/implicit-body-core.test.cjs
 NODE_PATH=$(npm root -g) node validation/implicit-body.browser.cjs [desktop|ipad|retrato] [claro] [--fotos PASTA]
 NODE_PATH=$(npm root -g) node validation/implicit-body-review.browser.cjs [ipad] [claro]

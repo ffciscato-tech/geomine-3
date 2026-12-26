@@ -84,7 +84,7 @@ function rehouse(m,keep){
     vals[a.name]=w;}
   Object.assign(m.vals,vals);m.ids=keep;
 }
-const excess=n=>fail('Ficariam '+pt(n)+' blocos dentro das restrições; o limite no aparelho é '+pt(MAX)+'. Aumente o bloco ou restrinja mais.');
+const excess=(n,max=MAX)=>fail('Ficariam '+pt(n)+' blocos dentro das restrições; o limite no aparelho é '+pt(max)+'. Aumente o bloco ou restrinja mais.');
 /* Define os blocos ativos (células em ordem, ou null = a grade inteira). Nada muda se passar do limite. */
 function activate(m,ids){
   const n=total(m);if(ids&&ids.length===n)ids=null;
@@ -186,7 +186,7 @@ function restrict(m,list,max=MAX){
     if(live)for(let k=0;k<m.nz;k++)if(ok[k])set.add(c+k*nxy);
   }
   list.forEach((r,q)=>{if(bad[q])notes.push(r.name+': '+pt(bad[q])+(r.type==='surface'?' colunas de blocos fora da superfície foram excluídas':' colunas cruzam um número ímpar de faces; confira se o sólido é fechado'));});
-  const q=set.count();if(q>max)excess(q);
+  const q=set.count();if(q>max)excess(q,max);
   return {ids:set.list(),active:q,notes};
 }
 const valid=(m,v,i)=>(!m.mask||m.mask[i])&&Number.isFinite(v[i]);
