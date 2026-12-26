@@ -121,4 +121,13 @@ const iou=(M,lito,cx)=>{const r=rng(77),d=K.dentroDe(M);let i=0,u=0;for(let k=0;
 { // célula automática que daria triângulos demais: o próprio cálculo usa uma maior
   const H=malha(6,6,100,0,60,camada(0,1,2,[250,250,-30])),o={litologias:['M'],azimute:0,mergulho:1,giro:0,alcance:[130,130,4]},A=roda(K.corpo(H,o)),lim=Math.round(A.faces.length/4),B=roda(K.corpo(H,{...o,facesAuto:lim}));fechado(B,'célula maior');assert.ok(B.faces.length<=lim,B.faces.length+' de '+lim);assert.ok(B.resolucao>A.resolucao);assert.ok(roda(K.corpo(H,{...o,resolucao:A.resolucao,facesAuto:lim})).faces.length>lim,'célula digitada é respeitada');diz('malha grande: célula de '+A.resolucao+' para '+B.resolucao+' m');
 }
+{ // MDT parcial em encosta de 38°: as bocas são de superfície e valem como chão (nada de adivinhar galeria pela inclinação)
+  const chao=x=>-x*.78,H=[];for(let i=0;i<7;i++)for(let j=0;j<5;j++)H.push(furo('E'+i+j,i*50,j*50,chao(i*50),120,0,Math.PI/2,(x,y,z)=>z>chao(x)-35?'M':'E',1));
+  const T=ate=>{const z=new Float32Array(60*45);for(let j=0;j<45;j++)for(let i=0;i<60;i++){const x=-120+i*10;z[i+j*60]=x<=ate?chao(x):NaN;}return {x0:-120,y0:-120,p:10,nx:60,ny:45,z};},o={litologias:['M'],azimute:0,mergulho:0,giro:0,alcance:[70,70,70],nosAuto:2e5},A=roda(K.corpo(H,{...o,terreno:T(1e9)})),B=roda(K.corpo(H,{...o,terreno:T(120)}));
+  perto(B.volume/A.volume,1,.2,'encosta com MDT parcial');assert.deepEqual([B.chao.usadas,B.chao.galeria],[20,0]);perto(B.chao.ate,chao(150),1e-3);perto(B.chao.de,chao(300),1e-3);diz('encosta de 38° com MDT parcial '+(B.volume/A.volume).toFixed(2));
+}
+{ // survey corrigido e reimportado vale, mesmo com o furo antigo mais fundo; o resto dele é emendado no fim do novo
+  const f=(az,prof)=>malha(4,4,60,0,prof,(x,y,z)=>z<-60&&z>-72?'M':'E',Math.PI/3,az*Math.PI/180),certo=f(270,118.5),errado=f(90,120),o={litologias:['M'],azimute:0,mergulho:0,giro:0,alcance:[70,70,25],nosAuto:2e5},x=M=>[Math.min(...M.vertices.map(v=>v[0])),Math.max(...M.vertices.map(v=>v[0]))],A=roda(K.corpo(certo,o)),B=roda(K.corpo([...certo,...errado],o));
+  x(B).forEach((v,i)=>perto(v,x(A)[i],1,'posição'));assert.equal(B.trajetorias,16);const P=K.preparaFuros([certo[0],errado[0]],o).furos[0];perto(P.t.at(-1).md,120,1e-9);perto(P.t.at(-1).x,-118.5/2+1.5/2,1e-6);diz('survey corrigido');
+}
 console.log('corpo por litologia (conta): tudo certo');

@@ -234,15 +234,13 @@ function terreno(T,preso){
   return (x,y)=>{let a=(x-T.x0)/T.p,b=(y-T.y0)/T.p;if(preso){a=Math.max(0,Math.min(T.nx-1.001,a));b=Math.max(0,Math.min(T.ny-1.001,b));}const i=Math.floor(a),j=Math.floor(b);if(!(i>=0&&j>=0&&i<T.nx-1&&j<T.ny-1))return NaN;const u=a-i,w=b-j,q=i+j*T.nx,z=T.z;return (z[q]*(1-u)+z[q+1]*u)*(1-w)+(z[q+T.nx]*(1-u)+z[q+T.nx+1]*u)*w;};
 }
 
-/* Bocas que não estão na superfície (galeria, poço): furo que sobe, boca bem abaixo do terreno, da boca de outro furo ou
-   de um trecho de furo que sobe ali perto, e as vizinhas delas na mesma cota. Serve de medida a encosta: 10 m mais 6 m a
-   cada 10 m de distância. `chao(b)` dá a cota conhecida do terreno e a distância até ela, ou null. */
-function subterraneas(furos,chao){
-  const B=furos.map(f=>f.t[0]),fundo=new Uint8Array(B.length),alto=[],fila=[],abaixo=(b,p)=>p.z-b.z>10+.6*Math.hypot(p.x-b.x,p.y-b.y);
-  furos.forEach((f,i)=>{if(f.t.some(p=>p.z>B[i].z+2)){fundo[i]=1;alto.push(...f.t);}});
-  for(const i of B.map((_,i)=>i).sort((a,b)=>B[b].z-B[a].z)){const b=B[i],c=chao(b);if(fundo[i])continue;if((c&&c.z-b.z>10+.6*c.d)||alto.some(p=>abaixo(b,p))){fundo[i]=1;fila.push(i);}else alto.push(b);}
-  while(fila.length){const a=B[fila.pop()];B.forEach((b,i)=>{if(!fundo[i]&&Math.abs(b.z-a.z)<=10&&Math.hypot(b.x-a.x,b.y-a.y)<=150){fundo[i]=1;fila.push(i);}});}
-  return fundo;
+/* Bocas de galeria, só com indício direto: o furo sobe íngreme, está ao lado e na cota de um que sobe assim, ou outro furo
+   passa logo acima da boca. Pela inclinação não dá para dizer: encosta e talude de cava passam de 40°. Na dúvida a boca
+   vale como chão, e o resumo diz de quantas ele veio. */
+function subterraneas(furos){
+  const B=furos.map(f=>f.t[0]),dist=(a,b,d)=>Math.abs(a.x-b.x)<=d&&Math.abs(a.y-b.y)<=d?Math.hypot(a.x-b.x,a.y-b.y):Infinity,sobe=B.filter((b,i)=>furos[i].t.some(p=>p.z>b.z+10&&p.z-b.z>=Math.hypot(p.x-b.x,p.y-b.y))),P=[];
+  for(const f of furos){const n=f.t[f.t.length-1].md,k=Math.min(200,Math.ceil(n/10));for(let i=0;i<=k;i++){const [x,y,z]=ponto(f.t,n*i/k);P.push({x,y,z});}}
+  return B.map(b=>sobe.some(a=>Math.abs(a.z-b.z)<=5&&dist(a,b,60)<=60)||P.some(p=>p.z>b.z+10&&p.z-b.z>10+1.5*dist(p,b,30)));
 }
 /* Onde o terreno não tem cota, vale a mais próxima entre a borda dele e as bocas dos furos de superfície: sem isso o
    corpo subiria um alcance inteiro acima do chão. `falta` marca essas células, para o resumo dizer quanto do corpo
@@ -255,10 +253,9 @@ function completa(T,furos){
     for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){const q=i+j*nx;if(i)tenta(q,i,j,q-1);if(j){tenta(q,i,j,q-nx);if(i)tenta(q,i,j,q-nx-1);if(i<nx-1)tenta(q,i,j,q-nx+1);}}
     for(let j=ny-1;j>=0;j--)for(let i=nx-1;i>=0;i--){const q=i+j*nx;if(i<nx-1)tenta(q,i,j,q+1);if(j<ny-1){tenta(q,i,j,q+nx);if(i<nx-1)tenta(q,i,j,q+nx+1);if(i)tenta(q,i,j,q+nx-1);}}
   }};
-  espalha();   // primeiro só com o terreno, para saber quais bocas estão na superfície
-  const cel=b=>{const i=Math.round((b.x-x0)/p),j=Math.round((b.y-y0)/p);return i>=0&&j>=0&&i<nx&&j<ny?i+j*nx:-1;},fundo=subterraneas(furos,b=>{const q=cel(b),v=q<0?-1:de[q];return v<0?null:{z:z[v],d:p*Math.hypot(q%nx-v%nx,Math.floor(q/nx)-Math.floor(v/nx))};});
-  furos.forEach((f,i)=>{const q=cel(f.t[0]);if(q>=0&&falta[q]&&!fundo[i]){de[q]=q;z[q]=f.t[0].z;}});espalha();
-  const c=Float32Array.from(z);for(let i=0;i<N;i++)if(falta[i]&&de[i]>=0)c[i]=z[de[i]];return {...T,z:c,falta};
+  const fundo=subterraneas(furos),bocas={usadas:0,galeria:0,de:Infinity,ate:-Infinity};
+  furos.forEach((f,k)=>{const b=f.t[0],i=Math.round((b.x-x0)/p),j=Math.round((b.y-y0)/p),q=i+j*nx;if(!(i>=0&&j>=0&&i<nx&&j<ny&&falta[q]))return;if(fundo[k]){bocas.galeria++;return;}bocas.usadas++;bocas.de=Math.min(bocas.de,b.z);bocas.ate=Math.max(bocas.ate,b.z);de[q]=q;z[q]=b.z;});espalha();
+  const c=Float32Array.from(z);for(let i=0;i<N;i++)if(falta[i]&&de[i]>=0)c[i]=z[de[i]];return {...T,z:c,falta,bocas};
 }
 
 /* ------------------------------------------------------------------ corpo -- */
@@ -274,21 +271,28 @@ function junta(novo,velho,dentro){
     poe(g.b);}
   return {log:r,completados,discordam};
 }
+/* Trajetória do furo repetido: a mais nova até onde ela vai (survey corrigido vale) e, daí para baixo, o resto da antiga
+   emendado no fim dela. `longe`: maior distância entre as duas na parte comum. */
+function emenda(nova,velha){
+  const n=nova[nova.length-1],fim=Math.min(n.md,velha[velha.length-1].md);let longe=0;for(let i=0;i<=10;i++){const a=ponto(nova,fim*i/10),b=ponto(velha,fim*i/10);longe=Math.max(longe,Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]));}
+  if(!(velha[velha.length-1].md>n.md+.01))return {t:nova,longe};const v=ponto(velha,n.md);
+  return {t:[...nova,...velha.filter(p=>p.md>n.md+.01).map(p=>({x:p.x+n.x-v[0],y:p.y+n.y-v[1],z:p.z+n.z-v[2],md:p.md}))],longe};
+}
 function preparaFuros(furos,o){
   if(furos.pronto)return furos.pronto;
-  const dentro=new Set(o.litologias||[]),L=[],r=[],bocas=new Map(),nome=f=>String(f.id??'').trim().toLowerCase(),longe=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z),fim=t=>t[t.length-1];let ignorados=0,metrosIgn=0,semLog=0,semTraco=0,repetidos=0,discordam=0,completados=0;
+  const dentro=new Set(o.litologias||[]),L=[],r=[],bocas=new Map(),nome=f=>String(f.id??'').trim().toLowerCase(),longe=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z),fim=t=>t[t.length-1];let ignorados=0,metrosIgn=0,semLog=0,semTraco=0,repetidos=0,discordam=0,completados=0,trajetorias=0;
   for(const f of furos){
     if(!(f.log||[]).some(g=>g.n)){semLog++;continue;}if(!(f.trace?.length>1)){semTraco++;continue;}
     const t=f.trace,a=Math.floor(t[0].x),b=Math.floor(t[0].y);let igual=null;
     for(let i=-1;i<2&&!igual;i++)for(let j=-1;j<2&&!igual;j++)igual=(bocas.get((a+i)+','+(b+j))||[]).find(q=>longe(q.t[0],t[0])<1&&(nome(q)===nome(f)||longe(fim(q.t),fim(t))<1));
-    if(igual){repetidos++;const u=junta(igual.log,f.log,dentro);igual.log=u.log;completados+=u.completados;discordam+=u.discordam;if(fim(t).md>fim(igual.t).md+.01)igual.t=t;continue;}
+    if(igual){repetidos++;const u=junta(igual.log,f.log,dentro);igual.log=u.log;completados+=u.completados;discordam+=u.discordam;const e=emenda(igual.t,t);igual.t=e.t;if(e.longe>5)trajetorias++;continue;}
     const u={id:f.id,t,log:f.log},k=a+','+b;L.push(u);bocas.has(k)?bocas.get(k).push(u):bocas.set(k,[u]);
   }
   for(const f of L){const s=trechos(f,dentro,o.minimo||0);if(!s.length)continue;ignorados+=s.ignorados;metrosIgn+=s.metros;r.push({id:f.id,t:f.t,s});}
-  return {furos:r,ignorados,metrosIgn,semLog,semTraco,repetidos,discordam,completados};
+  return {furos:r,ignorados,metrosIgn,semLog,semTraco,repetidos,discordam,completados,trajetorias};
 }
 /* Lista já preparada, para uma conta chamar a outra sem refazer (nem reler) os furos. */
-const prontos=furos=>Object.assign(furos.slice(),{pronto:{furos,ignorados:0,metrosIgn:0,semLog:0,semTraco:0,repetidos:0,discordam:0,completados:0}});
+const prontos=furos=>Object.assign(furos.slice(),{pronto:{furos,ignorados:0,metrosIgn:0,semLog:0,semTraco:0,repetidos:0,discordam:0,completados:0,trajetorias:0}});
 const SEM_FUROS='Nenhum furo tem descrição de litologia e trajetória. A trajetória vem da importação do collar e do survey.',SEM_LITO='Nenhum trecho dos furos tem a litologia escolhida.';
 /* Distância típica de um furo ao vizinho (metade deles tem outro mais perto que isso). */
 function vizinho(furos){
@@ -327,7 +331,7 @@ function* corpo(entrada,o){
   bruto.vertices=bruto.vertices.map(u=>E.volta(u));bruto.faces.forEach(f=>{const t=f[1];f[1]=f[2];f[2]=t;});   // os três versores formam um sistema canhoto
   const S=pedacos(bruto,o.minVolume||0);if(!S.faces.length)erro('Todos os pedaços do corpo têm menos que o volume mínimo.');
   let sem1=0;if(T)for(const v of S.vertices){const i=Math.round((v[0]-T.x0)/T.p),j=Math.round((v[1]-T.y0)/T.p);if(!(i>=0&&j>=0&&i<T.nx&&j<T.ny)||T.falta?.[i+j*T.nx])sem1++;}
-  return {...S,resolucao:res,passo:res*Math.min(...fator),passos:fator.map(f=>f*res),grossa:E.r.some((r,k)=>res*fator[k]>r/2),semTerreno:sem1/S.vertices.length,vizinho:vizinho(furos),repetidos:P.repetidos,discordam:P.discordam,completados:P.completados,nos:bruto.nos,grade:n,folhas:R.folhas,amostras:A.n,contatos:A.contatos,furos:furos.length,furosDentro:furos.filter(f=>f.s.some(s=>s.c)).length,ignorados:P.ignorados,metrosIgnorados:P.metrosIgn,semLog:P.semLog,semTraco:P.semTraco};
+  return {...S,resolucao:res,passo:res*Math.min(...fator),passos:fator.map(f=>f*res),grossa:E.r.some((r,k)=>res*fator[k]>r/2),semTerreno:sem1/S.vertices.length,chao:T?.bocas||null,vizinho:vizinho(furos),repetidos:P.repetidos,discordam:P.discordam,completados:P.completados,trajetorias:P.trajetorias,nos:bruto.nos,grade:n,folhas:R.folhas,amostras:A.n,contatos:A.contatos,furos:furos.length,furosDentro:furos.filter(f=>f.s.some(s=>s.c)).length,ignorados:P.ignorados,metrosIgnorados:P.metrosIgn,semLog:P.semLog,semTraco:P.semTraco};
 }
 const bonito=v=>{const e=10**Math.floor(Math.log10(v)),m=v/e;return (m<=1?1:m<=1.5?1.5:m<=2?2:m<=2.5?2.5:m<=3?3:m<=4?4:m<=5?5:m<=6?6:m<=8?8:10)*e;};
 /* Quanto dos furos o sólido pronto respeita, em metros de testemunho. O que está acima do terreno não conta. */

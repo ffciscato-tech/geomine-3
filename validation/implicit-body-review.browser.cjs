@@ -15,7 +15,7 @@ const toca=s=>ipad?p.tap(s):p.click(s),rest=t=>p.waitForTimeout(t),nota=()=>p.te
 const lito=n=>p.evaluate(n=>{for(const e of document.querySelectorAll('.gmlLito'))if(e.checked!==n.includes(e.value))e.click();},n),poe=async m=>{await p.evaluate(()=>{document.querySelector('#gsCtl details').open=true;});for(const [k,v] of Object.entries(m))await p.fill('#gml'+k,String(v));};
 const linha=n=>p.evaluate(n=>[...document.querySelectorAll('#gmlResumo tr')].find(t=>t.cells[0].textContent===n)?.cells[1].innerText.replace(/\s+/g,' ')??null,n),parado=()=>p.waitForFunction(()=>document.getElementById('gmlProg').hidden,null,{timeout:60000});
 // gera e espera só o corpo; a prova segue atrás
-const gera=async()=>{await p.evaluate(()=>{window.__ant=document.getElementById('gmlResumo');});await toca('#gmlGerar');await p.waitForFunction(()=>{const e=document.getElementById('gmlResumo');return e&&e!==window.__ant;},null,{timeout:40000});},cancela=async()=>{if(await p.isVisible('#gmlCancelar'))await toca('#gmlCancelar');await parado();};
+const gera=async()=>{await p.evaluate(()=>{window.__ant=document.getElementById('gmlResumo');});await toca('#gmlGerar');await p.waitForFunction(()=>{const e=document.getElementById('gmlResumo');return e&&e!==window.__ant;},null,{timeout:40000});},cancela=async()=>{await p.evaluate(()=>{if(!document.getElementById('gmlProg').hidden)document.getElementById('gmlCancelar').click();});await parado();};   // com poucos furos a prova pode acabar antes do toque
 const N25={Az:0,Me:25,Gi:0,R1:120,R2:120,R3:40},corpos=()=>p.evaluate(()=>S.geology.meshes.map(m=>m.name));
 try{
  await p.goto('http://localhost:'+server.address().port+'/GeoMine.html',{waitUntil:'domcontentloaded'});await p.waitForFunction(()=>window.GeoMineCommandCatalog?.editorGroups&&window.GeoMineModeling);await rest(500);
@@ -76,6 +76,10 @@ try{
 
  // "Corpo · Solo" não vira o corpo de minério da Cava só por causa do prefixo
  const nomes=await p.evaluate(()=>{const t=n=>/min[eé]r|ore|corpo|teor/i.test(n.replace(/^Corpo · /,''));return ['Corpo · Solo','Corpo · Minério','Corpo de minério'].map(t);});assert.deepEqual(nomes,[false,true,true]);
+ // três furos: a sugestão não tem direção (0/0 nos campos); apagar um alcance e gerar de novo não achata o corpo na horizontal
+ await p.evaluate(()=>{let n=0;for(const l of S.layers)for(const f of l.features||[])if(f.geologyLog?.length&&!(f.geologyLog.some(g=>g.LITOLOGIA==='Minério')&&n++<3))f.geologyLog=[];GeoMineModeling.show('body');});await lito(['Minério']);await poe({Az:'',Me:'',Gi:0,R1:'',R2:'',R3:''});await gera();await cancela();const tres=[await val('R1'),await val('R2'),await val('R3')];assert.equal(new Set(tres).size,1,'alcances iguais '+tres);assert.match(await dir(),/Com 3 furos não dá/);await poe({R3:''});await gera();await cancela();assert.deepEqual([await val('R1'),await val('R2'),await val('R3')],tres);assert.match(await dir(),/Sem direção/);
+ // a direção digitada fica e o texto diz de onde vem o alcance (aqui o corpo é grosso: mais de meio alcance)
+ await poe({Az:0,Me:25,R1:'',R2:'',R3:''});await gera();await cancela();assert.deepEqual([await val('Az'),await val('Me')],['0','25']);assert.match(await dir(),/Com 3 furos, o alcance vem da distância entre eles\.$/);diz('três furos');
  // furos com descrição e sem trajetória: a mensagem diz o que falta
  await p.evaluate(()=>{for(const l of S.layers)for(const f of l.features||[])if(f.geologyLog?.length){f.__t=f.boreholeTrace;f.boreholeTrace=[];}GeoMineModeling.show('body');});await lito(['Minério']);await poe({Az:'',Me:'',Gi:0,R1:'',R2:'',R3:''});await toca('#gmlGerar');await parado();assert.match(await nota(),/trajetória vem da importação do collar e do survey/);diz('sem trajetória');
  assert.deepEqual(errs,[]);console.log('Corpo por litologia, revisão: tudo certo ('+(ipad?'ipad':'desktop')+(light?', claro':'')+', '+((Date.now()-T0)/1000).toFixed(0)+' s) · '+feito.join(' · '));

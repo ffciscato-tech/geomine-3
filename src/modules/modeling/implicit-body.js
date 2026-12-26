@@ -96,12 +96,13 @@ function le(procura){
 }
 /* `completa`: só entra o que a pessoa deixou em branco (Gerar corpo); sem isso, troca tudo (botão Sugerir). */
 async function sugerir(o,job,completa){
-  const H=furos(o.fonte),g=estado().sugerido,dir=completa&&o.azimute!=null,meu=dir&&g?.azimute===o.azimute&&g.mergulho===o.mergulho;await pausa();
+  const H=furos(o.fonte),g=estado().sugerido,veio=completa&&g?.azimute!=null&&g.azimute===o.azimute&&g.mergulho===o.mergulho,dir=completa&&o.azimute!=null&&!(veio&&g.livre),meu=dir&&veio;await pausa();
   const s=await roda('sugere',[H,{litologias:o.litologias,minimo:o.minimo,direcao:dir?{azimute:o.azimute,mergulho:o.mergulho,giro:o.giro}:null}],job);
   const tem=i=>completa&&o.alcance[i]!=null&&(dir||g?.alcance?.[i]!==o.alcance[i]),v={azimute:dir?o.azimute:s.azimute,mergulho:dir?o.mergulho:s.mergulho,giro:dir?o.giro:s.giro,alcance:s.alcance.map((a,i)=>tem(i)?o.alcance[i]:a)};
-  // `sugerido` guarda o que veio dos furos, campo a campo: é o que sai quando a litologia muda e o que a prova refaz
+  // sugestão sem direção (`livre`) põe 0/0 nos campos: não é direção informada, e gerar de novo com um alcance em branco
+  // não pode achatar o corpo na horizontal. `sugerido` guarda o que veio dos furos, campo a campo: é o que sai quando a litologia muda e o que a prova refaz
   const inteira=!dir&&![0,1,2].some(tem);
-  Object.assign(estado(),v,{sugerido:{azimute:dir&&!meu?null:v.azimute,mergulho:dir&&!meu?null:v.mergulho,giro:dir&&!meu?null:v.giro,alcance:v.alcance.map((a,i)=>!tem(i)||g?.alcance?.[i]===a?a:null)},sugestao:{digitada:dir&&!meu,acerto:inteira?s.acerto:null,sem:s.acertoSem,semDirecao:s.semDirecao,poucos:s.poucos}});preenche();host.changed();return {...o,...v,falta:false};
+  Object.assign(estado(),v,{sugerido:{livre:!dir&&!!s.semDirecao,azimute:dir&&!meu?null:v.azimute,mergulho:dir&&!meu?null:v.mergulho,giro:dir&&!meu?null:v.giro,alcance:v.alcance.map((a,i)=>!tem(i)||g?.alcance?.[i]===a?a:null)},sugestao:{digitada:dir&&!meu,acerto:inteira?s.acerto:null,sem:s.acertoSem,semDirecao:s.semDirecao,poucos:s.poucos}});preenche();host.changed();return {...o,...v,falta:false};
 }
 const gerar=()=>trabalho(false,async(job,o)=>{
   const projeto=S.projectId,crs=S.workCRS,t0=Date.now();note('');andamento('Lendo os furos',null);await pausa();
@@ -156,11 +157,11 @@ function resultado(){
   e.innerHTML='<header><b>'+esc(nomeDe(res.o))+'</b><small>'+esc(res.crs||'')+'</small></header><table class="gmm-kv">'+
     l('Litologia',esc(res.o.litologias.join(' + ')))+
     l('Volume',volume(M.volume)+(M.corpos>1?' em '+fmt(M.corpos)+' pedaços':'')+(M.retirados?' · '+fmt(M.retirados)+' pedaços pequenos descartados':''))+
-    l('Furos usados',fmt(M.furos)+', '+fmt(M.furosDentro)+' com a litologia'+(M.semLog?' · '+fmt(M.semLog)+' sem descrição ficaram de fora':'')+(M.semTraco?' · '+fmt(M.semTraco)+' sem trajetória':'')+(M.repetidos?' · '+fmt(M.repetidos)+' repetidos em outra camada contam uma vez, com a descrição da camada mais nova'+(M.completados>=1?' e, onde ela não descreve, a da mais antiga ('+fmt(M.completados)+' m)':'')+(M.discordam>1?' (as descrições discordam em '+fmt(M.discordam)+' m)':''):''))+
+    l('Furos usados',fmt(M.furos)+', '+fmt(M.furosDentro)+' com a litologia'+(M.semLog?' · '+fmt(M.semLog)+' sem descrição ficaram de fora':'')+(M.semTraco?' · '+fmt(M.semTraco)+' sem trajetória':'')+(M.repetidos?' · '+fmt(M.repetidos)+' repetidos em outra camada contam uma vez, com a descrição da camada mais nova'+(M.completados>=1?' e, onde ela não descreve, a da mais antiga ('+fmt(M.completados)+' m)':'')+(M.discordam>1?' (as descrições discordam em '+fmt(M.discordam)+' m)':'')+(M.trajetorias?'. Em '+fmt(M.trajetorias)+' a trajetória mudou: vale a da camada mais nova':''):''))+
     (M.ignorados?l('Trechos ignorados',fmt(M.ignorados)+' ('+fmt(M.metrosIgnorados,1)+' m)'):'')+
     l('Direção e alcance',esc(direcaoTexto(res.o.azimute,res.o.mergulho,res.o.giro,res.o.alcance).replace(/\.$/,''))+' · '+res.o.alcance.map(livre).join(' × ')+' m')+
     l('Dentro do sólido',fmt(pct(c.dentroCerto,c.dentro),1)+'\u00a0% dos metros da litologia'+(c.fora?' e '+fmt(pct(c.foraErrado,c.fora),1)+'\u00a0% dos outros':'')+(c.acima>1?' (sem os '+fmt(c.acima)+' m acima do terreno)':''))+
-    l('Terreno',res.terreno?esc(res.terreno)+(M.semTerreno>.005?'<small>Ele não cobre '+fmt(Math.max(1,100*M.semTerreno))+'\u00a0% do corpo. Ali o limite é a cota mais próxima, do terreno ou da boca dos furos.</small>':''):'sem limite: o corpo pode passar acima do chão')+
+    l('Terreno',res.terreno?esc(res.terreno)+(M.semTerreno>.005?'<small>Ele não cobre '+fmt(Math.max(1,100*M.semTerreno))+'\u00a0% do corpo. Ali o limite é a cota mais próxima: '+(M.chao?.usadas?'da borda do terreno ou da boca de '+fmt(M.chao.usadas)+(M.chao.usadas>1?' furos':' furo')+' (cota '+(M.chao.ate-M.chao.de>=1?'de '+fmt(M.chao.de)+' a ':'')+fmt(M.chao.ate)+' m)':'da borda do terreno')+(M.chao?.galeria?'. '+fmt(M.chao.galeria)+(M.chao.galeria>1?' bocas de galeria não contam':' boca de galeria não conta')+' como chão':'')+'.</small>':''):'sem limite: o corpo pode passar acima do chão')+
     l('Furos escondidos',provaTexto())+
     l('Malha',(M.passo<M.resolucao*.99?'células de até '+livre(M.resolucao)+' m ('+fmt(M.passo,1)+' m na menor direção)':'células de '+livre(M.resolucao)+' m')+(M.grossa?', grandes para este alcance: o volume sai menor':'')+' · '+fmt(res.malha.faces.length)+' triângulos · sólido fechado')+'</table>'+
     '<div class="gmm-actions"><button class="btn" id="gmlGravar"'+(res.gravado||ocupado()?' disabled':'')+'>'+(res.gravado?'Gravado no projeto':'Gravar no projeto')+'</button>'+(res.gravado?'<button class="ghost" id="gmlVer3D">Ver em 3D</button><button class="ghost" id="gmlBlocos">Modelo de blocos</button>':'')+'</div>';
@@ -216,7 +217,7 @@ function preenche(){
 }
 function explica(){
   const e=$('gmlDir');if(!e)return;const v=id=>{const t=$(id).value.trim();return t?num(t):NaN;},f=estado(),g=f.sugestao,veio=g&&v('gmlAz')===f.azimute&&v('gmlMe')===f.mergulho,al=['gmlR1','gmlR2','gmlR3'].map(v),d=direcaoTexto(v('gmlAz'),v('gmlMe'),v('gmlGi')||0,al);
-  e.textContent=!veio?d:g.digitada?d+(g.poucos?' Com '+g.poucos+' furos, o alcance vem da distância entre eles.':g.semDirecao?' Pelos furos, o corpo é tão grosso quanto comprido, e a direção digitada não muda a forma dele.':''):g.poucos?d+' Com '+g.poucos+' furos não dá para procurar a direção: o alcance vem da distância entre eles.':g.semDirecao?d+' Pelos furos, nenhuma direção ajuda de verdade.':d+' Sugerida pelos furos'+(Number.isFinite(g.acerto)&&Number.isFinite(g.sem)?': escondendo parte deles, acerta em média '+fmt(g.acerto*100)+'\u00a0%, contra '+fmt(g.sem*100)+'\u00a0% sem direção.':'.');
+  e.textContent=!veio?d:g.digitada?d+(g.poucos?' Com '+g.poucos+' furos, o alcance vem da distância entre eles.':g.semDirecao&&igual(al)?' Pelos furos, o corpo é tão grosso quanto comprido, e a direção digitada não muda a forma dele.':''):g.poucos?d+' Com '+g.poucos+' furos não dá para procurar a direção: o alcance vem da distância entre eles.':g.semDirecao?d+' Pelos furos, nenhuma direção ajuda de verdade.':d+' Sugerida pelos furos'+(Number.isFinite(g.acerto)&&Number.isFinite(g.sem)?': escondendo parte deles, acerta em média '+fmt(g.acerto*100)+'\u00a0%, contra '+fmt(g.sem*100)+'\u00a0% sem direção.':'.');
 }
 function painel(ctl,view){
   confere();const L=camadas(),f=estado();

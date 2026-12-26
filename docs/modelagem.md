@@ -66,9 +66,13 @@ esperam o mapeamento geológico). Conta em `modeling/implicit-body-core.js` (rod
   nos outros e na precisão, e não sai quando há poucos metros de uma das partes. A prova roda com o corpo já na tela:
   dá para gravar, gerar outro ou cancelar sem esperar, e a nota entra no sólido quando ela termina.
 - **Furos repetidos.** A mesma campanha em duas camadas conta uma vez, com a descrição da camada mais nova; onde ela não
-  descreve, vale a da mais antiga. O resumo diz quantos metros vieram dela.
-- **Terreno incompleto.** Onde o MDT não cobre, vale a cota mais próxima (borda do MDT ou boca de furo de superfície;
-  boca de galeria não conta como chão), e o resumo diz quanto do corpo está nessa condição. Terreno apagado do projeto gera aviso.
+  descreve, vale a da mais antiga. O resumo diz quantos metros vieram dela. A trajetória também é a da mais nova (survey
+  corrigido vale); se o furo antigo for mais fundo, o resto dele é emendado no fim do novo.
+- **Terreno incompleto.** Onde o MDT não cobre, vale a cota mais próxima (borda do MDT ou boca de furo), e o
+  resumo diz quanto do corpo está nessa condição, de quantas bocas veio o chão e em que cotas. Boca de galeria só deixa de
+  contar com indício direto (furo que sobe íngreme, vizinha dele na mesma cota, ou furo passando logo acima dela). Nunca
+  adivinhar pela inclinação: encosta e talude de cava passam de 40°. Galeria só com furos para baixo, fora do MDT, corta o
+  corpo: nesse caso escolher "(não limitar)" ou completar o MDT. Terreno apagado do projeto gera aviso.
 - **Célula.** A automática cresce sozinha quando a malha passaria do limite de triângulos; a digitada é respeitada.
 - **Projeto em graus** é recusado antes de calcular: distâncias e volumes precisam de sistema em metros.
 - **Gravação.** O sólido entra como malha fechada, igual a um importado: planta, 3D, seções, modelo de blocos, fatia
