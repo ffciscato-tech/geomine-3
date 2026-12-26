@@ -876,6 +876,7 @@ function rasterDimensoesOriginais(d){
   return [d._W0||(d._full&&d._full.nc)||d.nc,d._H0||(d._full&&d._full.nr)||d.nr];
 }
 function renderRaster(r,options={}){
+window.GeoMineGeology?.sectionSourceChanged?.(r);
   if(r?.d?.z)window.GeoMineEncaixeSaida?.retomarComTerreno(r);
   window.GeoMineLayoutLive?.change();
   if(r&&!r.tinPuro){r.demHD=true;r.dispFull=true;}

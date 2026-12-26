@@ -24,12 +24,17 @@ function columns(shape,L){
         j0=Math.max(0,Math.ceil((Math.min(a[1],b[1],c[1])-ey-L.y0)/L.sy-.5)),j1=Math.min(L.ny-1,Math.floor((Math.max(a[1],b[1],c[1])-ey-L.y0)/L.sy-.5));
       for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){
         const x=L.x0+(i+.5)*L.sx+ex,y=L.y0+(j+.5)*L.sy+ey,u=((x-a[0])*(c[1]-a[1])-(c[0]-a[0])*(y-a[1]))/det,v=((b[0]-a[0])*(y-a[1])-(x-a[0])*(b[1]-a[1]))/det;
-        if(u<0||v<0||u+v>1)continue;hit(i+j*L.nx,a[2]+u*(b[2]-a[2])+v*(c[2]-a[2]));
+        if(u<0||v<0||u+v>1)continue;
+        // O pequeno deslocamento resolve as diagonais comuns. Para testar centros de bloco,
+        // a cota é a do ponto original no plano da face selecionada.
+        const du=L.centerHeights?(ex*(c[1]-a[1])-(c[0]-a[0])*ey)/det:0;
+        const dv=L.centerHeights?((b[0]-a[0])*ey-ex*(b[1]-a[1]))/det:0;
+        hit(i+j*L.nx,a[2]+(u-du)*(b[2]-a[2])+(v-dv)*(c[2]-a[2]));
       }
     });
   };
   scan(c=>{count[c+1]++;});for(let c=0;c<n;c++)count[c+1]+=count[c];
-  const z=new Float32Array(count[n]),at=count.slice(0,n);scan((c,v)=>{z[at[c]++]=v;});
+  const z=L.centerHeights?new Float64Array(count[n]):new Float32Array(count[n]),at=count.slice(0,n);scan((c,v)=>{z[at[c]++]=v;});
   let open=0,area=0;
   for(let c=0;c<n;c++){const a=count[c],b=count[c+1];if(b===a)continue;area++;if(b-a>1)z.subarray(a,b).sort();if((b-a)%2)open++;}
   let volume=0;for(let c=0;c<n;c++)for(let p=count[c];p+1<count[c+1];p+=2)volume+=z[p+1]-z[p];

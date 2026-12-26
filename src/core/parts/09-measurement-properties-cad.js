@@ -1492,12 +1492,464 @@ function lpInfoRender(L){
     window.GeoMineGeology?.boreholeProperties?.bindLayerActions(acoes,L);
   }
 }
+const blockLayerProperties=(()=>{
+  const byId=id=>document.getElementById(id);
+  const graphics=()=>window.GeoMineModeling.graphics;
+  let layer=null, initialized=false;
+
+  function status(message=''){
+    const box=byId('lpBlockStatus');
+    box.textContent=message;
+    box.hidden=!message;
+  }
+
+  function showConstraints(target){
+    const box=byId('lpBlockConstraints'),api=graphics().constraints;
+    const modeButtons=Array.from(box.querySelectorAll('[data-constraint-mode]'));
+    const inputs={lower:byId('lpBlockLower'),upper:byId('lpBlockUpper'),solid:byId('lpBlockSolid')};
+    const apply=byId('lpBlockApplyConstraints'),cancel=byId('lpBlockCancelConstraints');
+    const statusBox=byId('lpBlockConstraintStatus');
+    const format=new Intl.NumberFormat('pt-BR');
+    let saved={},mode='',busy=false;
+    const ruleList=byId('lpBlockGradeRules'),addRule=byId('lpBlockAddGrade');
+    let rowId=0;
+    const operators=[
+      ['>','Maior que (>)'],['>=','Maior ou igual (≥)'],['<','Menor que (<)'],
+      ['<=','Menor ou igual (≤)'],['=','Igual (=)'],['between','Entre (inclusive)']
+    ];
+    const rows=()=>Array.from(ruleList.querySelectorAll('.lp-block-grade-rule'));
+    const field=(row,key)=>row.querySelector('[data-grade-'+key+']');
+    const decimalText=value=>String(value??'').replace('.',',');
+    function comparable(rules){
+      const normalize=value=>String(value??'').trim().replace(',','.');
+      return JSON.stringify((rules||[]).map(r=>[r.attribute,r.op,normalize(r.value),r.op==='between'?normalize(r.max):'']));
+    }
+    function readRules(){
+      return rows().map(row=>{
+        const attribute=field(row,'field').value,op=field(row,'op').value;
+        const rule={attribute,op,value:field(row,'value').value.trim()};
+        if(op==='between')rule.max=field(row,'max').value.trim();
+        return rule;
+      });
+    }
+    function addRuleRow(rule,focus=false){
+      const row=document.createElement('div');
+      row.className='lp-block-grade-rule';
+      row.innerHTML='<div class="lp-rule-head"><label>Atributo<select data-grade-field></select></label>'+
+        '<button type="button" class="tbtn" data-grade-remove title="Remover critério" aria-label="Remover critério">×</button></div>'+
+        '<div class="lp-rule-compare"><label>Condição<select data-grade-op></select></label>'+
+        '<label>Valor<input type="text" inputmode="decimal" autocomplete="off" data-grade-value></label>'+
+        '<label hidden>Até<input type="text" inputmode="decimal" autocomplete="off" data-grade-max></label></div>';
+      const attribute=field(row,'field'),op=field(row,'op'),v=field(row,'value'),max=field(row,'max');
+      attribute.id='lpBlockGradeField'+(++rowId);op.id='lpBlockGradeOp'+rowId;
+      options(attribute,saved.attributes,rule?.attribute,'Escolher atributo');
+      op.replaceChildren(...operators.map(([key,name])=>new Option(name,key)));
+      op.value=rule?.op||'>';
+      v.value=decimalText(rule?.value);max.value=decimalText(rule?.max);
+      function syncOp(){max.parentElement.hidden=op.value!=='between';}
+      syncOp();
+      for(const input of [attribute,op,v,max]){
+        const event=input.tagName==='SELECT'?'change':'input';
+        input.addEventListener(event,()=>{syncOp();controls();setStatus();});
+      }
+      field(row,'remove').onclick=()=>{row.remove();controls();setStatus();addRule.focus();};
+      ruleList.appendChild(row);
+      if(focus)requestAnimationFrame(()=>(row.querySelector('button[data-gm-abrir="'+attribute.id+'"]')||attribute).focus());
+    }
+    addRule.onclick=()=>{addRuleRow(null,true);controls();setStatus();};
+    const selectedMode=s=>s.lower||s.upper?(s.solid?'both':'between'):(s.solid?'inside':'none');
+    const useSurface=()=>mode==='between'||mode==='both',useBody=()=>mode==='inside'||mode==='both';
+    function setStatus(text=''){statusBox.textContent=text;statusBox.hidden=!text;}
+    function fields(){
+      return {lower:useSurface()?inputs.lower.value:'',upper:useSurface()?inputs.upper.value:'',solid:useBody()?inputs.solid.value:'',rules:readRules()};
+    }
+    function controls(){
+      const values=fields();
+      const changed=mode!==selectedMode(saved)||['lower','upper','solid'].some(k=>values[k]!==String(saved[k]||''))||
+        comparable(values.rules)!==comparable(saved.rules);
+      const hasAttributes=(saved.attributes||[]).some(a=>!a.missing);
+      addRule.disabled=busy||!hasAttributes;
+      byId('lpBlockGradeEmpty').hidden=hasAttributes;
+      byId('lpBlockGradeHint').hidden=!values.rules.length;
+      ruleList.querySelectorAll('select,input,button[data-grade-remove]').forEach(input=>input.disabled=busy);
+      byId('lpBlockSurfaceBounds').hidden=!useSurface();
+      byId('lpBlockBodyBound').hidden=!useBody();
+      for(const b of modeButtons){
+        b.setAttribute('aria-pressed',String(b.dataset.constraintMode===mode));
+        b.disabled=busy;
+      }
+      Object.values(inputs).forEach(s=>s.disabled=busy);
+      cancel.disabled=busy||!changed;
+      // Reaplicar a mesma seleção permite atualizar a geometria após editar uma fonte.
+      apply.disabled=busy||(!changed&&mode==='none'&&!values.rules.length);
+      for(const sel of [inputs.lower,inputs.upper,inputs.solid])sel.removeAttribute('aria-invalid');
+    }
+    function options(input,choices,current,prompt){
+      const clear=new Option(prompt,'');
+      const rows=(choices||[]).map(entry=>{
+        const option=new Option(entry.label,entry.value);
+        option.disabled=!!entry.missing;
+        return option;
+      });
+      if(current&&!rows.some(o=>o.value===current)){
+        const missing=new Option('Fonte indisponível · '+current,current);missing.disabled=true;rows.push(missing);
+      }
+      input.replaceChildren(clear,...rows);input.value=current||'';
+    }
+    function load(state){
+      saved=state;mode=selectedMode(saved);
+      ruleList.replaceChildren();rowId=0;
+      for(const rule of state.rules||[])addRuleRow(rule);
+      options(inputs.lower,state.surfaces,saved.lower,'Escolher superfície inferior');
+      options(inputs.upper,state.surfaces,saved.upper,'Escolher superfície superior');
+      options(inputs.solid,state.solids,saved.solid,'Escolher corpo ou sólido');
+      byId('lpBlockEligible').textContent=format.format(state.eligible)+' de '+format.format(state.total);
+      const other=byId('lpBlockConstraintOther'),others=(state.other||[]).map(v=>typeof v==='string'?v:v.label||v.name).filter(Boolean);
+      other.textContent=others.length?'Outras restrições do modelo: '+others.join(', '):'';other.hidden=!others.length;
+      const list=byId('lpBlockConstraintWarnings');
+      const items=(state.warnings||[]).map(msg=>{const li=document.createElement('li');li.textContent=msg;return li;});
+      list.replaceChildren(...items);list.hidden=!items.length;
+      controls();setStatus();
+    }
+    function failField(key,message){
+      const input=inputs[key];input.setAttribute('aria-invalid','true');
+      (input.parentElement.querySelector('button.gm-escolha-abrir')||input).focus();
+      setStatus(message);
+    }
+    for(const b of modeButtons)b.onclick=()=>{
+      mode=b.dataset.constraintMode;controls();setStatus();
+    };
+    for(const input of Object.values(inputs))input.onchange=()=>{controls();setStatus();};
+    cancel.onclick=()=>{
+      try{load(api.read(target));}catch(error){setStatus(error.message);}
+    };
+    apply.onclick=async()=>{
+      if(busy||target!==layer||!S.layers.includes(target))return;
+      const draft=fields();
+      if(useSurface()){
+        if(!draft.lower)return failField('lower','Escolha a superfície inferior.');
+        if(!draft.upper)return failField('upper','Escolha a superfície superior.');
+        if(draft.lower===draft.upper)return failField('upper','Escolha duas superfícies diferentes.');
+      }
+      if(useBody()&&!draft.solid)return failField('solid','Escolha um corpo fechado.');
+      for(const [idx,rule] of draft.rules.entries()){
+        const row=rows()[idx];
+        if(!rule.attribute){setStatus('Escolha o atributo do critério.');(row.querySelector('.gm-escolha-abrir')||field(row,'field')).focus();return;}
+        if(!rule.value||(rule.op==='between'&&!rule.max)){
+          setStatus('Informe '+(rule.op==='between'?'os dois limites do intervalo.':'o valor do critério.'));
+          field(row,!rule.value?'value':'max').focus();return;
+        }
+      }
+      busy=true;controls();setStatus('Verificando os centros dos blocos…');
+      try{
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        if(target!==layer||!S.layers.includes(target))return;
+        const value=await api.apply(target,draft);
+        if(target!==layer)return;
+        busy=false;load(value);setStatus('Restrições aplicadas.');
+      }catch(error){
+        if(target===layer){busy=false;controls();setStatus(error.message);}
+      }
+    };
+    try{load(api.read(target));}catch(error){
+      mode='none';busy=true;controls();byId('lpBlockEligible').textContent='—';setStatus(error.message);
+    }
+  }
+
+
+  function selectTab(tab){
+    const host=byId('lpBlockUI');
+    for(const button of host.querySelectorAll('[data-block-tab]')){
+      const active=button.dataset.blockTab===tab;
+      button.classList.toggle('on',active);
+      button.setAttribute('aria-pressed',String(active));
+      byId('lpBlock'+button.dataset.blockTab).hidden=!active;
+    }
+    if(tab==='Labels')window.GeoMineBlockLabels.render(byId('lpBlockLabels'),layer);
+    if(tab==='Constraints')showConstraints(layer);
+    status();
+    host.parentElement.scrollTop=0;
+  }
+
+  function makeClassRow(entry){
+    const row=document.createElement('div');
+    row.className='lp-block-class-grid';
+    row.dataset.index=entry.index;
+    const eye=document.createElement('input');
+    eye.type='checkbox'; eye.dataset.classVisible='';
+    const color=document.createElement('input');
+    color.type='color'; color.dataset.classColor='';
+    const range=document.createElement('span');
+    const name=document.createElement('input');
+    name.type='text'; name.dataset.classLabel=''; name.autocomplete='off';
+    row.append(eye,color,range,name);
+    return row;
+  }
+
+  function updateClasses(state,reset){
+    byId('lpBlockClassCard').hidden=!state.classes.length;
+    byId('lpBlockRangeTitle').textContent=state.mode==='cat'?'Valor':'Faixa';
+    const list=byId('lpBlockClasses');
+    if(reset||list.childElementCount!==state.classes.length){
+      list.replaceChildren(...state.classes.map(makeClassRow));
+    }
+    state.classes.forEach((entry,i)=>{
+      const [eye,color,range,name]=list.children[i].children;
+      eye.checked=entry.visible;
+      eye.setAttribute('aria-label','Mostrar classe '+entry.label);
+      eye.title='Mostrar classe '+entry.label;
+      color.value=entry.color;
+      color.setAttribute('aria-label','Cor da classe '+entry.label);
+      color.title='Cor da classe '+entry.label;
+      range.textContent=entry.range;
+      name.value=entry.label;
+      name.setAttribute('aria-label','Nome na legenda de '+entry.range);
+      name.title='Nome na legenda de '+entry.range;
+    });
+  }
+
+  let dismissAttributePicker=null;
+
+  function blockAttributeLabel(a){
+    const label=String(a.label||a.value||'Cor única');
+    return a.unit&&!label.includes('('+a.unit+')')?label+' ('+a.unit+')':label;
+  }
+
+  function blockAttributeChoices(state){
+    const list=state.attributeOptions||state.attributes.map(name=>({value:name,label:name,group:'Atributos do modelo'}));
+    if(list.some(a=>a.value===''))return list;
+    const stored=list.filter(a=>a.group==='Modelo');
+    const hint=list.some(a=>a.requiresEstimate)?'':!stored.length?'Esta grade não tem valores de atributos por bloco.':
+      stored.every(a=>a.kind==='class')?'Esta grade contém apenas classificação por bloco.':'';
+    return [{value:'',label:'Cor única',group:'',description:hint},...list];
+  }
+
+  function chooseBlockAttribute(keyboard){
+    if(dismissAttributePicker||!S.layers.includes(layer))return;
+    const target=layer,trigger=byId('lpBlockAttributePicker'),data=graphics().read(target);
+    const choices=blockAttributeChoices(data),dialog=document.createElement('dialog');
+    dialog.id='lpBlockAttrDialog';dialog.className='modal-bg on';
+    dialog.setAttribute('aria-labelledby','lpBlockAttrTitle');
+    dialog.innerHTML='<div class="modal"><div class="modal-h"><b id="lpBlockAttrTitle">Colorir por</b><span style="flex:1"></span><button type="button" class="tbtn" aria-label="Fechar">✕</button></div>'+
+      '<div class="modal-b"><input id="lpBlockAttrSearch" type="search" autocomplete="off" aria-label="Buscar atributo" placeholder="Buscar atributo ou campanha…">'+
+      '<div id="lpBlockAttrOptions"></div><p class="hint" id="lpBlockAttrEmpty" hidden>Nenhum atributo encontrado.</p></div></div>';
+    const search=dialog.querySelector('input'),list=dialog.querySelector('#lpBlockAttrOptions'),close=dialog.querySelector('button');
+    const clean=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').trim();
+    const source=a=>typeof a.campaign==='string'?a.campaign:a.campaign?.name||'';
+    function detail(a){
+      const campaign=source(a),description=a.description||'';
+      return campaign&&description&&!clean(description).includes(clean(campaign))
+        ?campaign+' · '+description:description||campaign;
+    }
+
+    function dismiss(focus=true){
+      dismissAttributePicker=null;
+      window.removeEventListener('keydown',escape,true);
+      trigger.setAttribute('aria-expanded','false');trigger.removeAttribute('aria-controls');
+      if(dialog.open)dialog.close();
+      dialog.remove();
+      if(focus&&target===layer&&byId('lpModal').classList.contains('on'))trigger.focus({preventScroll:true});
+    }
+    function escape(e){
+      if(e.key==='Escape'&&!e.isComposing){e.preventDefault();e.stopImmediatePropagation();dismiss();}
+    }
+    async function choose(a){
+      if(layer!==target||!S.layers.includes(target)){dismiss(false);return;}
+      dismiss(!a.requiresEstimate);
+      if(!a.requiresEstimate){update({attribute:a.value});return;}
+      try{
+        const opened=await graphics().estimateFrom(target,a.value);
+        if(opened!==false&&layer===target)byId('lpClose').click();
+      }catch(error){
+        status(error.message||'Não foi possível abrir a estimativa para esta camada.');
+        trigger.focus({preventScroll:true});
+      }
+    }
+    function row(a){
+      const button=document.createElement('button');
+      button.className='gm-open-source';button.type='button';button.dataset.attributeValue=a.value;
+      if(a.requiresEstimate)button.dataset.estimate='';
+      else button.setAttribute('aria-pressed',String(data.attribute===a.value));
+      const text=document.createElement('span'),title=document.createElement('b'),hint=document.createElement('small');
+      title.textContent=blockAttributeLabel(a);
+      hint.textContent=detail(a);
+      text.append(title);if(hint.textContent)text.append(hint);
+      button.append(text);
+      if(a.requiresEstimate){
+        const action=document.createElement('span');
+        action.className='lp-block-estimate-action';action.textContent='Estimar ›';button.append(action);
+      }else if(data.attribute===a.value){
+        const mark=document.createElement('span');mark.className='gm-open-arrow';mark.ariaHidden='true';mark.textContent='✓';button.append(mark);
+      }
+      button.onclick=()=>choose(a);
+      return button;
+    }
+    function filter(){
+      const term=clean(search.value),groups=new Map();
+      for(const a of choices){
+        if(!clean([a.label,a.group,a.unit,source(a),a.description].filter(Boolean).join(' ')).includes(term))continue;
+        const group=a.group||'';
+        if(!groups.has(group))groups.set(group,[]);
+        groups.get(group).push(a);
+      }
+      const frag=document.createDocumentFragment();
+      for(const [name,options] of groups){
+        const group=document.createElement('div');
+        group.className='lp-block-attr-group';group.setAttribute('role','group');
+        if(name){
+          group.setAttribute('aria-label',name);
+          const title=document.createElement('div');title.className='lp-block-group-name';title.textContent=name;
+          group.append(title);
+        }
+        for(const option of options)group.append(row(option));
+        frag.append(group);
+      }
+      list.replaceChildren(frag);
+      dialog.querySelector('#lpBlockAttrEmpty').hidden=groups.size>0;
+      list.scrollTop=0;
+    }
+    close.onclick=()=>dismiss();
+    dialog.oncancel=e=>{e.preventDefault();dismiss();};
+    dialog.onclick=e=>{if(e.target===dialog)dismiss();};
+    search.oninput=filter;
+    dialog.onkeydown=e=>{
+      if(e.isComposing||e.altKey||e.ctrlKey||e.metaKey)return;
+      const rows=Array.from(list.querySelectorAll('button')),index=rows.indexOf(e.target);
+      if((e.key==='ArrowDown'||e.key==='ArrowUp')&&rows.length){
+        e.preventDefault();const next=index<0?(e.key==='ArrowDown'?0:rows.length-1):Math.max(0,Math.min(rows.length-1,index+(e.key==='ArrowDown'?1:-1)));
+        rows[next].focus();
+      }else if(e.key==='Enter'&&e.target===search){e.preventDefault();rows[0]?.click();}
+    };
+    filter();dismissAttributePicker=dismiss;
+    trigger.setAttribute('aria-expanded','true');trigger.setAttribute('aria-controls',dialog.id);
+    (keyboard?search:close).autofocus=true;
+    document.body.append(dialog);dialog.showModal();
+    (keyboard?search:close).focus({preventScroll:true});window.addEventListener('keydown',escape,true);
+  }
+
+  function paint(state,rebuild=false){
+    byId('lpName').textContent=state.name;
+    byId('lpGeometryType').textContent=state.name.trim().toLocaleLowerCase('pt-BR')==='modelo de blocos'
+      ?'Propriedades gráficas':'Modelo de blocos';
+    byId('lpBlockName').value=state.name;
+    const select=byId('lpBlockAttribute');
+    if(rebuild||!Array.from(select.options).some(o=>o.value===state.attribute)){
+      const available=blockAttributeChoices(state).filter(a=>!a.requiresEstimate);
+      select.replaceChildren(...available.map(a=>new Option(blockAttributeLabel(a),a.value)));
+    }
+    const current=Array.from(select.options).find(o=>o.value===state.attribute);
+    byId('lpBlockAttrCurrent').textContent=current?.textContent||state.attribute||'Cor única';
+    const attributeChanged=select.dataset.attribute!==state.attribute;
+    select.value=select.dataset.attribute=state.attribute;
+    byId('lpBlockBaseColor').hidden=state.mode!=='single';
+    byId('lpBlockColor').value=state.color;
+    byId('lpBlockOpacity').value=Math.round(100*state.opacity);
+    byId('lpBlockOpacityValue').textContent=byId('lpBlockOpacity').value+'%';
+    updateClasses(state,rebuild||attributeChanged);
+    for(const input of byId('lpBlockFilter').querySelectorAll('[data-block-filter]')){
+      const key=input.dataset.blockFilter;
+      input.value=state.view[key]??'';
+      if(key==='min'||key==='max')input.disabled=!state.attribute;
+    }
+    byId('lpBlockFilterAttribute').textContent=state.attribute?(current?.textContent||state.attribute):'Escolha um atributo em Simbologia.';
+    byId('lpBlockZoom').textContent=S._view==='cava2'?'Ver na Cava':'Ver na planta';
+  }
+
+  function update(patch){
+    try{
+      paint(graphics().set(layer,patch));
+      status();
+    }catch(error){
+      if(S.layers.includes(layer))paint(graphics().read(layer));
+      status(error.message);
+    }
+  }
+
+  function bind(){
+    const ui=byId('lpBlockUI');
+    for(const btn of ui.querySelectorAll('[data-block-tab]'))btn.onclick=()=>selectTab(btn.dataset.blockTab);
+    byId('lpBlockName').onchange=e=>update({name:e.target.value});
+    byId('lpBlockAttributePicker').onclick=e=>chooseBlockAttribute(e.detail===0);
+    byId('lpBlockAttribute').onchange=e=>update({attribute:e.target.value});
+    byId('lpBlockColor').onchange=e=>update({color:e.target.value});
+    byId('lpBlockOpacity').oninput=e=>{byId('lpBlockOpacityValue').textContent=e.target.value+'%';};
+    byId('lpBlockOpacity').onchange=e=>update({opacity:+e.target.value/100});
+    byId('lpBlockClasses').onchange=e=>{
+      const row=e.target.closest('[data-index]');
+      if(!row)return;
+      const classIndex=Number(row.dataset.index);
+      if(e.target.matches('[data-class-color]'))update({classIndex,color:e.target.value});
+      if(e.target.matches('[data-class-label]'))update({classIndex,label:e.target.value});
+      if(e.target.matches('[data-class-visible]'))update({classIndex,visible:e.target.checked});
+    };
+    byId('lpBlockFilter').onchange=e=>{
+      const key=e.target.dataset.blockFilter;
+      if(!key)return;
+      if(e.target.validity.badInput){paint(graphics().read(layer));status('Informe um número válido para o filtro.');return;}
+      update({view:{[key]:e.target.value}});
+    };
+    byId('lpBlockClearFilters').onclick=()=>{
+      const view={};
+      for(const input of byId('lpBlockFilter').querySelectorAll('[data-block-filter]'))view[input.dataset.blockFilter]='';
+      update({view});
+    };
+    ui.addEventListener('keydown',e=>{
+      if(e.key==='Enter'&&!e.isComposing&&e.target.matches('#lpBlockName, [data-class-label], [data-block-filter]')){
+        e.preventDefault();e.stopPropagation();e.target.blur();
+      }
+    });
+    byId('lpBlockAdvanced').onclick=()=>{
+      if(!S.layers.includes(layer))return;
+      const modelId=layer._geology.modelId;
+      byId('lpClose').click();
+      window.GeoMineModeling.open('blocks',{modelId,layerProperties:true});
+    };
+    byId('lpBlockView3D').onclick=()=>{
+      const target=layer;
+      if(!target||!S.layers.includes(target))return;
+      byId('lpClose').click();v3VerCamadaGeologica(target);
+    };
+    byId('lpBlockZoom').onclick=()=>{
+      if(!S.layers.includes(layer))return;
+      const target=layer;
+      treeSetDisplayVisibility({t:'L',id:target.id,o:target},true);
+      byId('lpClose').click();refreshUI();
+      if(S._view==='cava2')zoomArvoreNaCava(layerBounds(target));
+      else{switchView('map');drawLayer(target);fitLayer(target);}
+    };
+    initialized=true;
+  }
+
+  function leave(){
+    dismissAttributePicker?.(false);
+    byId('lpModal').removeAttribute('data-block-properties');
+    layer=null;
+  }
+
+  function open(target){
+    let state;
+    try{state=graphics().read(target);}catch(error){toast(error.message);return;}
+    lpLayer=null;
+    layer=target;
+    if(!initialized)bind();
+    const modal=byId('lpModal');
+    modal.setAttribute('data-block-properties','');
+    if(typeof gmpOpen==='function')gmpOpen('lpModal');
+    paint(state,true);
+    selectTab('Sym');
+    modal.classList.add('on');
+  }
+
+  return {open,leave};
+})();
+
 function openLayerProps(L){
   window.GeoMineFeatureStyleBrush?.cancel();
+  blockLayerProperties.leave();
   if(L?._geology?.kind==='surpac-mesh'&&window.GeoMineGeology?.meshes)
     return window.GeoMineGeology.meshes.open(L._geology.meshId);
   if(L?._geology?.kind==='block-model'&&window.GeoMineModeling)
-    return window.GeoMineModeling.open('blocks',{modelId:L._geology.modelId});
+    return blockLayerProperties.open(L);
   lpLayer=L;
   if(typeof gmpOpen==='function') gmpOpen('lpModal');
   document.getElementById('lpRename').value=L.name;
@@ -1536,13 +1988,13 @@ function lpTab(t){
   if(t!=='lbl')lpCloseLabelFields(false);
   panel.style.display=t==='holes'?'block':'none';
   if(t==='holes'&&lpLayer)window.GeoMineGeology?.boreholeProperties?.bindCampaign(panel,lpLayer,true);
-  document.querySelectorAll('.lptabs .tbtn').forEach(b=>b.classList.toggle('on', b.dataset.lpt===t));
+  document.querySelectorAll('.lptabs .tbtn[data-lpt]').forEach(b=>b.classList.toggle('on', b.dataset.lpt===t));
   document.getElementById('lpPaneSym').style.display = t==='sym'?'block':'none';
   document.getElementById('lpPaneLbl').style.display = t==='lbl'?'block':'none';
   document.getElementById('lpPaneFlt').style.display = t==='flt'?'block':'none';
   if(t==='lbl')document.querySelector('#lpModal .modal-b').scrollTop=0;
 }
-document.querySelectorAll('.lptabs .tbtn').forEach(b=>b.onclick=()=>lpTab(b.dataset.lpt));
+document.querySelectorAll('.lptabs .tbtn[data-lpt]').forEach(b=>b.onclick=()=>lpTab(b.dataset.lpt));
 
 function lpFilterSuggestions(L,field,dl){
   /* Cada condição adicional possui seu próprio datalist, pois pode usar um
@@ -2081,6 +2533,12 @@ function trackInheritedStyle(L,predicate){
 }
 
 function openClassProps(L,ci){
+  if(L?._geology?.kind==='block-model'){
+    openLayerProps(L);
+    const row=document.getElementById('lpBlockClasses').children[ci];
+    row?.querySelector('[data-class-label]')?.focus();
+    return;
+  }
   const s=L&&L.sym,arr=s&&(s.mode==='grad'?s.classes:s.mode==='cat'?s.cats:null),c=arr&&arr[ci];
   if(!c){toast('Classe não encontrada');return;}
   if(typeof canEditLayer==='function'&&!canEditLayer(L,false)){canEditLayer(L,true);return;}

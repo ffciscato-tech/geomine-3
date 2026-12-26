@@ -471,6 +471,7 @@ function treeMenuLayer(L,anchor,e){
   const idBruta=L._cava2DesignId||L._cava2CutSnapshotOf;
   const bruta=idBruta&&window.CCMGISCava2?.presentationDesigns().find(d=>d.id===idBruta&&!d.somenteRecortada);
   ribMiniMenu(treeMenuAnchor(anchor,e),L.name,[
+    ...(L._geology?.kind==='block-model'?[{ic:'ctx_tabela',nome:'Propriedades do modelo de blocos',run:()=>{if(S.layers.includes(L))openLayerProps(L);}}]:[]),
     ...(bruta?[{ic:'ctx_zoom',nome:'Abrir Bruta na Cava',run:()=>window.CCMGISCava2.openRaw(bruta.id)}]:[]),
     {ic:vis?'ctx_olho_off':'ctx_olho',nome:vis?'Ocultar camada':'Mostrar camada',run:()=>{
       if(typeof canEditLayer==='function'&&!canEditLayer(L,false,true)){canEditLayer(L,true,true);return;}
@@ -928,6 +929,7 @@ function treeSelectNode(n,row){
   return true;
 }
 function refreshLayerRows(){
+  window.GeoMineGeology?.queueSectionView?.();
   const list=document.getElementById('layerList');
   if(layerTreePress&&layerTreePress.project===S.projectId&&layerTreePress.layers===S.layers){
     layerTreePress.refresh=true;
@@ -1102,6 +1104,17 @@ function refreshLayerRows(){
       // que entrega o segundo toque só como dblclick.
       treeDblClick(keyL,acoesL);
     };
+    if(L._geology?.kind==='block-model'){
+      el.tabIndex=0;
+      el.style.touchAction='manipulation';
+      el.setAttribute('aria-haspopup','dialog');
+      el.setAttribute('aria-label',L.name+' · Propriedades do modelo de blocos');
+      el.onkeydown=e=>{
+        if(e.target!==el||e.key!=='Enter'||S._layerMultiOn)return;
+        e.preventDefault();treeResetClicks();
+        if(treeSelectNode(it.n,el))acoesL.props();
+      };
+    }
     bindTreeSecondary(el,keyL,it.n,(anchor,e)=>treeMenuLayer(L,anchor,e));
     bindDrag(el,'node',nodeKey('L',L.id));
     rows.appendChild(el);

@@ -13565,6 +13565,10 @@ function desenhaContexto(frente,apenasFuros=false){
     if(apenasFuros)return;
     for(const item of contexto){
       if(!!item.foreground!==primeiroPlano||!!item.belowBasemap!==abaixo)continue;
+      if(item.drawBlocks){
+        if(!fatia?.oculta?.has(item.layerId))item.drawBlocks(ctx,W2S,window.devicePixelRatio||1);
+        continue;
+      }
       const b=item.bounds,im=item._img;
       if(!im||!im.complete||!Array.isArray(b)||b.length!==4)continue;
       ctx.globalAlpha=Math.max(0,Math.min(1,Number.isFinite(+item.opacity)?+item.opacity:.8));

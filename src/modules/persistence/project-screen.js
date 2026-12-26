@@ -27,6 +27,7 @@ function capture(){
   camera:camera(),controls:Object.fromEntries(controls.filter(id=>el(id)).map(id=>[id,el(id).type==='checkbox'?el(id).checked:el(id).value]))};
 }
 function prepare(d){
+ V3.subsolo=null;V3.focoGeologicoAnterior=null;V3.focoGeologicoPendente=null;
  if(typeof v3SetVE==='function')v3SetVE(1);
  window.GeoMineThalweg?.resetProject();
  generation++;allowPrevious=false;pendingCamera=validCamera(d?.screen?.camera)?{...d.screen.camera}:null;

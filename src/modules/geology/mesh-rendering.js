@@ -8,7 +8,7 @@
   const geometryCache=new WeakMap(),mapCache=new WeakMap(),geoCache=new WeakMap();let gpu=null;
   const isLayer=L=>L?._geology?.kind==='surpac-mesh'&&!!L._geology.meshId;
   const role=L=>L._geology.meshRole==='vectors'?'vectors':'surface';
-  const number=(v,fallback)=>Number.isFinite(Number(v))?Number(v):fallback;
+  const number=(v,fallback)=>v!=null&&String(v).trim()!==''&&Number.isFinite(Number(v))?Number(v):fallback;
   const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
   const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   // loadProject instala as camadas antes de restaurar o repositório comum.
@@ -37,7 +37,7 @@
     const shade=new Float32Array(n);
     for(let i=0;i<n;i++){const nx=normals[i*3],ny=normals[i*3+1],nz=normals[i*3+2],len=Math.hypot(nx,ny,nz);
       shade[i]=len?0.62+0.38*Math.abs((nx*0.36-ny*0.48+nz*0.8)/len):1;}
-    c={faces:m.faces,triangles,edges:new Uint32Array(edges),shade,bounds:b};geometryCache.set(m.vertices,c);return c;
+    c={faces:m.faces,triangles,edges:new (n>65535?Uint32Array:Uint16Array)(edges),shade,bounds:b};geometryCache.set(m.vertices,c);return c;
   }
   function style(L){
     const s=L.sym||{},r=role(L),value=r==='vectors'?(s.stroke||s.color||L.color):(s.color||L.color),
@@ -52,11 +52,16 @@
         label:r==='surface'?'triângulos':'arestas'};
     }catch(_){return {meshId:L._geology.meshId,role:role(L),vertexCount:0,faceCount:0,edgeCount:0,count:0,label:'malha pendente'};}
   }
+  function drawable(L){
+    if(!isLayer(L)||!treeNodeShown({o:L}))return false;
+    const s=style(L);
+    return s.opacity>0&&(role(L)!=='vectors'||s.weight>0);
+  }
   function extent3D(){
     if(!storeReady())return null;
     const e={xmin:Infinity,ymin:Infinity,zmin:Infinity,xmax:-Infinity,ymax:-Infinity,zmax:-Infinity,n:0,n3:0,n2:0},seen=new Set();
-    for(const L of S.layers||[]){if(!isLayer(L)||L.visible===false||seen.has(L._geology.meshId))continue;
-      try{const m=meshFor(L),b=geometry(m).bounds;seen.add(m.id);
+    for(const L of S.layers||[]){if(!drawable(L)||seen.has(String(L._geology.meshId)))continue;
+      try{const m=meshFor(L),b=geometry(m).bounds;seen.add(String(m.id));
         for(const k of ['xmin','ymin','zmin'])e[k]=Math.min(e[k],b[k]);
         for(const k of ['xmax','ymax','zmax'])e[k]=Math.max(e[k],b[k]);e.n+=m.vertices.length;e.n3+=m.vertices.length;
       }catch(error){report(L,error);}}
@@ -166,19 +171,25 @@
   function append3D(group,ctx){
     const T=window.THREE;if(!T||!group||!storeReady())return 0;let count=0;
     const nodes=typeof stackSync==='function'?stackSync().filter(n=>n.t==='L').map(n=>n.o):(S.layers||[]);
+    const positionsByVertexArray=new Map();
     for(const [order,L] of nodes.entries()){
-      if(!isLayer(L)||L.visible===false||(role(L)==='vectors'&&ctx.showVectors===false))continue;
-      try{const m=meshFor(L),c=geometry(m),s=style(L),positions=new Float32Array(m.vertices.length*3);
-        m.vertices.forEach((p,i)=>{positions[i*3]=p[0]-ctx.OX;positions[i*3+1]=(p[2]-ctx.zmnG)*ctx.VE;positions[i*3+2]=-(p[1]-ctx.OY);});
+      if(!drawable(L)||(role(L)==='vectors'&&ctx.showVectors===false))continue;
+      try{const m=meshFor(L),c=geometry(m),s=style(L);
+        let positions=positionsByVertexArray.get(m.vertices);
+        if(!positions){
+          positions=new Float32Array(m.vertices.length*3);
+          m.vertices.forEach((p,i)=>{positions[i*3]=p[0]-ctx.OX;positions[i*3+1]=(p[2]-ctx.zmnG)*ctx.VE;positions[i*3+2]=-(p[1]-ctx.OY);});
+          positionsByVertexArray.set(m.vertices,positions);
+        }
         const geom=new T.BufferGeometry();geom.setAttribute('position',new T.BufferAttribute(positions,3));let object;
         if(role(L)==='surface'){
-          geom.setIndex(new T.BufferAttribute(c.triangles.slice(),1));geom.computeVertexNormals();
+          geom.setIndex(new T.BufferAttribute(c.triangles,1));geom.computeVertexNormals();
           // Face normals are evaluated per fragment; shared source vertices stay intact.
           const material=new T.MeshPhongMaterial({flatShading:true,specular:0x000000,shininess:0,
             color:s.color,side:T.DoubleSide,opacity:s.opacity,transparent:s.opacity<1,depthWrite:s.opacity>=1,
             polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1});object=new T.Mesh(geom,material);
         }else{
-          geom.setIndex(new T.BufferAttribute(c.edges.slice(),1));const material=new T.LineBasicMaterial({color:s.color,opacity:s.opacity,
+          geom.setIndex(new T.BufferAttribute(c.edges,1));const material=new T.LineBasicMaterial({color:s.color,opacity:s.opacity,
             transparent:s.opacity<1,linewidth:s.weight,depthWrite:false});object=new T.LineSegments(geom,material);
         }
         object.visible=s.opacity>0&&(role(L)!=='vectors'||s.weight>0);object.name=L.name;

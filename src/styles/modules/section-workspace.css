@@ -26,6 +26,7 @@ body.alagis3.gm-sections-view #propDock{display:none!important}
 #gmSectionWorkspace .gsec-icon:hover:enabled{border-color:var(--blue)}
 #gmSectionWorkspace .gsec-icon:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
 #gmSectionWorkspace .gsec-icon[aria-pressed=true],#gmSectionWorkspace #gsecInterpret[aria-expanded=true]{background:#1679b0;color:white}
+#gmSectionWorkspace #gsecViewCopy:not(:disabled){background:var(--amber);color:#1a1206}
 #gmSectionWorkspace .gsec-icon:disabled{opacity:.43;cursor:default}
 .gsec-icon svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 .gsec-icon :is(.terra,.via,.accent){fill:#eeb667}.gsec-icon :is(.no,.historico,.soft){fill:#8dbdd1}.gsec-icon .lixeira{fill:#b9cfdb}

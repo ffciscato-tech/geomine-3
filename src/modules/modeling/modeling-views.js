@@ -3,23 +3,26 @@
    Entra pelo mesmo ponto das malhas geológicas (GeoMineGeology.meshViews). */
 (function(root){
 'use strict';
-const api=root.GeoMineGeology=root.GeoMineGeology||{},B=root.GeoMineBlockModel,base=api.meshViews,cache=new WeakMap(),revs=new WeakMap(),MAX_FACES=700000;
+const api=root.GeoMineGeology=root.GeoMineGeology||{},B=root.GeoMineBlockModel,base=api.meshViews,cache=new WeakMap(),revs=new WeakMap();
 const isBlocks=L=>L?._geology?.kind==='block-model';
 const modelOf=L=>(S.geology?.modeling?.blocks||[]).find(m=>m.id===L._geology.modelId)||null;
 const opacity=L=>{const o=Number(L.sym?.opacity);return Number.isFinite(o)?Math.max(0,Math.min(1,o)):1;};
 const rgb=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16));
-function touch(m){revs.set(m,(revs.get(m)||0)+1);}
+function touch(m){window.GeoMineGeology?.sectionSourceChanged?.(m);
+revs.set(m,(revs.get(m)||0)+1);}
 /* Cores e olhos das classes são os da camada: valem também quando mudados na árvore. */
-function classes(m){const L=(S.layers||[]).find(l=>isBlocks(l)&&l._geology.modelId===m.id),s=L?.sym;return s&&s.field===m.colorBy?(s.mode==='cat'?s.cats:s.mode==='grad'?s.classes:null)||[]:[];}
+function classes(m,L){const s=L?.sym;return s&&s.field===m.colorBy?(s.mode==='cat'?s.cats:s.mode==='grad'?s.classes:null)||[]:[];}
 function data(m){
-  const own=classes(m),rev=(revs.get(m)||0)+'|'+own.map(c=>c.color+(c.vis===false?'-':'')).join();let c=cache.get(m);
+  const L=(S.layers||[]).find(l=>isBlocks(l)&&l._geology.modelId===m.id);
+  const base=L?.sym?.color||L?.color||B.DEFAULT,own=classes(m,L);
+  const rev=(revs.get(m)||0)+'|'+base+'|'+own.map(c=>c.color+(c.vis===false?'-':'')).join();let c=cache.get(m);
   if(!c||c.rev!==rev){
-    const s=B.shown(m),q=m.palette[m.colorBy],w=m.vals[m.colorBy];
-    if(q&&w&&own.some(c=>c.vis===false))for(let l=0;l<s.on.length;l++)if(s.on[l]&&own[B.slot(q,w[l])]?.vis===false){s.on[l]=0;s.count--;}
+    const s=B.shown(m),q=m.palette[m.colorBy],read=B.reader(m,m.colorBy);
+    if(q&&read&&own.some(c=>c.vis===false))for(let l=0;l<s.on.length;l++)if(s.on[l]&&own[B.slot(q,read(l))]?.vis===false){s.on[l]=0;s.count--;}
     const b={i0:m.nx,i1:-1,j0:m.ny,j1:-1,k0:m.nz,k1:-1};
     for(let k=0,l=0;k<m.nz;k++)for(let j=0;j<m.ny;j++)for(let i=0;i<m.nx;i++,l++)if(s.on[l]){if(i<b.i0)b.i0=i;if(i>b.i1)b.i1=i;if(j<b.j0)b.j0=j;if(j>b.j1)b.j1=j;if(k<b.k0)b.k0=k;b.k1=k;}
-    const p=m.palette[m.colorBy],v=m.vals[m.colorBy],colors=B.colorsOf(v&&p).map((k,i)=>rgb(/^#[0-9a-f]{6}$/i.test(own[i]?.color||'')?own[i].color:k)),none=rgb(B.DEFAULT);
-    c={rev,...s,box:b,color:i=>v&&p&&Number.isFinite(v[i])?colors[B.slot(p,v[i])]||none:none};cache.set(m,c);
+    const p=m.palette[m.colorBy],colors=B.colorsOf(read&&p).map((k,i)=>rgb(/^#[0-9a-f]{6}$/i.test(own[i]?.color||'')?own[i].color:k)),none=rgb(/^#[0-9a-f]{6}$/i.test(base)?base:B.DEFAULT);
+    c={rev,...s,box:b,color:i=>{const v=read?read(i):NaN;return p&&Number.isFinite(v)?colors[B.slot(p,v)]||none:none;}};cache.set(m,c);
   }
   return c;
 }
@@ -35,20 +38,92 @@ function planImage(m){
   ctx.putImageData(img,0,0);return c.image={canvas,top};
 }
 /* project: coordenada do modelo → pixel do canvas. scale: pixels por pixel de tela (ou mm). */
+const labelNumber1=new Intl.NumberFormat('pt-BR',{maximumFractionDigits:1});
+const labelNumber2=new Intl.NumberFormat('pt-BR',{maximumFractionDigits:2});
+const blockLabelDefaults={field:'',size:11,color:'#101820'};
+
+function labelOptions(m){
+  const o=m.planLabels||{};
+  return {field:typeof o.field==='string'?o.field:'',
+    size:Number.isFinite(o.size)?Math.max(6,Math.min(36,o.size)):blockLabelDefaults.size,
+    color:/^#[0-9a-f]{6}$/i.test(o.color)?o.color:blockLabelDefaults.color};
+}
+function blockLabelText(m,field){
+  if(field==='none')return null;
+  if(field==='name')return ()=>m.name;
+  if(field==='class'){
+    const palette=m.palette[m.colorBy],values=B.reader(m,m.colorBy);
+    if(!palette||!values)return ()=>m.name;
+    const layer=S.layers.find(l=>isBlocks(l)&&l._geology.modelId===m.id);
+    const labels=classes(m,layer).map(c=>root.GeoMineNumberFormat.category(layer,c));
+    return idx=>{const v=values(idx);return Number.isFinite(v)?labels[B.slot(palette,v)]||'':'';};
+  }
+  const attr=field.startsWith('attr:')?field.slice(5):m.colorBy,values=B.reader(m,attr);
+  if(!values)return null;
+  const integer=m.attrs.find(a=>a.name===attr)?.type==='int';
+  return idx=>{
+    const v=values(idx);if(!Number.isFinite(v))return '';
+    return (!integer&&Math.abs(v)<10?labelNumber2:labelNumber1).format(v);
+  };
+}
+// Uma etiqueta cabe na própria célula. O chamador já restringiu a grade à área visível.
+function blockLabelPainter(ctx,m,cell,scale,alpha){
+  const opts=labelOptions(m);
+  if(opts.field==='none'||cell<(opts.field?opts.size+6:46)||alpha<=0)return null;
+  const text=blockLabelText(m,opts.field);
+  if(!text)return null;
+  ctx.globalAlpha=alpha;ctx.font=opts.size*scale+'px Signika, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.lineWidth=3*scale;ctx.strokeStyle='#ffffffcc';ctx.fillStyle=opts.color;
+  return (idx,x,y)=>{
+    const value=text(idx);
+    if(!value||ctx.measureText(value).width>(cell-4)*scale)return;
+    ctx.strokeText(value,x,y);ctx.fillText(value,x,y);
+  };
+}
+function renderBlockLabels(host,layer){
+  const m=modelOf(layer);
+  host.replaceChildren();
+  if(!m)return;
+  host.innerHTML='<div class="lp-cls-ctrl"><div class="gmp-hd"><span class="gmp-t">Rótulos dos blocos</span></div>'+
+    '<label class="field" for="bmLabelBy">Rotular por</label><select id="bmLabelBy"></select>'+
+    '<div class="params2"><label class="field">Cor do texto<input id="bmLabelColor" type="color"></label>'+
+    '<label class="field">Tamanho (px)<input id="bmLabelSize" type="number" min="6" max="36" step="1"></label></div>'+
+    '<div class="hint">Aproxime a vista para ler os rótulos dentro dos blocos.</div></div>';
+  const by=host.querySelector('#bmLabelBy'),color=host.querySelector('#bmLabelColor'),size=host.querySelector('#bmLabelSize');
+  for(const [value,name] of [['','Automático · atributo da cor'],['none','Sem rótulos'],['class','Nome da classe'],['name','Nome do modelo'],
+    ...B.storedFields(m).map(a=>['attr:'+a.value,a.label]),...B.gridFields(m).map(a=>['attr:'+a.value,a.label])])by.add(new Option(name,value));
+  const opts=labelOptions(m);
+  by.value=Array.from(by.options).some(o=>o.value===opts.field)?opts.field:'none';
+  size.value=opts.size;color.value=opts.color;
+  function enable(){size.disabled=color.disabled=by.value==='none';}
+  function update(){
+    if(!S.layers.includes(layer)||modelOf(layer)!==m)return;
+    const n=size.valueAsNumber;
+    if(!Number.isFinite(n)||n<6||n>36){size.value=labelOptions(m).size;return;}
+    m.planLabels={field:by.value,size:n,color:color.value};
+    enable();drawLayer(layer);propRefresh();
+    root.GeoMineSessionAutosave?.markDirty?.('Rótulos do modelo de blocos');
+  }
+  enable();by.onchange=size.onchange=color.onchange=update;
+}
+root.GeoMineBlockLabels={render:renderBlockLabels,painter:blockLabelPainter};
+
 function paint(ctx,m,project,alpha,scale){
   const {canvas,top}=planImage(m),[a,b,c]=corners(m).map(p=>project(p[0],p[1])),ux=[(b[0]-a[0])/m.nx,(b[1]-a[1])/m.nx],uy=[(c[0]-a[0])/m.ny,(c[1]-a[1])/m.ny],W=ctx.canvas.width,H=ctx.canvas.height;
   if(![...a,...b,...c].every(Number.isFinite))throw new Error('Modelo de blocos fora do domínio do mapa; confira o CRS.');
   ctx.save();ctx.globalAlpha=alpha;ctx.imageSmoothingEnabled=false;ctx.setTransform(ux[0],ux[1],-uy[0],-uy[1],c[0],c[1]);ctx.drawImage(canvas,0,0);ctx.setTransform(1,0,0,1,0,0);
   const cell=Math.min(Math.hypot(...ux),Math.hypot(...uy))/scale;
-  if(cell>=7){
+  if(cell>=4.5){
     const det=ux[0]*uy[1]-uy[0]*ux[1],inv=(x,y)=>[((x-a[0])*uy[1]-uy[0]*(y-a[1]))/det,(ux[0]*(y-a[1])-(x-a[0])*ux[1])/det],q=[[0,0],[W,0],[0,H],[W,H]].map(p=>inv(...p)),
       i0=Math.max(0,Math.floor(Math.min(...q.map(p=>p[0])))),i1=Math.min(m.nx-1,Math.floor(Math.max(...q.map(p=>p[0])))),j0=Math.max(0,Math.floor(Math.min(...q.map(p=>p[1])))),j1=Math.min(m.ny-1,Math.floor(Math.max(...q.map(p=>p[1])))),
-      at=(i,j)=>[a[0]+i*ux[0]+j*uy[0],a[1]+i*ux[1]+j*uy[1]],v=m.vals[m.colorBy],attr=m.attrs.find(t=>t.name===m.colorBy),text=v&&cell>=46;
+      at=(i,j)=>[a[0]+i*ux[0]+j*uy[0],a[1]+i*ux[1]+j*uy[1]];
     ctx.globalAlpha=alpha*.55;ctx.strokeStyle='#10202c';ctx.lineWidth=.6*scale;ctx.beginPath();
     for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){if(top[i+j*m.nx]<0)continue;const p=[at(i,j),at(i+1,j),at(i+1,j+1),at(i,j+1)];ctx.moveTo(...p[0]);ctx.lineTo(...p[1]);ctx.lineTo(...p[2]);ctx.lineTo(...p[3]);ctx.closePath();}
     ctx.stroke();
-    if(text){ctx.globalAlpha=1;ctx.font=11*scale+'px Signika, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineWidth=3*scale;ctx.strokeStyle='#ffffffcc';ctx.fillStyle='#101820';
-      for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){const l=top[i+j*m.nx];if(l<0||!Number.isFinite(v[l]))continue;const p=at(i+.5,j+.5),s=v[l].toLocaleString('pt-BR',{maximumFractionDigits:attr?.type==='int'?0:Math.abs(v[l])<10?2:1});ctx.strokeText(s,...p);ctx.fillText(s,...p);}}
+    const label=blockLabelPainter(ctx,m,cell,scale,alpha);
+    if(label)for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){
+      const idx=top[i+j*m.nx];if(idx>=0)label(idx,...at(i+.5,j+.5));
+    }
   }
   ctx.restore();
 }
@@ -74,7 +149,7 @@ function layerBounds(L){
 }
 function extent3D(){
   let e=null;
-  for(const L of S.layers||[]){if(!isBlocks(L)||L.visible===false)continue;const m=modelOf(L);if(!m)continue;const c=data(m);if(!c.count)continue;
+  for(const L of S.layers||[]){if(!isBlocks(L)||!treeNodeShown({o:L})||opacity(L)<=0)continue;const m=modelOf(L);if(!m)continue;const c=data(m);if(!c.count)continue;
     e=e||{xmin:Infinity,ymin:Infinity,zmin:Infinity,xmax:-Infinity,ymax:-Infinity,zmax:-Infinity,n:0,n3:0,n2:0};
     for(const p of corners(m,c.box)){const w=work(m,...p);e.xmin=Math.min(e.xmin,w[0]);e.xmax=Math.max(e.xmax,w[0]);e.ymin=Math.min(e.ymin,w[1]);e.ymax=Math.max(e.ymax,w[1]);}
     e.zmin=Math.min(e.zmin,m.oz+c.box.k0*m.dz);e.zmax=Math.max(e.zmax,m.oz+(c.box.k1+1)*m.dz);e.n+=8;e.n3+=8;}
@@ -83,29 +158,154 @@ function extent3D(){
 /* Cantos de cada face, em ordem que olha para fora do bloco. */
 const FACE=[[[0,0,0],[0,0,1],[0,1,1],[0,1,0]],[[1,0,0],[1,1,0],[1,1,1],[1,0,1]],[[0,0,0],[1,0,0],[1,0,1],[0,0,1]],[[0,1,0],[0,1,1],[1,1,1],[1,1,0]],[[0,0,0],[0,1,0],[1,1,0],[1,0,0]],[[0,0,1],[1,0,1],[1,1,1],[0,1,1]]],
   NORMAL=[[-127,0,0],[127,0,0],[0,0,127],[0,0,-127],[0,-127,0],[0,127,0]];
-function append3D(group,ctx){
-  const T=root.THREE;if(!T||!group)return 0;let count=0;const nodes=typeof stackSync==='function'?stackSync().filter(n=>n.t==='L').map(n=>n.o):(S.layers||[]);
-  for(const [order,L] of nodes.entries()){
-    if(!isBlocks(L)||L.visible===false)continue;const m=modelOf(L),alpha=opacity(L);if(!m||alpha<=0)continue;
-    try{
-      const c=data(m);if(!c.count)continue;const faces=c.faces||(c.faces=B.faces(m,c.on)),n=faces.length/2;
-      if(n>MAX_FACES)throw new Error('são '+n.toLocaleString('pt-BR')+' faces à mostra, demais para o 3D do aparelho. Filtre por teor, restrinja o modelo ou use um corte.');
-      const pos=new Float32Array(n*12),nor=new Int8Array(n*12),col=new Uint8Array(n*12),tri=new Uint32Array(n*6),edge=new Uint32Array(n*8),same=!m.crs||m.crs===S.workCRS,nxy=m.nx*m.ny;
-      for(let f=0;f<n;f++){
-        const l=faces[2*f],s=faces[2*f+1],k=Math.floor(l/nxy),j=Math.floor((l-k*nxy)/m.nx),i=l-k*nxy-j*m.nx,rgbc=c.color(l),o=f*4;
-        for(let q=0;q<4;q++){const v=FACE[s][q],p=(o+q)*3;let x=m.ox+(i+v[0])*m.dx,y=m.oy+(j+v[1])*m.dy;if(!same)[x,y]=work(m,x,y);
-          pos[p]=x-ctx.OX;pos[p+1]=(m.oz+(k+v[2])*m.dz-ctx.zmnG)*ctx.VE;pos[p+2]=-(y-ctx.OY);for(let t=0;t<3;t++){nor[p+t]=NORMAL[s][t];col[p+t]=rgbc[t];}}
-        tri.set([o,o+1,o+2,o,o+2,o+3],f*6);edge.set([o,o+1,o+1,o+2,o+2,o+3,o+3,o],f*8);
+function modelSignature3D(){
+  return (S.layers||[]).filter(L=>isBlocks(L)&&treeNodeShown({o:L})).map(L=>{
+    const m=modelOf(L);
+    return [L.id,m?.id,m&&(revs.get(m)||0),opacity(L),m?.colorBy,m?.view,m?.crs];
+  }).map(JSON.stringify).join('|');
+}
+function shellOf(m,c){
+  if(c.shell)return c.shell;
+  const on=c.on,area=m.nx*m.ny,mask=new Uint8Array(on.length);
+  let count=0,cells=0;
+  for(let k=c.box.k0;k<=c.box.k1;k++)for(let j=c.box.j0;j<=c.box.j1;j++){
+    for(let i=c.box.i0,id=k*area+j*m.nx+i;i<=c.box.i1;i++,id++){
+      if(!on[id])continue;
+      let sides=0;
+      if(i===0||!on[id-1]){sides|=1;count++;}
+      if(i===m.nx-1||!on[id+1]){sides|=2;count++;}
+      if(j===0||!on[id-m.nx]){sides|=4;count++;}
+      if(j===m.ny-1||!on[id+m.nx]){sides|=8;count++;}
+      if(k===0||!on[id-area]){sides|=16;count++;}
+      if(k===m.nz-1||!on[id+area]){sides|=32;count++;}
+      if(sides){mask[id]=sides;cells++;}
+    }
+  }
+  return c.shell={mask,count,cells};
+}
+function blockMaterial(T,alpha){
+  return new T.MeshPhongMaterial({vertexColors:true,specular:0,shininess:0,side:T.DoubleSide,
+    transparent:alpha<1,opacity:alpha,depthWrite:alpha>=1,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1});
+}
+function projectGrid(m){
+  if(!m.crs||m.crs===S.workCRS)return (i,j)=>[m.ox+i*m.dx,m.oy+j*m.dy];
+  const project=proj4(m.crs,S.workCRS);
+  return (i,j)=>{
+    const xy=project.forward([m.ox+i*m.dx,m.oy+j*m.dy]);
+    if(!xy.every(Number.isFinite))throw new Error('A grade está fora da área do CRS do projeto.');
+    return xy;
+  };
+}
+function blockObject(object,L,m,order,style){
+  object.name=L.name;object.userData={layerId:L.id,blockModelId:m.id,blockDrawStyle:style};
+  object.renderOrder=order;
+  return object;
+}
+// Malhas pequenas mantêm arestas e índices de 16 bits, aceitos também em WebGL 1.
+function blockFaceMeshes(T,m,c,shell,L,ctx,order,xy){
+  const objects=[],batch=16380,nxy=m.nx*m.ny,alpha=opacity(L);
+  let id=0,side=0;
+  for(let offset=0;offset<shell.count;offset+=batch){
+    const n=Math.min(batch,shell.count-offset),pos=new Float32Array(n*12),nor=new Int8Array(n*12),col=new Uint8Array(n*12);
+    const tri=new Uint16Array(n*6),edge=new Uint16Array(n*8);
+    for(let f=0;f<n;f++){
+      while(!(shell.mask[id]&(1<<side))){if(!shell.mask[id]||++side===6){id++;side=0;}}
+      const k=Math.floor(id/nxy),i=id%m.nx,j=Math.floor(id/m.nx)%m.ny,rgb=c.color(id),o=f*4;
+      for(let q=0;q<4;q++){
+        const v=FACE[side][q],p=(o+q)*3,[x,y]=xy(i+v[0],j+v[1]);
+        pos[p]=x-ctx.OX;pos[p+1]=(m.oz+(k+v[2])*m.dz-ctx.zmnG)*ctx.VE;pos[p+2]=ctx.OY-y;
+        col.set(rgb,p);nor.set(NORMAL[side],p);
       }
-      const geom=new T.BufferGeometry(),position=new T.BufferAttribute(pos,3);geom.setAttribute('position',position);geom.setAttribute('normal',new T.BufferAttribute(nor,3,true));geom.setAttribute('color',new T.BufferAttribute(col,3,true));geom.setIndex(new T.BufferAttribute(tri,1));
-      const mesh=new T.Mesh(geom,new T.MeshPhongMaterial({vertexColors:true,specular:0,shininess:0,side:T.DoubleSide,transparent:alpha<1,opacity:alpha,depthWrite:alpha>=1,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1}));
-      mesh.name=L.name;mesh.userData={layerId:L.id,blockModelId:m.id};mesh.renderOrder=nodes.length-order;group.add(mesh);count++;
-      if(n<=220000){const g=new T.BufferGeometry();g.setAttribute('position',position);g.setIndex(new T.BufferAttribute(edge,1));const lines=new T.LineSegments(g,new T.LineBasicMaterial({color:0x10202c,transparent:true,opacity:.38*alpha,depthWrite:false}));lines.userData={layerId:L.id,blockModelId:m.id};lines.renderOrder=mesh.renderOrder;group.add(lines);}
-      L._meshRenderError=null;
+      tri.set([o,o+1,o+2,o,o+2,o+3],f*6);edge.set([o,o+1,o+1,o+2,o+2,o+3,o+3,o],f*8);
+      if(++side===6){side=0;id++;}
+    }
+    const geom=new T.BufferGeometry(),position=new T.BufferAttribute(pos,3);
+    geom.setAttribute('position',position);geom.setAttribute('normal',new T.BufferAttribute(nor,3,true));
+    geom.setAttribute('color',new T.BufferAttribute(col,3,true));geom.setIndex(new T.BufferAttribute(tri,1));
+    objects.push(blockObject(new T.Mesh(geom,blockMaterial(T,alpha)),L,m,order,'faces'));
+    const wire=new T.BufferGeometry();
+    wire.setAttribute('position',position);wire.setIndex(new T.BufferAttribute(edge,1));
+    const ink=new T.LineBasicMaterial({color:0x10202c,transparent:true,opacity:.38*alpha,depthWrite:false});
+    objects.push(blockObject(new T.LineSegments(wire,ink),L,m,order,'edges'));
+  }
+  return objects;
+}
+// Cada instância representa uma célula da casca. O shader elimina as faces internas pela máscara.
+function instancedSurface(T,m,c,shell,L,ctx,order,xy){
+  const native=!m.crs||m.crs===S.workCRS,shape=new T.InstancedBufferGeometry(),area=m.nx*m.ny;
+  const corners=[],normals=[],bits=[],index=[];
+  for(let s=0;s<6;s++){
+    for(const v of FACE[s]){corners.push(...v);normals.push(...NORMAL[s]);bits.push(1<<s);}
+    const o=4*s;index.push(o,o+1,o+2,o,o+2,o+3);
+  }
+  shape.setAttribute('position',new T.Float32BufferAttribute(corners,3));
+  shape.setAttribute('normal',new T.Int8BufferAttribute(normals,3,true));shape.setAttribute('sideBit',new T.Float32BufferAttribute(bits,1));
+  shape.setIndex(index);
+  const n=shell.cells,ids=new Float32Array(n),masks=new Uint8Array(n),colors=new Uint8Array(3*n);
+  // No mesmo CRS o índice basta; nas outras projeções mantenha as quatro quinas XY reais.
+  const bottom=native?null:new Float32Array(n*4),top=native?null:new Float32Array(n*4);
+  for(let id=0,e=0;id<shell.mask.length;id++)if(shell.mask[id]){
+    ids[e]=id;masks[e]=shell.mask[id];colors.set(c.color(id),3*e);
+    if(!native){
+      const i=id%m.nx,j=Math.floor(id/m.nx)%m.ny;
+      for(const [row,dj] of [[bottom,0],[top,1]]){
+        const a=xy(i,j+dj),b=xy(i+1,j+dj);
+        row.set([a[0]-ctx.OX,ctx.OY-a[1],b[0]-ctx.OX,ctx.OY-b[1]],e*4);
+      }
+    }
+    e++;
+  }
+  shape.setAttribute('cellId',new T.InstancedBufferAttribute(ids,1));
+  shape.setAttribute('openSides',new T.InstancedBufferAttribute(masks,1));
+  shape.setAttribute('color',new T.InstancedBufferAttribute(colors,3,true));shape.instanceCount=n;
+  if(!native){
+    shape.setAttribute('southCorners',new T.InstancedBufferAttribute(bottom,4));shape.setAttribute('northCorners',new T.InstancedBufferAttribute(top,4));
+  }
+  const material=blockMaterial(T,opacity(L));
+  material.customProgramCacheKey=()=>native?'gmBlockSurfaceLocal':'gmBlockSurfaceProjected';
+  material.onBeforeCompile=shader=>{
+    shader.uniforms.gmGrid={value:new T.Vector2(m.nx,area)};
+    shader.uniforms.gmOrigin={value:new T.Vector3(m.ox-ctx.OX,(m.oz-ctx.zmnG)*ctx.VE,ctx.OY-m.oy)};
+    shader.uniforms.gmStep={value:new T.Vector3(m.dx,m.dz*ctx.VE,-m.dy)};
+    shader.vertexShader='attribute float cellId, openSides, sideBit;\nuniform vec2 gmGrid;\nuniform vec3 gmOrigin, gmStep;\n'+
+      (native?'':'attribute vec4 southCorners, northCorners;\n')+shader.vertexShader;
+    shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`
+      float bank=floor(cellId/gmGrid.y);
+      float idXY=cellId-bank*gmGrid.y;
+      float j=floor(idXY/gmGrid.x);
+      float i=idXY-j*gmGrid.x;
+      ${native?'vec2 mapXY=gmOrigin.xz+(vec2(i,j)+position.xy)*gmStep.xz;':
+        'vec4 edge=mix(southCorners,northCorners,position.y); vec2 mapXY=mix(edge.xy,edge.zw,position.x);'}
+      vec3 transformed=vec3(mapXY.x,gmOrigin.y+(bank+position.z)*gmStep.y,mapXY.y);
+      if(mod(floor(openSides/sideBit),2.0)<0.5)transformed=vec3(0.0);
+    `);
+  };
+  const mesh=blockObject(new T.Mesh(shape,material),L,m,order,'instanced');
+  // A geometria compartilhada mede só um bloco; a moldura do modelo já foi calculada na cena.
+  mesh.frustumCulled=false;
+  return mesh;
+}
+function append3D(group,ctx){
+  const T=root.THREE;if(!T||!group)return 0;
+  const nodes=typeof stackSync==='function'?stackSync().filter(n=>n.t==='L').map(n=>n.o):(S.layers||[]);
+  let count=0;
+  for(const [order,L] of nodes.entries()){
+    if(!isBlocks(L)||!treeNodeShown({o:L})||opacity(L)<=0)continue;
+    const m=modelOf(L);if(!m)continue;
+    try{
+      const c=data(m);if(!c.count)continue;
+      const shell=shellOf(m,c),priority=nodes.length-order,xy=projectGrid(m);
+      const ren=typeof V3!=='undefined'&&V3.ren;
+      const instancing=T.InstancedBufferGeometry&&(!ren||ren.capabilities.isWebGL2||ren.extensions.has('ANGLE_instanced_arrays'));
+      const objects=shell.count>130000&&instancing?[instancedSurface(T,m,c,shell,L,ctx,priority,xy)]:
+        blockFaceMeshes(T,m,c,shell,L,ctx,priority,xy);
+      for(const o of objects)group.add(o);
+      count++;L._meshRenderError=null;
     }catch(e){report(L,e);toast(L.name+': '+(e.message||e));}
   }
   return count;
 }
+
 /* Trajetória dos furos no 3D: a boca já é desenhada como ponto da camada; aqui entra o traço até o
    fundo, com a cor da camada. */
 /* A faixa mantém espessura em pixels mesmo quando o furo e o MDT estão afastados da câmera. */
@@ -186,5 +386,32 @@ function merge(a,b){if(!a||!b)return a||b;const e={...a,n:a.n+b.n,n3:a.n3+b.n3,n
 api.meshViews={...base,
   isLayer:L=>isBlocks(L)||base.isLayer(L),info:L=>isBlocks(L)?info(L):base.info(L),drawLayer2D:L=>isBlocks(L)?drawLayer2D(L):base.drawLayer2D(L),layerBounds:L=>isBlocks(L)?layerBounds(L):base.layerBounds(L),
   extent3D:holes=>{const e=merge(base.extent3D(),extent3D());return holes?merge(e,holesExtent()):e;},append3D:(g,c)=>base.append3D(g,c)+append3D(g,c)+appendHoles(g,c),renderLayout:(L,c)=>isBlocks(L)?renderLayout(L,c):base.renderLayout(L,c)};
-api.blockViews={isLayer:isBlocks,modelOf,touch,data,inLayout};
+/* A Cava compartilha a projeção em planta e o cache do 2D. Apenas o sistema
+   de coordenadas e a transformação em pixels mudam entre os dois mapas. */
+function cavaLayer(L,crs){
+  if(!isBlocks(L)||!treeNodeShown({o:L}))return null;
+  const m=modelOf(L),alpha=opacity(L);
+  if(!m||alpha<=0)return null;
+  const visible=data(m);
+  if(!visible.count)return null;
+  const from=m.crs||S.workCRS;
+  const xy=from===crs?(x,y)=>[x,y]:(x,y)=>reproj(from,crs,x,y);
+  const points=corners(m,visible.box).map(([x,y])=>xy(x,y));
+  if(!points.every(p=>p.every(Number.isFinite)))return null;
+  const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
+  return {layerId:L.id,name:L.name,bounds:[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)],
+    drawBlocks(ctx,toScreen,dpr){
+      ctx.save();
+      try{
+        paint(ctx,m,(x,y)=>{
+          const p=toScreen(...xy(x,y));
+          return [p[0]*dpr,p[1]*dpr];
+        },alpha,dpr);
+        L._meshRenderError=null;
+      }catch(error){report(L,error);}
+      finally{ctx.restore();}
+    }};
+}
+
+api.blockViews={isLayer:isBlocks,modelOf,touch,data,inLayout,cavaLayer,signature3D:modelSignature3D};
 })(window);

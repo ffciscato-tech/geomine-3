@@ -10,13 +10,13 @@
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const validColor=c=>/^#[0-9a-f]{6}$/i.test(c||'')?c:'#48aaa2';
   function store(){const state=api.state();if(!Array.isArray(state.meshes))state.meshes=[];return state.meshes;}
-  function views(m){return (S.layers||[]).filter(l=>l._geology?.kind==='surpac-mesh'&&l._geology.meshId===m.id);}
+  function views(m){return (S.layers||[]).filter(l=>l._geology?.kind==='surpac-mesh'&&String(l._geology.meshId)===String(m.id));}
   function proxy(m){const ls=views(m);return ls.find(l=>l._geology.meshRole==='surface')||ls[0];}
   function list(){return store().filter(m=>proxy(m)).map(m=>{
     const ls=views(m),surface=ls.find(l=>l._geology.meshRole==='surface');
     return {...m,color:validColor(surface?.color||m.color),visible:ls.some(l=>l.visible!==false)};
   });}
-  function raw(id){return store().find(m=>m.id===String(id)&&proxy(m));}
+  function raw(id){return store().find(m=>String(m.id)===String(id)&&proxy(m));}
   function metricCRS(code){
     if(!code||typeof proj4!=='function')throw new Error('Selecione um sistema de coordenadas projetado conhecido, em metros.');
     let p;try{p=new proj4.Proj(code);}catch(_){throw new Error('Sistema de coordenadas desconhecido: '+code);}
@@ -26,15 +26,16 @@
   }
   function getWorkMesh(id){
     const m=raw(id);if(!m)throw new Error('Superfície/ sólido não encontrado no projeto: '+id);
-    const source=metricCRS(m.crs),target=metricCRS(S.workCRS),ls=views(m),surface=ls.find(l=>l._geology.meshRole==='surface');
+    const ls=views(m),surface=ls.find(l=>l._geology.meshRole==='surface');
+    const source=metricCRS(m.crs||m.source?.crs||surface?.crs||ls[0]?.crs),target=metricCRS(S.workCRS);
     let cache=projected.get(m);
-    if(!cache||cache.target!==target){
+    if(!cache||cache.source!==source||cache.target!==target||cache.original!==m.vertices){
       const vertices=source===target?m.vertices:m.vertices.map(p=>{
         const xy=proj4(source,target,[p[0],p[1]]);
         if(!xy.every(Number.isFinite))throw new Error('Falha ao transformar a malha para o CRS do projeto.');
         return [xy[0],xy[1],p[2]];
       });
-      cache={target,vertices};projected.set(m,cache);
+      cache={source,target,original:m.vertices,vertices};projected.set(m,cache);
     }
     return {...m,vertices:cache.vertices,crs:target,color:validColor(surface?.color||m.color),visible:ls.some(l=>l.visible!==false)};
   }
@@ -301,7 +302,7 @@
         const row=document.createElement('div');row.className='gm-mesh-row'+(item.id===selectedId?' selected':'');row.dataset.mesh=item.id;
         const t=item.topology,closed=!!(t&&(t.closedSolid??t.closed));
         const ls=views(item),surface=ls.find(l=>l._geology.meshRole==='surface'),vectors=ls.find(l=>l._geology.meshRole==='vectors'),l=proxy(item);
-        row.innerHTML='<div class="gm-mesh-row-top"><input type="color" data-color aria-label="Cor da superfície" value="'+validColor(item.color)+'"><input type="text" data-name aria-label="Nome da superfície ou sólido" maxlength="160" value="'+esc(item.name)+'"></div><div class="gm-mesh-roles">'+[['surface',surface,closed?'Sólido':'Superfície'],['vectors',vectors,'Vetores (arestas)']].map(([role,layer,label])=>'<label><input type="checkbox" data-role="'+role+'"'+(layer?.visible!==false&&layer?' checked':'')+(layer?'':' disabled')+'> '+label+(layer?'':' — camada removida')+'</label>').join('')+'</div><small>'+esc(closed?'Sólido fechado':'Superfície / malha aberta')+' · '+item.vertices.length.toLocaleString('pt-BR')+' vértices · '+item.faces.length.toLocaleString('pt-BR')+' triângulos · '+esc(item.crs)+'<br>Cotas: '+item.bounds.min[2].toLocaleString('pt-BR')+' a '+item.bounds.max[2].toLocaleString('pt-BR')+' m</small><label>Opacidade da superfície <input data-opacity type="range" min="0" max="100" step="1" value="'+Math.round((surface?.sym?.opacity??1)*100)+'"'+(surface?'':' disabled')+'></label><div class="gm-mesh-buttons"><button class="mini" data-zoom>Localizar no mapa</button><button class="mini" data-preview>Ver malha 3D</button><button class="mini" data-remove>Remover objeto</button></div>';
+        row.innerHTML='<div class="gm-mesh-row-top"><input type="color" data-color aria-label="Cor da superfície" value="'+validColor(item.color)+'"><input type="text" data-name aria-label="Nome da superfície ou sólido" maxlength="160" value="'+esc(item.name)+'"></div><div class="gm-mesh-roles">'+[['surface',surface,closed?'Sólido':'Superfície'],['vectors',vectors,'Vetores (arestas)']].map(([role,layer,label])=>'<label><input type="checkbox" data-role="'+role+'"'+(layer?.visible!==false&&layer?' checked':'')+(layer?'':' disabled')+'> '+label+(layer?'':' — camada removida')+'</label>').join('')+'</div><small>'+esc(closed?'Sólido fechado':'Superfície / malha aberta')+' · '+item.vertices.length.toLocaleString('pt-BR')+' vértices · '+item.faces.length.toLocaleString('pt-BR')+' triângulos · '+esc(item.crs)+'<br>Cotas: '+item.bounds.min[2].toLocaleString('pt-BR')+' a '+item.bounds.max[2].toLocaleString('pt-BR')+' m</small><label>Opacidade da superfície <input data-opacity type="range" min="0" max="100" step="1" value="'+Math.round((surface?.sym?.opacity??1)*100)+'"'+(surface?'':' disabled')+'></label><div class="gm-mesh-buttons"><button class="mini" data-zoom>Localizar no mapa</button><button class="mini" data-scene>Ver no 3D</button><button class="mini" data-preview>Prévia da malha</button><button class="mini" data-remove>Remover objeto</button></div>';
         row.querySelector('.gm-mesh-row-top').insertAdjacentHTML('afterbegin','<span class="gm-mesh-name-label">Nome da camada / corpo</span>');
         row.querySelector('.gm-mesh-row-top').insertAdjacentHTML('beforeend','<button class="mini" data-rename>Renomear</button>');
         const applyName=()=>{try{row.querySelector('[data-name]').value=rename(item.id,row.querySelector('[data-name]').value);setStatus('Nome atualizado nas camadas de superfície e vetores.');}catch(e){setStatus(e.message,true);}};
@@ -314,6 +315,7 @@
         row.querySelector('[data-opacity]').onchange=e=>{if(surface){surface.sym.opacity=Number(e.target.value)/100;layerStyleChanged(surface,['opacity']);drawLayer(surface);refresh();}};
         row.querySelector('[data-zoom]').onclick=()=>{close();switchView('map');fitLayer(l);};
         row.querySelector('[data-remove]').onclick=()=>{if(busy)return;ls.forEach(v=>deleteVectorLayer(v));disposePreview?.();disposePreview=null;refresh();render();};
+        row.querySelector('[data-scene]').onclick=()=>{close();v3VerCamadaGeologica(surface||vectors);};
         row.querySelector('[data-preview]').onclick=()=>{disposePreview?.();try{disposePreview=preview(item.id,root.querySelector('#gmMeshViewer'));}catch(e){setStatus(e.message,true);}};
         box.appendChild(row);
       }

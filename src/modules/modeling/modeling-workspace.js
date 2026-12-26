@@ -21,16 +21,128 @@ function attempt(fn){try{return fn();}catch(e){console.warn('Modelagem:',e);note
 function download(blob,name){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);}
 const text=(t,name)=>{download(new Blob([t],{type:'text/csv;charset=utf-8'}),name);note('Arquivo gerado: '+name,'ok');};
 const slug=t=>String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'')||'geomine';
+// Os intervalos são preparados em memória. Só a conclusão da estimativa grava
+// a amostragem utilizada e os novos valores no modelo de destino.
+let assayContext=null;
+function estimationSamples(){
+  const samples=state().composites,ctx=assayContext;
+  return ctx&&ctx.project===S.geology&&!samples.includes(ctx.sample)?[...samples,ctx.sample]:samples;
+}
+function prepareAssay(layer,model,option){
+  const from=layer.crs||S.workCRS,to=model.crs||S.workCRS;
+  let crs;
+  try{crs=new proj4.Proj(to);}catch(e){throw new Error('O CRS do modelo não foi reconhecido.');}
+  if(crs.projName==='longlat'||(crs.to_meter&&Math.abs(crs.to_meter-1)>1e-8)||
+    (crs.units&&!['m','meter','meters','metre','metres'].includes(crs.units))){
+    throw new Error('Os raios de busca usam metros. Escolha uma grade com coordenadas projetadas em metros para estimar este teor.');
+  }
+  let transform=null;
+  if(from!==to){
+    try{transform=proj4(from,to);}catch(e){throw new Error('Confira os sistemas de coordenadas da campanha e do modelo.');}
+  }
+  const holes=layer.features.map((f,i)=>({
+    id:holeName(f,i),tables:f.boreholeTables||[],
+    trace:(f.boreholeTrace||[]).map(p=>{
+      if(!transform)return p;
+      const [x,y]=transform.forward([p.x,p.y]);
+      if(!Number.isFinite(x)||!Number.isFinite(y))throw new Error('Uma trajetória não pôde ser convertida para o CRS do modelo.');
+      return {...p,x,y};
+    })
+  }));
+  const c=C.composite(holes,{table:option.table,columns:[option.column],length:0,coverage:0,ignoreNegative:false});
+  if(!c.rows.length)throw new Error('Esta campanha não tem intervalos numéricos com trajetória para '+option.column+'.');
+  C.measure(c);
+  c.source={kind:'boreholes',layers:[layer.name],layerIds:[String(layer.id)],table:option.table,
+    column:option.column,length:0,coverage:0,lithology:[]};
+  c.crs=to;
+  const samples=state().composites;
+  const existing=samples.find(v=>v.crs===to&&v.source?.column===option.column&&v.source.table===option.table&&
+    v.source.layerIds?.length===1&&v.source.layerIds[0]===String(layer.id)&&v.source.length===0&&
+    v.rows.length===c.rows.length&&v.rows.every((row,i)=>row.length===c.rows[i].length&&row.every((x,k)=>x===c.rows[i][k])));
+  if(existing)return existing;
+  const title='Intervalos · '+option.column+' · '+layer.name;
+  c.id=uid('CP');c.name=title;
+  for(let i=2;samples.some(v=>v.name===c.name);i++)c.name=title+' ('+i+')';
+  return c;
+}
+function estimateFrom(L,value){
+  const m=graphicModel(L);
+  const choice=readGraphics(L).attributeOptions.find(o=>o.value===value&&o.requiresEstimate);
+  if(!choice)throw new Error('Este ensaio já não está disponível. Abra novamente a lista de atributos.');
+  if(panel&&$('kgCancel')?.hidden===false)throw new Error('Há uma estimativa em andamento. Aguarde a conclusão ou cancele-a.');
+  const layer=S.layers.find(l=>String(l.id)===String(choice.layerId));
+  if(!layer)throw new Error('A campanha de sondagem já não está no projeto.');
+  const sample=prepareAssay(layer,m,choice);
+  assayContext={project:S.geology,model:m,layer,proxy:L,sample};
+  open('est',{modelId:m.id,assay:true});
+  $('gsComp').value=sample.id;geostat.refreshVars();
+  $('gsVar').value=String(sample.cols.indexOf(choice.column));
+  show('est');
+  if($('kgMethod').value==='ok'&&!geostat.hasModel())$('kgMethod').value='idw';
+  if($('kgR1').dataset.guess)for(const id of ['kgR1','kgR2','kgR3'])$(id).value='';
+  methodFields();suggestRadii();geostat.refreshEstimate();
+  const base=outName();let out=base;
+  for(let n=2;m.attrs.some(a=>a.name===out);n++)out=base+'_'+n;
+  $('kgOut').value=$('kgOut').dataset.auto=out;
+  note('Intervalos originais de '+layer.name+' · '+choice.column+' · '+fmt(sample.n)+' amostras. Confira o método e os raios de busca antes de estimar.');
+}
+function commitAssay(m,k){
+  const ctx=assayContext;
+  if(!ctx||ctx.project!==S.geology||ctx.model!==m||ctx.sample.name!==k.layer)return;
+  if(!state().composites.includes(ctx.sample))state().composites.push(ctx.sample);
+  const attr=m.attrs.find(a=>a.name===k.out);
+  if(attr)attr.source={kind:'estimate',campaign:ctx.layer.name,layerId:ctx.layer.id,table:ctx.sample.source.table,
+    variable:k.variable,compositeId:ctx.sample.id,method:k.params.method};
+}
+function recordBlockEstimate(m,k,samples,restore=false){
+  if(!k?.out||!k.variable)return;
+  const field=m.attrs.find(a=>a.name===k.out);
+  if(!field||(restore&&field.source?.variable))return;
+  const sample=samples.find(c=>k.compositeId!=null?String(c.id)===String(k.compositeId):c.name===k.layer);
+  const src=sample?.source||{},source={kind:'estimate',variable:k.variable,method:k.params?.method||'',compositeId:sample?.id};
+  if(src.table)source.table=src.table;
+  if(src.layers?.length)source.campaign=src.layers.join(', ');
+  else if(k.layer)source.campaign=k.layer;
+  if(src.layerIds?.length===1)source.layerId=src.layerIds[0];
+  field.source=source;
+}
+function restoreBlockEstimate(s,k){
+  if(!k?.out||!k.variable)return;
+  // Projetos antigos mantinham uma única última execução para o projeto todo.
+  // Só associá-la à grade quando a identificação for inequívoca.
+  const matches=s.blocks.filter(m=>k.modelId!=null?String(m.id)===String(k.modelId):
+    B.total(m)===k.total&&ArrayBuffer.isView(m.vals[k.out]));
+  if(matches.length===1)recordBlockEstimate(matches[0],k,s.composites,true);
+}
+
+function assayReturnButton(ctl,m){
+  const ctx=assayContext;
+  if(!ctx||ctx.model!==m||ctx.project!==S.geology)return;
+  const b=document.createElement('button');
+  b.type='button';b.className='ghost';b.id='gmbBackGraphics';b.textContent='Voltar às propriedades gráficas';
+  b.onclick=()=>{close();if(S.layers.includes(ctx.proxy))openLayerProps(ctx.proxy);};
+  ctl.append(b);
+}
+
 const geostat=root.GeoMineModelGeostat({
+  estimateDomainMask,
   panel:ensure,note,download,changed:dirty,slug:()=>slug(S.currentProjectName||S.projectMeta?.name||'geomine'),
   tab(tab){
     body.sai();
     $('gmModelPark').append($('gmModelEst'));const ctl=$('gsCtl'),view=$('gsView');ctl.onclick=ctl.oninput=null;ctl.replaceChildren();view.replaceChildren();ctl.scrollTop=view.scrollTop=0;
     panel.querySelectorAll('[data-tab]').forEach(b=>{const on=b.dataset.tab===tab;b.setAttribute('aria-selected',on);if(on)b.scrollIntoView({block:'nearest',inline:'nearest'});});
+    const title=ui.blockProperties&&tab==='blocks'&&!ui.newBlock&&active()?'Propriedades do modelo de blocos':'Modelagem geológica';
+    panel.setAttribute('aria-label',title);
+    panel.querySelector('.gmm-box>header>strong').textContent=title==='Modelagem geológica'?title:title+' · '+active().name;
     panel.dataset.tab=tab;$('gmModelPick').hidden=['comp','body','blocks','res'].includes(tab);note('');geostat.setModel(active());
   },
   empty(ctl,view){view.innerHTML='<div class="gmm-empty"><b>Nenhum compósito ainda.</b><p>Regularize as análises dos furos na aba Compósitos. A estatística, o variograma e a estimativa partem dele.</p><button class="btn" id="gmModelGoComp">Ir para Compósitos</button></div>';$('gmModelGoComp').onclick=()=>show('comp');},
-  estimated(m,k){m.colorBy=k.out;delete m.palette[k.out];ensurePalette(m);sync(m,true);dirty();if(panel?.dataset.tab==='est')estimateView($('gsView'));},
+  fromGraphicPicker(m,sample){return assayContext?.model===m&&assayContext.sample===sample;},
+  assaySourceCurrent(m,sample){
+    const c=assayContext;
+    return !c||c.sample!==sample||(c.project===S.geology&&c.model===m&&S.layers.includes(c.layer)&&S.layers.includes(c.proxy));
+  },
+  estimated(m,k){commitAssay(m,k);recordBlockEstimate(m,k,state().composites);m.colorBy=k.out;delete m.palette[k.out];ensurePalette(m);sync(m,true,true);dirty();if(panel?.dataset.tab==='est')estimateView($('gsView'));},
   resources:()=>resources&&resources.model===active()?.id?resources:null,
   tabs:{comp:tabComposites,body:(ctl,view)=>body.painel(ctl,view),blocks:tabBlocks,est:tabEstimate,res:tabResources}
 });
@@ -50,10 +162,19 @@ function ensure(){
   $('gsComp').onchange=()=>{geostat.refreshVars();show(panel.dataset.tab);};$('gsVar').onchange=()=>show(panel.dataset.tab);$('gsNoNeg').onchange=()=>show(panel.dataset.tab);
   bindEstimate();geostat.restoreForm();return panel;
 }
-function show(tab){attempt(()=>{ensure();geostat.setComposites(state().composites);geostat.show(tab||'comp');});}
+function show(tab){attempt(()=>{ensure();geostat.setComposites(estimationSamples());geostat.show(tab||'comp');});}
 function open(tab,options={}){
-  const s=state();if(options.modelId)s.activeBlock=options.modelId;
-  returnFocus=document.activeElement;ensure();geostat.setComposites(s.composites);geostat.setModel(active());geostat.refresh();panel.classList.add('on');document.body.classList.add('gm-modeling-open');
+  if(!options.assay&&$('kgCancel')?.hidden!==false)assayContext=null;
+  const s=state();
+  if(options.layerProperties||options.modelId){
+    const model=s.blocks.find(item=>item.id===options.modelId);
+    if(!model){toast('Os dados deste modelo de blocos estão indisponíveis no projeto.');return;}
+    readBlockLegend(model);
+    s.activeBlock=model.id;
+    ui.newBlock=false;
+  }
+  ui.blockProperties=!!options.layerProperties;
+  returnFocus=document.activeElement;ensure();geostat.setComposites(estimationSamples());geostat.setModel(active());geostat.refresh();panel.classList.add('on');document.body.classList.add('gm-modeling-open');
   show(tab||(s.composites.length?'stat':'comp'));panel.focus({preventScroll:true});
 }
 function close(){body.sai();panel?.classList.remove('on');document.body.classList.remove('gm-modeling-open');returnFocus?.focus?.({preventScroll:true});}
@@ -137,16 +258,199 @@ function compositeLayer(c){
 }
 /* ------------------------------------------------------- modelo de blocos -- */
 const layerOf=m=>(S.layers||[]).find(L=>L._geology?.kind==='block-model'&&L._geology.modelId===m.id)||null;
-function ensurePalette(m){if(m.colorBy&&m.vals[m.colorBy]&&!m.palette[m.colorBy])m.palette[m.colorBy]=B.palette(m,m.colorBy);}
+function ensurePalette(m){if(m.colorBy&&B.reader(m,m.colorBy)&&!m.palette[m.colorBy])m.palette[m.colorBy]=B.palette(m,m.colorBy);}
 /* Leva cores, faixas e nome para a camada da árvore; create cria a camada que faltar. */
-function sync(m,create){
-  ensurePalette(m);geo().blockViews.touch(m);let L=layerOf(m);
-  if(!L){if(!create)return null;L=addLayer({name:m.name,gtype:'polygon',crs:m.crs,color:B.DEFAULT,fields:[],features:[],src:{name:'Modelagem geológica'}});L._geology={schemaVersion:2,kind:'block-model',family:'modelo',modelId:m.id};L.locked=true;L.groupId=groupId();}
-  const p=m.vals[m.colorBy]&&m.palette[m.colorBy],s=L.sym=L.sym||{},old=s.field===m.colorBy?(s.mode==='cat'?s.cats:s.classes)||[]:[],seen=i=>old[i]?.vis===false?{vis:false}:{};
-  s.opacity=Number.isFinite(+s.opacity)?+s.opacity:1;s.fill=1;s.field=p?m.colorBy:'';s.cats=[];s.classes=[];s.mode='single';L.fields=p?[{name:m.colorBy,type:'N',length:20,decimal:4}]:[];
-  if(p?.mode==='cat'){s.mode='cat';s.cats=p.items.map((c,i)=>({value:c.value,label:c.label,color:c.color,...seen(i)}));}
-  else if(p){s.mode='grad';s.classes=p.colors.map((color,i)=>({min:p.breaks[i],max:p.breaks[i+1],color,...seen(i)}));}
-  drawLayer(L);refreshUI();if(typeof mina3DAuto==='function')mina3DAuto(false);return L;
+// A paleta de cada atributo conserva as escolhas quando a camada muda de classificação.
+function readBlockLegend(m){
+  const sym=layerOf(m)?.sym;
+  const p=sym?.field && m.palette[sym.field];
+  if(!p)return;
+  if(p.mode==='cat' && sym.mode==='cat'){
+    const byValue=new Map((sym.cats||[]).map(c=>[c.value,c]));
+    for(const item of p.items){
+      const c=byValue.get(item.value);
+      if(c){
+        if(c.color)item.color=c.color;
+        item.vis=c.vis!==false;
+      }
+    }
+  }else if(p.mode==='num' && sym.mode==='grad'){
+    p.visible=p.visible||[];
+    for(let i=0;i<p.colors.length;i++){
+      const band=(sym.classes||[]).find(c=>c.min===p.breaks[i]&&c.max===p.breaks[i+1]);
+      if(band){
+        if(band.color)p.colors[i]=band.color;
+        p.visible[i]=band.vis!==false;
+      }
+    }
+  }
+}
+function sync(m,create,paletteChanged=false){
+  refreshGradeDomain(m);
+  if(!paletteChanged)readBlockLegend(m);
+  ensurePalette(m);
+  geo().blockViews.touch(m);
+  let L=layerOf(m);
+  if(!L){
+    if(!create)return null;
+    L=addLayer({name:m.name,gtype:'polygon',crs:m.crs,color:B.DEFAULT,fields:[],features:[],src:{name:'Modelagem geológica'}});
+    L._geology={schemaVersion:2,kind:'block-model',family:'modelo',modelId:m.id};
+    L.locked=true;
+    L.groupId=groupId();
+  }
+  const p=B.reader(m,m.colorBy)&&m.palette[m.colorBy],s=L.sym=L.sym||{};
+  const old=s.field===m.colorBy?(s.mode==='cat'?s.cats:s.classes)||[]:[];
+  s.opacity=Number.isFinite(+s.opacity)?+s.opacity:1;
+  s.fill=1;
+  s.field=p?m.colorBy:'';
+  s.cats=[];
+  s.classes=[];
+  s.mode='single';
+  L.fields=p?[{name:m.colorBy,type:'N',length:20,decimal:4}]:[];
+  if(p?.mode==='cat'){
+    s.mode='cat';
+    s.cats=p.items.map(c=>({
+      value:c.value,label:c.alias||c.label,color:c.color,
+      vis:c.vis??(old.find(o=>o.value===c.value)?.vis!==false)
+    }));
+  }else if(p){
+    s.mode='grad';
+    s.classes=p.colors.map((color,i)=>({
+      min:p.breaks[i],max:p.breaks[i+1],color,label:p.labels?.[i]||'',
+      vis:p.visible?.[i]??(old.find(o=>o.min===p.breaks[i]&&o.max===p.breaks[i+1])?.vis!==false)
+    }));
+  }
+  drawLayer(L);
+  refreshUI();
+  if(typeof mina3DAuto==='function')mina3DAuto(false);
+  return L;
+}
+
+function graphicModel(L){
+  if(!geo().blockViews.isLayer(L)||!(S.layers||[]).includes(L))throw new Error('Selecione uma camada de modelo de blocos.');
+  const m=geo().blockViews.modelOf(L);
+  if(!m)throw new Error('O modelo de blocos desta camada não está disponível.');
+  return m;
+}
+const assaySchemas=new WeakMap();
+function campaignAssays(L){
+  const cached=assaySchemas.get(L);
+  if(cached&&cached.features===L.features&&cached.length===L.features.length)return cached.tables;
+  const holes=L.features.map(f=>({tables:(f.boreholeTables||[]).filter(t=>t.role==='assay')}));
+  const tables=C.tables(holes);
+  assaySchemas.set(L,{features:L.features,length:L.features.length,tables});
+  return tables;
+}
+// Um campo disponível para desenhar tem prioridade sobre criar outra estimativa do mesmo teor.
+function gradeKey(name,unit){
+  const parts=String(name||'').trim().toLowerCase().normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g,'')
+    .match(/^(.+?)(?:[\s_([]*(%|pct|percent|ppm|ppb|g\/t|mg\/kg)[\s)\]]*)?$/);
+  const normalizeUnit=u=>/^(pct|percent)$/.test(u)?'%':u;
+  return {key:parts?parts[1].replace(/[^a-z0-9]+/g,''):'',unit:normalizeUnit(String(unit||parts?.[2]||'').trim().toLowerCase())};
+}
+function gradeMatches(field,col){
+  const a=gradeKey(field.variable,field.unit),b=gradeKey(col.name,col.unit);
+  return a.key&&a.key===b.key&&(!b.unit||a.unit===b.unit);
+}
+function blockAttributeOptions(m){
+  let horizontal='m';
+  try{
+    const crs=new proj4.Proj(m.crs||S.workCRS);
+    if(crs.projName==='longlat')horizontal='°';
+    else if(crs.units&&crs.units!=='meters')horizontal=crs.units;
+  }catch(_){horizontal='';}
+  const fields=B.storedFields(m);
+  const options=fields.map(a=>({...a,group:'Modelo',requiresEstimate:false}));
+  for(const a of B.gridFields(m))options.push({value:a.value,label:a.label,group:'Geometria',unit:a.key==='k'?'':a.key==='z'?'m':horizontal,
+    description:a.description,requiresEstimate:false});
+  for(const L of boreholeLayers()){
+    for(const table of campaignAssays(L))for(const col of table.numeric){
+      if(/^(ano|year|sampleid|sample_id|id.?amostra|amostra|sample)$/i.test(col.name))continue;
+      if(fields.some(a=>a.kind==='value'&&gradeMatches(a,col)))continue;
+      const name=B.variableName(col.name);
+      const hasClass=fields.some(a=>a.kind==='class'&&gradeMatches(a,col));
+      options.push({value:'assay:'+JSON.stringify([String(L.id),table.name,col.name]),label:name,group:'Sondagens',unit:col.unit||'',
+        description:(hasClass?'Há classificação, sem teor por bloco. ':'Sem teor gravado por bloco. ')+L.name+' · '+table.name+'.',
+        campaign:L.name,layerId:String(L.id),table:table.name,column:col.name,requiresEstimate:true});
+    }
+  }
+  return options;
+}
+
+function readGraphics(L){
+  const m=graphicModel(L),s=L.sym||{},cat=s.mode==='cat';
+  const entries=(cat?s.cats:s.mode==='grad'?s.classes:[])||[];
+  return {
+    name:L.name,attribute:m.colorBy||'',attributes:m.attrs.map(a=>a.name),attributeLabel:B.fieldLabel(m,m.colorBy),get attributeOptions(){return blockAttributeOptions(m);},mode:s.mode||'single',
+    color:s.color||L.color||B.DEFAULT,opacity:Number.isFinite(s.opacity)?s.opacity:1,
+    classes:entries.map((c,index)=>({
+      index,range:root.GeoMineNumberFormat.category(L,{...c,label:''}),
+      label:root.GeoMineNumberFormat.category(L,c),color:c.color,visible:c.vis!==false
+    })),
+    view:{...m.view}
+  };
+}
+function graphicsFilter(current,changes){
+  const v={...current};
+  for(const k of ['min','max','x0','x1','y0','y1','z0','z1','level']){
+    if(!Object.prototype.hasOwnProperty.call(changes,k))continue;
+    const text=String(changes[k]??'').trim().replace(',','.');
+    if(text!==''&&!Number.isFinite(Number(text)))throw new Error('Informe um número válido para o filtro.');
+    v[k]=text===''?'':Number(text);
+  }
+  for(const [lo,hi,caption] of [['min','max','atributo'],['x0','x1','eixo X'],['y0','y1','eixo Y'],['z0','z1','eixo Z']]){
+    if(v[lo]!=null&&v[hi]!=null&&v[lo]!==''&&v[hi]!==''&&Number(v[lo])>Number(v[hi])){
+      throw new Error('O mínimo do '+caption+' deve ser menor ou igual ao máximo.');
+    }
+  }
+  return v;
+}
+function setGraphics(L,patch){
+  const m=graphicModel(L);
+  const has=k=>Object.prototype.hasOwnProperty.call(patch,k);
+  const attribute=has('attribute')?String(patch.attribute??''):m.colorBy||'';
+  if(attribute&&!B.reader(m,attribute))throw new Error('Atributo do modelo indisponível.');
+  const name=has('name')?String(patch.name??'').trim():L.name;
+  if(has('name')&&!name)throw new Error('Informe um nome para a camada.');
+  const color=has('color')?String(patch.color).trim().toLowerCase():undefined;
+  if(has('color')&&!/^#[0-9a-f]{6}$/.test(color))throw new Error('Informe uma cor válida.');
+  const opacity=has('opacity')?Number(patch.opacity):undefined;
+  if(has('opacity')&&(!Number.isFinite(opacity)||opacity<0||opacity>1))throw new Error('A opacidade deve estar entre 0 e 100%.');
+  const changed=attribute!==(m.colorBy||'');
+  const view=graphicsFilter(changed?{...m.view,min:'',max:''}:m.view,patch.view||{});
+  const p=attribute && (m.palette[attribute]||B.palette(m,attribute));
+  const i=patch.classIndex;
+  if(has('classIndex')&&(!Number.isInteger(i)||i<0||!p||i>=(p.mode==='cat'?p.items.length:p.colors.length))){
+    throw new Error('Selecione uma classe do modelo.');
+  }
+
+  readBlockLegend(m);
+  if(p)m.palette[attribute]=p;
+  m.colorBy=attribute;
+  m.view=view;
+  if(has('name'))m.name=L.name=name;
+  const s=L.sym=L.sym||{};
+  if(has('opacity'))s.opacity=opacity;
+  if(has('classIndex')){
+    const label=has('label')?String(patch.label??'').trim():undefined;
+    if(p.mode==='cat'){
+      const item=p.items[i];
+      if(label!==undefined)item.alias=label;
+      if(color)item.color=color;
+      if(has('visible'))item.vis=!!patch.visible;
+    }else{
+      if(label!==undefined)(p.labels||=[])[i]=label;
+      if(color)p.colors[i]=color;
+      if(has('visible'))(p.visible||=[])[i]=!!patch.visible;
+    }
+  }else if(color){
+    s.stroke=s.color=L.color=color;
+  }
+  sync(m,false,true);
+  if(typeof layoutSeVisivel==='function')layoutSeVisivel();
+  dirty();
+  return readGraphics(L);
 }
 const closedMeshes=()=>(S.geology?.meshes||[]).filter(m=>(m.topology?.closedSolid??m.topology?.closed)===true&&geo().meshes.views?.(m)?.length!==0);
 const openMeshes=()=>{const closed=closedMeshes();return (S.geology?.meshes||[]).filter(m=>!closed.includes(m)&&geo().meshes.views?.(m)?.length!==0);};      // malha tirada das camadas não aparece nas listas
@@ -155,6 +459,275 @@ const terrains=()=>(S.rasters||[]).filter(r=>r.d&&root.GeoMineChannelDEM?.isElev
 const solids=()=>(S.solidos||[]).filter(s=>root.GeoMineSolidAttributes?.usable(s));
 const polygons=()=>(S.layers||[]).filter(L=>L.gtype==='polygon'&&L.features?.length&&!L._geology?.meshRole);
 function sources(){return [...terrains().map(r=>({key:'R:'+r.id,type:'surface',name:r.name})),...openMeshes().map(m=>({key:'M:'+m.id,type:'surface',name:m.name})),...closedMeshes().map(m=>({key:'M:'+m.id,type:'solid',name:m.name})),...solids().map(s=>({key:'V:'+s.id,type:'solid',name:s.nome})),...polygons().map(L=>({key:'L:'+L.id,type:'polygon',name:L.name}))];}
+const countsByMask=new WeakMap();
+function domainCount(m){
+  if(!m.mask)return B.total(m);
+  let count=countsByMask.get(m.mask);
+  if(count==null){count=m.mask.reduce((n,v)=>n+(v?1:0),0);countsByMask.set(m.mask,count);}
+  return count;
+}
+function constraintState(L){
+  const m=graphicModel(L),domain=m.blockDomain||{},options=sources().filter(o=>o.type!=='polygon');
+  const surfaces=options.filter(o=>o.type==='surface').map(o=>({value:o.key,label:o.name}));
+  const solids=options.filter(o=>o.type==='solid').map(o=>({value:o.key,label:o.name}));
+  const warnings=[...(domain.warnings||[])];
+  for(const key of ['lower','upper','solid']){
+    const value=domain[key],list=key==='solid'?solids:surfaces;
+    if(!value||list.some(a=>a.value===value))continue;
+    const name=domain.names?.[key]||value;
+    list.push({value,label:name,missing:true});
+    warnings.push('Origem indisponível: '+name+'. O recorte gravado continua aplicado.');
+  }
+  const grade=domainAttributeState(m,domain,warnings);
+  if(grade.rules.length&&!domainCount(m)&&!warnings.some(w=>w.startsWith('Nenhum centro')))warnings.push('Nenhum bloco atende a todas as restrições.');
+  return {...grade,surfaces,solids,lower:domain.lower||'',upper:domain.upper||'',solid:domain.solid||'',total:B.total(m),
+    eligible:domainCount(m),other:(m.restrictions||[]).map(r=>r.name),warnings};
+}
+function modelTransform(from,to){
+  if(from===to)return p=>p;
+  let t;
+  try{t=proj4(from,to);}catch(_){throw new Error('Não foi possível converter a geometria de '+from+' para '+to+'.');}
+  return p=>{
+    const xy=t.forward([p[0],p[1]]);
+    if(!xy.every(Number.isFinite))throw new Error('A fonte está fora da área do sistema de coordenadas do modelo.');
+    return [xy[0],xy[1],p[2]];
+  };
+}
+function domainMesh(m,id){
+  const mesh=geo().meshes.getWorkMesh(id),from=mesh.crs||S.workCRS,to=m.crs||S.workCRS;
+  if(from===to)return mesh;
+  const at=modelTransform(from,to);
+  return {...mesh,vertices:mesh.vertices.map(at),crs:to};
+}
+function domainSurface(m,key){
+  const id=key.slice(2);
+  if(key.startsWith('R:')){
+    const r=terrains().find(r=>String(r.id)===id);
+    if(!r)throw new Error('A superfície selecionada não está disponível.');
+    const sample=geo().blockRasterSampler(r,m.crs||S.workCRS);
+    return (x,y)=>sample(x,y);
+  }
+  const mesh=domainMesh(m,id),hits=B.surfaceColumns(m,mesh,true);
+  const values=new Float64Array(m.nx*m.ny).fill(NaN);
+  for(const [column,list] of hits)for(const z of list)if(!Number.isFinite(values[column])||z>values[column])values[column]=z;
+  return (_x,_y,column)=>values[column];
+}
+function domainSolid(m,key){
+  const name=key.slice(2),lattice={x0:m.ox,y0:m.oy,sx:m.dx,sy:m.dy,nx:m.nx,ny:m.ny,centerHeights:true};
+  let shape;
+  if(key.startsWith('M:')){
+    const mesh=domainMesh(m,name);
+    shape={triangles:emit=>{for(const f of mesh.faces)emit(mesh.vertices[f[0]],mesh.vertices[f[1]],mesh.vertices[f[2]]);}};
+  }else{
+    const s=solids().find(s=>String(s.id)===name);
+    shape=s&&root.GeoMineSolidAttributes.shape(s);
+    if(!shape)throw new Error('A geometria do corpo não está disponível.');
+    const from=s.crs||S.workCRS,to=m.crs||S.workCRS;
+    if(from!==to){
+      const source=shape,project=modelTransform(from,to);
+      shape={triangles:emit=>{
+        if(source.boxes){
+          for(const b of source.boxes){
+            const at=(i,j,k)=>project([b.x+(i-.5)*b.dx,b.y+(j-.5)*b.dy,b.z+(k-.5)*b.dz]);
+            // A projeção muda apenas XY; paredes verticais não cruzam esta varredura.
+            for(const k of [0,1]){
+              const a=at(0,0,k),b0=at(1,0,k),c=at(1,1,k),d=at(0,1,k);emit(a,b0,c);emit(a,c,d);
+            }
+          }
+        }else source.triangles((a,b,c)=>emit(project(a),project(b),project(c)));
+      }};
+    }
+  }
+  return root.GeoMineSolidAttributesCore.columns(shape,lattice);
+}
+function domainMask(m,selection,baseMask){
+  const choices=sources(),names={};
+  for(const key of ['lower','upper','solid']){
+    const value=selection[key];
+    if(!value)continue;
+    const choice=choices.find(c=>c.key===value&&c.type===(key==='solid'?'solid':'surface'));
+    if(!choice)throw new Error('A fonte selecionada não está disponível. Escolha outra fonte ou remova a restrição.');
+    names[key]=choice.name;
+  }
+  if((!selection.lower)!==(!selection.upper))throw new Error('Escolha as superfícies inferior e superior.');
+  if(selection.lower&&selection.lower===selection.upper)throw new Error('Escolha duas superfícies diferentes.');
+  const low=selection.lower&&domainSurface(m,selection.lower),high=selection.upper&&domainSurface(m,selection.upper);
+  const body=selection.solid&&domainSolid(m,selection.solid),mask=new Uint8Array(B.total(m)),area=m.nx*m.ny;
+  let count=0,missing=0,inverted=0,validPair=0,odd=0;
+  const tol=Math.max(1e-8,m.dz*1e-8);
+  for(let j=0;j<m.ny;j++)for(let i=0;i<m.nx;i++){
+    const column=i+j*m.nx,x=m.ox+(i+.5)*m.dx,y=m.oy+(j+.5)*m.dy;
+    const a=low?low(x,y,column):-Infinity,b=high?high(x,y,column):Infinity;
+    if(low&&(!Number.isFinite(a)||!Number.isFinite(b))){missing++;continue;}
+    if(a>b+tol){inverted++;continue;}
+    validPair++;
+    let first=Math.max(0,Math.ceil((a-m.oz-tol)/m.dz-.5));
+    const last=Math.min(m.nz-1,Math.floor((b-m.oz+tol)/m.dz-.5));
+    if(first>last)continue;
+    const put=(from,to)=>{for(let k=from;k<=to;k++){const id=column+area*k;if((!baseMask||baseMask[id])&&!mask[id]){mask[id]=1;count++;}}};
+    if(!body){put(first,last);continue;}
+    const end=body.start[column+1];
+    if((end-body.start[column])%2){odd++;continue;}
+    for(let p=body.start[column];p+1<end;p+=2){
+      const begin=Math.max(first,Math.ceil((body.z[p]-m.oz-tol)/m.dz-.5));
+      const finish=Math.min(last,Math.floor((body.z[p+1]-m.oz+tol)/m.dz-.5));
+      if(begin<=finish)put(begin,finish);
+    }
+  }
+  if(low&&!validPair&&inverted)throw new Error('A superfície inferior está acima da superior em toda a área com dados.');
+  const warnings=[];
+  if(missing)warnings.push(fmt(missing)+(missing===1?' coluna fora das superfícies ou sem cota.':' colunas fora das superfícies ou sem cota.'));
+  if(inverted)warnings.push(fmt(inverted)+' colunas com superfícies invertidas foram excluídas.');
+  if(odd)warnings.push(fmt(odd)+' colunas sem intervalo fechado no corpo foram excluídas.');
+  if(!count)warnings.push('Nenhum centro de bloco atende às restrições.');
+  countsByMask.set(mask,count);
+  return {mask,names,warnings};
+}
+const activeGradeDomains=new WeakMap();
+function thresholdNumber(raw){
+  if(typeof raw==='number'&&Number.isFinite(raw))return raw;
+  if(typeof raw!=='string')throw new Error('Informe um limite numérico.');
+  const text=raw.trim();
+  let normalized=text;
+  if(text.includes(',')){
+    if(!/^[+-]?(?:\d+|\d{1,3}(?:\.\d{3})+)?[,]\d+(?:e[+-]?\d+)?$/i.test(text))throw new Error('Limite numérico inválido.');
+    normalized=text.replace(/\./g,'').replace(',','.');
+  }else if(!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text))throw new Error('Informe um limite numérico.');
+  const n=Number(normalized);
+  if(!Number.isFinite(n))throw new Error('Limite numérico inválido.');
+  return n;
+}
+function ruleField(m,name){
+  return typeof name==='string'&&Object.prototype.hasOwnProperty.call(m.vals,name)&&m.attrs.some(a=>a.name===name)&&B.reader(m,name);
+}
+function normalizeGradeRules(m,rows){
+  if(!Array.isArray(rows))throw new Error('Lista de regras de atributos inválida.');
+  return rows.map(row=>{
+    const attribute=String(row?.attribute||''),op=row?.op;
+    if(!ruleField(m,attribute))throw new Error('Escolha um atributo numérico gravado no modelo'+(attribute?' (“'+attribute+'” está indisponível).':'.'));
+    if(!['>','>=','<','<=','=','between'].includes(op))throw new Error('Escolha o operador da regra.');
+    const rule={attribute,op,value:thresholdNumber(row.value)};
+    if(op==='between'){
+      rule.max=thresholdNumber(row.max);
+      if(rule.max<rule.value)throw new Error('O máximo do intervalo deve ser maior ou igual ao mínimo.');
+    }
+    return rule;
+  });
+}
+function domainAttributeState(m,domain,warnings){
+  const attributes=B.storedFields(m).map(a=>({value:a.value,label:a.label,unit:a.unit||''}));
+  const rules=(Array.isArray(domain.rules)?domain.rules:[]).map(r=>({...r}));
+  const known=new Set(attributes.map(a=>a.value));
+  for(const rule of rules){
+    if(known.has(rule.attribute))continue;
+    const missing=!ruleField(m,rule.attribute);
+    attributes.push({value:rule.attribute,label:B.fieldLabel(m,rule.attribute),unit:'',missing});
+    if(missing)warnings.push('Atributo indisponível: '+rule.attribute+'. O último recorte gravado continua aplicado.');
+    known.add(rule.attribute);
+  }
+  return {attributes,rules};
+}
+function gradePredicate(m,rule){
+  const at=m.attrs.find(a=>a.name===rule.attribute),read=B.reader(m,rule.attribute);
+  const stored=m.vals[rule.attribute];
+  // O limiar deve ter a mesma precisão do teor. Evita que um Float32 de 40,2 passe por > 40,2.
+  const precision=stored instanceof Float32Array?Math.fround:Number;
+  const lo=precision(rule.value),hi=precision(rule.max);
+  const missing=new Set();
+  for(const meta of [at,at?.source]){
+    if(!meta)continue;
+    for(const name of ['noData','nodata','noDataValue','nodataValue','_nd','_FillValue','missingValue','missing_value']){
+      const v=meta[name];
+      if(v==null||String(v).trim()==='')continue;
+      try{missing.add(precision(thresholdNumber(v)));}catch(_){/* Metadado não numérico. */}
+    }
+  }
+  const tests={'>':v=>v>lo,'>=':v=>v>=lo,'<':v=>v<lo,'<=':v=>v<=lo,'=':v=>v===lo,'between':v=>v>=lo&&v<=hi};
+  const check=tests[rule.op];
+  return i=>{const v=read(i);return Number.isFinite(v)&&!missing.has(v)&&check(v);};
+}
+function filterByGrade(m,rules,basis){
+  if(!rules.length)return basis;
+  const predicates=rules.map(r=>gradePredicate(m,r)),n=B.total(m),mask=new Uint8Array(n);
+  let count=0;
+  for(let i=0;i<n;i++){
+    if(basis&&!basis[i])continue;
+    let pass=true;
+    for(const test of predicates)if(!test(i)){pass=false;break;}
+    if(pass){mask[i]=1;count++;}
+  }
+  countsByMask.set(mask,count);
+  return mask;
+}
+function storedSpatialMask(m,domain){
+  if(!domain.lower&&!domain.upper&&!domain.solid)return B.decodeMask(domain.baseMask,B.total(m));
+  if(!domain.rules?.length||typeof domain.spatialMask!=='string')return m.mask;
+  return B.decodeMask(domain.spatialMask,B.total(m));
+}
+function rememberGradeDomain(m){
+  const d=m.blockDomain;
+  if(d?.rules?.length)activeGradeDomains.set(m,{domain:d,mask:m.mask,refs:d.rules.map(r=>m.vals[r.attribute])});
+  else activeGradeDomains.delete(m);
+}
+// Se uma estimativa substitui a coluna, teste todos os blocos elegíveis antes do filtro de teor.
+function refreshGradeDomain(m){
+  const d=m.blockDomain;
+  if(!d?.rules?.length)return;
+  const prev=activeGradeDomains.get(m);
+  if(prev?.domain===d&&prev.mask===m.mask&&d.rules.every((r,i)=>prev.refs[i]===m.vals[r.attribute]))return;
+  if(d.rules.every(r=>ruleField(m,r.attribute)))m.mask=filterByGrade(m,d.rules,storedSpatialMask(m,d));
+  rememberGradeDomain(m);
+}
+function estimateDomainMask(m,p){
+  const d=m.blockDomain;
+  if(!d?.rules?.length)return m.mask;
+  const produced=new Set([p.out]);
+  if(p.extra){
+    for(const key of ['ns','nh','dmin','davg'])produced.add(p.out+'_'+key);
+    if(p.method==='ok')for(const key of ['kv','ke','slope'])produced.add(p.out+'_'+key);
+  }
+  if(p.method==='ok'&&p.cls?.on)produced.add(p.out+'_classe');
+  const other=d.rules.filter(r=>!produced.has(r.attribute));
+  if(other.length===d.rules.length||!other.every(r=>ruleField(m,r.attribute)))return m.mask;
+  return filterByGrade(m,other,storedSpatialMask(m,d));
+}
+function writeDomain(m,selection,baseMask,useSavedRegion=false){
+  const rules=normalizeGradeRules(m,selection.rules||[]);
+  const spatial=Boolean(selection.lower||selection.upper||selection.solid);
+  if(!spatial&&!rules.length){
+    delete m.blockDomain;m.mask=baseMask;rememberGradeDomain(m);return;
+  }
+  let region={mask:baseMask,names:{},warnings:[]};
+  if(spatial)region=useSavedRegion?
+    {mask:storedSpatialMask(m,m.blockDomain),names:m.blockDomain.names||{},warnings:m.blockDomain.warnings||[]}:
+    domainMask(m,selection,baseMask);
+  const mask=filterByGrade(m,rules,region.mask);
+  const saved={lower:selection.lower,upper:selection.upper,solid:selection.solid,baseMask:B.encodeMask(baseMask),
+    names:region.names,warnings:region.warnings};
+  if(rules.length){
+    saved.rules=rules;
+    if(spatial)saved.spatialMask=B.encodeMask(region.mask);
+  }
+  m.blockDomain=saved;m.mask=mask;rememberGradeDomain(m);
+}
+function applyDomain(L,options){
+  const m=graphicModel(L),d=m.blockDomain,selection={},clean=!options||!Object.keys(options).length;
+  for(const k of ['lower','upper','solid'])selection[k]=clean?'':String(options[k]??d?.[k]??'');
+  selection.rules=clean?[]:Object.prototype.hasOwnProperty.call(options,'rules')?options.rules:d?.rules||[];
+  const baseMask=d?B.decodeMask(d.baseMask,B.total(m)):m.mask;
+  const sameSpatial=d&&['lower','upper','solid'].every(k=>(d[k]||'')===selection[k]);
+  let useSavedRegion=false;
+  if(sameSpatial&&(selection.lower||selection.solid)&&JSON.stringify(d.rules||[])!==JSON.stringify(selection.rules)){
+    const available=new Set(sources().map(o=>o.key));
+    useSavedRegion=[selection.lower,selection.upper,selection.solid].some(v=>v&&!available.has(v));
+  }
+  writeDomain(m,selection,baseMask,useSavedRegion);
+  sync(m,false);
+  dirty();
+  if(typeof layoutSeVisivel==='function')layoutSeVisivel();
+  return constraintState(L);
+}
+
 const MODES={surface:[['below','abaixo da superfície'],['above','acima da superfície']],solid:[['in','dentro do sólido'],['out','fora do sólido']],polygon:[['in','dentro do polígono'],['out','fora do polígono']]};
 function polygonRings(L){
   const conv=p=>{const q=reproj(L.crs||S.workCRS,S.workCRS,p[0],p[1]);return [q[0],q[1]];};
@@ -167,7 +740,7 @@ function resolve(r){
   if(r.key[0]==='V'){const s=solids().find(s=>String(s.id)===id)||gone(),mesh=root.GeoMineSolidAttributes.restriction(s);if(!mesh)throw new Error('A geometria do sólido “'+r.name+'” não está disponível. Abra a Visão 3D ou gere o sólido novamente.');return {...r,mesh};}
   const L=(S.layers||[]).find(L=>String(L.id)===id)||gone();return {...r,polygons:polygonRings(L)};
 }
-function applyRestrictions(m,list){const r=B.restrict(m,list.map(resolve));if(!r.active)throw new Error('Nenhum bloco passaria por esta combinação; nada foi alterado.');m.mask=r.mask;m.restrictions=list;note(fmt(r.active)+' de '+fmt(B.total(m))+' blocos passam nas restrições.'+(r.notes.length?' '+r.notes.join('; ')+'.':''),r.notes.length?'warn':'ok');}
+function applyRestrictions(m,list){const r=B.restrict(m,list.map(resolve));if(!r.active)throw new Error('Nenhum bloco passaria por esta combinação; nada foi alterado.');if(m.blockDomain)writeDomain(m,m.blockDomain,r.mask);else m.mask=r.mask;m.restrictions=list;note(fmt(r.active)+' de '+fmt(B.total(m))+' blocos passam nas restrições.'+(r.notes.length?' '+r.notes.join('; ')+'.':''),r.notes.length?'warn':'ok');}
 function extents(){
   const out=state().composites.map(c=>['C:'+c.id,'Compósito · '+c.name,c.bounds]);
   for(const m of closedMeshes().concat(openMeshes())){const b=m.bounds;if(b)out.push(['M:'+m.id,'Malha · '+m.name,{minX:b.min[0],maxX:b.max[0],minY:b.min[1],maxY:b.max[1],minZ:b.min[2],maxZ:b.max[2]}]);}
@@ -189,14 +762,32 @@ function tabBlocks(ctl,view){
   const s=state(),m=active();if(!m||ui.newBlock){blockForm(ctl,m);if(!m)view.innerHTML='<div class="gmm-empty"><b>Modelo de blocos</b><p>O modelo é uma grade regular alinhada ao Norte. Depois de criado, limite-o pela topografia, pela cava, pelo sólido do minério ou por um polígono; os blocos aparecem na planta, no 3D e no Layout.</p></div>';else blockView(view,m);return;}
   const src=sources(),v=m.view;
   ctl.innerHTML=field('Modelo','<select id="gmbModel">'+s.blocks.map(b=>option(b.id,b.name,m.id)).join('')+'</select>')+'<div class="gmm-actions"><button class="ghost" id="gmbNew">Novo</button><button class="ghost" id="gmbRename">Renomear</button><button class="ghost" id="gmbDelete">Excluir</button></div>'+
+    '<form id="gmbRenameForm" hidden>'+field('Nome do modelo','<input id="gmbRenameInput" maxlength="80" type="text" required>')+'<div class="gmm-actions"><button class="btn" id="gmbRenameSave" type="submit">Salvar nome</button><button class="ghost" id="gmbRenameCancel" type="button">Cancelar</button></div></form>'+
     '<h4>Restrições</h4><div id="gmbRestr">'+(m.restrictions.length?m.restrictions.map((r,i)=>'<div class="gmm-restr"><span>'+esc(MODES[r.type].find(q=>q[0]===r.mode)[1])+'<b>'+esc(r.name)+'</b></span><button class="ghost" data-drop="'+i+'" aria-label="Retirar restrição '+esc(r.name)+'">✕</button></div>').join('')+'<button class="ghost" id="gmbAgain" title="Refaz o recorte com as superfícies e sólidos como estão agora">Recalcular</button>':'<div class="note">Nenhuma: todos os blocos estão ativos.</div>')+'</div>'+
     (src.length?field('Acrescentar','<select id="gmbSrc">'+src.map((q,i)=>option(i,({surface:'Superfície · ',solid:'Sólido · ',polygon:'Polígono · '})[q.type]+q.name)).join('')+'</select>')+'<div class="gmm-inline"><select id="gmbMode" aria-label="Lado da restrição"></select><button class="ghost" id="gmbAdd">Aplicar</button></div>':'<div class="note">Para restringir, traga ao projeto um MDT, um sólido ou um polígono.</div>')+
-    '<h4>Exibição</h4>'+field('Cor por','<select id="gmbColor">'+option('','(cor única)',m.colorBy)+m.attrs.map(a=>option(a.name,a.name,m.colorBy)).join('')+'</select>')+'<div class="params2">'+field('Valor mínimo',input('gmbMin',v.min??''))+field('Valor máximo',input('gmbMax',v.max??''))+'</div>'+
+    '<h4>Exibição</h4>'+field('Cor por','<select id="gmbColor">'+option('','(cor única)',m.colorBy)+m.attrs.map(a=>option(a.name,a.name,m.colorBy)).concat(B.gridFields(m).map(a=>option(a.value,a.label,m.colorBy))).join('')+'</select>')+'<div class="params2">'+field('Valor mínimo',input('gmbMin',v.min??''))+field('Valor máximo',input('gmbMax',v.max??''))+'</div>'+
     '<div class="params2">'+field('Planta na cota Z',input('gmbLevel',v.level??'','placeholder="topo"'))+field('Opacidade','<select id="gmbOp">'+[100,75,50,25].map(o=>option(o,o+' %',Math.round((layerOf(m)?.sym?.opacity??1)*100))).join('')+'</select>')+'</div>'+
     '<details'+(['x0','x1','y0','y1','z0','z1'].some(k=>v[k]!=null&&v[k]!=='')?' open':'')+'><summary>Corte (mostrar só um trecho)</summary><div class="params2">'+[['x0','X de'],['x1','X até'],['y0','Y de'],['y1','Y até'],['z0','Z de'],['z1','Z até']].map(q=>field(q[1],input('gmbCut_'+q[0],v[q[0]]??''))).join('')+'</div></details>'+
-    '<div class="gmm-actions"><button class="btn" id="gmbMap">Ver na planta</button><button class="btn" id="gmb3D">Ver em 3D</button></div>';
+    '<div class="gmm-actions">'+(S._view==='cava2'?'<button class="btn" id="gmbCava">Ver na Cava</button>':'<button class="btn" id="gmbMap">Ver na planta</button>')+'<button class="btn" id="gmb3D">Ver em 3D</button></div>';
   $('gmbModel').onchange=e=>{s.activeBlock=e.target.value;show('blocks');};$('gmbNew').onclick=()=>{ui.newBlock=true;show('blocks');};
-  $('gmbRename').onclick=()=>{const n=prompt('Nome do modelo de blocos',m.name)?.trim();if(n){m.name=n.slice(0,80);const L=layerOf(m);if(L)L.name=m.name;refreshUI();dirty();show('blocks');}};
+  const renameForm=$('gmbRenameForm'),nameInput=$('gmbRenameInput');
+  const cancelRename=()=>{renameForm.hidden=true;$('gmbRename').focus();};
+  $('gmbRename').onclick=()=>{
+    renameForm.hidden=false;nameInput.value=m.name;nameInput.focus();nameInput.select();
+  };
+  $('gmbRenameCancel').onclick=cancelRename;
+  renameForm.onkeydown=e=>{
+    if(e.key==='Escape'){e.preventDefault();e.stopPropagation();cancelRename();}
+  };
+  renameForm.onsubmit=e=>{
+    e.preventDefault();
+    const name=nameInput.value.trim();
+    if(!name){nameInput.focus();note('Informe o nome do modelo.','warn');return;}
+    m.name=name;
+    const layer=layerOf(m);
+    if(layer)layer.name=name;
+    refreshUI();dirty();show('blocks');$('gmbRename').focus();
+  };
   $('gmbDelete').onclick=()=>{if(!confirm('Excluir o modelo “'+m.name+'” com '+m.attrs.length+' atributos? A camada sai da árvore. Não há como desfazer.'))return;geostat.cancel();s.blocks.splice(s.blocks.indexOf(m),1);s.activeBlock=null;const L=layerOf(m);if(L){if(L.llayer)map.removeLayer(L.llayer);S.layers=S.layers.filter(l=>l!==L);S.stack=(S.stack||[]).filter(k=>k!=='L:'+L.id);if(S.activeId===L.id)S.activeId=null;refreshUI();if(typeof mina3DAuto==='function')mina3DAuto(false);}dirty();show('blocks');};
   const apply=list=>attempt(()=>{applyRestrictions(m,list);const t=$('gmModelNote').textContent,k=$('gmModelNote').dataset.kind;sync(m);dirty();show('blocks');note(t,k);});
   if(src.length){const modes=()=>{$('gmbMode').innerHTML=MODES[src[+$('gmbSrc').value].type].map(q=>option(q[0],q[1])).join('');};$('gmbSrc').onchange=modes;modes();$('gmbAdd').onclick=()=>{const q=src[+$('gmbSrc').value];apply([...m.restrictions.filter(r=>r.key!==q.key),{...q,mode:$('gmbMode').value}]);};}
@@ -206,15 +797,24 @@ function tabBlocks(ctl,view){
   const bind=(id,key)=>{$(id).onchange=e=>attempt(()=>{const t=e.target.value.trim(),n=num(t);if(t&&!Number.isFinite(n)){e.target.value=m.view[key]??'';throw new Error('Digite um número.');}m.view[key]=t===''?'':n;redraw();});};
   bind('gmbMin','min');bind('gmbMax','max');bind('gmbLevel','level');for(const k of ['x0','x1','y0','y1','z0','z1'])bind('gmbCut_'+k,k);
   $('gmbOp').onchange=e=>{const L=sync(m,true);L.sym.opacity=+e.target.value/100;drawLayer(L);if(typeof mina3DAuto==='function')mina3DAuto(false);dirty();};
-  const go=mode=>{const L=sync(m,true);L.visible=true;refreshUI();close();if(mode==='3d'){switchView('v3d');mina3DAuto(true);}else{switchView('map');drawLayer(L);fitLayer(L);}};
-  $('gmbMap').onclick=()=>go('map');$('gmb3D').onclick=()=>go('3d');blockView(view,m);
+  const go=mode=>{
+    const L=sync(m,true);
+    treeSetDisplayVisibility({t:'L',id:L.id,o:L},true);
+    refreshUI();close();
+    if(mode==='cava2'){zoomArvoreNaCava(layerBounds(L));return;}
+    if(mode==='3d'){switchView('v3d');mina3DAuto(true);return;}
+    switchView('map');drawLayer(L);fitLayer(L);
+  };
+  if($('gmbCava'))$('gmbCava').onclick=()=>go('cava2');
+  if($('gmbMap'))$('gmbMap').onclick=()=>go('map');
+  $('gmb3D').onclick=()=>go('3d');blockView(view,m);
 }
 function blockView(view,m){
   const live=m.mask?m.mask.reduce((a,b)=>a+b,0):B.total(m),c=geo().blockViews.data(m),p=m.palette[m.colorBy],vol=m.dx*m.dy*m.dz;
   view.innerHTML='<article class="gmm-card"><header><b>'+esc(m.name)+'</b><small>'+esc(m.crs||'')+'</small></header><table class="gmm-kv"><tr><td>Bloco</td><td>'+[m.dx,m.dy,m.dz].map(v=>fmt(v,v%1?2:0)).join(' × ')+' m</td></tr><tr><td>Grade</td><td>'+[m.nx,m.ny,m.nz].map(v=>fmt(v)).join(' × ')+' = '+fmt(B.total(m))+' blocos</td></tr><tr><td>Origem (canto SW, base)</td><td>'+[m.ox,m.oy,m.oz].map(v=>fmt(v,2)).join(' · ')+'</td></tr><tr><td>Ativos</td><td>'+fmt(live)+' blocos · '+fmt(live*vol)+' m³</td></tr><tr><td>À mostra</td><td>'+fmt(c.count)+' blocos</td></tr></table></article>'+
     '<article class="gmm-card"><header><b>Atributos</b><small>'+(m.attrs.length||'nenhum')+'</small></header>'+(m.attrs.length?'<div class="gmm-scroll"><table><tr><th>Atributo</th><th>Blocos</th><th>Mínimo</th><th>Média</th><th>Máximo</th><th></th></tr>'+m.attrs.map(a=>{const r=B.range(m,a.name),d=a.dec??3;return '<tr><td>'+esc(a.name)+'</td><td>'+fmt(r.n)+'</td><td>'+fmt(r.n?r.min:NaN,d)+'</td><td>'+fmt(r.mean,d)+'</td><td>'+fmt(r.n?r.max:NaN,d)+'</td><td><button class="ghost" data-attr="'+esc(a.name)+'" aria-label="Excluir atributo '+esc(a.name)+'">✕</button></td></tr>';}).join('')+'</table></div>':'<div class="note">Os atributos nascem na aba Estimativa.</div>')+'<div class="gmm-actions"><button class="ghost" id="gmbCsv">CSV dos blocos</button>'+(m.attrs.length?'':'<button class="btn" id="gmbGoEst">Ir para Estimativa</button>')+'</div></article>'+
-    (p?'<article class="gmm-card"><header><b>Cores · '+esc(m.colorBy)+'</b><small>valem na árvore, na planta, no 3D e no Layout</small></header><div class="gmm-colors">'+(p.mode==='cat'?p.items.map((q,i)=>'<label><input type="color" data-color="'+i+'" value="'+q.color+'"> '+esc(q.label)+'</label>').join(''):p.colors.map((k,i)=>'<div><input type="color" data-color="'+i+'" value="'+k+'" aria-label="Cor da faixa '+(i+1)+'"> '+(i?'<input type="text" inputmode="decimal" data-break="'+i+'" value="'+String(+p.breaks[i].toPrecision(6)).replace('.',',')+'" aria-label="Início da faixa '+(i+1)+'">':'<span>'+fmt(p.breaks[0],3)+'</span>')+' <span>até '+fmt(p.breaks[i+1],3)+'</span></div>').join(''))+'</div>'+(p.mode==='num'?'<div class="gmm-actions"><button class="ghost" data-pal="quantile">Mesma quantidade</button><button class="ghost" data-pal="equal">Intervalos iguais</button></div>':'')+'</article>':'');
-  const done=()=>{sync(m);dirty();blockView(view,m);};
+    (p?'<article class="gmm-card"><header><b>Cores · '+esc(m.colorBy)+'</b><small>Árvore, planta, Cava, 3D e Layout</small></header><div class="gmm-colors">'+(p.mode==='cat'?p.items.map((q,i)=>'<label><input type="color" data-color="'+i+'" value="'+q.color+'"> '+esc(q.label)+'</label>').join(''):p.colors.map((k,i)=>'<div><input type="color" data-color="'+i+'" value="'+k+'" aria-label="Cor da faixa '+(i+1)+'"> '+(i?'<input type="text" inputmode="decimal" data-break="'+i+'" value="'+String(+p.breaks[i].toPrecision(6)).replace('.',',')+'" aria-label="Início da faixa '+(i+1)+'">':'<span>'+fmt(p.breaks[0],3)+'</span>')+' <span>até '+fmt(p.breaks[i+1],3)+'</span></div>').join(''))+'</div>'+(p.mode==='num'?'<div class="gmm-actions"><button class="ghost" data-pal="quantile">Mesma quantidade</button><button class="ghost" data-pal="equal">Intervalos iguais</button></div>':'')+'</article>':'');
+  const done=()=>{sync(m,false,true);dirty();blockView(view,m);};
   $('gmbCsv').onclick=()=>attempt(()=>text(B.csv(m),slug(m.name)+'_blocos.csv'));if($('gmbGoEst'))$('gmbGoEst').onclick=()=>show('est');
   view.querySelectorAll('[data-attr]').forEach(b=>b.onclick=()=>{const n=b.dataset.attr;if(!confirm('Excluir o atributo “'+n+'” do modelo?'))return;m.attrs=m.attrs.filter(a=>a.name!==n);delete m.vals[n];delete m.palette[n];if(m.colorBy===n)m.colorBy=m.attrs[0]?.name||'';sync(m);dirty();show('blocks');});
   view.querySelectorAll('[data-color]').forEach(e=>e.onchange=()=>{const i=+e.dataset.color;if(p.mode==='cat')p.items[i].color=e.value;else p.colors[i]=e.value;done();});
@@ -235,13 +835,13 @@ function estimateForm(){
 }
 /* ID² e vizinho mais próximo não dependem do variograma: sem raios, sugere pela extensão da amostragem. */
 function suggestRadii(){
-  const c=state().composites.find(c=>c.id===$('gsComp').value),b=c?.bounds;if($('kgMethod').value==='ok'||$('kgR1').value||!b)return;
+  const c=estimationSamples().find(c=>c.id===$('gsComp').value),b=c?.bounds;if($('kgMethod').value==='ok'||$('kgR1').value||!b)return;
   const r=v=>String(Math.max(1,Math.round(v))),h=Math.max(b.maxX-b.minX,b.maxY-b.minY)/4;
   $('kgR1').value=$('kgR2').value=r(h);$('kgR3').value=r((b.maxZ-b.minZ)/3||h);$('kgR1').dataset.guess='1';
   note('Raios sugeridos pela extensão da amostragem: '+$('kgR1').value+' / '+$('kgR2').value+' / '+$('kgR3').value+' m. Confira antes de estimar.','warn');
 }
 const PREFIX={ok:'ok_',idw:'id2_',nn:'vmp_'};
-function outName(){const L=state().composites.find(c=>c.id===$('gsComp').value),v=L?.cols[+$('gsVar').value];return PREFIX[$('kgMethod').value]+slug(v||'teor').slice(0,18);}
+function outName(){const L=estimationSamples().find(c=>c.id===$('gsComp').value),v=L?.cols[+$('gsVar').value];return PREFIX[$('kgMethod').value]+slug(v||'teor').slice(0,18);}
 function methodFields(){$('gmModelEst').querySelectorAll('[data-for]').forEach(e=>e.hidden=e.dataset.for!==$('kgMethod').value);}
 function bindEstimate(){
   const auto=()=>{const o=$('kgOut');if(!o.value||o.dataset.auto===o.value){o.value=outName();o.dataset.auto=o.value;}};
@@ -251,10 +851,10 @@ function bindEstimate(){
   $('kgUseModel').onclick=()=>{if(!geostat.hasModel())return note('Ajuste o variograma desta variável primeiro.','warn');const M=geostat.state.model,s=M.st.reduce((a,b)=>b.a1>a.a1?b:a);$('kgR1').value=s.a1.toFixed(0);$('kgR2').value=s.a2.toFixed(0);$('kgR3').value=s.a3.toFixed(0);dirty();};
 }
 function tabEstimate(ctl,view){
-  const s=state(),L=s.composites.find(c=>c.id===$('gsComp').value);if(!L){geostatEmpty(view);return;}
+  const L=estimationSamples().find(c=>c.id===$('gsComp').value);if(!L){geostatEmpty(view);return;}
   const col=+$('gsVar').value;if(col>=0){geostat.state.var=L.cols[col];geostat.useModel(L,col);}
   ctl.append($('gmModelEst'));methodFields();if($('kgR1').value===''&&!geostat.hasModel()){const b=L.bounds,h=Math.round(Math.max(b.maxX-b.minX,b.maxY-b.minY)/3)||50;$('kgR1').placeholder=$('kgR2').placeholder=h;$('kgR3').placeholder=Math.round((b.maxZ-b.minZ)/3)||10;}
-  panel.gmmAuto();geostat.refreshEstimate();estimateView(view);
+  panel.gmmAuto();geostat.refreshEstimate();estimateView(view);assayReturnButton(ctl,active());
 }
 function geostatEmpty(view){view.innerHTML='<div class="gmm-empty"><b>Nenhum compósito ainda.</b><p>A estimativa parte das amostras da aba Compósitos.</p><button class="btn" id="gmModelGoComp">Ir para Compósitos</button></div>';$('gmModelGoComp').onclick=()=>show('comp');}
 function estimateView(view){
@@ -301,15 +901,16 @@ function snapshot(){
 }
 /* Chamado na abertura do projeto (e com null em projeto sem modelagem). */
 function restore(data){
-  body.limpa();close();panel?.remove();panel=null;resources=null;ui={};
+  if(panel)geostat.cancel();assayContext=null;body.limpa();close();panel?.remove();panel=null;resources=null;ui={};
   const s={composites:[],blocks:[],activeBlock:data?.activeBlock||null};
   if(data?.body?.litologias?.length)s.body=data.body;
   for(const c of data?.composites||[])try{s.composites.push(C.measure(c));}catch(e){console.warn('Compósito não pôde ser lido:',e);}
   for(const m of data?.blocks||[])try{s.blocks.push(B.unpack(m));}catch(e){(s.unread=s.unread||[]).push(m);console.warn('Modelo de blocos não pôde ser lido:',e);if(typeof cmdLog==='function')cmdLog('O modelo de blocos “'+(m?.name||'')+'” não pôde ser lido: '+e.message,'warn');}
+  restoreBlockEstimate(s,data?.geostat?.krig);
   geostat.restore(data?.geostat||null);if(data)S.geology.modeling=s;else delete S.geology.modeling;
   geostat.setComposites(s.composites);geostat.setModel(active0(s));
   for(const L of S.layers||[])if(L._geology?.kind==='block-model')try{drawLayer(L);}catch(e){console.warn(e);}
 }
 const active0=s=>s.blocks.find(m=>m.id===s.activeBlock)||s.blocks[0]||null;
-root.GeoMineModeling={open,close,show,snapshot,restore,state,geostat,sync,holesOf,corpo:{calcular:body.calcular,gravar:body.gravar,cancelar:body.cancelar,resultado:body.resultado}};
+root.GeoMineModeling={graphics:{estimateFrom,read:readGraphics,set:setGraphics,constraints:{read:constraintState,apply:applyDomain},invalidateAssays:L=>assaySchemas.delete(L)},open,close,show,snapshot,restore,state,geostat,sync,holesOf,corpo:{calcular:body.calcular,gravar:body.gravar,cancelar:body.cancelar,resultado:body.resultado}};
 })(window);

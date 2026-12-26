@@ -829,6 +829,10 @@ function contextoDasCamadas(){
      ortofoto principal do projeto, o que a árvore põe abaixo dela continua
      por baixo (belowBasemap). */
   const pilha=S.stack||[],posicao=k=>pilha.indexOf(k),imagens=[];
+  for(const L of camadas){
+    const item=window.GeoMineGeology?.blockViews?.cavaLayer(L,atual?.crs||S.workCRS);
+    if(item)imagens.push({pos:posicao('L:'+L.id),item});
+  }
   for(const r of (S.rasters||[])){
     if(r.visible===false)continue;
     if(cava2RasterGerado(r) && r.id!==atual?.mdtId &&

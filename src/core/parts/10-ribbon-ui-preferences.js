@@ -3786,6 +3786,33 @@ function ppImageHTML(I){
     (partes.fonte?ppCardHTML('Arquivo e origem',partes.fonte):'')+
     '<div class="hint" style="margin-top:6px"><button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Opções da ortofoto" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>Estilo, resolução, pasta de trabalho, exportação e CRS: ⚙ da ortofoto na árvore.</span></button></div>';
 }
+function ppBlockProperties(d,L){
+  const views=window.GeoMineGeology?.blockViews;
+  if(!views?.isLayer(L))return false;
+  const model=views.modelOf(L);
+  if(!model){d.innerHTML=ppCardHTML('Modelo de blocos','Carregando a grade…');return true;}
+  const state=window.GeoMineModeling.graphics.read(L),opts=model.planLabels,field=opts?.field||'';
+  const label=field==='class'?'Nome da classe':field==='name'?'Nome do modelo':field==='none'?'Sem rótulos':
+    field.startsWith('attr:')?GeoMineBlockModel.fieldLabel(model,field.slice(5)):state.attributeLabel||'Sem rótulos';
+  const swatch=color=>'<span aria-hidden="true" style="display:inline-block;width:1em;height:1em;vertical-align:-.12em;border:1px solid #81939e;background:'+
+    (/^#[0-9a-f]{6}$/i.test(color)?color:'#768696')+'"></span>';
+  const samples=state.classes.length?state.classes.map(c=>ppMetricLine(esc(c.label),swatch(c.color)+(c.visible?'':' · oculta'))).join(''):
+    ppMetricLine('Cor',swatch(state.color));
+  const symbols=state.classes.length>8?'<details><summary>'+state.classes.length+' classes</summary>'+samples+'</details>':samples;
+  const fmt=n=>n.toLocaleString('pt-BR');
+  const grid=ppMetricLine('Blocos na grade',fmt(GeoMineBlockModel.total(model)))+
+    ppMetricLine('Blocos após filtros',fmt(views.data(model).count))+
+    ppMetricLine('Dimensões da célula', [model.dx,model.dy,model.dz].map(fmt).join(' × ')+' m')+
+    ppMetricLine('CRS',esc(String(L.crs)));
+  d.innerHTML='<label class="field">Propriedades — modelo de blocos</label>'+
+    ppCardHTML(L.name,ppMetricLine('Colorir por',esc(state.attributeLabel||'Cor única'))+symbols+
+      ppMetricLine('Rótulos',esc(label))+ppMetricLine('Opacidade',Math.round(state.opacity*100)+'%')+
+      '<button type="button" class="tbtn" data-bm-properties>Propriedades gráficas</button>')+
+    ppCardHTML('Grade do modelo',grid);
+  d.querySelector('[data-bm-properties]').onclick=()=>openLayerProps(L);
+  return true;
+}
+
 function propRefresh(){
   const d=document.getElementById('propDockContent')||document.getElementById('propDock');if(!d||!acadOn())return;
   window.GeoMineBoxSelection?.sync();
@@ -3804,6 +3831,7 @@ function propRefresh(){
     d.innerHTML='<label class="field">Propriedades</label><div class="hint">Nenhuma camada ativa. <button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Selecionar camada" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>Toque numa camada ou superfície na lista para consultar suas propriedades.</span></button></div>';
     return;
   }
+  if(ppBlockProperties(d,L))return;
   const s=L.sym||{},q=L.attrFilter||{},temFlt=!!(q.enabled!==false&&q.field),nFlt=temFlt?attrFilterCount(L):L.features.length,
     c=labelCfg(L),expr=String(c.expr||'').trim(),rot=expr?'ƒx fórmula':(labelCampos(L).join(', ')||'desligado'),
     cls=s.mode==='grad'?'graduada por '+(s.field||'atributo'):s.mode==='cat'?'categorizada por '+(s.field||'atributo'):'símbolo único',

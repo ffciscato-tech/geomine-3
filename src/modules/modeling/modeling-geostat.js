@@ -880,7 +880,7 @@ root.GeoMineModelGeostat=function(host){
   function kgRun() {
     var m = bmodel; if (!m) { setFileNote('Crie um modelo de blocos primeiro.', 'warn'); return; }
     if (kgJob) return;
-    var C = kgCheck(); if (!C) return; var p = C.p, S = C.S, total = bmTotal(m), mask = p.useRestr ? m.mask : null, mult = p.mult, multi = mult.x > 1 || mult.y > 1 || mult.z > 1;
+    var C = kgCheck(); if (!C) return; var p = C.p, S = C.S, total = bmTotal(m), mask = p.useRestr ? (host.estimateDomainMask?host.estimateDomainMask(m,p):m.mask) : null, domainAtStart=m.blockDomain, maskAtStart=m.mask, mult = p.mult, multi = mult.x > 1 || mult.y > 1 || mult.z > 1;
     /* painéis = múltiplos do bloco, alinhados à grade; sem múltiplos cada bloco é o seu painel. Só painéis com bloco vivo vão ao motor. */
     var gx = Math.ceil(m.nx / mult.x), gy = Math.ceil(m.ny / mult.y), gz = Math.ceil(m.nz / mult.z), index = new Int32Array(gx * gy * gz).fill(-1), np = 0, live = 0, i, j, k, lin = 0;
     function panel(i, j, k) { return multi ? Math.floor(i / mult.x) + Math.floor(j / mult.y) * gx + Math.floor(k / mult.z) * gx * gy : i + j * gx + k * gx * gy; }
@@ -896,6 +896,13 @@ root.GeoMineModelGeostat=function(host){
       function (R) {
         kgJob = null; busy(false);
         if (bmodel !== m) { $('kgMsg').textContent = 'O modelo de blocos mudou durante o cálculo; nada foi gravado.'; return; }
+        if(p.useRestr&&(m.blockDomain!==domainAtStart||m.mask!==maskAtStart)){
+          setFileNote('As restrições mudaram durante o cálculo. Execute a estimativa novamente.','warn');return;
+        }
+        if(host.assaySourceCurrent&&!host.assaySourceCurrent(m,C.L)){
+          setFileNote('A camada de origem ou o modelo mudou. Reabra os atributos da camada.','warn');return;
+        }
+        if(!R.nEst&&host.fromGraphicPicker?.(m,C.L)){setFileNote('Nenhum bloco foi estimado. Confira as amostras mínimas, as restrições e os raios da busca.','warn');return;}
         var out = p.out, ok = p.method === 'ok', cls = [0, 0, 0, 0], mean = 0, cnt = 0, emin = Infinity, emax = -Infinity, cell = new Int32Array(total).fill(-1), a, b, d, L0 = 0;
         for (d = 0; d < m.nz; d++) for (b = 0; b < m.ny; b++) for (a = 0; a < m.nx; a++, L0++) { if (mask && !mask[L0]) continue; cell[L0] = index[panel(a, b, d)]; }
         /* bloco não estimado fica sem valor (NaN), nunca zero */
@@ -913,7 +920,7 @@ root.GeoMineModelGeostat=function(host){
         var classed = ok && p.cls.on;
         if (classed) { var cv = put(out + '_classe', 'int', 0, function (q) { return kgClassify(p, R.ke[q], R.nh[q], R.est[q]); }); for (var w = 0; w < total; w++) if (isFinite(cv[w])) cls[cv[w]]++; }
         var secs = ((performance.now() - t0) / 1000).toFixed(1), pp = JSON.parse(JSON.stringify(p)); pp.cls.on = classed;
-        gsState.krig = { params: pp, out: out, layer: C.L.name, variable: C.L.cols[C.col], nSamples: S.n, nHoles: S.nHoles, total: total, skipped: total - live, nEst: cnt, panels: np, panelsEst: R.nEst, mean: cnt ? mean / cnt : NaN, emin: emin, emax: emax, cls: cls, secs: secs, model: C.M, when: new Date().toLocaleString('pt-BR') };
+        gsState.krig = { modelId:m.id, compositeId:C.L.id, params: pp, out: out, layer: C.L.name, variable: C.L.cols[C.col], nSamples: S.n, nHoles: S.nHoles, total: total, skipped: total - live, nEst: cnt, panels: np, panelsEst: R.nEst, mean: cnt ? mean / cnt : NaN, emin: emin, emax: emax, cls: cls, secs: secs, model: C.M, when: new Date().toLocaleString('pt-BR') };
         $('kgMsg').textContent = KG_METHOD[p.method] + ': ' + fmt(cnt, 0) + ' de ' + fmt(live, 0) + ' blocos estimados' + (multi ? ' em ' + fmt(R.nEst, 0) + what : '') + ' em ' + secs + ' s · média ' + (cnt ? gsFmt(mean / cnt, 4) : '—') + (classed ? ' · medido ' + fmt(cls[1], 0) + ', indicado ' + fmt(cls[2], 0) + ', inferido ' + fmt(cls[3], 0) : '') + '. Atributos gravados: ' + m.attrs.filter(function (x) { return x.name === out || x.name.indexOf(out + '_') === 0; }).map(function (x) { return x.name; }).join(', ') + '.';
         setFileNote(KG_METHOD[p.method] + ' concluída: ' + fmt(cnt, 0) + ' blocos em “' + out + '”.', cnt ? 'ok' : 'warn');
         host.estimated(m, gsState.krig);

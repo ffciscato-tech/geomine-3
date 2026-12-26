@@ -3404,7 +3404,7 @@ Valores de PARTIDA — calibrar com ensaios do material real.</i></div>
       </div>
       <div id="map"></div>
       <section id="gmSectionWorkspace" hidden aria-label="Seções geológicas">
-<div class="gmg-secoes-bar"><button type="button" class="tbtn gsec-icon" id="gsecViewNew" aria-label="Nova seção" ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg></button><div id="gsecViewTabs" role="tablist" aria-label="Seções geológicas do projeto"></div></div><div class="gsec-strip" role="toolbar" aria-label="Ferramentas da seção"><div class="gsec-tools"><button type="button" class="tbtn gsec-icon" id="gsecViewPanel" aria-label="Propriedades da seção" aria-controls="gsecViewInfo" aria-expanded="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM9 4v16"/><path class="soft" d="M4 5h4v14H4z"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecInterpret" aria-label="Opções de interpretação" aria-controls="gsecDrawBar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="soft" d="m2 9 10-6 10 6-10 6z"/><path d="m3 13 9 5 9-5m-17 4 8 4 8-4"/></svg></button></div><div class="gsec-tools"><button type="button" class="tbtn gsec-icon" id="gsecPan" aria-label="Mover vista" ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v5c0 5-3 8-7 8-3 0-4-2-6-5l-3-4a1.6 1.6 0 0 1 2.5-2L8 13"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecAddBody" aria-label="Desenhar contorno litológico" ><svg viewBox="0 0 24 24" aria-hidden="true"><path class="terra" d="m3 15 5-8 9-2 4 5-7 8-8 1Z"/><path d="m3 15 8-3 10-2"/><circle class="no" cx="8" cy="7" r="2"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecAddContact" aria-label="Traçar contato" ><svg viewBox="0 0 24 24" aria-hidden="true"><path class="soft" d="M3 18v-5l7 1 5-6 6 1v9Z"/><path d="m3 13 7 1 5-6 6 1"/><circle class="no" cx="15" cy="8" r="1.8"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecModifyShape" aria-label="Editar vértices" ><svg viewBox="0 0 24 24" aria-hidden="true"><path class="aresta" d="m2.5 9.4 5.3 8.1 9.8 2"/><rect class="no" x="5.4" y="15.1" width="4.6" height="4.6" rx=".6"/><path class="via" d="m10 14.4.8-3.9 7.7-7.7a1 1 0 0 1 1.4 0L21.2 4a1 1 0 0 1 0 1.4l-7.7 7.7Z"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecRemovePt" aria-label="Excluir vértice" ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 16 6-6 6 4 7-9"/><circle class="no" cx="8" cy="10" r="2"/><path stroke="#b84e31" d="M14 19h7"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecSuggestShape" aria-label="Sugerir contorno pelos furos" ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 3 3 17M15 3l4 17"/><path class="terra" d="m5 10 12-3 .8 3-12 3Z"/><path d="m3 3 3-.4m7.5 1 3-.8"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecBodyOpen" aria-label="Corpo 3D entre seções" ><svg viewBox="0 0 24 24" aria-hidden="true"><path class="terra" d="m2 12 4-6 10-3 5 7-3 6-11 4Z"/><path d="m6 6 5 7-4 7m4-7 10-3"/></svg></button></div><div class="gsec-tools"><button type="button" class="tbtn gsec-icon" id="gsecUndoPt" aria-label="Desfazer ponto (Ctrl+Z)" ><svg viewBox="0 0 24 24" aria-hidden="true"><path class="historico" d="M10 5 3.5 10.5 10 16v-3.7h2.7c4.4 0 6.7 2.5 8 6.7.2-7.1-3-10-8-10H10Z"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecRedoPt" aria-label="Refazer ponto (Ctrl+Shift+Z)" ><svg viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(24) scale(-1 1)"><path class="historico" d="M10 5 3.5 10.5 10 16v-3.7h2.7c4.4 0 6.7 2.5 8 6.7.2-7.1-3-10-8-10H10Z"/></g></svg></button><button type="button" class="tbtn gsec-icon" id="gsecDeleteShape" aria-label="Excluir desenho" ><svg viewBox="0 0 24 24" aria-hidden="true"><path class="lixeira" d="M6.4 7.7h11.2L16.8 20H7.2Z"/><path class="aresta" d="M4 6.8h16m-11 0V4h6v2.8M10 10.8v5.6m4-5.6v5.6"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecCancelShape" aria-label="Cancelar desenho (Esc)" ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div class="gsec-tools"><button type="button" class="tbtn gsec-icon" id="gsecZoomIn" aria-label="Ampliar perfil" ><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecZoomOut" aria-label="Reduzir perfil" ><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6M7 10h6"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecHoleFocus" aria-label="Enquadrar um furo" aria-expanded="false" aria-controls="gsecHoleMenu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7.4"/><path d="m15.5 15.5 5.5 5.5M8 6l4 8"/><path class="via" d="m7 6 3-1"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecFit" aria-label="Ajustar vista à seção" ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/><path class="accent" d="m8 7 8 2 1 7-9 1-2-5Z"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecViewEdit" aria-label="Editar seção" ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h12M3 11h8M3 17h5"/><path class="via" d="m10 19 1-4L19 7l3 3-8 8Z"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecViewPNG" aria-label="Baixar perfil (PNG)" ><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><circle cx="8" cy="8" r="2"/><path class="soft" d="m3 18 5-5 4 4 4-6 5 7Z"/><path d="m3 18 5-5 4 4 4-6 5 7"/></svg></button></div></div><div id="gsecHoleMenu" hidden><label>Enquadrar furo <select id="gsecHolePick"></select></label></div>
+<div class="gmg-secoes-bar"><button type="button" class="tbtn gsec-icon" id="gsecViewNew" aria-label="Nova seção" ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg></button><div id="gsecViewTabs" role="tablist" aria-label="Seções geológicas do projeto"></div></div><div class="gsec-strip" role="toolbar" aria-label="Ferramentas da seção"><div class="gsec-tools"><button type="button" class="tbtn gsec-icon" id="gsecViewPanel" aria-label="Propriedades da seção" aria-controls="gsecViewInfo" aria-expanded="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM9 4v16"/><path class="soft" d="M4 5h4v14H4z"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecInterpret" aria-label="Opções de interpretação" aria-controls="gsecDrawBar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="soft" d="m2 9 10-6 10 6-10 6z"/><path d="m3 13 9 5 9-5m-17 4 8 4 8-4"/></svg></button></div><div class="gsec-tools"><button type="button" class="tbtn gsec-icon" id="gsecPan" aria-label="Mover vista" ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v5c0 5-3 8-7 8-3 0-4-2-6-5l-3-4a1.6 1.6 0 0 1 2.5-2L8 13"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecAddBody" aria-label="Desenhar contorno litológico" ><svg viewBox="0 0 24 24" aria-hidden="true"><path class="terra" d="m3 15 5-8 9-2 4 5-7 8-8 1Z"/><path d="m3 15 8-3 10-2"/><circle class="no" cx="8" cy="7" r="2"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecAddContact" aria-label="Traçar contato" ><svg viewBox="0 0 24 24" aria-hidden="true"><path class="soft" d="M3 18v-5l7 1 5-6 6 1v9Z"/><path d="m3 13 7 1 5-6 6 1"/><circle class="no" cx="15" cy="8" r="1.8"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecModifyShape" aria-label="Editar vértices" ><svg viewBox="0 0 24 24" aria-hidden="true"><path class="aresta" d="m2.5 9.4 5.3 8.1 9.8 2"/><rect class="no" x="5.4" y="15.1" width="4.6" height="4.6" rx=".6"/><path class="via" d="m10 14.4.8-3.9 7.7-7.7a1 1 0 0 1 1.4 0L21.2 4a1 1 0 0 1 0 1.4l-7.7 7.7Z"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecRemovePt" aria-label="Excluir vértice" ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 16 6-6 6 4 7-9"/><circle class="no" cx="8" cy="10" r="2"/><path stroke="#b84e31" d="M14 19h7"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecSuggestShape" aria-label="Sugerir contorno pelos furos" ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 3 3 17M15 3l4 17"/><path class="terra" d="m5 10 12-3 .8 3-12 3Z"/><path d="m3 3 3-.4m7.5 1 3-.8"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecBodyOpen" aria-label="Corpo 3D entre seções" ><svg viewBox="0 0 24 24" aria-hidden="true"><path class="terra" d="m2 12 4-6 10-3 5 7-3 6-11 4Z"/><path d="m6 6 5 7-4 7m4-7 10-3"/></svg></button></div><div class="gsec-tools"><button type="button" class="tbtn gsec-icon" id="gsecUndoPt" aria-label="Desfazer ponto (Ctrl+Z)" ><svg viewBox="0 0 24 24" aria-hidden="true"><path class="historico" d="M10 5 3.5 10.5 10 16v-3.7h2.7c4.4 0 6.7 2.5 8 6.7.2-7.1-3-10-8-10H10Z"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecRedoPt" aria-label="Refazer ponto (Ctrl+Shift+Z)" ><svg viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(24) scale(-1 1)"><path class="historico" d="M10 5 3.5 10.5 10 16v-3.7h2.7c4.4 0 6.7 2.5 8 6.7.2-7.1-3-10-8-10H10Z"/></g></svg></button><button type="button" class="tbtn gsec-icon" id="gsecDeleteShape" aria-label="Excluir desenho" ><svg viewBox="0 0 24 24" aria-hidden="true"><path class="lixeira" d="M6.4 7.7h11.2L16.8 20H7.2Z"/><path class="aresta" d="M4 6.8h16m-11 0V4h6v2.8M10 10.8v5.6m4-5.6v5.6"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecCancelShape" aria-label="Cancelar desenho (Esc)" ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div class="gsec-tools"><button type="button" class="tbtn gsec-icon" id="gsecZoomIn" aria-label="Ampliar perfil" ><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecZoomOut" aria-label="Reduzir perfil" ><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6M7 10h6"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecHoleFocus" aria-label="Enquadrar um furo" aria-expanded="false" aria-controls="gsecHoleMenu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7.4"/><path d="m15.5 15.5 5.5 5.5M8 6l4 8"/><path class="via" d="m7 6 3-1"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecFit" aria-label="Ajustar vista à seção" ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/><path class="accent" d="m8 7 8 2 1 7-9 1-2-5Z"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecViewEdit" aria-label="Editar seção" ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h12M3 11h8M3 17h5"/><path class="via" d="m10 19 1-4L19 7l3 3-8 8Z"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecViewCopy" disabled aria-label="Copiar figura da seção" data-tooltip="Copiar figura da seção para o relatório"><svg class="gm-lo-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><image class="lo-nativo" width="24" height="24" href="data:image/png;base64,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"/></svg></button><button type="button" class="tbtn gsec-icon" id="gsecViewPNG" aria-label="Baixar perfil (PNG)" ><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><circle cx="8" cy="8" r="2"/><path class="soft" d="m3 18 5-5 4 4 4-6 5 7Z"/><path d="m3 18 5-5 4 4 4-6 5 7"/></svg></button></div></div><div id="gsecHoleMenu" hidden><label>Enquadrar furo <select id="gsecHolePick"></select></label></div>
         <div id="gsecDrawBar" hidden><div class="gsec-sketch-row">
         <label>Desenho <select id="gsecShapePick" aria-label="Desenho da seção"></select></label>
         <label id="gsecDraftTools" hidden>Litologia <button type="button" id="gsecSketchUnit" class="tbtn" aria-haspopup="dialog" aria-expanded="false"><span>Escolher litologia</span><i aria-hidden="true">⌄</i></button></label></div>
@@ -3627,6 +3627,11 @@ Pode usar a mesma linha ou linhas diferentes.</div>
                   title="Zoom na camada ativa — enquadra só a camada selecionada na árvore e permite aproximar dela"
                   aria-label="Zoom na camada ativa">
             <span class="v3-ic"><svg viewBox="0 0 24 24"><path d="M2.5 8 10 4l7.5 4-7.5 4z"/><path d="M2.5 12 10 16l2.5-1.3"/><circle cx="17" cy="16.5" r="3.6"/><path d="m19.6 19.1 2.4 2.4"/></svg></span>
+          </button>
+          <button type="button" id="btnV3Subsolo" class="tbtn" hidden
+                  aria-label="Ver subsolo" aria-pressed="false"
+                  title="Ver subsolo · ocultar o terreno e ver o corpo através dos blocos">
+            <span class="v3-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 7 6-4 5 3 4-2 5 3" stroke-dasharray="3 2"/><path d="m3 12 5 3 4-3 4 2 5-3v6l-5 3-4-2-4 3-5-3z" fill="currentColor" fill-opacity=".22"/></svg></span>
           </button>
           <button type="button" id="btnV3TopView" class="tbtn"
                   title="Voltar à vista em planta, olhando verticalmente para o modelo"
@@ -4444,6 +4449,113 @@ DWG precisa ser convertido para DXF antes (formato fechado da Autodesk).</div>
         <button class="tbtn on" data-lpt="sym">Simbologia</button>
         <button class="tbtn" data-lpt="lbl">Rótulos</button>
         <button class="tbtn" data-lpt="flt">Filtro</button>
+      </div>
+
+      <div id="lpBlockUI">
+        <div class="lptabs" role="group" aria-label="Propriedades do modelo de blocos">
+          <button type="button" class="tbtn" id="lpBlockTabSym" data-block-tab="Sym">Simbologia</button>
+          <button type="button" class="tbtn" id="lpBlockTabLabels" data-block-tab="Labels">Rótulos</button>
+          <button type="button" class="tbtn" id="lpBlockTabFilter" data-block-tab="Filter">Filtro</button>
+          <button type="button" class="tbtn" id="lpBlockTabConstraints" data-block-tab="Constraints">Restrições</button>
+        </div>
+        <div id="lpBlockSym" aria-labelledby="lpBlockTabSym">
+          <section class="gmp-sec">
+            <div class="gmp-hd"><span class="gmp-t">Aparência da camada</span></div>
+            <div class="gmp-c">
+              <label class="field" for="lpBlockName">Nome da camada</label>
+              <input type="text" id="lpBlockName" autocomplete="off">
+              <label class="field" id="lpBlockAttrLabel" for="lpBlockAttributePicker">Colorir por</label>
+              <button type="button" id="lpBlockAttributePicker" class="tbtn" aria-haspopup="dialog" aria-expanded="false" aria-labelledby="lpBlockAttrLabel lpBlockAttrCurrent"><span id="lpBlockAttrCurrent"></span><span aria-hidden="true">▾</span></button>
+              <select id="lpBlockAttribute" tabindex="-1" aria-hidden="true" hidden></select>
+              <div class="lp-block-appearance">
+                <div id="lpBlockBaseColor"><label class="field" for="lpBlockColor">Cor</label><input type="color" id="lpBlockColor"></div>
+                <div><label class="field" for="lpBlockOpacity">Opacidade <output for="lpBlockOpacity" id="lpBlockOpacityValue"></output></label><input type="range" min="0" max="100" step="1" id="lpBlockOpacity"></div>
+              </div>
+            </div>
+          </section>
+          <section class="gmp-sec" id="lpBlockClassCard">
+            <div class="gmp-hd"><span class="gmp-t">Classes da legenda</span></div>
+            <div class="gmp-c">
+              <div class="lp-block-class-grid lp-block-class-head" aria-hidden="true">
+                <span title="Visibilidade">Ver</span><span>Cor</span><span id="lpBlockRangeTitle">Faixa</span><span>Nome na legenda</span>
+              </div>
+              <div id="lpBlockClasses"></div>
+            </div>
+          </section>
+        </div>
+        <div id="lpBlockLabels" aria-labelledby="lpBlockTabLabels" hidden></div>
+        <div id="lpBlockFilter" aria-labelledby="lpBlockTabFilter" hidden>
+          <section class="gmp-sec">
+            <div class="gmp-hd"><span class="gmp-t">Filtro por atributo</span></div>
+            <div class="gmp-c"><div id="lpBlockFilterAttribute"></div><div class="lp-block-pair">
+              <div><label class="field" for="lpBlockMin">Mínimo</label><input type="number" step="any" id="lpBlockMin" data-block-filter="min" placeholder="Sem limite"></div>
+              <div><label class="field" for="lpBlockMax">Máximo</label><input type="number" step="any" id="lpBlockMax" data-block-filter="max" placeholder="Sem limite"></div>
+            </div></div>
+          </section>
+          <section class="gmp-sec">
+            <div class="gmp-hd"><span class="gmp-t">Limites espaciais</span></div>
+            <div class="gmp-c">
+              <div class="lp-block-pair">
+                <div><label class="field" for="lpBlockX0">Leste mínimo</label><input type="number" step="any" id="lpBlockX0" data-block-filter="x0" placeholder="Sem limite"></div>
+                <div><label class="field" for="lpBlockX1">Leste máximo</label><input type="number" step="any" id="lpBlockX1" data-block-filter="x1" placeholder="Sem limite"></div>
+                <div><label class="field" for="lpBlockY0">Norte mínimo</label><input type="number" step="any" id="lpBlockY0" data-block-filter="y0" placeholder="Sem limite"></div>
+                <div><label class="field" for="lpBlockY1">Norte máximo</label><input type="number" step="any" id="lpBlockY1" data-block-filter="y1" placeholder="Sem limite"></div>
+                <div><label class="field" for="lpBlockZ0">Cota mínima</label><input type="number" step="any" id="lpBlockZ0" data-block-filter="z0" placeholder="Sem limite"></div>
+                <div><label class="field" for="lpBlockZ1">Cota máxima</label><input type="number" step="any" id="lpBlockZ1" data-block-filter="z1" placeholder="Sem limite"></div>
+              </div>
+              <label class="field" for="lpBlockLevel">Cota da fatia em planta</label><input type="number" step="any" id="lpBlockLevel" data-block-filter="level" placeholder="Automática">
+            </div>
+          </section>
+          <button type="button" class="tbtn" id="lpBlockClearFilters">Limpar filtros</button>
+        </div>
+        <div id="lpBlockConstraints" aria-labelledby="lpBlockTabConstraints" hidden>
+          <section class="gmp-sec">
+            <div class="gmp-hd"><span class="gmp-t">Restrição geométrica</span></div>
+            <div class="gmp-c">
+              <div id="lpBlockConstraintModes" role="group" aria-label="Modo de restrição">
+                <button class="tbtn" type="button" data-constraint-mode="none">Sem limite geométrico</button>
+                <button class="tbtn" type="button" data-constraint-mode="between">Entre superfícies</button>
+                <button class="tbtn" type="button" data-constraint-mode="inside">Dentro de um corpo</button>
+                <button class="tbtn" type="button" data-constraint-mode="both">Combinar os dois</button>
+              </div>
+              <div id="lpBlockSurfaceBounds" hidden>
+                <label class="field" for="lpBlockLower">Superfície inferior</label>
+                <select id="lpBlockLower"></select>
+                <label class="field" for="lpBlockUpper">Superfície superior</label>
+                <select id="lpBlockUpper"></select>
+              </div>
+              <div id="lpBlockBodyBound" hidden>
+                <label class="field" for="lpBlockSolid">Corpo ou sólido fechado</label>
+                <select id="lpBlockSolid"></select>
+              </div>
+              <p class="hint" id="lpBlockCenterHint">O centro do bloco determina sua inclusão.</p>
+              <div id="lpBlockConstraintOther" hidden></div>
+              <ul id="lpBlockConstraintWarnings" hidden></ul>
+            </div>
+          </section>
+          <section class="gmp-sec" id="lpBlockGradeSection">
+            <div class="gmp-hd"><span class="gmp-t">Restrição por teor ou atributo</span></div>
+            <div class="gmp-c">
+              <div id="lpBlockGradeRules"></div>
+              <p id="lpBlockGradeEmpty" class="hint" hidden>Esta grade ainda não tem atributos numéricos preenchidos.</p>
+              <button type="button" class="tbtn" id="lpBlockAddGrade">+ Adicionar critério</button>
+              <p class="hint" id="lpBlockGradeHint" hidden>O bloco precisa atender a todos os critérios e ter valor nos atributos escolhidos.</p>
+            </div>
+          </section>
+          <div class="lp-block-count"><span>Blocos elegíveis</span><strong id="lpBlockEligible" aria-live="polite"></strong></div>
+          <p role="status" id="lpBlockConstraintStatus" hidden></p>
+          <div class="lp-block-constraint-actions">
+            <button type="button" class="tbtn" id="lpBlockCancelConstraints">Cancelar</button>
+            <button type="button" class="tbtn gmp-p" id="lpBlockApplyConstraints">Aplicar</button>
+          </div>
+        </div>
+
+        <p role="status" id="lpBlockStatus" hidden></p>
+        <div class="lp-block-actions">
+          <button type="button" class="tbtn" id="lpBlockAdvanced">Parâmetros do modelo</button>
+          <button type="button" class="tbtn" id="lpBlockZoom">Enquadrar</button>
+          <button type="button" class="tbtn" id="lpBlockView3D">Ver no 3D</button>
+        </div>
       </div>
 
       <div class="lp-pane" id="lpPaneBoreholes" style="display:none"></div>
@@ -5508,6 +5620,86 @@ window.GeoMineChatGPT=GeoMineChatGPT;
 <!-- CCMGIS_MODULE:asset-081 -->
 <!-- CCMGIS_MODULE:asset-082 -->
 <!-- CCMGIS_MODULE:asset-172 -->
+<style id="gm-block-attribute-picker">
+#lpBlockUI #lpBlockAttributePicker{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:34px;padding:5px 9px;text-align:left;color:var(--ink);background:var(--bg);border:1px solid var(--line)}
+#lpBlockAttrCurrent{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#lpBlockAttrDialog{box-sizing:border-box;margin:0;border:0;max-width:none;max-height:none;width:100%;height:100%;color:var(--ink)}
+#lpBlockAttrDialog::backdrop{background:transparent}
+body:not(.alagis3) #lpBlockAttrDialog{margin:auto}
+#lpBlockAttrDialog .modal{max-height:min(82vh,720px);max-height:min(82dvh,720px)}
+#lpBlockAttrDialog .modal-b{min-height:0;overflow:hidden}
+#lpBlockAttrOptions{min-height:0;overflow:auto;overscroll-behavior:contain}
+#lpBlockAttrOptions .gm-open-source{display:flex;align-items:center;justify-content:space-between;min-height:42px;margin:3px 0;padding:6px 9px;box-sizing:border-box;text-align:left}
+#lpBlockAttrOptions .gm-open-source>span:first-child{flex:1;min-width:0}
+#lpBlockAttrOptions .gm-open-source b,#lpBlockAttrOptions .gm-open-source small{display:block;overflow-wrap:anywhere}
+#lpBlockAttrOptions .gm-open-source[aria-pressed=true]{border-color:var(--amber)}
+#lpBlockAttrOptions .lp-block-group-name{color:var(--ink-dim);font-size:12px;font-weight:600;margin:9px 0 3px}
+#lpBlockAttrOptions .lp-block-estimate-action{font-size:12px;font-weight:600;white-space:nowrap}
+#lpBlockAttrDialog [hidden]{display:none!important}
+
+#lpBlockAttrDialog #lpBlockAttrSearch{width:100%;box-sizing:border-box;min-height:34px;background:var(--bg);border:1px solid var(--line);border-radius:6px;color:var(--ink);padding:6px 9px}
+#lpBlockAttrDialog #lpBlockAttrOptions .gm-open-source{min-height:40px;padding:6px 9px}
+</style>
+<style id="gm-model-constraint-properties">
+#lpBlockGradeRules .lp-block-grade-rule{display:grid;gap:5px;padding:7px 0;border-bottom:1px solid var(--line)}
+#lpBlockGradeRules .lp-rule-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:end}
+#lpBlockGradeRules .lp-rule-compare{display:flex;flex-wrap:wrap;gap:5px}
+#lpBlockGradeRules label{display:grid;gap:3px;min-width:0;font-size:12px;color:var(--ink)}
+#lpBlockGradeRules .lp-rule-compare>label:first-child{flex:1.8 1 100px}
+#lpBlockGradeRules .lp-rule-compare>label:not(:first-child){flex:1 1 50px}
+#lpBlockGradeRules label[hidden]{display:none}
+#lpBlockGradeRules input,#lpBlockGradeRules select,#lpBlockGradeRules .gm-escolha-campo{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
+#lpBlockAddGrade{margin-top:6px}
+#lpBlockUI #lpBlockConstraintModes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+#lpBlockUI #lpBlockConstraintModes .tbtn{justify-content:center;white-space:normal;min-height:32px;text-align:center}
+#lpBlockUI #lpBlockConstraintModes .tbtn[aria-pressed=true]{background:var(--amber,#eea82e);border-color:var(--amber,#eea82e);color:#211a11;font-weight:700}
+#lpBlockUI #lpBlockConstraints .field{display:block;margin:8px 0 3px}
+#lpBlockUI #lpBlockCenterHint{margin:8px 0 0;color:var(--ink-dim);font-size:12px}
+#lpBlockUI #lpBlockConstraintOther{margin-top:8px;font-size:12px}
+#lpBlockUI #lpBlockConstraintWarnings{margin:6px 0;padding-inline-start:18px;color:var(--ink)}
+#lpBlockUI .lp-block-count{display:flex;align-items:baseline;justify-content:space-between;gap:6px;padding:6px 0}
+#lpBlockUI .lp-block-count strong{font-variant-numeric:tabular-nums}
+#lpBlockUI .lp-block-constraint-actions{display:flex;justify-content:flex-end;gap:6px;margin-top:5px}
+#lpBlockUI #lpBlockConstraintStatus{border-left:3px solid var(--amber);padding-left:8px;margin-top:4px;margin-bottom:4px}
+#lpBlockUI .lptabs>[data-block-tab]{flex:1 1 auto;padding-inline:3px;min-width:0;white-space:nowrap}
+</style>
+<style id="gm-block-layer-properties-style">
+#lpModal:not([data-block-properties]) #lpBlockUI,
+#lpModal[data-block-properties] > .modal > .modal-b > :not(#lpBlockUI),
+#lpModal[data-block-properties] > .modal > .modal-h [data-gmp-info],
+#lpModal[data-block-properties] > .modal > #lpDados,
+#lpModal[data-block-properties] > .modal > .gmp-f,
+#lpBlockUI [hidden] {display:none!important}
+#lpBlockUI .gmp-c>label:not(:first-child){margin-top:8px}
+#lpBlockUI .gmp-c input:not([type=checkbox]):not([type=color]),
+#lpBlockUI .gmp-c select{box-sizing:border-box;width:100%;min-width:0}
+#lpBlockUI .lp-block-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 8px}
+#lpBlockUI .lp-block-appearance{display:flex;align-items:flex-end;gap:15px;margin-top:7px}
+#lpBlockUI .lp-block-appearance>div:last-child{flex:1;min-width:0}
+#lpBlockUI #lpBlockOpacityValue{float:right;font-variant-numeric:tabular-nums}
+#lpBlockUI #lpBlockOpacity{height:27px;padding:0;accent-color:var(--brand,#247ca5)}
+#lpBlockUI input[type=color]{box-sizing:border-box;width:30px;height:28px;min-width:0;min-height:0;padding:2px;cursor:pointer}
+#lpBlockUI .lp-block-class-grid{display:grid;grid-template-columns:26px 32px minmax(56px,.9fr) minmax(64px,1.3fr);align-items:center;gap:5px;font-variant-numeric:tabular-nums}
+#lpBlockUI .lp-block-class-head{font-size:11px;color:var(--ink-dim);margin:0 0 3px}
+#lpBlockUI #lpBlockClasses>div{padding:3px 0;border-top:1px solid var(--line,#d4e0e7)}
+#lpBlockUI #lpBlockClasses input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--brand,#247ca5)}
+#lpBlockUI #lpBlockClasses span{font-size:12px;overflow-wrap:anywhere;line-height:1.25}
+#lpBlockUI .lp-block-actions{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;border-top:1px solid var(--line,#d4e0e7);padding-top:8px;margin-top:10px}
+#lpBlockUI #lpBlockStatus{color:#984311;font-weight:600}
+#lpBlockUI #lpBlockFilterAttribute{font-weight:600;margin-bottom:7px}
+
+#lpBlockUI select{
+  appearance:none;-webkit-appearance:none;
+  background-color:var(--bg)!important;color:var(--ink)!important;
+  background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%)!important;
+  background-size:4px 4px!important;background-position:calc(100% - 13px) 50%,calc(100% - 9px) 50%!important;background-repeat:no-repeat!important;
+  padding-right:23px!important
+}
+#lpBlockUI .lp-block-class-head>span:first-child{white-space:nowrap}
+#lpBlockUI #lpBlockLabels .params2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+#lpBlockUI #lpBlockLabels .params2 .field{display:grid;justify-items:start;gap:3px;margin:0}
+#lpBlockUI #bmLabelSize{box-sizing:border-box;width:100%}
+</style>
 <!-- CCMGIS_MODULE:asset-170 -->
 <!-- CCMGIS_MODULE:asset-083 -->
 <!-- CCMGIS_MODULE:asset-084 -->

@@ -2026,6 +2026,8 @@ function finishVertexRender(L){
   if(S._view==='v3d'&&typeof v3Auto==='function')v3Auto();
 }
 function drawLayer(L,options){
+window.GeoMineModeling?.graphics?.invalidateAssays?.(L);
+window.GeoMineGeology?.sectionSourceChanged?.(L);
   restoreGraduationScope(L);
   window.GeoMinePerfilDinamico?.camada(L);
   window.GeoMineLayoutLive?.change();

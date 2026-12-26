@@ -125,6 +125,7 @@ function v3VisibleBounds(){
   let tem=false;
   V3.scene.updateMatrixWorld(true);
   V3.scene.traverse(o=>{
+    for(let p=o.parent;p;p=p.parent)if(!p.visible)return;
     if(!o.visible||(!o.isMesh&&!o.isLine&&!o.isLineSegments&&!o.isPoints)||
        !o.geometry||!o.geometry.attributes||!o.geometry.attributes.position)return;
     try{
@@ -166,9 +167,9 @@ function enquadrarSondagemImportada(){
   if(!V3.vecGroup?.children.some(o=>o.userData.layerId===layer.id&&o.visible))return;
   if(v3ZoomCamadaAtiva())sondagemParaEnquadrar.delete(layer);
 }
-function v3ZoomCamadaAtiva(){
+function v3ZoomCamadaAtiva(target,quiet=false){
   if(!window.THREE||!V3.scene||!V3.cam){toast('Abra a Visão 3D e monte a cena primeiro');return false;}
-  const L=typeof activeLayer==='function'?activeLayer():null;
+  const L=target||activeLayer();
   const rid=S.selRaster&&(S.selRaster.id??S.selRaster);
   const R=L?null:(S.rasters||[]).find(r=>String(r.id)===String(rid));
   if(!L&&!R){toast('Selecione uma camada na árvore para dar zoom nela');return false;}
@@ -178,6 +179,7 @@ function v3ZoomCamadaAtiva(){
     vetores.checked=true;
     v3BuildVectors();
   }
+  if(R&&v3SubsoloAtivo()){V3.subsolo=false;v3MostrarSubsolo();}
   const nome=(L||R).name||'camada',chave=L?'layerId':'rasterId',id=String((L||R).id);
   const box=new THREE.Box3(),tmp=new THREE.Box3();let tem=false;
   V3.scene.updateMatrixWorld(true);
@@ -194,7 +196,7 @@ function v3ZoomCamadaAtiva(){
       }catch(e){}
     });
   });
-  if(!tem||box.isEmpty()){toast('"'+nome+'" não aparece na cena 3D. Ligue a camada na árvore e atualize a cena.');return false;}
+  if(!tem||box.isEmpty()){if(!quiet)toast('"'+nome+'" não aparece na cena 3D. Ligue a camada na árvore e atualize a cena.');return false;}
   const c=box.getCenter(new THREE.Vector3()),sz=box.getSize(new THREE.Vector3());
   const vfov=(V3.cam.fov||55)*Math.PI/180,hfov=2*Math.atan(Math.tan(vfov/2)*(V3.cam.aspect||1));
   const raio=0.5*Math.max(Math.hypot(sz.x,sz.y,sz.z),1);
@@ -205,11 +207,11 @@ function v3ZoomCamadaAtiva(){
   const near=Math.min(1,Math.max(0.05,V3.radius*0.01));
   const far=Math.max(V3.cam.far,V3.radius+2*raio);
   if(V3.cam.near!==near||V3.cam.far!==far){V3.cam.near=near;V3.cam.far=far;V3.cam.updateProjectionMatrix();}
-  if(sondagem&&(V3.topNorth||Math.abs(Math.cos(V3.phi))<.1)){
+  if((sondagem||v3CamadaGeologica(L))&&(V3.topNorth||Math.abs(Math.cos(V3.phi))<.1)){
     V3.topNorth=false;V3.phi=Math.PI*.22;
   }
   v3ApplyCam();
-  toast('Zoom na camada "'+nome+'"');
+  if(!quiet)toast('Zoom na camada "'+nome+'"');
   return true;
 }
 function v3VistaPlanta(){
@@ -268,7 +270,67 @@ document.getElementById('btnV3CenterRotation')?.addEventListener('click',()=>{
   toast('Centralizar rotação: clique no ponto desejado do modelo');
 });
 document.getElementById('btnV3TopView')?.addEventListener('click',v3VistaPlanta);
-document.getElementById('btnV3ZoomLayer')?.addEventListener('click',v3ZoomCamadaAtiva);
+function v3CamadaGeologica(layer){
+  const kind=layer?._geology?.kind;
+  return kind==='block-model'||kind==='surpac-mesh';
+}
+function v3SubsoloAtivo(){
+  return document.getElementById('btnV3Subsolo')?.getAttribute('aria-pressed')==='true';
+}
+const v3MateriaisSubsolo=new WeakMap();
+function v3MostrarSubsolo(){
+  const objects=V3.vecGroup?.children||[];
+  const hasBlocks=objects.some(o=>o.userData.blockModelId!=null&&o.visible);
+  const hasMesh=objects.some(o=>o.userData.meshId!=null&&o.visible);
+  const rasters=new Set((S.rasters||[]).filter(r=>treeNodeShown({o:r})).map(r=>String(r.id)));
+  const hasTerrain=(V3.meshes||[]).some(o=>rasters.has(String(o.userData.rasterId)));
+  const available=(hasBlocks||hasMesh)&&(hasTerrain||hasBlocks&&hasMesh);
+  const enabled=available&&(V3.subsolo??v3CamadaGeologica(activeLayer()));
+  const button=document.getElementById('btnV3Subsolo');
+  if(button){
+    button.hidden=!available;
+    button.style.display=available?'':'none';
+    button.classList.toggle('on',enabled);
+    button.setAttribute('aria-pressed',String(enabled));
+  }
+  for(const mesh of V3.meshes||[]){
+    const id=mesh.userData?.rasterId;
+    if(id!=null)mesh.visible=!enabled&&rasters.has(String(id));
+  }
+  for(const o of objects){
+    if(o.userData.blockModelId==null||!o.material)continue;
+    const mat=o.material,saved=v3MateriaisSubsolo.get(mat);
+    if(enabled&&hasMesh){
+      if(saved)continue;
+      v3MateriaisSubsolo.set(mat,{opacity:mat.opacity,transparent:mat.transparent,depthWrite:mat.depthWrite});
+      mat.opacity=Math.min(mat.opacity,o.isLineSegments ? .10 : .24);
+      mat.transparent=true;mat.depthWrite=false;mat.needsUpdate=true;
+    }else if(saved){
+      Object.assign(mat,saved);
+      mat.needsUpdate=true;v3MateriaisSubsolo.delete(mat);
+    }
+  }
+}
+function v3AplicarFocoGeologico(){
+  const target=V3.focoGeologicoPendente;
+  V3.focoGeologicoPendente=null;
+  if(!target||S._view!=='v3d'||!S.layers.includes(target)||!treeNodeShown({o:target}))return;
+  if(v3ZoomCamadaAtiva(target,true))V3.focoGeologicoAnterior=target;
+}
+function v3VerCamadaGeologica(layer){
+  if(!layer||!S.layers.includes(layer))return;
+  S.activeId=layer.id;S.selRaster=null;
+  treeSetDisplayVisibility({t:'L',id:layer.id,o:layer},true);
+  V3.focoGeologicoPendente=layer;
+  refreshUI();
+  switchView('v3d');
+}
+document.getElementById('btnV3Subsolo')?.addEventListener('click',()=>{
+  V3.subsolo=!v3SubsoloAtivo();
+  v3MostrarSubsolo();
+});
+
+document.getElementById('btnV3ZoomLayer')?.addEventListener('click',()=>v3ZoomCamadaAtiva());
 /* Cada aba manda na própria cena: no 3D veem-se as superfícies; na Cubagem,
    o sólido/blocos, com as superfícies só se a opção estiver marcada. Antes as
    duas abas dividiam o mesmo estado e a superfície “vazava” de uma para outra. */
@@ -277,7 +339,7 @@ document.getElementById('btnV3ZoomLayer')?.addEventListener('click',v3ZoomCamada
    árvore de camadas — o que está ligado aparece, o que está desligado não. */
 function v3AbaSync(aba){
   if(!V3.scene) return;
-  (V3.meshes||[]).forEach(m=>{ m.visible = true; });
+  v3MostrarSubsolo();
   /* O SÓLIDO OBEDECE AO OLHO DA ÁRVORE (01/12/2026: "no 3D quando desligo o sólido ele continua
      ligado"). Esta rotina roda a cada sincronização da cena e religava o grupo do sólido à
      força, desfazendo o que o olho tinha acabado de desligar. Agora cada grupo de sólido fica
@@ -1906,6 +1968,7 @@ function v3BuildVectors(){
   // As superfícies não dependem do checkbox geral de vetores; cada papel
   // tem também seu próprio olho na árvore. Não amostra nem drapeia no MDT.
   window.GeoMineGeology?.meshViews?.append3D(V3.vecGroup,{...V3._ctx,showVectors:gcb('v3dVec',true)});
+  v3MostrarSubsolo();
   const showVectors=gcb('v3dVec',true);
   if(!showVectors&&!S.layers.some(L=>treeNodeShown({o:L})&&window.GeoMineGeology?.boreholePlan?.isLayer(L))){
     if(V3.ren&&V3.scene&&V3.cam)V3.ren.render(V3.scene,V3.cam);
@@ -2703,12 +2766,14 @@ function mina3DAuto(force){
       const vecSig=(S.layers||[]).map(L=>`${L.id}:${L.visible!==false?1:0}:`+
         `${(L.features||[]).length}:${L._rev||''}:`+
         `${JSON.stringify(L.sym||{})}`+(L._hydraulicStairs?':'+v3IdentidadeObjeto(L._hydraulicStairs)+':'+JSON.stringify(L.attrFilter||null):'')).join('|');
-      const sig=surfSig+'#vec:'+vecSig;
+      const sig=surfSig+'#vec:'+vecSig+'#blocos:'+(window.GeoMineGeology?.blockViews?.signature3D()||'');
       const vet3=v3VectorExtent();
       if(!ativas.length&&!vet3){
         // Remover o último papel de uma malha não pode deixar seu objeto
         // antigo na cena enquanto a árvore já está vazia.
-        if(V3.vecGroup?.children.some(o=>o.userData?.meshId||o.userData?.paredeEscada))v3BuildVectors();
+        if(V3.vecGroup?.children.length)v3BuildVectors();
+        v3MostrarSubsolo();
+        MINA3D_AUTO.last=null;MINA3D_AUTO.lastSurf=null;
         const out=document.getElementById('v3dOut');
         if(out) out.textContent='A cena 3D é montada com as superfícies e camadas LIGADAS na árvore.';
         mina3DStatus('Ligue uma superfície ou uma camada na árvore para montar a cena.',true);
@@ -2719,7 +2784,7 @@ function mina3DAuto(force){
       if(!force && surfSig===MINA3D_AUTO.lastSurf && V3.scene){
         if(sig!==MINA3D_AUTO.last) v3BuildVectors();
         MINA3D_AUTO.last=sig;
-        v3AbaSync('v3d'); v3Resize(); enquadrarSondagemImportada(); mina3DStatus(''); return;
+        v3AbaSync('v3d'); v3Resize(); enquadrarSondagemImportada(); v3AplicarFocoGeologico(); mina3DStatus(''); return;
       }
       MINA3D_AUTO.running=true;
       mina3DStatus(`Montando a cena 3D · ${ativas.length} superfície(s)`+
@@ -2735,6 +2800,7 @@ function mina3DAuto(force){
       v3AbaSync('v3d');
       v3Resize();
       enquadrarSondagemImportada();
+      v3AplicarFocoGeologico();
       mina3DStatus('');
     }catch(err){
       MINA3D_AUTO.lastSurf=null;MINA3D_AUTO.last=null;

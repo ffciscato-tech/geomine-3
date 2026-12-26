@@ -21,20 +21,20 @@
 #btnRedrawTop svg,#btnRedraw svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #btnLoFreeze{display:none!important}
 @media(max-width:900px){.layoutbar #btnLoRedraw{min-width:34px}}
-:is(#gmProjectOpenSource,#gsecLithDialog) .modal{width:min(360px,94vw);overflow:hidden}
-:is(#gmProjectOpenSource,#gsecLithDialog) .modal-h{padding:10px 12px;gap:8px}
-:is(#gmProjectOpenSource,#gsecLithDialog) .modal-h .tbtn{min-width:32px;justify-content:center}
-:is(#gmProjectOpenSource,#gsecLithDialog) .modal-b{display:flex;flex-direction:column;gap:9px;padding:12px}
-:is(#gmProjectOpenSource,#gsecLithDialog) .gm-open-source{display:flex;align-items:center;gap:12px;width:100%;min-height:66px;padding:11px 13px;text-align:left;font:inherit;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:10px;cursor:pointer;touch-action:manipulation;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
-:is(#gmProjectOpenSource,#gsecLithDialog) .gm-open-source:hover:not(:disabled),:is(#gmProjectOpenSource,#gsecLithDialog) .gm-open-source:focus-visible{border-color:var(--amber);outline:2px solid color-mix(in srgb,var(--amber) 25%,transparent);outline-offset:1px}
-:is(#gmProjectOpenSource,#gsecLithDialog) .gm-open-source:disabled{opacity:.6;cursor:default}
-:is(#gmProjectOpenSource,#gsecLithDialog) .gm-open-source>svg{width:27px;height:27px;flex:none}
-:is(#gmProjectOpenSource,#gsecLithDialog) .gm-open-source>span:first-of-type{display:flex;flex:1;min-width:0;flex-direction:column;gap:4px}
-:is(#gmProjectOpenSource,#gsecLithDialog) .gm-open-source b{font-size:14px}
-:is(#gmProjectOpenSource,#gsecLithDialog) .gm-open-source small{color:var(--ink-dim);font-size:12px;line-height:1.35}
-:is(#gmProjectOpenSource,#gsecLithDialog) .gm-image-name{overflow-wrap:anywhere}
-:is(#gmProjectOpenSource,#gsecLithDialog) .gm-image-error{margin:0;color:var(--ink);border-left:3px solid var(--amber);padding-left:8px}
-:is(#gmProjectOpenSource,#gsecLithDialog) .gm-open-arrow{font-size:24px;color:var(--ink-dim)}
+:is(#gmProjectOpenSource,#gsecLithDialog,#lpBlockAttrDialog) .modal{width:min(360px,94vw);overflow:hidden}
+:is(#gmProjectOpenSource,#gsecLithDialog,#lpBlockAttrDialog) .modal-h{padding:10px 12px;gap:8px}
+:is(#gmProjectOpenSource,#gsecLithDialog,#lpBlockAttrDialog) .modal-h .tbtn{min-width:32px;justify-content:center}
+:is(#gmProjectOpenSource,#gsecLithDialog,#lpBlockAttrDialog) .modal-b{display:flex;flex-direction:column;gap:9px;padding:12px}
+:is(#gmProjectOpenSource,#gsecLithDialog,#lpBlockAttrDialog) .gm-open-source{display:flex;align-items:center;gap:12px;width:100%;min-height:66px;padding:11px 13px;text-align:left;font:inherit;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:10px;cursor:pointer;touch-action:manipulation;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+:is(#gmProjectOpenSource,#gsecLithDialog,#lpBlockAttrDialog) .gm-open-source:hover:not(:disabled),:is(#gmProjectOpenSource,#gsecLithDialog,#lpBlockAttrDialog) .gm-open-source:focus-visible{border-color:var(--amber);outline:2px solid color-mix(in srgb,var(--amber) 25%,transparent);outline-offset:1px}
+:is(#gmProjectOpenSource,#gsecLithDialog,#lpBlockAttrDialog) .gm-open-source:disabled{opacity:.6;cursor:default}
+:is(#gmProjectOpenSource,#gsecLithDialog,#lpBlockAttrDialog) .gm-open-source>svg{width:27px;height:27px;flex:none}
+:is(#gmProjectOpenSource,#gsecLithDialog,#lpBlockAttrDialog) .gm-open-source>span:first-of-type{display:flex;flex:1;min-width:0;flex-direction:column;gap:4px}
+:is(#gmProjectOpenSource,#gsecLithDialog,#lpBlockAttrDialog) .gm-open-source b{font-size:14px}
+:is(#gmProjectOpenSource,#gsecLithDialog,#lpBlockAttrDialog) .gm-open-source small{color:var(--ink-dim);font-size:12px;line-height:1.35}
+:is(#gmProjectOpenSource,#gsecLithDialog,#lpBlockAttrDialog) .gm-image-name{overflow-wrap:anywhere}
+:is(#gmProjectOpenSource,#gsecLithDialog,#lpBlockAttrDialog) .gm-image-error{margin:0;color:var(--ink);border-left:3px solid var(--amber);padding-left:8px}
+:is(#gmProjectOpenSource,#gsecLithDialog,#lpBlockAttrDialog) .gm-open-arrow{font-size:24px;color:var(--ink-dim)}
 
 #gsecSketchUnit{display:inline-flex;align-items:center;gap:8px;max-width:min(26em,57vw);cursor:pointer}
 #gsecSketchUnit span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

@@ -4552,6 +4552,11 @@ function switchView(v){
   if(v==='geo'){ refreshTinPanel(); refreshGtPanel(); refreshOverlayPanel(); refreshMosaicPanel(); refreshVecOpsPanel();
     if(typeof refreshPilhaPanel==='function') refreshPilhaPanel(); }
   if(v==='v3d'){
+    const layer=activeLayer();
+    if(vistaAnterior!==v&&v3CamadaGeologica(layer)&&treeNodeShown({o:layer})&&
+       V3.focoGeologicoAnterior!==layer&&!window.GeoMineProjectScreen?.cameraForBuild()){
+      V3.focoGeologicoPendente=layer;
+    }
     refresh3DPanel();
     v3AbaSync('v3d');
     requestAnimationFrame(()=>{ v3Resize(); setTimeout(v3Resize,120); });

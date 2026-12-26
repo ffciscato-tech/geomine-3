@@ -39,6 +39,7 @@ function fontesProntas(ms=2000){
  }
  const field=(L,name,value)=>numericField(L,name,value)?format(value,decimals(L)):value==null?'':String(value);
  function category(L,c,mode=L?.sym?.mode){
+  if(L?._geology?.kind==='block-model' && c.label!=null && String(c.label).trim())return String(c.label);
   return mode==='grad'?format(c.min,decimals(L))+' – '+format(c.max,decimals(L)):field(L,L?.sym?.field,c.value);
  }
  const raster=(R,c)=>c.label||(c.value!=null?format(c.value):format(c.min)+' – '+format(c.max));
