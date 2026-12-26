@@ -20,6 +20,13 @@ variografia 3D, modelo implícito, modelo de blocos, krigagem, validação e ton
 corte (`src/modules/modeling/`). Regras de cálculo, gravação no projeto e testes:
 `docs/modelagem.md`.
 
+**Versão 2.0.** Desde 26/12/2026 o programa se apresenta como GeoMine 2.0. O nome
+fica em `window.GEOMINE_NOME` (`src/core/parts/01-bootstrap-crs-state-command.js`)
+e se repete, por ser HTML fixo, no `<title>` de `src/index.template.html` e em
+`web/gate.template.html`; `modeling-report.test.cjs` acusa se os três divergirem.
+O campo `app` dos arquivos de projeto (ALAGIS, CCMGIS, CCMGeoCampo) é formato de
+arquivo, não nome do programa, e não muda com a versão.
+
 **De onde vem esta versão.** Em 02/12/2026 às 15h57 o site foi devolvido, a
 pedido do usuário, à publicação de 01/12/2026 às 23h01 (commit `5fab1c1`), e de
 lá em diante foi publicado por fora deste repositório. Em 08/12/2026 o código

@@ -1,9 +1,4 @@
 
-/* Carimbo de versão: aparece na linha de comandos ao abrir e no título da
-   aba. Existindo duas cópias do arquivo, fica evidente qual é a mais nova. */
-window.ALAGIS_BUILD='73.62 OFFSET-CAD — 24/08/2026';
-try{ document.title=document.title.replace(/\s*·\s*build.*$/,'')+' · build '+ALAGIS_BUILD; }catch(e){}
-window.addEventListener('DOMContentLoaded',()=>{ try{ cmdLog('CCMGIS build '+ALAGIS_BUILD,'info'); }catch(e){} });
 /* ============================================================================
    HIDRO ANA — geosserviço ArcGIS do SNIRH, recortado pela área
    Protocolo diferente do WFS: query com envelope, paginação por resultOffset

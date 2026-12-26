@@ -110,6 +110,21 @@ esperam o mapeamento geológico). Conta em `modeling/implicit-body-core.js` (rod
 - **Por código.** `GeoMineModeling.corpo.calcular({litologias:['…'], azimute, mergulho, giro, alcance:[a,b,c],
   terreno})`, `.resultado()` e `.gravar()`. Um pedido recusado não altera os parâmetros guardados.
 
+## Relatório (PDF, Word e Google Docs)
+
+- `gsReportBuild()` monta o conteúdo uma vez; `gsReportPDF`, `gsDocxBuild` (Word e
+  Google Docs) e `gsReportPreview` só o desenham.
+- Tabela do Word: larguras fixas calculadas por `gsDocxTable` pelo conteúdo de
+  cada coluna. Número nunca é partido em duas linhas; se a tabela não cabe, a
+  letra diminui. Sem largura fixa, Word e LibreOffice dividem por igual e quebram
+  tonelagens de nove algarismos.
+- Fonte do PDF: embutida em `src/index.template.html` (`gsPdfFonts`). O gerador
+  de PDF **omite sem aviso** o caractere que a fonte não tem. A fonte é a Signika
+  com as letras gregas da Noto Sans (ambas OFL 1.1), refeita por
+  `tools/fonte_do_pdf.py`. Faltam emojis e marcas como ✓ e ▲.
+- Cobertura mínima do compósito é gravada em porcentagem (50 = 50 %).
+- Testes: `src/modules/modeling/modeling-report.test.cjs`.
+
 ## Cava ótima (MINERAÇÃO › Cava ótima)
 
 Usa os modelos desta aba e o CSV importado em MINERAÇÃO › Blocos.

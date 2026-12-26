@@ -1,3 +1,6 @@
+/* Nome e versão que a pessoa vê (aba do navegador, avisos, memorial). A tela de
+   login e o <title> repetem o número. O campo "app" dos projetos é outra coisa. */
+window.GEOMINE_NOME='GeoMine 2.0';
 /* O Safari pode manter document.fonts.ready pendente para sempre quando uma
    fonte falha ao carregar; esperar sem limite travava o Salvar e as imagens
    dos perfis. Aguarda as fontes no máximo `ms` milissegundos. */

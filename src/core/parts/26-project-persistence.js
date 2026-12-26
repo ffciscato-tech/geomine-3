@@ -292,7 +292,7 @@ function setOpenProjectName(name){
   const e=document.getElementById('a3OpenProjectName');
   if(e){e.textContent=rot;e.title=raw?`Projeto aberto: ${raw}`:'Nenhum projeto aberto';e.classList.toggle('has-file',!!raw);}
   const h=document.getElementById('a3ProjectTitle');
-  if(h)h.textContent=raw?`CCMGIS 3.1 — ${rot}`:'CCMGIS 3.1';
+  if(h)h.textContent=raw?`${GEOMINE_NOME} — ${rot}`:GEOMINE_NOME;
 }
 setOpenProjectName(S.projectMeta?.name||null);
 
@@ -1545,7 +1545,7 @@ bindRasModal();
     if(!ev || (!ev.error && (!ev.message || ev.message==='Script error.'))) return;
     try{ cmdLog('erro: '+((ev.error&&ev.error.message)||ev.message||''),'erro'); }catch(_){}
   });
-  cmdLog('CCMGIS pronto · F2 abre e fecha · ⌃ aumenta · ⧉ solta a janela · digite ajuda','ok');
+  cmdLog(GEOMINE_NOME+' pronto · F2 abre e fecha · ⌃ aumenta · ⧉ solta a janela · digite ajuda','ok');
   // No CCMGIS 3.0 a linha fica sempre visível na barra inferior; F2/⌨ abre
   // somente o histórico. Na interface antiga preserva-se o comportamento.
   cmdToggle(!document.body.classList.contains('alagis3'));
@@ -1622,4 +1622,4 @@ refreshUI();
 /* Toque longo (600 ms) numa feição = abrir propriedades da camada — o
    duplo toque continua valendo; isto é só um atalho natural de tablet.     */
 
-toast('CCMGIS pronto · abra um shapefile (.zip) para começar');
+toast(GEOMINE_NOME+' pronto · abra um shapefile (.zip) para começar');

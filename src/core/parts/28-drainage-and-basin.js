@@ -6271,7 +6271,7 @@ function baciaDetalhamento(escolha){
   const data=new Date().toLocaleDateString('pt-BR');
 
   x.fillStyle=azul;x.fillRect(0,0,RW,112);
-  txt('CCMGIS 3.0',margem,55,34,'#fff','700');
+  txt(GEOMINE_NOME,margem,55,34,'#fff','700');
   txt('CCM Engenharia',margem,87,18,'#cfe2ef','400');
   txt('MEMORIAL DESCRITIVO — CAIXA DE RETENÇÃO',RW-margem,62,25,'#fff','700','right');
   txt(`Emissão: ${data}`,RW-margem,88,16,'#cfe2ef','400','right');
@@ -6335,7 +6335,7 @@ function baciaDetalhamento(escolha){
     const cvp=document.createElement('canvas');cvp.width=RW;cvp.height=RH;
     const g=cvp.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,RW,RH);
     g.fillStyle=azul;g.fillRect(0,0,RW,112);
-    g.fillStyle='#fff';g.font='700 34px Signika';g.fillText('CCMGIS 3.0',margem,55);
+    g.fillStyle='#fff';g.font='700 34px Signika';g.fillText(GEOMINE_NOME,margem,55);
     g.fillStyle='#cfe2ef';g.font='18px Signika';g.fillText('CCM Engenharia',margem,87);
     g.textAlign='right';g.fillStyle='#fff';g.font='700 25px Signika';g.fillText('MEMORIAL DESCRITIVO — CAIXA DE RETENÇÃO',RW-margem,62);
     g.fillStyle='#cfe2ef';g.font='16px Signika';g.fillText(sub,RW-margem,88);g.textAlign='left';

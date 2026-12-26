@@ -8,6 +8,8 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),
 const {chromium,devices}=require('playwright'),D=require('./campaign.cjs');
 const args=process.argv.slice(2),light=args.includes('claro'),mode=args.find(a=>['desktop','ipad','retrato'].includes(a))||'desktop',photos=args.includes('--fotos')?args[args.indexOf('--fotos')+1]:null;
 const page=path.resolve(__dirname,'../../dist/GeoMine.html');
+/* word/document.xml de dentro do .docx, pelo diretório central do ZIP */
+const documento=b=>{for(let i=b.readUInt32LE(b.lastIndexOf('PK\x05\x06','latin1')+16);b.readUInt32LE(i)===0x02014b50;){const n=b.readUInt16LE(i+28),nome=b.toString('utf8',i+46,i+46+n),o=b.readUInt32LE(i+42),d=o+30+b.readUInt16LE(o+26)+b.readUInt16LE(o+28),q=b.subarray(d,d+b.readUInt32LE(i+20));if(nome==='word/document.xml')return (b.readUInt16LE(i+10)?require('node:zlib').inflateRawSync(q):q).toString('utf8');i+=46+n+b.readUInt16LE(i+30)+b.readUInt16LE(i+32);}throw Error('sem word/document.xml');};
 const device=n=>{const {defaultBrowserType,...d}=devices[n];return d;};
 (async()=>{
 const server=http.createServer((q,a)=>{if(q.url.split('?')[0]!=='/GeoMine.html'){a.writeHead(404);return a.end();}a.writeHead(200,{'content-type':'text/html; charset=utf-8'});fs.createReadStream(page).pipe(a);});await new Promise(r=>server.listen(0,r));
@@ -45,7 +47,12 @@ try{
  await tab('cv');await p.click('#gsCVRun');await p.waitForFunction(()=>/Correlação/.test(document.querySelector('#gsCVStats').textContent),null,{timeout:60000});
  await tab('swath');await p.click('#gsSwRun');await p.waitForTimeout(300);
  await tab('res');await p.selectOption('#gmrUnit','g/t');await p.click('#gmrRun');await p.waitForTimeout(150);assert.match(await p.innerText('#gsView'),/Kg de metal/);await shot('recursos');
- await tab('report');await p.waitForTimeout(300);const [file]=await Promise.all([p.waitForEvent('download'),p.click('#gsRepGen')]);assert.match(file.suggestedFilename(),/\.docx$/);
+ // relatório: a cobertura é a digitada, o "≥" chega ao arquivo e nenhum número da tonelagem fica maior que a coluna
+ await tab('report');await p.waitForTimeout(300);const previa=await p.innerText('#gsRepPreview');assert.match(previa,/Cobertura mínima\s+\d{1,3}(,\d+)? %/);assert.match(previa,/eficiência ≥/);
+ const [pdf]=await Promise.all([p.waitForEvent('download'),p.click('#gsRepPdf')]);assert.match(pdf.suggestedFilename(),/\.pdf$/);assert.equal(fs.readFileSync(await pdf.path()).toString('latin1',0,5),'%PDF-');
+ await p.click('.gsRepControls details summary');const [file]=await Promise.all([p.waitForEvent('download'),p.click('#gsRepGen')]);assert.match(file.suggestedFilename(),/\.docx$/);
+ const xml=documento(fs.readFileSync(await file.path()));assert.match(xml,/Cobertura mínima<[^]*?>\d{1,3}(,\d+)? %</);assert.match(xml,/eficiência ≥/);
+ for(const t of xml.match(/<w:tbl>[^]*?<\/w:tbl>/g)){assert.match(t,/<w:tblLayout w:type="fixed"\/>/);assert.equal([...t.matchAll(/<w:gridCol w:w="(\d+)"/g)].reduce((x,m)=>x+ +m[1],0),9000);}
  await tab('blocks');await p.click('#gmbMap');await p.waitForTimeout(800);await shot('planta');
  await p.evaluate(()=>GeoMineModeling.open('blocks'));await p.click('#gmb3D');await p.waitForTimeout(2500);await shot('3d');
  const names=await p.evaluate(()=>{const n=[];V3.scene.traverse(o=>{if(o.userData?.boreholes)n.push('furos');if(o.isMesh&&/Modelo de blocos/.test(o.name))n.push('blocos');});return [...new Set(n)].sort();});

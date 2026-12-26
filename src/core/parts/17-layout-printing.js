@@ -4760,13 +4760,13 @@ document.querySelectorAll('#tabBar .tbtn').forEach(b=>{
   const help=document.getElementById('a3Help');
   if(help) help.onclick=()=>{RIB_CAT_ATUAL='ajuda';switchView('map')};
   const note=document.getElementById('a3Notify');
-  if(note) note.onclick=()=>toast('CCMGIS 3.0 pronto para o trabalho de campo');
+  if(note) note.onclick=()=>toast(GEOMINE_NOME+' pronto para o trabalho de campo');
   const user=document.getElementById('a3User');
   if(user) user.onclick=()=>{RIB_CAT_ATUAL='janela';switchView('map')};
   requestAnimationFrame(()=>{
     // A primeira pintura pode chegar depois que o usuário abriu uma ferramenta.
     if(RIB.sec||(S._view&&S._view!=='map'))return;
-    try{ribbonBuild();switchView('map');}catch(e){console.warn('CCMGIS 3.0',e);}
+    try{ribbonBuild();switchView('map');}catch(e){console.warn(GEOMINE_NOME,e);}
   });
 })();
 

@@ -31,12 +31,12 @@ function currentHandle(){
  return destination.handle;
 }
 function render(name){
- const raw=String(name||'').trim(),display=projectNameDisplay(raw)||'Nenhum projeto aberto';
+ const raw=String(name||'').trim(),display=projectNameDisplay(raw)||'Nenhum projeto aberto',nome=window.GEOMINE_NOME||'GeoMine';
  S.currentProjectName=raw||null;
  const e=document.getElementById('a3OpenProjectName');
  if(e){e.textContent=display;e.title=raw?'Projeto aberto: '+raw:'Nenhum projeto aberto';e.classList.toggle('has-file',!!raw);}
- const h=document.getElementById('a3ProjectTitle');if(h)h.textContent=raw?'CCMGIS 3.1 — '+display:'CCMGIS 3.1';
- document.title=raw?display+' — GeoMine':'GeoMine';
+ const h=document.getElementById('a3ProjectTitle');if(h)h.textContent=raw?nome+' — '+display:nome;
+ document.title=raw?display+' — '+nome:nome;
 }
 function downloadRequested(name){
  S.auto=S.auto||{};S.auto.delivery='download-requested';S.auto.downloadName=name;
