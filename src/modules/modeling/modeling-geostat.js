@@ -431,6 +431,12 @@ root.GeoMineModelGeostat=function(host){
     var ctl = $('gsCtl'), view = $('gsView');
     if (host.tabs[tab]) return host.tabs[tab](ctl, view);
     var L = compLayerById($('gsComp').value);
+    if(tab==='report'){
+      const column=parseInt($('gsVar').value,10);
+      if(L&&column>=0){gsState.var=L.cols[column];gsUseModel(L,column);}
+      ctl.onclick=ctl.oninput=null;
+      return gsTabReport(L,column,$('gsNoNeg').checked,ctl,view);
+    }
     if (!L) { host.empty(ctl, view); return; }
     var col = parseInt($('gsVar').value, 10), noNeg = $('gsNoNeg').checked;
     if (!(col >= 0)) { ctl.innerHTML = ''; view.innerHTML = '<div class="note">O compósito escolhido não tem coluna numérica para analisar.</div>'; return; }
@@ -441,7 +447,6 @@ root.GeoMineModelGeostat=function(host){
     if (tab === 'matrix') return gsTabMatrix(L, col, noNeg, ctl, view);
     if (tab === 'cv') return gsTabCV(L, col, noNeg, ctl, view);
     if (tab === 'swath') return gsTabSwath(L, col, noNeg, ctl, view);
-    if (tab === 'report') return gsTabReport(L, col, noNeg, ctl, view);
     return gsTabVario(L, col, noNeg, ctl, view);
   }
   /* --- estatística --- */
@@ -1074,6 +1079,158 @@ root.GeoMineModelGeostat=function(host){
     if (cur) drawAll();
   }
   /* --- swath plot --- */
+  // Screen and print share the same logical drawing. Pixel density is applied
+  // once at the canvas boundary, so marks and type retain their proportions.
+  const swAxes = {x: 'Leste', y: 'Norte', z: 'Cota'};
+  const swInk = '#233f50', swMuted = '#536c7b', swGrid = '#dce5eb';
+  const swSeries = [
+    {key: 'mb', source: 'Blocos', color: '#b34144'},
+    {key: 'ms', source: 'Amostras', color: '#176b9c'}
+  ];
+  const swNumbers = new Intl.NumberFormat('pt-BR', {maximumFractionDigits: 4});
+  const swFont = 'Signika, system-ui, -apple-system, "Segoe UI", sans-serif';
+  function swStep(span, count) {
+    const raw = span / Math.max(1, count);
+    if (!(raw > 0) || !Number.isFinite(raw)) return 1;
+    const magnitude = Math.pow(10, Math.floor(Math.log10(raw)));
+    const multiple = [1, 2, 2.5, 5, 10].find(unit => unit * magnitude >= raw);
+    return (multiple || 10) * magnitude;
+  }
+  function swTicks(low, high, step) {
+    const ticks = [];
+    const first = Math.ceil(low / step - 1e-10), last = Math.floor(high / step + 1e-10);
+    for (let n = 0; n <= last - first && n < 80; n++) ticks.push((first + n) * step);
+    return ticks;
+  }
+  function swTickFormat(step) {
+    const decimals = Math.min(12, Math.max(0, 1 - Math.floor(Math.log10(step))));
+    return new Intl.NumberFormat('pt-BR', {maximumFractionDigits: decimals});
+  }
+  function swSummary(R) {
+    let paired = 0, block = 0, sample = 0;
+    for (const row of R.rows) if (Number.isFinite(row.mb) && Number.isFinite(row.ms)) {
+      paired++; block += row.mb; sample += row.ms;
+    }
+    return {paired, block: paired ? swNumbers.format(block / paired) : '—',
+      sample: paired ? swNumbers.format(sample / paired) : '—'};
+  }
+  function swPaint(cv, R, W, H, pixelRatio, print) {
+    const pxW = Math.round(W * pixelRatio), pxH = Math.round(H * pixelRatio);
+    if (cv.width !== pxW) cv.width = pxW;
+    if (cv.height !== pxH) cv.height = pxH;
+    const c = cv.getContext('2d');
+    c.setTransform(pxW / W, 0, 0, pxH / H, 0, 0);
+    c.fillStyle = '#fff'; c.fillRect(0, 0, W, H);
+    const font = (size, weight = 400) => { c.font = weight + ' ' + size + 'px ' + swFont; };
+    const label = (text, x, y, color = swMuted, align = 'left') => {
+      c.textAlign = align; c.fillStyle = color; c.fillText(text, x, y);
+    };
+    const line = (x1,y1,x2,y2,color,weight) => {
+      c.strokeStyle=color; c.lineWidth=weight; c.beginPath(); c.moveTo(x1,y1); c.lineTo(x2,y2); c.stroke();
+    };
+    const marker = (x,y,s,r) => {
+      c.fillStyle=s.color;
+      if (s.key === 'mb') c.fillRect(x-r,y-r,r*2,r*2);
+      else {c.beginPath(); c.arc(x,y,r,0,2*Math.PI); c.fill();}
+    };
+    const gutter = print ? 24 : 8, right = W-gutter-2;
+    let legendY = print ? 70 : 15;
+    if (print) {
+      font(22,650); label('Swath · Eixo ' + R.axis.toUpperCase() + ' · ' + swAxes[R.axis], gutter, 33, swInk);
+    }
+    font(print ? 13 : 11,550);
+    let legendX = gutter;
+    for (const s of swSeries) {
+      let text = s.source+' · '+(s.key==='mb'?R.attr:R.variable);
+      if (legendX > gutter && legendX+29+c.measureText(text).width > right) {
+        legendX=gutter; legendY+=18;
+      }
+      while (text.length>2 && c.measureText(text).width > right-legendX-28) {
+        text=text.slice(0,-2)+'…';
+      }
+      c.setLineDash(s.key==='ms'?[4,3]:[]);
+      line(legendX,legendY-4,legendX+19,legendY-4,s.color,2);
+      c.setLineDash([]); marker(legendX+10,legendY-4,s,2.6);
+      label(text,legendX+25,legendY,swInk);
+      legendX+=c.measureText(text).width+45;
+    }
+    let min=0, max=0, counts=0;
+    for (const r of R.rows) {
+      for (const s of swSeries) if (Number.isFinite(r[s.key])) {
+        min=Math.min(min,r[s.key]); max=Math.max(max,r[s.key]);
+      }
+      counts=Math.max(counts,r.ns);
+    }
+    const step=swStep(max-min || 1,5);
+    const yl=Math.floor(min/step)*step, yh=Math.ceil(max/step)*step || (min<0?0:step);
+    const yLabels=swTickFormat(step), yt=swTicks(yl,yh,step);
+    font(print?12:10.5);
+    const left=Math.ceil(Math.max(26,...yt.map(v=>c.measureText(yLabels.format(v)).width),c.measureText(swNumbers.format(counts)).width))+gutter+7;
+    const low=R.rows[0].c-R.w/2, high=R.rows[R.rows.length-1].c+R.w/2;
+    const top=legendY+(print?42:31), histBottom=H-(print?78:41), histH=print?47:30;
+    const histTop=histBottom-histH, bottom=histTop-(print?38:28);
+    const X=v=>left+(v-low)/(high-low)*(right-left);
+    const Y=v=>bottom-(v-yl)/(yh-yl)*(bottom-top);
+    // Tick centres are physical coordinates. Select a readable step using the
+    // actual font, including seven-digit UTM northings and decimal coordinates.
+    let xs=swStep(high-low, Math.max(2, Math.floor((right-left)/48))), xf, xt;
+    for(let attempt=0;attempt<10;attempt++) {
+      xf=swTickFormat(xs); xt=swTicks(low,high,xs);
+      const need=Math.max(0,...xt.map(v=>c.measureText(xf.format(v)).width))+14;
+      if (xt.length<2 || xs*(right-left)/(high-low)>=need) break;
+      xs=swStep(xs*1.02,1);
+    }
+    if (!xt.length) xt=[R.rows[Math.floor(R.rows.length/2)].c];
+    c.lineCap='butt';
+    for (const v of yt) {
+      const y=Y(v);
+      line(left,y,right,y,v===0?'#acbdc8':swGrid,v===0?1:.8);
+      label(yLabels.format(v),left-7,y+3.5,swMuted,'right');
+    }
+    for (const v of xt) {
+      const x=X(v);
+      line(x,top,x,bottom,'#edf1f4',.8);
+      line(x,histBottom,x,histBottom+3,'#aabdc8',1);
+      const half=c.measureText(xf.format(v)).width/2;
+      label(xf.format(v),Math.min(W-half-2,Math.max(half+2,x)),histBottom+16,swMuted,'center');
+    }
+    font(print?13:11,600);
+    label('Teor médio',left,top-8,swInk);
+    label('Amostras por fatia',left,histTop-7,swInk);
+    font(print?12:10.5);
+    if (counts>0) label(swNumbers.format(counts),left-7,histTop+4,swMuted,'right');
+    label('0',left-7,histBottom+3,swMuted,'right');
+    c.fillStyle='#f3f6f8'; c.fillRect(left,histTop,right-left,histH);
+    const cellW=R.w*(right-left)/(high-low),barW=Math.min(cellW,Math.max(.75,cellW*.77));
+    c.fillStyle='#95aaba';
+    for (const r of R.rows) if (r.ns && counts) {
+      const height=r.ns/counts*histH; c.fillRect(X(r.c)-barW/2,histBottom-height,barW,height);
+    }
+    line(left,histBottom,right,histBottom,'#aabdc8',1);
+    for (const s of swSeries) {
+      c.beginPath(); c.strokeStyle=s.color; c.lineWidth=print?2.6:2;
+      c.lineJoin='round'; c.setLineDash(s.key==='ms'?[5,3]:[]);
+      let last=null;
+      for (const r of R.rows) {
+        if (!Number.isFinite(r[s.key])) {last=null;continue;}
+        const x=X(r.c), y=Y(r[s.key]);
+        if (last===null || r.c-last>R.w*1.5) c.moveTo(x,y); else c.lineTo(x,y);
+        last=r.c;
+      }
+      c.stroke(); c.setLineDash([]);
+      const rad=cellW>8?(print?2.7:2.1):Math.max(1,Math.min(1.8,cellW*.3));
+      for (const r of R.rows) if (Number.isFinite(r[s.key])) marker(X(r.c),Y(r[s.key]),s,rad);
+    }
+    font(print?13:11,550);
+    label(swAxes[R.axis]+' (m) · Fatias de '+swNumbers.format(R.w)+' m',(left+right)/2,histBottom+33,swInk,'center');
+    if (print) {
+      const m=swSummary(R);
+      line(gutter,H-32,W-gutter,H-32,swGrid,1);
+      font(12);
+      label(R.rows.length+' fatias · Médias nas '+m.paired+' fatias com ambos os dados:  Blocos '+m.block+'   ·   Amostras '+m.sample,
+        gutter,H-12,swInk);
+    }
+  }
   function gsTabSwath(L, col, noNeg, ctl, view) {
     var hasBm = typeof bmodel !== 'undefined' && bmodel && bmodel.attrs && bmodel.attrs.length;
     var attrs = hasBm ? bmodel.attrs.filter(function (a) { return a.type !== 'str'; }).map(function (a) { return a.name; }) : [];
@@ -1123,42 +1280,7 @@ root.GeoMineModelGeostat=function(host){
       var rows = []; for (const k of Object.keys(bins).map(Number).sort((a,b)=>a-b)) { var b = bins[k]; rows.push({ c: (k + 0.5) * w, nb: b.nb, mb: b.nb ? b.sb / b.nb : NaN, ns: b.ns, ms: b.ns ? b.ss / b.ns : NaN }); }
       return { axis: ax, w: w, attr: attr, variable: L.cols[vcol], rows: rows };
     }
-    // Screen and print share the same logical drawing. Pixel density is applied
-    // once at the canvas boundary, so marks and type retain their proportions.
-    const swAxes = {x: 'Leste', y: 'Norte', z: 'Cota'};
-    const swInk = '#233f50', swMuted = '#536c7b', swGrid = '#dce5eb';
-    const swSeries = [
-      {key: 'mb', source: 'Blocos', color: '#b34144'},
-      {key: 'ms', source: 'Amostras', color: '#176b9c'}
-    ];
-    const swNumbers = new Intl.NumberFormat('pt-BR', {maximumFractionDigits: 4});
     const swDrawn = new Map();
-    const swFont = 'system-ui, -apple-system, "Segoe UI", sans-serif';
-    function swStep(span, count) {
-      const raw = span / Math.max(1, count);
-      if (!(raw > 0) || !Number.isFinite(raw)) return 1;
-      const magnitude = Math.pow(10, Math.floor(Math.log10(raw)));
-      const multiple = [1, 2, 2.5, 5, 10].find(unit => unit * magnitude >= raw);
-      return (multiple || 10) * magnitude;
-    }
-    function swTicks(low, high, step) {
-      const ticks = [];
-      const first = Math.ceil(low / step - 1e-10), last = Math.floor(high / step + 1e-10);
-      for (let n = 0; n <= last - first && n < 80; n++) ticks.push((first + n) * step);
-      return ticks;
-    }
-    function swTickFormat(step) {
-      const decimals = Math.min(12, Math.max(0, 1 - Math.floor(Math.log10(step))));
-      return new Intl.NumberFormat('pt-BR', {maximumFractionDigits: decimals});
-    }
-    function swSummary(R) {
-      let paired = 0, block = 0, sample = 0;
-      for (const row of R.rows) if (Number.isFinite(row.mb) && Number.isFinite(row.ms)) {
-        paired++; block += row.mb; sample += row.ms;
-      }
-      return {paired, block: paired ? swNumbers.format(block / paired) : '—',
-        sample: paired ? swNumbers.format(sample / paired) : '—'};
-    }
     function swFooter(R, summary) {
       const host = $('gsSw_' + R.axis + 'Sub');
       const count = document.createElement('span'), means = document.createElement('dl');
@@ -1169,123 +1291,6 @@ root.GeoMineModelGeostat=function(host){
         term.textContent = name; data.textContent = value; means.append(term, data);
       }
       host.replaceChildren(count, means);
-    }
-    function swPaint(cv, R, W, H, pixelRatio, print) {
-      const pxW = Math.round(W * pixelRatio), pxH = Math.round(H * pixelRatio);
-      if (cv.width !== pxW) cv.width = pxW;
-      if (cv.height !== pxH) cv.height = pxH;
-      const c = cv.getContext('2d');
-      c.setTransform(pxW / W, 0, 0, pxH / H, 0, 0);
-      c.fillStyle = '#fff'; c.fillRect(0, 0, W, H);
-      const font = (size, weight = 400) => { c.font = weight + ' ' + size + 'px ' + swFont; };
-      const label = (text, x, y, color = swMuted, align = 'left') => {
-        c.textAlign = align; c.fillStyle = color; c.fillText(text, x, y);
-      };
-      const line = (x1,y1,x2,y2,color,weight) => {
-        c.strokeStyle=color; c.lineWidth=weight; c.beginPath(); c.moveTo(x1,y1); c.lineTo(x2,y2); c.stroke();
-      };
-      const marker = (x,y,s,r) => {
-        c.fillStyle=s.color;
-        if (s.key === 'mb') c.fillRect(x-r,y-r,r*2,r*2);
-        else {c.beginPath(); c.arc(x,y,r,0,2*Math.PI); c.fill();}
-      };
-      const gutter = print ? 24 : 8, right = W-gutter-2;
-      let legendY = print ? 70 : 15;
-      if (print) {
-        font(22,650); label('Swath · Eixo ' + R.axis.toUpperCase() + ' · ' + swAxes[R.axis], gutter, 33, swInk);
-      }
-      font(print ? 13 : 11,550);
-      let legendX = gutter;
-      for (const s of swSeries) {
-        let text = s.source+' · '+(s.key==='mb'?R.attr:R.variable);
-        if (legendX > gutter && legendX+29+c.measureText(text).width > right) {
-          legendX=gutter; legendY+=18;
-        }
-        while (text.length>2 && c.measureText(text).width > right-legendX-28) {
-          text=text.slice(0,-2)+'…';
-        }
-        c.setLineDash(s.key==='ms'?[4,3]:[]);
-        line(legendX,legendY-4,legendX+19,legendY-4,s.color,2);
-        c.setLineDash([]); marker(legendX+10,legendY-4,s,2.6);
-        label(text,legendX+25,legendY,swInk);
-        legendX+=c.measureText(text).width+45;
-      }
-      let min=0, max=0, counts=0;
-      for (const r of R.rows) {
-        for (const s of swSeries) if (Number.isFinite(r[s.key])) {
-          min=Math.min(min,r[s.key]); max=Math.max(max,r[s.key]);
-        }
-        counts=Math.max(counts,r.ns);
-      }
-      const step=swStep(max-min || 1,5);
-      const yl=Math.floor(min/step)*step, yh=Math.ceil(max/step)*step || (min<0?0:step);
-      const yLabels=swTickFormat(step), yt=swTicks(yl,yh,step);
-      font(print?12:10.5);
-      const left=Math.ceil(Math.max(26,...yt.map(v=>c.measureText(yLabels.format(v)).width),c.measureText(swNumbers.format(counts)).width))+gutter+7;
-      const low=R.rows[0].c-R.w/2, high=R.rows[R.rows.length-1].c+R.w/2;
-      const top=legendY+(print?42:31), histBottom=H-(print?78:41), histH=print?47:30;
-      const histTop=histBottom-histH, bottom=histTop-(print?38:28);
-      const X=v=>left+(v-low)/(high-low)*(right-left);
-      const Y=v=>bottom-(v-yl)/(yh-yl)*(bottom-top);
-      // Tick centres are physical coordinates. Select a readable step using the
-      // actual font, including seven-digit UTM northings and decimal coordinates.
-      let xs=swStep(high-low, Math.max(2, Math.floor((right-left)/48))), xf, xt;
-      for(let attempt=0;attempt<10;attempt++) {
-        xf=swTickFormat(xs); xt=swTicks(low,high,xs);
-        const need=Math.max(0,...xt.map(v=>c.measureText(xf.format(v)).width))+14;
-        if (xt.length<2 || xs*(right-left)/(high-low)>=need) break;
-        xs=swStep(xs*1.02,1);
-      }
-      if (!xt.length) xt=[R.rows[Math.floor(R.rows.length/2)].c];
-      c.lineCap='butt';
-      for (const v of yt) {
-        const y=Y(v);
-        line(left,y,right,y,v===0?'#acbdc8':swGrid,v===0?1:.8);
-        label(yLabels.format(v),left-7,y+3.5,swMuted,'right');
-      }
-      for (const v of xt) {
-        const x=X(v);
-        line(x,top,x,bottom,'#edf1f4',.8);
-        line(x,histBottom,x,histBottom+3,'#aabdc8',1);
-        const half=c.measureText(xf.format(v)).width/2;
-        label(xf.format(v),Math.min(W-half-2,Math.max(half+2,x)),histBottom+16,swMuted,'center');
-      }
-      font(print?13:11,600);
-      label('Teor médio',left,top-8,swInk);
-      label('Amostras por fatia',left,histTop-7,swInk);
-      font(print?12:10.5);
-      if (counts>0) label(swNumbers.format(counts),left-7,histTop+4,swMuted,'right');
-      label('0',left-7,histBottom+3,swMuted,'right');
-      c.fillStyle='#f3f6f8'; c.fillRect(left,histTop,right-left,histH);
-      const cellW=R.w*(right-left)/(high-low),barW=Math.min(cellW,Math.max(.75,cellW*.77));
-      c.fillStyle='#95aaba';
-      for (const r of R.rows) if (r.ns && counts) {
-        const height=r.ns/counts*histH; c.fillRect(X(r.c)-barW/2,histBottom-height,barW,height);
-      }
-      line(left,histBottom,right,histBottom,'#aabdc8',1);
-      for (const s of swSeries) {
-        c.beginPath(); c.strokeStyle=s.color; c.lineWidth=print?2.6:2;
-        c.lineJoin='round'; c.setLineDash(s.key==='ms'?[5,3]:[]);
-        let last=null;
-        for (const r of R.rows) {
-          if (!Number.isFinite(r[s.key])) {last=null;continue;}
-          const x=X(r.c), y=Y(r[s.key]);
-          if (last===null || r.c-last>R.w*1.5) c.moveTo(x,y); else c.lineTo(x,y);
-          last=r.c;
-        }
-        c.stroke(); c.setLineDash([]);
-        const rad=cellW>8?(print?2.7:2.1):Math.max(1,Math.min(1.8,cellW*.3));
-        for (const r of R.rows) if (Number.isFinite(r[s.key])) marker(X(r.c),Y(r[s.key]),s,rad);
-      }
-      font(print?13:11,550);
-      label(swAxes[R.axis]+' (m) · Fatias de '+swNumbers.format(R.w)+' m',(left+right)/2,histBottom+33,swInk,'center');
-      if (print) {
-        const m=swSummary(R);
-        line(gutter,H-32,W-gutter,H-32,swGrid,1);
-        font(12);
-        label(R.rows.length+' fatias · Médias nas '+m.paired+' fatias com ambos os dados:  Blocos '+m.block+'   ·   Amostras '+m.sample,
-          gutter,H-12,swInk);
-      }
     }
     function swScreen(cv, R) {
       const box=cv.getBoundingClientRect();
@@ -1391,20 +1396,20 @@ root.GeoMineModelGeostat=function(host){
       if (b.h1 != null) body.push(para(b.h1, 'Heading1')); else if (b.h2 != null) body.push(para(b.h2, 'Heading2')); else if (b.title != null) body.push(para(b.title, 'Title', { center: true })); else if (b.sub != null) body.push(para(b.sub, 'Subtitle', { center: true }));
       else if (b.p != null) body.push(para(b.p, null, b.mono ? { sz: 18 } : null)); else if (b.caption != null) body.push(para(b.caption, 'Caption', { center: true }));
       else if (b.pagebreak) body.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
-      else if (b.table) { var T = b.table, ncol = T.head.length, cw = Math.floor(9000 / ncol); body.push('<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders>' + ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(function (e) { return '<w:' + e + ' w:val="single" w:sz="4" w:space="0" w:color="999999"/>'; }).join('') + '</w:tblBorders></w:tblPr><w:tblGrid>' + T.head.map(function () { return '<w:gridCol w:w="' + cw + '"/>'; }).join('') + '</w:tblGrid>' + [T.head].concat(T.rows).map(function (r, ri) { return '<w:tr>' + r.map(function (cell, ci) { return '<w:tc><w:tcPr><w:tcW w:w="' + cw + '" w:type="dxa"/>' + (ri === 0 ? '<w:shd w:val="clear" w:color="auto" w:fill="D9D9D9"/>' : '') + '</w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/>' + (ci > 0 && ri > 0 ? '<w:jc w:val="right"/>' : '') + '</w:pPr>' + run(cell, { b: ri === 0, sz: 18 }) + '</w:p></w:tc>'; }).join('') + '</w:tr>'; }).join('') + '</w:tbl>'); body.push(para('', null)); }
+      else if (b.table) { var T = b.table, ncol = T.head.length, cw = Math.floor(9000 / ncol); body.push('<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders>' + ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(function (e) { return '<w:' + e + ' w:val="single" w:sz="4" w:space="0" w:color="D5E1E5"/>'; }).join('') + '</w:tblBorders><w:tblCellMar><w:top w:w="60" w:type="dxa"/><w:left w:w="90" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="90" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>' + T.head.map(function () { return '<w:gridCol w:w="' + cw + '"/>'; }).join('') + '</w:tblGrid>' + [T.head].concat(T.rows).map(function (r, ri) { return '<w:tr><w:trPr><w:cantSplit/>' + (ri === 0 ? '<w:tblHeader/>' : '') + '</w:trPr>' + r.map(function (cell, ci) { return '<w:tc><w:tcPr><w:tcW w:w="' + cw + '" w:type="dxa"/>' + (ri === 0 ? '<w:shd w:val="clear" w:color="auto" w:fill="184C5C"/>' : '') + '</w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/>' + (ci > 0 && ri > 0 ? '<w:jc w:val="right"/>' : '') + '</w:pPr>' + run(cell, { b: ri === 0, sz: 22, color: ri === 0 ? 'FFFFFF' : '203747' }) + '</w:p></w:tc>'; }).join('') + '</w:tr>'; }).join('') + '</w:tbl>'); body.push(para('', null)); }
       else if (b.img) { var im = b.img, id = rid++, name = 'image' + (imgId++) + '.png', cx = im.w * 9525, cy = im.h * 9525; if (cx > MAXW) { cy = Math.round(cy * MAXW / cx); cx = MAXW; } media.push({ name: name, data: im.png }); rels.push('<Relationship Id="rId' + id + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/' + name + '"/>');
         body.push('<w:p><w:pPr><w:jc w:val="center"/><w:keepNext/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="' + cx + '" cy="' + cy + '"/><wp:docPr id="' + id + '" name="' + name + '"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="' + id + '" name="' + name + '"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId' + id + '"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>');
         if (im.caption) body.push(para(im.caption, 'Caption', { center: true })); }
     });
     var NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"';
     var document = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ' + NS + '><w:body>' + body.join('') + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>';
-    var styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="22"/><w:lang w:val="pt-BR"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>' +
+    var styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Signika" w:hAnsi="Signika" w:eastAsia="Signika" w:cs="Signika"/><w:sz w:val="24"/><w:color w:val="203747"/><w:lang w:val="pt-BR"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>' +
       '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>' +
-      '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="2400" w:after="240"/></w:pPr><w:rPr><w:b/><w:sz w:val="52"/><w:color w:val="1F3864"/></w:rPr></w:style>' +
-      '<w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Normal"/><w:rPr><w:sz w:val="28"/><w:color w:val="595959"/></w:rPr></w:style>' +
-      '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="360" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="32"/><w:color w:val="1F3864"/></w:rPr></w:style>' +
-      '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="80"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="26"/><w:color w:val="2E5597"/></w:rPr></w:style>' +
-      '<w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="40" w:after="200"/></w:pPr><w:rPr><w:i/><w:sz w:val="18"/><w:color w:val="404040"/></w:rPr></w:style></w:styles>';
+      '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="2400" w:after="240"/></w:pPr><w:rPr><w:b/><w:sz w:val="52"/><w:color w:val="184C5C"/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Normal"/><w:rPr><w:sz w:val="28"/><w:color w:val="46606B"/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="360" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="34"/><w:color w:val="184C5C"/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="80"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="28"/><w:color w:val="184C5C"/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="40" w:after="200"/></w:pPr><w:rPr><w:sz w:val="20"/><w:color w:val="46606B"/></w:rPr></w:style></w:styles>';
     var files = [
       { name: '[Content_Types].xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>' },
       { name: '_rels/.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>' },
@@ -1416,6 +1421,16 @@ root.GeoMineModelGeostat=function(host){
     media.forEach(function (m) { files.push({ name: 'word/media/' + m.name, data: m.data }); });
     return gsZipStore(files);
   }
+  async function gsReportGoogleDocs(reportOrFactory){
+    const drive=window.GeoMineDriveSave;
+    if(!drive?.createReportDocument)throw Error('O Google Drive está indisponível para esta sessão do GeoMine.');
+    return drive.createReportDocument(async()=>{
+      const doc=await (typeof reportOrFactory==='function'?reportOrFactory():reportOrFactory);
+      if(!doc?.blocks?.length)throw Error('Inclua dados no relatório antes de gerar o documento.');
+      const mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      return {name:String(doc.title||'Relatório de modelagem geológica').trim(),blob:new Blob([gsDocxBuild(doc)],{type:mime})};
+    });
+  }
   /* figura vinda de um canvas → item do relatório */
   function gsReportAdd(cv, caption) {
     if (!cv || !cv.toBlob) return;
@@ -1423,29 +1438,333 @@ root.GeoMineModelGeostat=function(host){
     cv.toBlob(function (blob) { if (!blob) return; blob.arrayBuffer().then(function (buf) { gsReport.items.push({ png: new Uint8Array(buf), w: w, h: h, caption: caption || '', url: url, when: new Date() }); setFileNote('Figura adicionada ao relatório (' + gsReport.items.length + '): ' + (caption || ''), 'ok'); var badge = $('gsRepBadge'); if (badge) badge.textContent = gsReport.items.length; }); }, 'image/png');
   }
   function gsCardCaption(cv) { var card = cv.closest ? cv.closest('.gsCard') : null, t = card ? card.querySelector('b') : null, sub = $(cv.id + 'Sub'); return (t ? t.textContent : (gsState.tab || 'figura')) + (gsState.var ? ' — ' + gsState.var : '') + (sub && sub.textContent ? ' (' + sub.textContent.split('\n')[0] + ')' : ''); }
-  function gsReportBuild() {
-    var L = compLayerById($('gsComp').value), blocks = [], title = gsReport.title || ('Relatório geoestatístico — ' + (L ? L.name : projectSlug())), d = new Date();
-    blocks.push({ title: title }, { sub: (gsReport.author ? gsReport.author + ' · ' : '') + d.toLocaleDateString('pt-BR') + ' · GeoMine' }, { sub: L ? 'Compósito: ' + L.name + ' (' + L.n + ' amostras)' : '' }, { pagebreak: true });
-    if ($('gsRepStat').checked && L) { blocks.push({ h1: '1. Estatística descritiva' }); var cols = gsNumericCols(L), head = ['Medida'].concat(cols.map(function (c) { return L.cols[c]; })), S = cols.map(function (c) { return gsStats(gsSamples(L, c, { noNeg: $('gsNoNeg').checked }).v); }), rows = []; gsStatRows(S[0] || { n: 0 }).forEach(function (r, ri) { rows.push([r[0]].concat(S.map(function (s) { var rr = gsStatRows(s || { n: 0 })[ri]; return rr ? gsFmt(rr[1], rr[2]) : '—'; }))); }); blocks.push({ table: { head: head, rows: rows } }); }
-    if ($('gsRepVario').checked && kgHasModel()) { var ex = gsExportModel(gsState.model, gsState.var); blocks.push({ h1: '2. Modelo de variograma' }, { p: ex.text }, { h2: 'Parâmetros GSLIB (kt3d)' }, { p: ex.gslib, mono: true }); if (gsState.vario && gsState.vario.omni) { var O = gsState.vario.omni; blocks.push({ p: 'Pepita obtida no ' + (O.mode === 'dh' ? 'variograma downhole' : 'omnidirecional') + ' (lag ' + O.lag + ' m, ' + O.pairs + ' pares): C0 = ' + O.fit.c0.toFixed(5).replace('.', ',') + (O.fit.fixed ? ' (ajuste manual)' : ' (ajuste automático)') + '.' }); } }
-    if ($('gsRepKrig').checked && gsState.krig) { var K = gsState.krig, p = K.params; blocks.push({ h1: '3. ' + KG_METHOD[p.method || 'ok'] }, { p: 'Variável ' + K.variable + ' do compósito ' + K.layer + ' (' + K.nSamples + ' amostras' + (K.nHoles ? ' em ' + K.nHoles + ' furos' : '') + '), executada em ' + K.when + '.' }, { table: { head: ['Parâmetro', 'Valor'], rows: [['Raios de busca (maior / semi-maior / menor)', p.r1 + ' / ' + p.r2 + ' / ' + p.r3 + ' m'], ['Orientação (azimute / mergulho / giro)', p.ang1 + '° / ' + p.ang2 + '° / ' + p.ang3 + '°'], ['Amostras (mín / máx)', p.minN + ' / ' + p.maxN], ['Máximo por furo', p.maxPerHole || 'sem limite'], ['Busca por octantes', p.octant ? 'sim — máx ' + p.maxPerOct + ' por octante, mín ' + p.minOct + ' octantes' : 'não'], ['Discretização do bloco de estimativa', p.disc.nx + ' × ' + p.disc.ny + ' × ' + p.disc.nz + ' pontos (teor = média do bloco)'], ['Bloco de estimativa (múltiplos do bloco do modelo)', p.mult ? p.mult.x + ' × ' + p.mult.y + ' × ' + p.mult.z + (K.panels ? ' — ' + fmt(K.panelsEst, 0) + ' painéis estimados' : '') : '1 × 1 × 1'], ['Blocos estimados', fmt(K.nEst, 0) + ' de ' + fmt(K.total - K.skipped, 0)], ['Média dos blocos estimados', isFinite(K.mean) ? K.mean.toFixed(4).replace('.', ',') : '—'], ['Faixa', isFinite(K.emin) ? K.emin.toFixed(4).replace('.', ',') + ' – ' + K.emax.toFixed(4).replace('.', ',') : '—'], ['Atributos gravados', K.out + (p.extra ? ', _kv, _ke, _slope, _ns, _nh, _dmin, _davg' : '') + (p.cls.on ? ', _classe' : '')], ['Tempo', K.secs + ' s']] } });
-      if (p.cls.on) blocks.push({ h2: 'Classificação de recursos' }, { p: 'Medido: eficiência de krigagem ≥ ' + p.cls.ke1 + ' e furos ≥ ' + p.cls.h1 + '; Indicado: eficiência ≥ ' + p.cls.ke2 + ' e furos ≥ ' + p.cls.h2 + '; demais blocos estimados: Inferido.' }, { table: { head: ['Classe', 'Blocos', '%'], rows: [1, 2, 3].map(function (c) { return [KG_CLASS[c], fmt(K.cls[c], 0), K.nEst ? (100 * K.cls[c] / K.nEst).toFixed(1).replace('.', ',') : '0']; }) } }); }
-    if ($('gsRepCV').checked && gsState.cv) { var C = gsState.cv, st = C.stats; blocks.push({ h1: '4. Validação cruzada' }, { p: KG_METHOD[C.params.method || 'ok'] + ': cada amostra estimada excluindo ela mesma' + (C.excludeHole ? ' e o próprio furo' : '') + ', com os mesmos parâmetros de busca.' }, { table: { head: ['Medida', 'Valor'], rows: [['Amostras / estimadas', st.n + ' / ' + st.nEst], ['Média real / estimada', st.meanT.toFixed(4).replace('.', ',') + ' / ' + st.meanE.toFixed(4).replace('.', ',')], ['Erro médio (viés)', st.me.toFixed(4).replace('.', ',')], ['Erro absoluto médio', st.mae.toFixed(4).replace('.', ',')], ['RMSE', st.rmse.toFixed(4).replace('.', ',')], ['Correlação r', C.fit.r.toFixed(4).replace('.', ',')], ['Inclinação real ~ estimado', C.fit.slope.toFixed(4).replace('.', ',')], ['Erro padronizado: média / variância', gsFmt(st.zmean, 3) + ' / ' + gsFmt(st.zvar, 3)]] } }); }
-    if ($('gsRepSwath').checked && gsState.swath) { var Sw = gsState.swath; blocks.push({ h1: '5. Swath plots' }, { p: 'Comparação das médias por fatias de ' + Sw.w + ' m entre os blocos (' + Sw.attr + ') e as amostras (' + Sw.variable + ') nos eixos X, Y e Z.' }); }
-    if ($('gsRepRes').checked && host.resources && host.resources()) { var RT = host.resources(); blocks.push({ h1: '6. Recursos' }, { p: RT.text }, { table: { head: RT.head, rows: RT.rows } }); }
-    if (gsReport.items.length) { blocks.push({ h1: '7. Figuras' }); gsReport.items.forEach(function (it, i) { blocks.push({ img: { png: it.png, w: it.w, h: it.h, caption: 'Figura ' + (i + 1) + '. ' + it.caption } }); }); }
-    /* só as seções marcadas entram: a numeração segue a ordem do que saiu */
-    var sec = 0; blocks.forEach(function (b) { if (b.h1) b.h1 = (++sec) + '. ' + b.h1.replace(/^\d+\. /, ''); });
-    return { title: title, author: gsReport.author, blocks: blocks };
+  function gsReportImage(canvas,caption){
+    const url=canvas.toDataURL('image/png');
+    const data=atob(url.slice(url.indexOf(',')+1));
+    const png=Uint8Array.from(data,ch=>ch.charCodeAt(0));
+    return {url,png,w:canvas.width,h:canvas.height,caption};
+  }
+  function gsReportChart({title,xTitle,yTitle,points,kind,xlow,xhigh,ylow,yhigh},caption){
+    // Desenhe em unidades tipográficas estáveis e amostre em alta resolução para o A4.
+    const W=760,H=350,canvas=document.createElement('canvas');
+    canvas.width=W*3;canvas.height=H*3;
+    const ctx=canvas.getContext('2d');
+    ctx.scale(3,3);ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+    function label(text,x,y,size,align='left',bold=false,limit=W-60){
+      ctx.fillStyle=bold?'#184c5c':'#40596b';ctx.font=(bold?'600 ':'400 ')+size+'px Signika, Arial, sans-serif';
+      ctx.textAlign=align;ctx.fillText(text,x,y,limit);
+    }
+    function line(x0,y0,x1,y1,color,weight=1){
+      ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(x1,y1);
+      ctx.strokeStyle=color;ctx.lineWidth=weight;ctx.stroke();
+    }
+    function extent(low,high){
+      if(low!==high)return [low,high];
+      const d=Math.abs(low)*.02||.5;
+      return [low-d,high+d];
+    }
+    [xlow,xhigh]=extent(xlow,xhigh);[ylow,yhigh]=extent(ylow,yhigh);
+    const xstep=swStep(xhigh-xlow,6);
+    const ystep=kind==='bars'?Math.max(1,swStep(yhigh-ylow,5)):swStep(yhigh-ylow,5);
+    const ymin=Math.floor(ylow/ystep)*ystep,ymax=Math.ceil(yhigh/ystep)*ystep;
+    const xs=swTicks(xlow,xhigh,xstep),ys=swTicks(ymin,ymax,ystep);
+    const xf=swTickFormat(xstep),yf=swTickFormat(ystep);
+    ctx.font='400 13px Signika, Arial, sans-serif';
+    const left=28+Math.max(25,...ys.map(v=>ctx.measureText(yf.format(v)).width)),right=W-32,top=72,bottom=H-56;
+    const X=n=>left+(n-xlow)/(xhigh-xlow)*(right-left),Y=n=>bottom-(n-ymin)/(ymax-ymin)*(bottom-top);
+    label(title,22,29,21,'left',true);
+    label(yTitle,left,top-12,14,'left',true);
+    for(const n of ys){line(left,Y(n),right,Y(n),'#d9e3e8');label(yf.format(n),left-8,Y(n)+4,13,'right');}
+    for(const n of xs){label(xf.format(n),X(n),bottom+20,13,'center');}
+    label(xTitle,(left+right)/2,H-8,15,'center',true);
+    ctx.save();ctx.beginPath();ctx.rect(left-2,top-2,right-left+4,bottom-top+4);ctx.clip();
+    if(kind==='scatter'){
+      ctx.setLineDash([7,4]);line(X(xlow),Y(xlow),X(xhigh),Y(xhigh),'#ac522c',1.8);ctx.setLineDash([]);
+    }
+    ctx.fillStyle=kind==='scatter'?'rgba(25,99,132,.52)':'#27798a';
+    if(kind==='line'){
+      ctx.strokeStyle='#27798a';ctx.lineWidth=2.8;ctx.beginPath();
+      points.forEach(([x,y],i)=>i?ctx.lineTo(X(x),Y(y)):ctx.moveTo(X(x),Y(y)));ctx.stroke();
+    }
+    for(const [x,y,edge] of points){
+      if(kind==='bars'){
+        const w=X(edge)-X(x);
+        ctx.fillRect(X(x)+w*.045,Y(y),w*.91,Y(0)-Y(y));
+      }else{
+        ctx.beginPath();ctx.arc(X(x),Y(y),kind==='scatter'?2.1:3.4,0,Math.PI*2);ctx.fill();
+      }
+    }
+    ctx.restore();line(left,bottom,right,bottom,'#93a5b2');
+    return gsReportImage(canvas,caption);
+  }
+  function gsReportBuild(){
+    const L=compLayerById($('gsComp')?.value),col=parseInt($('gsVar')?.value,10);
+    const variable=L?.cols[col],noNeg=!!$('gsNoNeg')?.checked;
+    const projectName=typeof S!=='undefined'?(S.currentProjectName||S.projectMeta?.name||''):'';
+    const title=gsReport.title.trim()||('Relatório de modelagem geológica'+(projectName?' — '+projectName:''));
+    const author=gsReport.author.trim();
+    const blocks=[{title},{sub:[author,new Date().toLocaleDateString('pt-BR')].filter(Boolean).join(' · ')}];
+    const enabled=id=>!!$(id)?.checked;
+    const num=v=>v==null||!Number.isFinite(Number(v))?'—':swNumbers.format(Number(v));
+    const section=name=>blocks.push({h1:++sectionNumber+'. '+name});
+    const tab=(head,rows)=>blocks.push({table:{head,rows:rows.map(row=>row.map(x=>String(x??'—')))}});
+    const image=im=>blocks.push({img:{...im,caption:'Figura '+(++figureNumber)+'. '+im.caption}});
+    const statsOn=enabled('gsRepStat');
+    const P=statsOn&&L&&variable?gsSamples(L,col,{noNeg}):null;
+    const s=P?gsStats(P.v):null;
+    const expectedModel=result=>!!bmodel&&(result?.modelId==null||String(result.modelId)===String(bmodel.id));
+    const k=gsState.krig,cv=gsState.cv,sw=gsState.swath;
+    const sameComp=k?.compositeId!=null?String(L?.id)===String(k.compositeId):L?.name===k?.layer;
+    const estimate=enabled('gsRepKrig')&&k&&expectedModel(k)&&(!L||sameComp&&k.variable===variable)?k:null;
+    const validation=enabled('gsRepCV')&&L&&cv?.layer===L.id&&cv.col===col?cv:null;
+    const swath=enabled('gsRepSwath')&&L&&sw?.layer===L.id&&expectedModel(sw)?sw:null;
+    const resource=enabled('gsRepRes')?host.resources?.():null;
+    const variogram=enabled('gsRepVario')&&!!variable&&gsState.modelKey===L.id+'|'+col&&kgHasModel();
+    let sectionNumber=0,figureNumber=0;
+    section('Síntese e origem dos dados');
+    if(L)blocks.push({p:'O compósito '+L.name+' contém '+num(L.rows.length)+' registros.'+
+      (s?' Para '+variable+', '+num(s.n)+' registros com coordenadas e valor válidos entraram na análise. A média foi '+num(s.mean)+' e a mediana, '+num(s.median)+'.':'')});
+    const info=[];
+    if(projectName)info.push(['Projeto',projectName]);
+    if(L){info.push(['Compósito',L.name]);if(L.crs)info.push(['Sistema de coordenadas',L.crs]);}
+    const source=L?.source;
+    if(source?.kind==='boreholes'){
+      if(source.layers?.length)info.push(['Camada de sondagens',source.layers.join(', ')]);
+      if(source.table)info.push(['Tabela de origem',source.table]);
+      if(source.length!=null)info.push(['Suporte amostral',source.length>0?'Compósitos de '+num(source.length)+' m':'Intervalos originais de análise']);
+      if(source.coverage>0)info.push(['Cobertura mínima',num(100*source.coverage)+' %']);
+      if(source.lithology?.length)info.push(['Filtro litológico',source.lithology.join(', ')]);
+    }
+    if(variable)info.push(['Variável selecionada',variable]);
+    if(bmodel)info.push(['Modelo de blocos',bmodel.name]);
+    if(estimate)info.push(['Estimativa',KG_METHOD[estimate.params?.method||'ok']+' · '+estimate.out]);
+    if(P?.hole){const ids=new Set(P.hole.filter(Boolean));if(ids.size)info.push(['Furos com valor válido para '+variable,num(ids.size)]);}
+    if(info.length)tab(['Origem','Identificação'],info);
+    if(!L&&!bmodel&&!gsReport.items.length)blocks.push({p:'O projeto ainda não contém compósitos, modelo de blocos ou figuras para relatar.'});
+    if(statsOn&&L){
+      section('Distribuição das amostras');
+      blocks.push({p:'Cada registro com coordenadas e valor numérico válidos tem o mesmo peso nas estatísticas.'+
+        (noNeg?' O filtro de valores negativos está ligado.':' Valores negativos são incluídos.')});
+      if(s){
+        const bins=s.min===s.max?1:Math.min(24,Math.max(4,Math.ceil(Math.log2(s.n)+1)));
+        const spread=s.min===s.max?(Math.abs(s.min)*.02||.5):0;
+        const lo=s.min-spread,hi=s.max+spread;
+        const h=gsHistogram(P.v,bins,lo,hi,false);
+        image(gsReportChart({title:'Distribuição de '+variable,xTitle:variable,yTitle:'Número de amostras',
+          kind:'bars',xlow:lo,xhigh:hi,ylow:0,yhigh:Math.max(...h.counts),points:h.counts.map((count,i)=>[h.edges[i],count,h.edges[i+1]])},
+          'Histograma de '+variable+' no compósito '+L.name+'. '+num(h.total)+' amostras em '+num(bins)+(bins===1?' classe.':' classes de mesma largura.')));
+      }else if(variable){blocks.push({p:'Nenhum registro de '+variable+' atende ao filtro atual.'});}
+      const cols=gsNumericCols(L);
+      if(cols.length){
+        const all=cols.map(i=>i===col?s:gsStats(gsSamples(L,i,{noNeg}).v));
+        // Cabeçalhos extensos podem quebrar em duas linhas sem comprimir a folha A4.
+        for(let i=0;i<cols.length;i+=4){
+          const slice=cols.slice(i,i+4);
+          const measures=gsStatRows({});
+          tab(['Medida',...slice.map(c=>L.cols[c])],measures.map(([name],ri)=>[name,...slice.map((_,j)=>{
+            const value=all[i+j];if(!value)return ri===0?'0':'—';
+            const r=gsStatRows(value)[ri];return gsFmt(r[1],r[2]);
+          })]));
+        }
+      }
+    }
+    if(variogram){
+      section('Continuidade espacial');
+      const m=gsState.model,ex=gsExportModel(m,variable);
+      blocks.push({p:'O modelo de variograma de '+variable+' descreve a variação espacial por direção. O efeito pepita é '+num(m.c0)+
+        ' e o patamar total é '+num(m.st.reduce((a,r)=>a+r.c,m.c0))+'.'});
+      tab(['Estrutura','Contribuição','Alcance maior (m)','Intermediário (m)','Menor (m)'],
+        m.st.map(r=>[({sph:'Esférica',exp:'Exponencial',gau:'Gaussiana'})[r.type]||r.type,num(r.c),num(r.a1),num(r.a2),num(r.a3)]));
+      blocks.push({p:'Azimute '+num(m.ang1)+'°, mergulho '+num(m.ang2)+'° e rotação '+num(m.ang3)+'°.'});
+      const omni=gsState.vario?.layer===L.id&&gsState.vario.col===col?gsState.vario.omni:null;
+      if(omni?.fit)blocks.push({p:'Ajuste '+(omni.mode==='dh'?'ao longo do furo':'omnidirecional')+
+        ' com passo de '+num(omni.lag)+' m e '+num(omni.pairs)+' pares.'});
+      blocks.push({h2:'Parâmetros GSLIB (kt3d)'},{p:ex.gslib,mono:true});
+    }
+    if(estimate){
+      const k=estimate,p=k.params||{},method=KG_METHOD[p.method||'ok']||p.method||'Estimativa';
+      section('Estimativa do modelo de blocos');
+      blocks.push({p:method+' para '+k.variable+' a partir de '+num(k.nSamples)+' amostras do compósito '+k.layer+
+        (k.nHoles?' em '+num(k.nHoles)+' furos':'')+'. O atributo de saída é '+k.out+(k.when?' e a execução foi registrada em '+k.when:'')+'.'});
+      const triple=(v,sep)=>v.map(num).join(sep);
+      const rows=[['Raios de busca (m)',triple([p.r1,p.r2,p.r3],' / ')],
+        ['Azimute, mergulho e rotação (°)',triple([p.ang1,p.ang2,p.ang3],' / ')],
+        ['Amostras por estimativa (mín. / máx.)',triple([p.minN,p.maxN],' / ')],
+        ['Máximo por furo',p.maxPerHole||'Sem limite'],
+        ['Busca por octantes',p.octant?'Mín. '+num(p.minOct)+' octantes e máx. '+num(p.maxPerOct)+' amostras por octante':'Desligada']];
+      if(p.disc)rows.push(['Discretização',triple([p.disc.nx,p.disc.ny,p.disc.nz],' × ')+' pontos']);
+      if(p.mult)rows.push(['Múltiplos do bloco na estimativa',triple([p.mult.x,p.mult.y,p.mult.z],' × ')]);
+      if(Number.isFinite(k.total)&&Number.isFinite(k.skipped))rows.push(['Blocos estimados / elegíveis',num(k.nEst)+' / '+num(k.total-k.skipped)]);
+      if(p.method==='idw'&&p.power!=null)rows.push(['Potência',num(p.power)]);
+      rows.push(['Média dos blocos estimados',num(k.mean)],['Mínimo / máximo',num(k.emin)+' / '+num(k.emax)]);
+      if(k.secs!=null)rows.push(['Duração',num(k.secs)+' s']);
+      tab(['Parâmetro','Valor'],rows);
+      if(p.cls?.on&&k.cls){
+        blocks.push({h2:'Classes atribuídas na estimativa'},{p:'A classe Medido requer eficiência ≥ '+num(p.cls.ke1)+' e ao menos '+num(p.cls.h1)+
+          ' furos. A classe Indicado requer eficiência ≥ '+num(p.cls.ke2)+' e ao menos '+num(p.cls.h2)+' furos. Os demais blocos estimados recebem a classe Inferido.'});
+        tab(['Classe','Blocos','Proporção (%)'],[1,2,3].map(c=>[KG_CLASS[c],num(k.cls[c]),k.nEst?num(100*k.cls[c]/k.nEst):'—']));
+      }
+    }
+    if(validation){
+      const c=validation,st=c.stats;
+      section('Validação cruzada');
+      blocks.push({p:'O método '+(KG_METHOD[c.params?.method||'ok']||'registrado')+' estima cada amostra excluindo '+(c.excludeHole?'todas as amostras do mesmo furo':'a própria amostra')+
+        ' da vizinhança. O erro é o valor estimado menos o observado.'});
+      tab(['Medida','Resultado'],[['Amostras estimadas / avaliadas',num(st.nEst)+' / '+num(st.n)],
+        ['Média observada / estimada',num(st.meanT)+' / '+num(st.meanE)],['Erro médio',num(st.me)],['Erro absoluto médio',num(st.mae)],
+        ['Raiz do erro quadrático médio (RMSE)',num(st.rmse)],['Correlação',num(c.fit?.r)],['Inclinação de observado em função de estimado',num(c.fit?.slope)],
+        ['Erro padronizado (média / variância)',num(st.zmean)+' / '+num(st.zvar)]]);
+      const pairs=[];let lo=Infinity,hi=-Infinity;
+      for(let i=0;i<c.est.length;i++){
+        const t=c.tru[i],e=c.est[i];if(!Number.isFinite(t)||!Number.isFinite(e))continue;
+        pairs.push([t,e]);lo=Math.min(lo,t,e);hi=Math.max(hi,t,e);
+      }
+      if(pairs.length)image(gsReportChart({title:'Observado e estimado · '+variable,xTitle:'Valor observado',yTitle:'Valor estimado',
+        points:pairs,kind:'scatter',xlow:lo,xhigh:hi,ylow:lo,yhigh:hi},'Validação de '+variable+'. Cada ponto corresponde a uma amostra estimada. A diagonal indica igualdade entre os dois valores.'));
+    }
+    if(swath&&Object.values(swath.res||{}).some(r=>r?.rows?.length)){
+      section('Validação por fatias espaciais');
+      blocks.push({p:'Os Swath plots comparam o atributo '+swath.attr+' dos blocos com '+swath.variable+' do compósito '+L.name+
+        ' em fatias de '+num(swath.w)+' m. As curvas mostram a média de cada fatia e as barras indicam quantas amostras sustentam essa média.'+
+        (swath.only?' Blocos com valor zero foram excluídos.':'')+(swath.noNeg?' Amostras com valor negativo foram excluídas.':'')});
+      for(const axis of ['x','y','z']){
+        const r=swath.res[axis];if(!r?.rows?.length)continue;
+        const cv=document.createElement('canvas');swPaint(cv,r,840,520,3,true);
+        image(gsReportImage(cv,'Swath do eixo '+axis.toUpperCase()+' ('+swAxes[axis]+'). '+r.attr+' nos blocos e '+r.variable+' nas amostras.'));
+      }
+    }
+    if(resource){
+      section('Tonelagem e teor de corte');
+      blocks.push({p:resource.text});tab(resource.head,resource.rows);
+      const raw=resource.raw;
+      if(raw?.noDensity)blocks.push({p:num(raw.noDensity)+' blocos sem densidade válida ficaram fora do cálculo.'});
+      const cuts=(raw?.rows||[]).filter(r=>Number.isFinite(r.cutoff)&&Number.isFinite(r.by?.total?.tonnes));
+      if(cuts.length>1){
+        const pts=cuts.map(r=>[r.cutoff,r.by.total.tonnes]);
+        const max=pts.reduce((m,p)=>Math.max(m,p[1]),0);
+        const div=max>=1e6?1e6:max>=1000?1000:1,unit=div===1e6?'Mt':div===1000?'mil t':'t';
+        image(gsReportChart({title:'Tonelagem acima do corte',xTitle:resource.head[0],yTitle:'Tonelagem ('+unit+')',
+          points:pts.map(([x,y])=>[x,y/div]),kind:'line',xlow:pts[0][0],xhigh:pts[pts.length-1][0],ylow:0,yhigh:max/div},
+          'Tonelagem total dos blocos elegíveis cujo teor atinge ou supera cada corte.'));
+      }
+    }
+    if(gsReport.items.length){
+      section('Figuras selecionadas');for(const item of gsReport.items)image(item);
+    }
+    return {title,author,blocks};
+  }
+  let gsReportFontsReady;
+  function gsLoadReportFonts(){
+    if(!gsReportFontsReady){
+      const encoded=JSON.parse(document.getElementById('gsPdfFonts').textContent);
+      gsReportFontsReady=Promise.all([['regular.ttf','400'],['bold.ttf','700']].map(async([key,weight])=>{
+        const font=new FontFace('Signika','url(data:font/ttf;base64,'+encoded[key]+')',{weight});
+        document.fonts.add(await font.load());
+      }));
+    }
+    return gsReportFontsReady;
+  }
+  function gsReportPDF(doc) {
+    if (!window.pdfMake) {
+      const script=document.createElement('script');
+      script.textContent=document.getElementById('gsPdfEngine').textContent;
+      document.head.append(script);
+      script.remove();
+    }
+    const paper='#184C5C', rule='#D5E1E5';
+    const styles={
+      title:{fontSize:22,bold:true,color:paper,margin:[0,5,0,8]},
+      sub:{fontSize:12,color:'#496371',margin:[0,0,0,5]},
+      h1:{fontSize:17,bold:true,color:paper,margin:[0,14,0,6]},
+      h2:{fontSize:14,bold:true,color:paper,margin:[0,10,0,4]},
+      caption:{fontSize:10,color:'#405660',margin:[0,4,0,9]}
+    };
+    const content=[];
+    let newPage=false;
+    for(const b of doc.blocks){
+      let node;
+      if(b.pagebreak){newPage=true;continue;}
+      if(b.table){
+        const t=b.table;
+        const cell=(v,i,header)=>({text:String(v??'—'),color:header?'white':'#25363D',bold:header,alignment:!header&&i>0&&/^[\d−+-][\d\s.,%−+-]*$/.test(String(v))?'right':'left'});
+        node={table:{headerRows:1,keepWithHeaderRows:1,widths:t.head.map(()=>'*'),body:[t.head.map((v,i)=>cell(v,i,true)),...t.rows.map(row=>t.head.map((_,i)=>cell(row[i],i,false)))]},
+          fontSize:t.head.length>6?9:10.5,margin:[0,3,0,10],
+          layout:{fillColor:i=>!i?paper:i%2===0?'#F3F7F8':null,hLineWidth:i=>i?.45:0,hLineColor:()=>rule,vLineWidth:()=>0,paddingTop:()=>3,paddingBottom:()=>3}};
+      }else if(b.img){
+        node={unbreakable:true,margin:[0,6,0,5],stack:[{image:b.img.url,fit:[480,380],alignment:'center'},{text:b.img.caption||'',style:'caption'}]};
+      }else{
+        const k=['title','sub','h1','h2','p','caption'].find(k=>b[k]!=null);
+        if(!k||!b[k])continue;
+        node={text:String(b[k]),style:k==='p'?undefined:k,headlineLevel:k==='h1'?1:k==='h2'?2:undefined};
+        if(k==='p')node.margin=[0,0,0,6];
+      }
+      if(newPage&&content.length)node.pageBreak='before';
+      newPage=false;content.push(node);
+    }
+    const fonts={Signika:{normal:'regular.ttf',bold:'bold.ttf',italics:'regular.ttf',bolditalics:'bold.ttf'}};
+    const layout={info:{title:doc.title,author:doc.author||'GeoMine'},pageSize:'A4',pageMargins:[51,54,51,48],
+      defaultStyle:{font:'Signika',fontSize:12,color:'#24333C',lineHeight:1.15},styles,content,
+      header:{columns:[{text:'GeoMine',bold:true,color:paper},{text:'Modelagem geológica',alignment:'right',color:'#536D75'}],fontSize:10,margin:[51,21,51,0]},
+      footer:(page,total)=>({text:page+' / '+total,alignment:'right',fontSize:9,color:'#536D75',margin:[51,13,51,0]}),
+      pageBreakBefore:(node,following)=>Boolean(node.headlineLevel&&!following.length)};
+    const files=JSON.parse(document.getElementById('gsPdfFonts').textContent);
+    return new Promise((resolve,reject)=>{
+      const pdf=window.pdfMake.createPdf(layout,{},fonts,files);
+      const stream=pdf.getStream(),chunks=[];
+      stream.on('error',reject);
+      stream.on('data',chunk=>chunks.push(chunk));
+      stream.on('end',()=>resolve(new Blob(chunks,{type:'application/pdf'})));
+      stream.end();
+    });
+  }
+  function gsReportPreview(doc,box){
+    const add=(el,tag,value)=>{const n=document.createElement(tag);if(value!=null)n.textContent=value;el.append(n);return n;};
+    const article=document.createElement('article');article.className='gsRepPaper';
+    add(article,'header','GeoMine  /  Modelagem geológica');
+    for(const b of doc.blocks){
+      if(b.pagebreak)continue;
+      if(b.table){
+        const wrap=add(article,'div');wrap.className='gsRepTableWrap';
+        const t=add(wrap,'table'),head=add(add(t,'thead'),'tr'),body=add(t,'tbody');
+        for(const value of b.table.head)add(head,'th',value).scope='col';
+        for(const row of b.table.rows){const tr=add(body,'tr');for(const v of row)add(tr,'td',v);}
+      }else if(b.img){
+        const fig=add(article,'figure'),img=add(fig,'img');img.src=b.img.url;img.alt=b.img.caption||'Gráfico';img.width=b.img.w;img.height=b.img.h;
+        if(b.img.caption)add(fig,'figcaption',b.img.caption);
+      }else{
+        const tags={title:'h1',h1:'h2',h2:'h3',sub:'div',p:'p',caption:'small'};
+        for(const [kind,tag] of Object.entries(tags))if(b[kind]){const el=add(article,tag,b[kind]);el.className='gsRep-'+kind;}
+      }
+    }
+    box.replaceChildren(article);
   }
   function gsTabReport(L, col, noNeg, ctl, view) {
-    ctl.innerHTML = '<div class="note" style="margin-top:0">Cada <b>PNG</b> salvo no painel (histograma, scatter, matriz, variogramas, validação, swath) entra na lista de figuras. Marque as seções automáticas e gere o DOCX.</div>' +
-      gsInput('gsRepTitle', 'Título', '<input {id} type="text" value="' + escHtml(gsReport.title) + '" placeholder="Relatório geoestatístico — projeto">') + gsInput('gsRepAuthor', 'Autor / empresa', '<input {id} type="text" value="' + escHtml(gsReport.author) + '">') +
-      ['gsRepStat|Estatística descritiva (tabela)', 'gsRepVario|Modelo de variograma (fórmula + GSLIB)', 'gsRepKrig|Krigagem (parâmetros, resumo, classes)', 'gsRepCV|Validação cruzada (tabela)', 'gsRepSwath|Swath plots (texto)', 'gsRepRes|Recursos (tonelagem e teor por corte)'].map(function (q) { var a = q.split('|'); return '<label class="row" style="margin-top:4px;font-size:12px"><input type="checkbox" id="' + a[0] + '" checked> ' + a[1] + '</label>'; }).join('') +
-      '<button class="btn" id="gsRepGen" style="margin-top:10px;width:100%">⤓ Gerar relatório DOCX</button><button class="ghost" id="gsRepClear" style="margin-top:6px;width:100%">✕ Limpar figuras</button>';
+    const sections=[['Stat','Estatística e distribuição'],['Vario','Variografia'],['Krig','Estimativa dos blocos'],['CV','Validação cruzada'],['Swath','Swath plots por eixo'],['Res','Tonelagem e teor de corte']];
+    const selection=gsReport.sections||(gsReport.sections={});
+    ctl.innerHTML='<div class="gsRepControls"><h3>Relatório de modelagem</h3>'+
+      gsInput('gsRepTitle','Título','<input {id} type="text" maxlength="256" placeholder="Relatório de modelagem geológica">')+
+      gsInput('gsRepAuthor','Autor ou empresa','<input {id} type="text" maxlength="200">')+
+      '<fieldset><legend>Incluir no relatório</legend>'+sections.map(([key,label])=>
+        '<label><input type="checkbox" id="gsRep'+key+'" '+(selection[key]===false?'':'checked')+'> '+label+'</label>').join('')+
+      '</fieldset><div class="gsRepFormats"><button type="button" class="btn" id="gsRepPdf">Baixar PDF</button><button type="button" class="ghost" id="gsRepDocs">Criar no Google Docs</button></div>'+
+      '<p id="gsRepStatus" role="status" aria-live="polite"></p><details><summary>Outras opções</summary><button class="ghost" id="gsRepGen">Baixar DOCX</button></details></div>';
+    view.innerHTML='<div id="gsRepPreview"></div><details id="gsRepGallery" class="gsRepGallery"><summary id="gsRepCount"></summary><div id="gsRepList"></div><button class="ghost" id="gsRepClear">Limpar figuras adicionais</button></details>';
+    const paper=$('gsRepPreview'),status=$('gsRepStatus'),title=$('gsRepTitle'),author=$('gsRepAuthor');
+    title.value=gsReport.title||'';author.value=gsReport.author||'';
+    function render(){
+      try{if(paper.isConnected)gsReportPreview(gsReportBuild(),paper);}
+      catch(err){paper.textContent='Não foi possível montar a prévia. '+(err.message||err);}
+    }
+    title.addEventListener('input',()=>{gsReport.title=title.value;});
+    author.addEventListener('input',()=>{gsReport.author=author.value;});
+    for(const input of [title,author])input.addEventListener('change',render);
+    for(const [key] of sections)$('gsRep'+key).onchange=e=>{selection[key]=e.target.checked;render();};
+    $('gsRepList').addEventListener('change',render);
     function list() {
-      view.innerHTML = '<div class="note" style="margin:0 0 8px">' + gsReport.items.length + ' figura(s) no relatório. Edite as legendas, reordene ou remova.</div><div id="gsRepList" style="display:flex;flex-direction:column;gap:8px"></div>';
-      var box = $('gsRepList');
+      const box=$('gsRepList');box.replaceChildren();
+      $('gsRepGallery').hidden=gsReport.items.length===0;
+      $('gsRepCount').textContent='Figuras adicionais ('+gsReport.items.length+')';
+      render();
       gsReport.items.forEach(function (it, i) {
         var row = document.createElement('div'); row.style.cssText = 'display:flex;gap:10px;align-items:center;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;padding:6px';
         row.innerHTML = '<img src="' + it.url + '" style="width:160px;height:auto;background:#fff;border-radius:4px;flex:none"><div style="flex:1;min-width:0"><div style="font-size:11px;color:var(--dim)">Figura ' + (i + 1) + '</div><input type="text" class="gsRepCap" data-i="' + i + '" value="' + escHtml(it.caption) + '" style="width:100%;padding:5px 7px;background:var(--panel);border:1px solid var(--line);border-radius:6px;color:var(--text);font-size:12px"></div><span style="display:flex;flex-direction:column;gap:3px"><button class="ghost gsRepUp" data-i="' + i + '" style="margin:0;padding:2px 8px">▲</button><button class="ghost gsRepDn" data-i="' + i + '" style="margin:0;padding:2px 8px">▼</button><button class="ghost gsRepDel" data-i="' + i + '" style="margin:0;padding:2px 8px">✕</button></span>';
@@ -1456,10 +1775,29 @@ root.GeoMineModelGeostat=function(host){
       box.querySelectorAll('.gsRepDn').forEach(function (e) { e.addEventListener('click', function () { var i = +e.getAttribute('data-i'); if (i < gsReport.items.length - 1) { var t = gsReport.items[i]; gsReport.items[i] = gsReport.items[i + 1]; gsReport.items[i + 1] = t; list(); } }); });
       box.querySelectorAll('.gsRepDel').forEach(function (e) { e.addEventListener('click', function () { gsReport.items.splice(+e.getAttribute('data-i'), 1); list(); var badge = $('gsRepBadge'); if (badge) badge.textContent = gsReport.items.length; }); });
     }
-    $('gsRepTitle').addEventListener('input', function () { gsReport.title = $('gsRepTitle').value; }); $('gsRepAuthor').addEventListener('input', function () { gsReport.author = $('gsRepAuthor').value; });
-    $('gsRepClear').addEventListener('click', function () { gsReport.items = []; list(); var badge = $('gsRepBadge'); if (badge) badge.textContent = '0'; });
-    $('gsRepGen').addEventListener('click', function () { var doc = gsReportBuild(), bytes = gsDocxBuild(doc); beginSave(projectSlug() + '_relatorio_geoestatistico.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.docx', function () { finishSave(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), 'Relatório DOCX salvo (' + gsReport.items.length + ' figuras)'); }); });
-    list();
+    $('gsRepClear').onclick=()=>{ gsReport.items=[];list();if($('gsRepBadge'))$('gsRepBadge').textContent='0'; };
+    async function generate(button,format){
+      button.disabled=true;status.textContent=format==='docs'?'Criando documento no Google Drive…':'Preparando arquivo…';
+      try{
+        if(format==='docs'){
+          const file=await gsReportGoogleDocs(async()=>{await gsLoadReportFonts();return gsReportBuild();});
+          const link=document.createElement('a');
+          link.href=file.url;link.target='_blank';link.rel='noopener';link.textContent='Abrir no Google Docs';
+          status.replaceChildren(document.createTextNode('Documento criado. '),link);
+        }else{
+          await gsLoadReportFonts();
+          const doc=gsReportBuild(), pdf=format==='pdf';
+          const blob=pdf?await gsReportPDF(doc):new Blob([gsDocxBuild(doc)],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
+          host.download(blob,projectSlug()+'_relatorio_modelagem.'+format);
+          status.textContent='Arquivo '+format.toUpperCase()+' pronto para download.';
+        }
+      }catch(err){ status.textContent=err?.message||String(err); }
+      finally{button.disabled=false;}
+    }
+    for(const [id,format] of [['gsRepPdf','pdf'],['gsRepDocs','docs'],['gsRepGen','docx']]){
+      const b=$(id);b.onclick=()=>generate(b,format);
+    }
+    gsLoadReportFonts().then(()=>{if(paper.isConnected)list();},()=>{if(paper.isConnected)list();});
   }
   /* REPORT-END */
   function gsKgFields() { return ['kgR1', 'kgR2', 'kgR3', 'kgMinN', 'kgMaxN', 'kgMaxHole', 'kgOct', 'kgMaxOct', 'kgMinOct', 'kgMethod', 'kgPow', 'kgA1', 'kgA2', 'kgA3', 'kgDx', 'kgDy', 'kgDz', 'kgMx', 'kgMy', 'kgMz', 'kgOut', 'kgExtra', 'kgUseRestr', 'kgClass', 'kgKE1', 'kgH1', 'kgKE2', 'kgH2']; }
@@ -1471,7 +1809,7 @@ root.GeoMineModelGeostat=function(host){
   }
   function gsRestore(o) {
     kgCancel(); gsState.models = o && o.models && typeof o.models === 'object' ? o.models : {}; gsState.modelKey = ''; gsState.model = gsBlankModel(); gsState.krig = o && o.krig || null; gsState.krigUi = o && o.krigUi || null;
-    gsState.exp = gsState.map1 = gsState.map2 = gsState.scan = gsState.vario = gsState.cv = gsState.swath = null; gsReport.items = []; gsReport.title = ''; gsKgRestore(gsState.krigUi);
+    gsState.exp = gsState.map1 = gsState.map2 = gsState.scan = gsState.vario = gsState.cv = gsState.swath = null; gsReport.items = []; gsReport.sections = {}; gsReport.title = ''; gsKgRestore(gsState.krigUi);
   }
   function gsRestoreForm() { gsKgRestore(gsState.krigUi); }
   function gsForget(id) { Object.keys(gsState.models).forEach(function (k) { if (k.split('|')[0] === String(id)) delete gsState.models[k]; }); gsState.modelKey = ''; }

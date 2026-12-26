@@ -16043,6 +16043,8 @@ window.__api={get gridVisible(){return mostraGrade;},get drawingInProgress(){ret
               blocoParaPainel, painelParaBloco, finalizaAqui, limiteDeLinhaExistente, divideNaSelecao, podeDividirNaSelecao, pontoTocadoNaSelecao,
               setContextLayers(v,redraw=true){
                 contexto=Array.isArray(v)?v:[];contatoVelho=false;
+                const imagensAtivas=new Set(contexto.map(item=>item?.imageUrl).filter(Boolean));
+                for(const src of contextoImgCache.keys())if(!imagensAtivas.has(src))contextoImgCache.delete(src);
                 for(const item of contexto){
                   const src=item&&item.imageUrl;if(!src)continue;
                   let im=contextoImgCache.get(src);

@@ -854,6 +854,7 @@ function renderTinMalha2D(r){
   r.overlay=L2.imageOverlay(r._url,[[sw[1],sw[0]],[ne[1],ne[0]]],
     {opacity:(r.style&&r.style.opacity)??0.9, pane:panelDaCamada('R'+r.id)});
   if(r.visible!==false) r.overlay.addTo(map);
+  if(S._view==='cava2')window.CCMGISCava2?.syncStyles?.();
   zApply();
   return true;
 }
@@ -939,6 +940,7 @@ window.GeoMineGeology?.sectionSourceChanged?.(r);
      são redesenhados com o estilo novo. */
   try{ if(demTilesAtivo(r)){ demTilesRefresh(r); syncDemTiles(r); }
        else syncDemTiles(r); }catch(e){}
+  if(S._view==='cava2')window.CCMGISCava2?.syncStyles?.();
   zApply();
 }
 
@@ -3917,6 +3919,7 @@ function bindRasModal(){
     refreshUI(); toast('Raster renomeado para "'+n+'"');
   };
   document.getElementById('rasModal').addEventListener('click',e=>{if(e.target.id==='rasModal')close();});
+  let timerEstiloRaster;
   document.getElementById('rasApply').onclick=()=>{
     if(!rasCur)return;
     const novoModo=document.getElementById('rasMode').value;
@@ -3929,7 +3932,17 @@ function bindRasModal(){
        Apenas uma ortofoto escolhida explicitamente permanece como drape. */
     rasCur._v3=rasCur._v3||{papel:'terreno',cor:'#8d5524',limId:''};
     if(rasCur._v3.tex!=='orto')rasCur._v3.tex='hipso';
-    showLoad('Renderizando…'); setTimeout(()=>{renderRaster(rasCur);hideLoad();toast('Estilo aplicado');},20);
+    clearTimeout(timerEstiloRaster);
+    const alvo=rasCur;
+    showLoad('Renderizando…');
+    setTimeout(async()=>{
+      try{
+        if(!S.rasters.includes(alvo))return;
+        await renderRaster(alvo);
+        toast('Estilo aplicado');
+      }catch(error){toast('Falha ao aplicar o estilo: '+error.message);}
+      finally{hideLoad();}
+    },20);
   };
   /* ESTILO DO RASTER AO VIVO — qualquer propriedade, sem passar pelo Aplicar.
      Antes só o modo e a opacidade acompanhavam; cor de classe, nome de classe
@@ -3940,15 +3953,15 @@ function bindRasModal(){
      Atraso de 320 ms: redesenhar a grade custa bem mais que um vetor, e o
      seletor de cor dispara uma enxurrada de eventos durante o arraste. */
   {
-    let t=null;
     const VIVO='#rasMode,#rasOp,#rasSolidaCor,#rasTex3D,#rasTex3DCor,#rasSlopeUnit,[data-rci],[data-rli],[data-rmin],[data-rmax]';
     window.rasEstiloVivo=()=>{
       if(!rasCur) return;
       const md0=document.getElementById('rasMode');
       if(md0&&md0.value==='classes'&&(!rasClassDraftOk||!rasClassCommitDraft(false)))return;
-      clearTimeout(t);
-      t=setTimeout(()=>{
-        if(!rasCur) return;
+      clearTimeout(timerEstiloRaster);
+      const alvo=rasCur;
+      timerEstiloRaster=setTimeout(()=>{
+        if(rasCur!==alvo||!S.rasters.includes(alvo))return;
         const md=document.getElementById('rasMode'), op=document.getElementById('rasOp'),
               sc=document.getElementById('rasSolidaCor');
         if(md)rasMudarEstilo(rasCur,md.value);

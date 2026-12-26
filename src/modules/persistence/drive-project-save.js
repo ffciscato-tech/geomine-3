@@ -628,10 +628,11 @@ async function prepare(options){
   return {mode:'update',target,name:target.name};
 }
 async function openSession(token,plan,blob,signal){
-  const query='uploadType=resumable&supportsAllDrives=true&fields='+encodeURIComponent(FIELDS),update=plan.mode==='update';
+  const fields=plan.convertTo?FIELDS+',mimeType':FIELDS;
+  const query='uploadType=resumable&supportsAllDrives=true&fields='+encodeURIComponent(fields),update=plan.mode==='update';
   const url=update?UPLOAD+'/'+encodeURIComponent(plan.target.id)+'?'+query:UPLOAD+'?'+query;
   const type=plan.mimeType||'application/octet-stream';
-  const body=update?{}:{name:plan.name,parents:[plan.folder.id],mimeType:type,...(plan.appProperties?{appProperties:plan.appProperties}:{})};
+  const body=update?{}:{name:plan.name,parents:[plan.folder.id],mimeType:plan.convertTo||type,...(plan.appProperties?{appProperties:plan.appProperties}:{})};
   const r=await fetch(url,{method:update?'PATCH':'POST',signal,credentials:'omit',referrerPolicy:'no-referrer',
     headers:headers(token,update?plan.target:null,{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':type,'X-Upload-Content-Length':String(blob.size)}),
     body:JSON.stringify(body)});
@@ -674,7 +675,8 @@ async function send(token,plan,blob,onProgress,signal,again){
       if(state?.done)file=state.done;else if(state)offset=state.offset;
     }
   }
-  if(!ID.test(file.id||'')||Number(file.size)!==blob.size)throw Error('O Google Drive não confirmou o arquivo inteiro. '+again);
+  const confirmado=plan.convertTo?file.mimeType===plan.convertTo:Number(file.size)===blob.size;
+  if(!ID.test(file.id||'')||!confirmado)throw Error('O Google Drive não confirmou o arquivo inteiro. '+again);
   return Object.assign(normal(file),{stats});
 }
 async function commit(plan,blob,onProgress,signal){
@@ -837,6 +839,31 @@ async function readProfileExport(projectId,name,interactive=false){
   return arquivo?(await root.GeoMineDriveProject.read(arquivo)).file:null;
 }
 
+async function createReportDocument(build){
+  const p=provider();
+  if(typeof p?.driveAccess!=='function')throw Error('Entre com sua conta Google no GeoMine para gerar o relatório no Google Docs.');
+  const owner=p.user?.uid,project=S.projectId||null;
+  const source=root.GeoMineDriveProject?linkedProject(project):null;
+  const workFolder=S.projectMeta?.driveFolder?.id;
+  function check(){
+    if((S.projectId||null)!==project||provider()?.user?.uid!==owner)
+      throw Error('A conta ou o projeto mudou. Abra o relatório desejado e gere o documento novamente.');
+  }
+  // A autorização começa no clique. O conteúdo vem da mesma revisão exibida no relatório.
+  const access=p.driveAccess(true,{write:true});
+  const [token,doc]=await Promise.all([access,Promise.resolve().then(build)]);
+  check();
+  let parent=ID.test(workFolder||'')?workFolder:'root';
+  if(source){
+    const record=await metadata(token,source);
+    if(record?.parent)parent=record.parent;
+  }
+  check();
+  const plan={mode:'create',name:doc.name,folder:{id:parent},mimeType:doc.blob.type,
+    convertTo:'application/vnd.google-apps.document'};
+  const saved=await send(token,plan,doc.blob,undefined,undefined,'Verifique os arquivos recentes no Google Drive.');
+  return {id:saved.id,name:saved.name,url:'https://docs.google.com/document/d/'+encodeURIComponent(saved.id)+'/edit'};
+}
 const commitProject=(plan,snapshot,progress,check,phase)=>root.GeoMineDriveParts.commit(plan,snapshot,send,progress,check,phase);
-root.GeoMineDriveSave={available,prepare,commit,commitProject,exportAvailable,prepareExport,imageDestination,saveExport,readProfileExport};
+root.GeoMineDriveSave={available,prepare,commit,commitProject,exportAvailable,prepareExport,imageDestination,saveExport,readProfileExport,createReportDocument};
 })(window);
