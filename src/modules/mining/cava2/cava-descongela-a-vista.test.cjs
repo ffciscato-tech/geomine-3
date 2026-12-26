@@ -37,6 +37,7 @@ function ambiente(opcoes={}){
     ${corpo('pontoNoArco')}
     ${corpo('linhasCongeladas')}
     ${corpo('botoesDeDescongelar')}
+    const naConfiguracaoDaEdicao=(k,faz)=>faz();        // (a troca de configuração é conferida em cava-mantem-projeto.browser.test.cjs)
     ${corpo('descongelaLinhas')}
     ${corpo('atualizaBotaoDescongelar')}
     this.monta=(lados,travas)=>{ objs.pilha.design.aneis=lados.map((m,i)=>({z:(lados.length-1-i)*10, tp:i%2?"crista":"pe", P:(${quadrado.toString()})(m)}));
