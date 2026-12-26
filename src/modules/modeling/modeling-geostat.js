@@ -1078,36 +1078,287 @@ root.GeoMineModelGeostat=function(host){
     var hasBm = typeof bmodel !== 'undefined' && bmodel && bmodel.attrs && bmodel.attrs.length;
     var attrs = hasBm ? bmodel.attrs.filter(function (a) { return a.type !== 'str'; }).map(function (a) { return a.name; }) : [];
     var kg = gsState.krig && gsState.krig.out, bsz = hasBm ? Math.max(bmodel.dx || 0, bmodel.dy || 0, bmodel.dz || 0) : 10;
-    ctl.innerHTML = '<div class="note" style="margin-top:0">Compara, por fatias ao longo de um eixo, a média dos <b>blocos</b> (atributo escolhido) com a média das <b>amostras</b> do compósito. Curvas próximas = estimativa sem viés/suavização excessiva.</div>' +
-      gsInput('gsSwAttr', 'Atributo do modelo de blocos', '<select {id} class="mini-sel" style="width:100%;padding:6px">' + attrs.map(function (a) { return '<option value="' + escHtml(a) + '"' + (a === kg ? ' selected' : '') + '>' + escHtml(a) + '</option>'; }).join('') + '</select>') +
-      gsInput('gsSwVar', 'Variável do compósito', '<select {id} class="mini-sel" style="width:100%;padding:6px"></select>') +
-      gsInput('gsSwAxis', 'Eixo', '<select {id} class="mini-sel" style="width:100%;padding:6px"><option value="x">X (leste)</option><option value="y">Y (norte)</option><option value="z">Z (cota)</option></select>') +
-      gsInput('gsSwW', 'Largura da fatia (m)', '<input {id} type="number" step="any" min="0.1" value="' + (bsz * 2 || 10) + '">') +
-      '<label class="row" style="margin-top:6px;font-size:12px"><input type="checkbox" id="gsSwOnly"> Desconsiderar blocos com valor zero</label>' +
-      '<button class="btn" id="gsSwRun" style="margin-top:8px;width:100%">▶ Gerar swath plots (X, Y e Z)</button><button class="ghost" id="gsSwCsv" style="margin-top:6px;width:100%">⤓ CSV</button>';
+    ctl.innerHTML='<div class="gsSwControls"><p class="note" style="margin:0">Compare as médias dos blocos e das amostras em fatias de mesma largura nos três eixos.</p>'+
+      '<fieldset class="gsSwInputs"><legend>Dados da comparação</legend>'+
+      '<label class="field"><span>Atributo do modelo de blocos</span><select class="mini-sel" id="gsSwAttr">'+
+        attrs.map(function(a){return '<option value="'+escHtml(a)+'"'+(a===kg?' selected':'')+'>'+escHtml(a)+'</option>';}).join('')+
+      '</select></label>'+
+      '<label class="field"><span>Variável do compósito</span><select class="mini-sel" id="gsSwVar"></select></label>'+
+      '<label class="field"><span>Largura da fatia (m)</span><input id="gsSwW" type="number" step="any" min="0.1" value="'+(bsz*2||10)+'"></label>'+
+      '<label class="row"><input type="checkbox" id="gsSwOnly">Desconsiderar blocos com valor zero</label></fieldset>'+
+      '<div class="gsSwActions"><button type="button" class="btn" id="gsSwRun">Gerar gráficos X, Y e Z</button>'+
+      '<button type="button" class="ghost" id="gsSwCsv" title="Exportar dados das fatias em CSV" aria-label="Exportar dados das fatias em CSV">CSV</button></div></div>';
     gsRefreshVars(); var sv = $('gsSwVar'); sv.innerHTML = ''; gsNumericCols(L).forEach(function (c) { var o = document.createElement('option'); o.value = String(c); o.textContent = L.cols[c]; sv.appendChild(o); }); sv.value = String(col);
-    view.innerHTML = '<div id="gsSwInfo" class="note" style="margin:0 0 8px">' + (hasBm ? 'Escolha o atributo estimado e clique em Gerar.' : 'Sem modelo de blocos: crie em Modelo de blocos.') + '</div><div style="display:flex;gap:10px;flex-wrap:wrap">' + ['x', 'y', 'z'].map(function (ax) { return gsCard('gsSw_' + ax, 'Swath plot — eixo ' + ax.toUpperCase(), 440, 300); }).join('') + '</div>';
+    const swLabels={x:'Leste',y:'Norte',z:'Cota'};
+    function swCard(ax){
+      const id='gsSw_'+ax,title='Eixo '+ax.toUpperCase()+' · '+swLabels[ax];
+      const download='Baixar gráfico do eixo '+ax.toUpperCase()+' em PNG';
+      return '<section class="gsCard gsSwCard" data-axis="'+ax+'" aria-labelledby="'+id+'Title" hidden>'+
+        '<div class="gsSwHead"><b id="'+id+'Title">'+title+'</b>'+
+        '<button type="button" class="ghost gsPng gsSwPng" data-cv="'+id+'" title="'+download+'" aria-label="'+download+'">'+
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>PNG</button></div>'+
+        '<div class="gsSwPlot"><canvas id="'+id+'" role="img" aria-label="Swath plot · '+title+'" aria-describedby="'+id+'Sub"></canvas></div>'+
+        '<div id="'+id+'Sub" class="sw-summary"></div><p class="gsSwEmpty" hidden></p></section>';
+    }
+    view.innerHTML='<div class="gsSwLayout"><p class="gsSwStatus" id="gsSwInfo" role="status">'+
+      (hasBm?'Escolha o atributo e gere os gráficos.':'Adicione um modelo de blocos com um atributo estimado para comparar as médias.')+
+      '</p><div class="gsSwGrid" hidden>'+['x','y','z'].map(swCard).join('')+'</div></div>';
+    function swCardState(ax,state,message){
+      const grid=view.querySelector('.gsSwGrid'),card=grid.querySelector('[data-axis="'+ax+'"]');
+      const ready=state==='ready',empty=state==='empty';
+      card.hidden=!ready&&!empty;
+      card.querySelector('.gsSwPlot').hidden=!ready;
+      card.querySelector('.gsPng').hidden=!ready;
+      card.querySelector('.sw-summary').hidden=!ready;
+      const note=card.querySelector('.gsSwEmpty');
+      note.hidden=!empty;
+      note.textContent=empty?(message||'Sem dados nas fatias deste eixo.'):'';
+      grid.hidden=!grid.querySelector('.gsSwCard:not([hidden])');
+    }
     function compute(ax) {
       var attr = $('gsSwAttr').value, vcol = parseInt($('gsSwVar').value, 10), w = +$('gsSwW').value || 10, only = $('gsSwOnly').checked, vals = bmodel.vals[attr]; if (!vals) return null;
-      var bins = {}, lo = Infinity, hi = -Infinity;
-      bmEachCell(bmodel, function (ex, ey, ez, lin) { var v = vals[lin]; if (!isFinite(v) || (only && v === 0)) return; var q = ax === 'x' ? ex : ax === 'y' ? ey : ez, k = Math.floor(q / w); var b = bins[k] = bins[k] || { nb: 0, sb: 0, ns: 0, ss: 0 }; b.nb++; b.sb += v; if (k < lo) lo = k; if (k > hi) hi = k; });
-      var map = L.map; L.rows.forEach(function (r) { var px = compNum(r[map.x]), py = compNum(r[map.y]), pz = compNum(r[map.z]), t = compNum(r[vcol]); if (!isFinite(px) || !isFinite(py) || !isFinite(pz) || !isFinite(t) || (noNeg && t < 0) || !compRowPasses(L, px, py, pz)) return; var q = ax === 'x' ? px : ax === 'y' ? py : pz, k = Math.floor(q / w); var b = bins[k] = bins[k] || { nb: 0, sb: 0, ns: 0, ss: 0 }; b.ns++; b.ss += t; if (k < lo) lo = k; if (k > hi) hi = k; });
-      var rows = []; for (var k = lo; k <= hi; k++) { var b = bins[k]; if (!b) continue; rows.push({ c: (k + 0.5) * w, nb: b.nb, mb: b.nb ? b.sb / b.nb : NaN, ns: b.ns, ms: b.ns ? b.ss / b.ns : NaN }); }
+      var bins = Object.create(null);
+      bmEachCell(bmodel, function (ex, ey, ez, lin) { var v = vals[lin]; if (!isFinite(v) || (only && v === 0)) return; var q = ax === 'x' ? ex : ax === 'y' ? ey : ez, k = Math.floor(q / w); var b = bins[k] = bins[k] || { nb: 0, sb: 0, ns: 0, ss: 0 }; b.nb++; b.sb += v; });
+      var map = L.map; L.rows.forEach(function (r) { var px = compNum(r[map.x]), py = compNum(r[map.y]), pz = compNum(r[map.z]), t = compNum(r[vcol]); if (!isFinite(px) || !isFinite(py) || !isFinite(pz) || !isFinite(t) || (noNeg && t < 0) || !compRowPasses(L, px, py, pz)) return; var q = ax === 'x' ? px : ax === 'y' ? py : pz, k = Math.floor(q / w); var b = bins[k] = bins[k] || { nb: 0, sb: 0, ns: 0, ss: 0 }; b.ns++; b.ss += t; });
+      var rows = []; for (const k of Object.keys(bins).map(Number).sort((a,b)=>a-b)) { var b = bins[k]; rows.push({ c: (k + 0.5) * w, nb: b.nb, mb: b.nb ? b.sb / b.nb : NaN, ns: b.ns, ms: b.ns ? b.ss / b.ns : NaN }); }
       return { axis: ax, w: w, attr: attr, variable: L.cols[vcol], rows: rows };
     }
-    function drawSw(R) {
-      var cv = $('gsSw_' + R.axis), c = cv.getContext('2d'), W = cv.width, H = cv.height, pad = { l: 56, r: 50, t: 16, b: 40 }, rows = R.rows.filter(function (r) { return r.nb || r.ns; });
-      if (!rows.length) return; var lo = rows[0].c - R.w / 2, hi = rows[rows.length - 1].c + R.w / 2, vmax = 0, nmax = 0; rows.forEach(function (r) { if (isFinite(r.mb) && r.mb > vmax) vmax = r.mb; if (isFinite(r.ms) && r.ms > vmax) vmax = r.ms; if (r.ns > nmax) nmax = r.ns; });
-      var A = gsAxes2D(c, W, H, pad, [lo, hi], [0, vmax * 1.15 || 1], R.axis.toUpperCase() + ' (m) — fatias de ' + R.w + ' m', 'teor médio', false);
-      c.fillStyle = 'rgba(160,170,185,.35)'; rows.forEach(function (r) { if (!r.ns) return; var hh = r.ns / (nmax || 1) * (H - pad.t - pad.b) * 0.5; c.fillRect(A.X(r.c - R.w / 2) + 1, H - pad.b - hh, Math.max(1, A.X(r.c + R.w / 2) - A.X(r.c - R.w / 2) - 2), hh); });
-      [['mb', '#d62839', 'blocos (' + R.attr + ')'], ['ms', '#1f77b4', 'amostras (' + R.variable + ')']].forEach(function (S, si) { c.strokeStyle = S[1]; c.fillStyle = S[1]; c.lineWidth = 2; c.beginPath(); var started = false; rows.forEach(function (r) { var v = r[S[0]]; if (!isFinite(v)) { started = false; return; } if (!started) { c.moveTo(A.X(r.c), A.Y(v)); started = true; } else c.lineTo(A.X(r.c), A.Y(v)); }); c.stroke(); c.lineWidth = 1; rows.forEach(function (r) { var v = r[S[0]]; if (!isFinite(v)) return; c.beginPath(); c.arc(A.X(r.c), A.Y(v), 3, 0, 6.283); c.fill(); }); c.textAlign = 'left'; c.font = '11px Signika, sans-serif'; c.fillText('● ' + S[2], pad.l + 8 + si * 190, pad.t + 12); });
-      c.fillStyle = '#667'; c.textAlign = 'right'; c.font = '10px Signika, sans-serif'; c.fillText('barras cinza = nº de amostras por fatia (máx ' + nmax + ')', W - pad.r - 2, H - pad.b - 4);
-      var mb = 0, ms = 0, nb = 0, ns = 0; rows.forEach(function (r) { if (isFinite(r.mb) && isFinite(r.ms)) { mb += r.mb; ms += r.ms; nb++; } }); $('gsSw_' + R.axis + 'Sub').textContent = rows.length + ' fatias · média das fatias com blocos e amostras: blocos ' + (nb ? (mb / nb).toFixed(4) : '—') + ' · amostras ' + (nb ? (ms / nb).toFixed(4) : '—');
+    // Screen and print share the same logical drawing. Pixel density is applied
+    // once at the canvas boundary, so marks and type retain their proportions.
+    const swAxes = {x: 'Leste', y: 'Norte', z: 'Cota'};
+    const swInk = '#233f50', swMuted = '#536c7b', swGrid = '#dce5eb';
+    const swSeries = [
+      {key: 'mb', source: 'Blocos', color: '#b34144'},
+      {key: 'ms', source: 'Amostras', color: '#176b9c'}
+    ];
+    const swNumbers = new Intl.NumberFormat('pt-BR', {maximumFractionDigits: 4});
+    const swDrawn = new Map();
+    const swFont = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+    function swStep(span, count) {
+      const raw = span / Math.max(1, count);
+      if (!(raw > 0) || !Number.isFinite(raw)) return 1;
+      const magnitude = Math.pow(10, Math.floor(Math.log10(raw)));
+      const multiple = [1, 2, 2.5, 5, 10].find(unit => unit * magnitude >= raw);
+      return (multiple || 10) * magnitude;
     }
-    $('gsSwRun').addEventListener('click', function () { if (!hasBm) return; var out = {}; ['x', 'y', 'z'].forEach(function (ax) { var R = compute(ax); if (R) { out[ax] = R; drawSw(R); } }); gsState.swath = { layer: L.id, layerName: L.name, attr: $('gsSwAttr').value, variable: L.cols[parseInt($('gsSwVar').value, 10)], w: +$('gsSwW').value, res: out }; $('gsSwInfo').textContent = 'Swath plots de ' + gsState.swath.attr + ' × ' + gsState.swath.variable + ' (fatias de ' + gsState.swath.w + ' m).'; });
+    function swTicks(low, high, step) {
+      const ticks = [];
+      const first = Math.ceil(low / step - 1e-10), last = Math.floor(high / step + 1e-10);
+      for (let n = 0; n <= last - first && n < 80; n++) ticks.push((first + n) * step);
+      return ticks;
+    }
+    function swTickFormat(step) {
+      const decimals = Math.min(12, Math.max(0, 1 - Math.floor(Math.log10(step))));
+      return new Intl.NumberFormat('pt-BR', {maximumFractionDigits: decimals});
+    }
+    function swSummary(R) {
+      let paired = 0, block = 0, sample = 0;
+      for (const row of R.rows) if (Number.isFinite(row.mb) && Number.isFinite(row.ms)) {
+        paired++; block += row.mb; sample += row.ms;
+      }
+      return {paired, block: paired ? swNumbers.format(block / paired) : '—',
+        sample: paired ? swNumbers.format(sample / paired) : '—'};
+    }
+    function swFooter(R, summary) {
+      const host = $('gsSw_' + R.axis + 'Sub');
+      const count = document.createElement('span'), means = document.createElement('dl');
+      count.textContent = swNumbers.format(R.rows.length) + (R.rows.length === 1 ? ' fatia' : ' fatias');
+      host.title = 'Médias calculadas sobre as ' + summary.paired + ' fatias que contêm blocos e amostras.';
+      for (const [name,value] of [['Blocos', summary.block], ['Amostras', summary.sample]]) {
+        const term = document.createElement('dt'), data = document.createElement('dd');
+        term.textContent = name; data.textContent = value; means.append(term, data);
+      }
+      host.replaceChildren(count, means);
+    }
+    function swPaint(cv, R, W, H, pixelRatio, print) {
+      const pxW = Math.round(W * pixelRatio), pxH = Math.round(H * pixelRatio);
+      if (cv.width !== pxW) cv.width = pxW;
+      if (cv.height !== pxH) cv.height = pxH;
+      const c = cv.getContext('2d');
+      c.setTransform(pxW / W, 0, 0, pxH / H, 0, 0);
+      c.fillStyle = '#fff'; c.fillRect(0, 0, W, H);
+      const font = (size, weight = 400) => { c.font = weight + ' ' + size + 'px ' + swFont; };
+      const label = (text, x, y, color = swMuted, align = 'left') => {
+        c.textAlign = align; c.fillStyle = color; c.fillText(text, x, y);
+      };
+      const line = (x1,y1,x2,y2,color,weight) => {
+        c.strokeStyle=color; c.lineWidth=weight; c.beginPath(); c.moveTo(x1,y1); c.lineTo(x2,y2); c.stroke();
+      };
+      const marker = (x,y,s,r) => {
+        c.fillStyle=s.color;
+        if (s.key === 'mb') c.fillRect(x-r,y-r,r*2,r*2);
+        else {c.beginPath(); c.arc(x,y,r,0,2*Math.PI); c.fill();}
+      };
+      const gutter = print ? 24 : 8, right = W-gutter-2;
+      let legendY = print ? 70 : 15;
+      if (print) {
+        font(22,650); label('Swath · Eixo ' + R.axis.toUpperCase() + ' · ' + swAxes[R.axis], gutter, 33, swInk);
+      }
+      font(print ? 13 : 11,550);
+      let legendX = gutter;
+      for (const s of swSeries) {
+        let text = s.source+' · '+(s.key==='mb'?R.attr:R.variable);
+        if (legendX > gutter && legendX+29+c.measureText(text).width > right) {
+          legendX=gutter; legendY+=18;
+        }
+        while (text.length>2 && c.measureText(text).width > right-legendX-28) {
+          text=text.slice(0,-2)+'…';
+        }
+        c.setLineDash(s.key==='ms'?[4,3]:[]);
+        line(legendX,legendY-4,legendX+19,legendY-4,s.color,2);
+        c.setLineDash([]); marker(legendX+10,legendY-4,s,2.6);
+        label(text,legendX+25,legendY,swInk);
+        legendX+=c.measureText(text).width+45;
+      }
+      let min=0, max=0, counts=0;
+      for (const r of R.rows) {
+        for (const s of swSeries) if (Number.isFinite(r[s.key])) {
+          min=Math.min(min,r[s.key]); max=Math.max(max,r[s.key]);
+        }
+        counts=Math.max(counts,r.ns);
+      }
+      const step=swStep(max-min || 1,5);
+      const yl=Math.floor(min/step)*step, yh=Math.ceil(max/step)*step || (min<0?0:step);
+      const yLabels=swTickFormat(step), yt=swTicks(yl,yh,step);
+      font(print?12:10.5);
+      const left=Math.ceil(Math.max(26,...yt.map(v=>c.measureText(yLabels.format(v)).width),c.measureText(swNumbers.format(counts)).width))+gutter+7;
+      const low=R.rows[0].c-R.w/2, high=R.rows[R.rows.length-1].c+R.w/2;
+      const top=legendY+(print?42:31), histBottom=H-(print?78:41), histH=print?47:30;
+      const histTop=histBottom-histH, bottom=histTop-(print?38:28);
+      const X=v=>left+(v-low)/(high-low)*(right-left);
+      const Y=v=>bottom-(v-yl)/(yh-yl)*(bottom-top);
+      // Tick centres are physical coordinates. Select a readable step using the
+      // actual font, including seven-digit UTM northings and decimal coordinates.
+      let xs=swStep(high-low, Math.max(2, Math.floor((right-left)/48))), xf, xt;
+      for(let attempt=0;attempt<10;attempt++) {
+        xf=swTickFormat(xs); xt=swTicks(low,high,xs);
+        const need=Math.max(0,...xt.map(v=>c.measureText(xf.format(v)).width))+14;
+        if (xt.length<2 || xs*(right-left)/(high-low)>=need) break;
+        xs=swStep(xs*1.02,1);
+      }
+      if (!xt.length) xt=[R.rows[Math.floor(R.rows.length/2)].c];
+      c.lineCap='butt';
+      for (const v of yt) {
+        const y=Y(v);
+        line(left,y,right,y,v===0?'#acbdc8':swGrid,v===0?1:.8);
+        label(yLabels.format(v),left-7,y+3.5,swMuted,'right');
+      }
+      for (const v of xt) {
+        const x=X(v);
+        line(x,top,x,bottom,'#edf1f4',.8);
+        line(x,histBottom,x,histBottom+3,'#aabdc8',1);
+        const half=c.measureText(xf.format(v)).width/2;
+        label(xf.format(v),Math.min(W-half-2,Math.max(half+2,x)),histBottom+16,swMuted,'center');
+      }
+      font(print?13:11,600);
+      label('Teor médio',left,top-8,swInk);
+      label('Amostras por fatia',left,histTop-7,swInk);
+      font(print?12:10.5);
+      if (counts>0) label(swNumbers.format(counts),left-7,histTop+4,swMuted,'right');
+      label('0',left-7,histBottom+3,swMuted,'right');
+      c.fillStyle='#f3f6f8'; c.fillRect(left,histTop,right-left,histH);
+      const cellW=R.w*(right-left)/(high-low),barW=Math.min(cellW,Math.max(.75,cellW*.77));
+      c.fillStyle='#95aaba';
+      for (const r of R.rows) if (r.ns && counts) {
+        const height=r.ns/counts*histH; c.fillRect(X(r.c)-barW/2,histBottom-height,barW,height);
+      }
+      line(left,histBottom,right,histBottom,'#aabdc8',1);
+      for (const s of swSeries) {
+        c.beginPath(); c.strokeStyle=s.color; c.lineWidth=print?2.6:2;
+        c.lineJoin='round'; c.setLineDash(s.key==='ms'?[5,3]:[]);
+        let last=null;
+        for (const r of R.rows) {
+          if (!Number.isFinite(r[s.key])) {last=null;continue;}
+          const x=X(r.c), y=Y(r[s.key]);
+          if (last===null || r.c-last>R.w*1.5) c.moveTo(x,y); else c.lineTo(x,y);
+          last=r.c;
+        }
+        c.stroke(); c.setLineDash([]);
+        const rad=cellW>8?(print?2.7:2.1):Math.max(1,Math.min(1.8,cellW*.3));
+        for (const r of R.rows) if (Number.isFinite(r[s.key])) marker(X(r.c),Y(r[s.key]),s,rad);
+      }
+      font(print?13:11,550);
+      label(swAxes[R.axis]+' (m) · Fatias de '+swNumbers.format(R.w)+' m',(left+right)/2,histBottom+33,swInk,'center');
+      if (print) {
+        const m=swSummary(R);
+        line(gutter,H-32,W-gutter,H-32,swGrid,1);
+        font(12);
+        label(R.rows.length+' fatias · Médias nas '+m.paired+' fatias com ambos os dados:  Blocos '+m.block+'   ·   Amostras '+m.sample,
+          gutter,H-12,swInk);
+      }
+    }
+    function swScreen(cv, R) {
+      const box=cv.getBoundingClientRect();
+      if (box.width<1 || box.height<1) return;
+      swPaint(cv,R,box.width,box.height,Math.min(3,Math.max(1,window.devicePixelRatio||1)),false);
+    }
+    function drawSw(R) {
+      const cv=$('gsSw_'+R.axis);
+      if (!R.rows.length) {
+        swDrawn.delete(cv); swCardState(R.axis,'empty','Nenhuma fatia com dados para este eixo.'); return;
+      }
+      swCardState(R.axis,'ready');
+      swFooter(R,swSummary(R)); swDrawn.set(cv,R); swScreen(cv,R);
+    }
+    function swExport(axis) {
+      const R=swDrawn.get($('gsSw_'+axis));
+      if (!R) return;
+      const cv=document.createElement('canvas');
+      swPaint(cv,R,840,520,3,true);
+      gsSavePng(cv,projectSlug()+'_swath_'+axis+'.png','Swath · Eixo '+axis.toUpperCase()+' · '+swAxes[axis]+' — '+R.attr+' / '+R.variable+' · '+swNumbers.format(R.w)+' m');
+    }
+    // The workspace reuses its output panel when switching tabs. Dispose
+    // observers at that boundary instead of retaining old canvases or results.
+    if (typeof ResizeObserver!=='undefined') {
+      const observer=new ResizeObserver(entries=>{
+        for(const entry of entries) {
+          const result=swDrawn.get(entry.target);
+          if(result) swScreen(entry.target,result);
+        }
+      });
+      for(const axis of ['x','y','z'])observer.observe($('gsSw_'+axis));
+      const cleanup=new MutationObserver(()=>{
+        if(view.contains($('gsSw_x')) && view.querySelector('#gsSw_x')===firstCanvas)return;
+        observer.disconnect(); cleanup.disconnect(); swDrawn.clear();
+      });
+      const firstCanvas=$('gsSw_x');
+      cleanup.observe(view,{childList:true});
+    }
+    function swMessage(Sw) {
+      return Sw.attr+' × '+Sw.variable+' · Fatias de '+swNumbers.format(Sw.w)+' m';
+    }
+    $('gsSwCsv').disabled=true;
+    $('gsSwRun').addEventListener('click', function () {
+      if (!hasBm) return;
+      const width=Number($('gsSwW').value),attr=$('gsSwAttr').value;
+      if (!Number.isFinite(width) || width<0.1) {
+        $('gsSwInfo').textContent='Informe uma largura de fatia de pelo menos 0,1 m.';
+        $('gsSwW').focus(); return;
+      }
+      if (!bmodel.vals[attr] || $('gsSwVar').selectedIndex<0) {
+        $('gsSwInfo').textContent='Escolha um atributo com valores estimados e uma variável do compósito.';return;
+      }
+      const out={};
+      for(const axis of ['x','y','z']) {out[axis]=compute(axis);drawSw(out[axis]);}
+      gsState.swath={layer:L.id,layerName:L.name,modelId:bmodel.id,attr,variable:L.cols[Number($('gsSwVar').value)],
+        only:$('gsSwOnly').checked,noNeg,w:width,res:out};
+      $('gsSwInfo').textContent=swMessage(gsState.swath);
+      $('gsSwCsv').disabled=!Object.values(out).some(r=>r.rows.length);
+    });
     $('gsSwCsv').addEventListener('click', function () { var Sw = gsState.swath; if (!Sw) return; var t = 'eixo;centro_m;n_blocos;media_blocos;n_amostras;media_amostras\n'; ['x', 'y', 'z'].forEach(function (ax) { var R = Sw.res[ax]; if (!R) return; R.rows.forEach(function (r) { t += [ax, r.c, r.nb, isFinite(r.mb) ? r.mb.toFixed(5) : '', r.ns, isFinite(r.ms) ? r.ms.toFixed(5) : ''].join(';').replace(/\./g, ',') + '\n'; }); }); gsSaveText(t, projectSlug() + '_swath_' + surpacSlug(Sw.attr) + '.csv', 'text/csv', '.csv'); });
-    view.querySelectorAll('.gsPng').forEach(function (b) { b.addEventListener('click', function () { gsSavePng($(b.getAttribute('data-cv')), projectSlug() + '_swath_' + b.getAttribute('data-cv').replace('gsSw_', '') + '.png'); }); });
-    if (gsState.swath && gsState.swath.layer === L.id && hasBm) ['x', 'y', 'z'].forEach(function (ax) { if (gsState.swath.res[ax]) drawSw(gsState.swath.res[ax]); });
+    view.querySelectorAll('.gsPng').forEach(b=>b.addEventListener('click',()=>swExport(b.getAttribute('data-cv').slice(5))));
+    const saved=gsState.swath;
+    if (saved && saved.layer===L.id && hasBm && (saved.modelId==null || saved.modelId===bmodel.id) &&
+        attrs.includes(saved.attr) && saved.variable===L.cols[col] && (saved.noNeg==null || saved.noNeg===noNeg)) {
+      $('gsSwAttr').value=saved.attr; $('gsSwW').value=saved.w; $('gsSwOnly').checked=!!saved.only;
+      for(const axis of ['x','y','z'])if(saved.res[axis])drawSw(saved.res[axis]);
+      $('gsSwInfo').textContent=swMessage(saved); $('gsSwCsv').disabled=!swDrawn.size;
+    }
+    for(const id of ['gsSwAttr','gsSwVar','gsSwW','gsSwOnly']) {
+      $(id).addEventListener('input',()=>{
+        if(swDrawn.size)$('gsSwInfo').textContent=swMessage(gsState.swath)+' · Gere novamente para aplicar os parâmetros escolhidos.';
+      });
+    }
   }
   /* KRIGUI-END */
   /* REPORT-START — v2.09: relatório único em DOCX (figuras salvas no painel + tabelas) */

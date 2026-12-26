@@ -141,7 +141,9 @@
 .gm-block-info td{font-weight:600;font-variant-numeric:tabular-nums}
 .gm-block-info-card{position:absolute;z-index:700;right:12px;top:80px;width:min(320px,85%);box-sizing:border-box;max-height:65%;overflow:auto;background:var(--panel,#fff);color:var(--ink,#182e3d);padding:6px 12px;border:1px solid #b3c3d0;border-radius:7px;box-shadow:0 3px 14px #142a4126;font:12px Signika,sans-serif}
 .gm-block-info-card>button{float:right;position:sticky;top:0;cursor:pointer}
-.leaflet-popup-content:has(.gm-block-info){max-height:48vh;overflow:auto}
+.gm-block-popup .leaflet-popup-content{max-height:48vh;overflow:auto;overscroll-behavior:contain}
+.gm-block-popup .leaflet-popup-content-wrapper,.gm-block-popup .leaflet-popup-close-button{pointer-events:auto}
+.gm-block-popup .leaflet-popup-tip{pointer-events:none}
 </style></head>
 <body class="alagis3 acad">
 <!-- GEOMINE_GATE:OPEN --><div id="app">

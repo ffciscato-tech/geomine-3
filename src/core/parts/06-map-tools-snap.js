@@ -1201,7 +1201,10 @@ function atualizaCursorSnap(latlng){
    pontos, aos v\u00e9rtices e aos SEGMENTOS, porque numa linha o ponto mais pr\u00f3ximo
    quase nunca \u00e9 um v\u00e9rtice. Assim n\u00e3o \u00e9 preciso acertar o tra\u00e7ado.          */
 let infoPop=null;
-function infoFecha(){ if(infoPop){ try{ map.closePopup(infoPop); }catch(e){} infoPop=null; } }
+function infoFecha(){ if(infoPop){ try{
+  // O Leaflet conserva o balão fechado no DOM durante a animação. O próximo toque já pertence ao mapa.
+  const card=infoPop.getElement();if(card?.classList.contains('gm-block-popup'))card.inert=true;
+  map.closePopup(infoPop); }catch(e){} infoPop=null; } }
 
 function distPtSeg(p,a,b){
   const vx=b[0]-a[0], vy=b[1]-a[1], L2s=vx*vx+vy*vy;
