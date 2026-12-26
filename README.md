@@ -418,6 +418,16 @@ do ar com `tools/sincronizar_do_site.py` antes de mexer.
   camada **dentro** do subgrupo usa o destino da árvore. Quem quiser o desenho
   em outro lugar arrasta o grupo depois (regra 1). Teste em
   `mining/cava2-grupos-do-desenho.browser.test.cjs`.
+- **Visão 3D e perspectivas sempre em fundo branco.** Pedido de 26/12/2026
+  ("Faça sempre com fundo branco as imagens, por exemplo as perspectivas devem
+  serem em fundos branco nunca preto"). A cena não segue mais o tema da tela:
+  `v3dCurrentBg()` devolve branco nos dois temas, e a lista de fundos só tem
+  Branco, Cinza claro e Personalizado. Projeto gravado com o fundo do tema abre
+  em branco. Vale também para as prévias (furos, malhas e modelo implícito).
+- **Modelo de blocos guarda só os blocos do corpo.** O limite de 2 milhões conta
+  os blocos guardados, não a grade. Ver "O que o modelo de blocos guarda" em
+  `docs/modelagem.md`. Testes: `validation/compact-blocks.test.cjs` e
+  `validation/blocks-3d.browser.cjs`.
 - **Fatia da cava entre duas cotas, com estéril/minério ao vivo.** Pedido de
   23/12/2026 ("eu quero ver as plantas cortadas … quando eu arrastar as linhas …
   poder ver qual é a relação estéril-minério … tem que ser dinâmica"). O botão

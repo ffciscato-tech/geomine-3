@@ -34,12 +34,36 @@ geológica**, com estas etapas:
 - Eficiência da krigagem: `KE = (C̄BB − σ²K) / C̄BB`. Classes: 1 medido,
   2 indicado, 3 inferido, pelos limites de KE e de furos informados na tela.
 - Bloco sem estimativa guarda "sem valor", nunca zero, e não entra na tonelagem.
-- Limite de 2.000.000 de blocos por modelo.
+- Limite de 2.000.000 de blocos **guardados** por modelo; a grade pode ter até
+  100.000.000 de células (ver "O que o modelo de blocos guarda").
 - Na busca automática do variograma, alcance igual ao limite da busca aparece
   como "acima de X m (patamar não atingido)": não é um alcance medido.
 
 O resultado é estimativa geométrica do modelo. A declaração de recursos exige
 avaliação de pessoa qualificada.
+
+## O que o modelo de blocos guarda
+
+Pedido de 26/12/2026 ("Pq o limite é 2M de blocos?" e "pode fazer os blocos e o
+fundo branco"). Até então o modelo guardava um valor para cada célula da grade,
+mesmo fora do corpo: num corpo inclinado, 9 em cada 10 valores eram vazios e o
+limite chegava antes de o bloco ficar pequeno.
+
+- Em **Modelo de blocos › Guardar**, escolhe-se "só os blocos dentro de …" (o
+  corpo fechado, já sugerido quando existe) ou "todos os blocos da grade". A
+  linha abaixo mostra a grade e quantos blocos ficam.
+- `ids` é a lista crescente das células guardadas (`null` = a grade inteira).
+  `vals` e `mask` são indexados pela **posição** nessa lista, nunca pela célula.
+  Para ir da posição à célula, `cellAt(m,p)`; da célula à posição, `locator(m)`,
+  que devolve −1 para bloco não guardado.
+- Fica guardado o bloco ativo e também o que já tem algum valor: apertar uma
+  restrição não apaga teor calculado. Bloco sem valor e fora da restrição sai.
+- No arquivo, `cells` traz as células em trechos (início e comprimento). Projeto
+  antigo com restrição fica compacto ao abrir, com os mesmos números. Versão
+  antiga da página não lê o formato novo: mantém o modelo como veio e avisa.
+- A Visão 3D desenha só a casca. Acima de 130.000 faces, o desenho é feito pela
+  placa de vídeo; a caixa e o toque nos blocos são calculados à parte
+  (`blockRaycast`), porque a geometria ali é a de um bloco só.
 
 ## Modelo implícito (MODELAGEM › Modelo geológico)
 
@@ -149,6 +173,8 @@ não puder ser lido é mantido como veio do arquivo e volta a ser gravado.
 ```
 node --test validation/modeling-geostat.test.cjs validation/modeling-core.test.cjs
 NODE_PATH=$(npm root -g) node validation/modeling/browser.cjs [desktop|ipad|retrato] [claro]
+node --test validation/compact-blocks.test.cjs
+NODE_PATH=$(npm root -g) node validation/blocks-3d.browser.cjs [ipad] [claro]
 node validation/implicit-body-core.test.cjs
 NODE_PATH=$(npm root -g) node validation/implicit-body.browser.cjs [desktop|ipad|retrato] [claro] [--fotos PASTA]
 NODE_PATH=$(npm root -g) node validation/implicit-body-review.browser.cjs [ipad] [claro]
