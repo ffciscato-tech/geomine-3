@@ -79,7 +79,8 @@ function pseudoflow(P){
   };
 }
 /* ---------- Economia e malha de trabalho ----------
-   M (modelo de origem): {ox,oy,oz,dx,dy,dz,nx,ny,nz,teor,dens?,densE?,parte?,mascara?} · parte: fração do
+   M (modelo de origem): {ox,oy,oz,dx,dy,dz,nx,ny,nz,teor,dens?,densE?,parte?,mascara?,ids?} · ids: células da grade
+   guardadas, em ordem (os outros vetores seguem essa ordem); sem ids, a grade inteira · parte: fração do
    bloco que é minério, com densidade dens; o resto do bloco (sub-blocos de estéril) usa densE. e: {modo:'valor'|'recuperacao',teorUn,corte|null,densMin,densEst, preco,precoUn,lavra,processo,
    recuperacao(0–1), relacao}. Sem corte digitado, o bloco só é processado quando isso paga o processo ("livre"). */
 const metalPorTeor=e=>TEOR[e.teorUn]||1;
@@ -94,9 +95,10 @@ const corte32=(e,f)=>Math.fround(corteDe(e,f));
 /* Caixa dos blocos que podem pagar alguma coisa: só eles e o que está acima deles entram na conta. */
 function enquadra(M,e,fMax,zMin){
   const ka=Math.max(0,zMin==null?0:Math.ceil((zMin-M.oz)/M.dz-1e-6)),corte=corte32(e,fMax),B={i0:1e9,i1:-1,j0:1e9,j1:-1,k0:1e9,k1:-1,blocos:0,semDens:0};
-  let p=ka*M.nx*M.ny;
-  for(let k=ka;k<M.nz;k++)for(let j=0;j<M.ny;j++)for(let i=0;i<M.nx;i++,p++){
+  const cam=M.nx*M.ny,n=M.ids?M.ids.length:cam*M.nz;
+  for(let p=0;p<n;p++){
     const g=Math.fround(M.teor[p]);if(!(g>=corte&&g>0)||(M.mascara&&!M.mascara[p]))continue;
+    const c=M.ids?M.ids[p]:p,k=Math.floor(c/cam);if(k<ka)continue;const i=c%M.nx,j=Math.floor((c-k*cam)/M.nx);
     B.blocos++;if(!(M.dens&&M.dens[p]>0)&&!(e.densMin>0))B.semDens++;
     if(i<B.i0)B.i0=i;if(i>B.i1)B.i1=i;if(j<B.j0)B.j0=j;if(j>B.j1)B.j1=j;if(k<B.k0)B.k0=k;if(k>B.k1)B.k1=k;
   }
@@ -113,14 +115,14 @@ function malha(M,B,angulo,topoMax,f,fz){
 function toneladas(M,G,topo,e,fMax){
   const cam=G.nx*G.ny,nn=cam*G.nz,tot=new Float32Array(nn),min=new Float32Array(nn),met=new Float32Array(nn),vol=new Float32Array(nn),alto=new Int16Array(cam).fill(-1),
     corte=corte32(e,fMax),base=corte32(e,1),gf=metalPorTeor(e),vb=M.dx*M.dy*M.dz,s=topo.sub,w=topo.nx,pw=s===2?[1,2,1]:[1,1],z=new Float64Array(9),pz=new Float64Array(9);
-  let metal=0,minerio=0;
+  let metal=0,minerio=0;const onde=lugar(M);
   for(let b=0;b<G.ny*G.f;b++)for(let a=0;a<G.nx*G.f;a++){
     let q=0,ps=0;for(let v=0;v<=s;v++)for(let u=0;u<=s;u++){const t=topo.z[a*s+u+(b*s+v)*w];if(t===t){z[q]=t;pz[q++]=pw[u]*pw[v];ps+=pw[u]*pw[v];}}
     if(!q)continue;const col=((a/G.f)|0)+((b/G.f)|0)*G.nx,mi=a+G.i0,mj=b+G.j0,no=mi>=0&&mj>=0&&mi<M.nx&&mj<M.ny;
     for(let k=0;k<G.nz*G.fz;k++){
       const zb=G.oz+k*M.dz;let fr=0;for(let r=0;r<q;r++){const h=(z[r]-zb)/M.dz;if(h>0)fr+=pz[r]*(h<1?h:1);}if(!(fr>0))break;fr/=ps;
       const kw=(k/G.fz)|0,c=col+kw*cam,mk=k+G.k0,v=vb*fr;let g=NaN,d=0,parte=1,p=-1;
-      if(no&&mk<M.nz){p=mi+mj*M.nx+mk*cam0(M);if(M.dens&&M.dens[p]>0)d=M.dens[p];if(!M.mascara||M.mascara[p])g=M.teor[p];if(M.parte)parte=M.parte[p];}
+      if(no&&mk<M.nz){p=onde(mi+mj*M.nx+mk*cam0(M));if(p>=0){if(M.dens&&M.dens[p]>0)d=M.dens[p];if(!M.mascara||M.mascara[p])g=M.teor[p];if(M.parte)parte=M.parte[p];}}
       const re=(p>=0&&M.densE&&M.densE[p]>0?M.densE[p]:d)||e.densEst;let t=v*re;
       if(g>=corte&&g>0){const to=v*parte*(d||e.densMin);t=to+v*(1-parte)*re;min[c]+=to;met[c]+=to*g*gf;if(g>=base){minerio+=to;metal+=to*g*gf;}}
       tot[c]+=t;vol[c]+=v;if(kw>alto[col])alto[col]=kw;
@@ -129,6 +131,13 @@ function toneladas(M,G,topo,e,fMax){
   return {tot,min,met,vol,alto,metal,minerio};
 }
 const cam0=M=>M.nx*M.ny;
+/* Célula da grade → posição nos vetores do modelo (−1 = bloco que não está guardado). */
+function lugar(M){
+  if(!M.ids)return c=>c;
+  const um=v=>{v-=v>>>1&0x55555555;v=(v&0x33333333)+(v>>>2&0x33333333);return Math.imul(v+(v>>>4)&0x0f0f0f0f,0x01010101)>>>24;},w=(cam0(M)*M.nz>>>5)+1,b=new Uint32Array(w),r=new Uint32Array(w);
+  for(const c of M.ids)b[c>>>5]|=1<<(c&31);for(let i=1;i<w;i++)r[i]=r[i-1]+um(b[i-1]);
+  return c=>{const i=c>>>5,q=1<<(c&31);return b[i]&q?r[i]+um(b[i]&q-1):-1;};
+}
 /* ---------- Otimização ----------
    Gerador: entrega o andamento a cada fatia (tempo em ms) e devolve o resultado. livre[coluna]=0: ali não se lavra. */
 function* otimiza(M,G,topo,e,o){

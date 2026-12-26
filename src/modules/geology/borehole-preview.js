@@ -28,7 +28,7 @@
     const root=host.firstElementChild,$=s=>root.querySelector(s),box=$('.gm-bhpv-canvas'),inspector=$('.gm-bhpv-inspect');
     let disposed=false,frame=0,geometry=null,lines=null,collars=null,tubes=null,labels=null,highlight=null,visible=data.holes,
       segmentRefs=[],selectedInterval=null,selectedHole=null,observer=null,removalObserver=null;
-    const scene=new THREE.Scene();scene.background=new THREE.Color('#e7edf2');
+    const scene=new THREE.Scene();scene.background=new THREE.Color('#ffffff');
     const camera=new THREE.PerspectiveCamera(42,1,.01,1000000);
     let renderer;
     try{renderer=new THREE.WebGLRenderer({antialias:true,alpha:false});}catch(e){host.innerHTML='';throw new Error('Não foi possível iniciar o 3D. Ative a aceleração gráfica do navegador e tente novamente.');}

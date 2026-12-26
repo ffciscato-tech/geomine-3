@@ -2546,15 +2546,13 @@
           <label class="field">Fundo da cena</label>
           <div class="row2">
             <select id="v3dBg">
-              <option value="theme">Mesmo fundo do Mapa 2D</option>
-              <option value="#0a0e14">Preto (escuro)</option>
-              <option value="#ffffff">Branco (print)</option>
+              <option value="#ffffff">Branco</option>
               <option value="#c8d4e0">Cinza claro</option>
               <option value="custom">Personalizado…</option>
             </select>
-            <input type="color" id="v3dBgC" value="#0a0e14">
+            <input type="color" id="v3dBgC" value="#ffffff">
           </div>
-          <div class="hint" style="margin-top:4px">Por padrão, o 3D acompanha o fundo usado no Mapa 2D. Branco pode ser escolhido para relatórios.</div>
+          <div class="hint" style="margin-top:4px">O 3D abre sempre com fundo branco, nos temas claro e escuro.</div>
           <label class="field" style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:6px">
             <input type="checkbox" id="v3dVec" checked style="width:auto;accent-color:var(--amber)">
             Projetar camadas vetoriais sobre o relevo
@@ -3603,7 +3601,7 @@ Pode usar a mesma linha ou linhas diferentes.</div>
         <label class="snap-opt"><input type="radio" name="snEsc" id="snEscTodas"><span>Todas as camadas</span></label>
       </div>
 
-      <div id="v3d" style="position:absolute;display:none;background:var(--map-bg)">
+      <div id="v3d" style="position:absolute;display:none;background:#ffffff">
         <div id="v3dCanvasWrap" style="position:absolute;inset:0"></div>
         <div id="v3dViewControls" class="v3-iconbar">
           <button type="button" id="btnV3SurfaceMenu" class="tbtn" aria-label="Superfície e limite de recorte"

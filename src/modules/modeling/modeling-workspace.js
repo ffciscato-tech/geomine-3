@@ -459,13 +459,6 @@ const terrains=()=>(S.rasters||[]).filter(r=>r.d&&root.GeoMineChannelDEM?.isElev
 const solids=()=>(S.solidos||[]).filter(s=>root.GeoMineSolidAttributes?.usable(s));
 const polygons=()=>(S.layers||[]).filter(L=>L.gtype==='polygon'&&L.features?.length&&!L._geology?.meshRole);
 function sources(){return [...terrains().map(r=>({key:'R:'+r.id,type:'surface',name:r.name})),...openMeshes().map(m=>({key:'M:'+m.id,type:'surface',name:m.name})),...closedMeshes().map(m=>({key:'M:'+m.id,type:'solid',name:m.name})),...solids().map(s=>({key:'V:'+s.id,type:'solid',name:s.nome})),...polygons().map(L=>({key:'L:'+L.id,type:'polygon',name:L.name}))];}
-const countsByMask=new WeakMap();
-function domainCount(m){
-  if(!m.mask)return B.total(m);
-  let count=countsByMask.get(m.mask);
-  if(count==null){count=m.mask.reduce((n,v)=>n+(v?1:0),0);countsByMask.set(m.mask,count);}
-  return count;
-}
 function constraintState(L){
   const m=graphicModel(L),domain=m.blockDomain||{},options=sources().filter(o=>o.type!=='polygon');
   const surfaces=options.filter(o=>o.type==='surface').map(o=>({value:o.key,label:o.name}));
@@ -479,9 +472,9 @@ function constraintState(L){
     warnings.push('Origem indisponível: '+name+'. O recorte gravado continua aplicado.');
   }
   const grade=domainAttributeState(m,domain,warnings);
-  if(grade.rules.length&&!domainCount(m)&&!warnings.some(w=>w.startsWith('Nenhum centro')))warnings.push('Nenhum bloco atende a todas as restrições.');
+  if(grade.rules.length&&!B.activeCount(m)&&!warnings.some(w=>w.startsWith('Nenhum centro')))warnings.push('Nenhum bloco atende a todas as restrições.');
   return {...grade,surfaces,solids,lower:domain.lower||'',upper:domain.upper||'',solid:domain.solid||'',total:B.total(m),
-    eligible:domainCount(m),other:(m.restrictions||[]).map(r=>r.name),warnings};
+    eligible:B.activeCount(m),other:(m.restrictions||[]).map(r=>r.name),warnings};
 }
 function modelTransform(from,to){
   if(from===to)return p=>p;
@@ -509,7 +502,7 @@ function domainSurface(m,key){
   }
   const mesh=domainMesh(m,id),hits=B.surfaceColumns(m,mesh,true);
   const values=new Float64Array(m.nx*m.ny).fill(NaN);
-  for(const [column,list] of hits)for(const z of list)if(!Number.isFinite(values[column])||z>values[column])values[column]=z;
+  for(let c=0;c<values.length;c++)for(let q=hits.start[c];q<hits.start[c+1];q++)if(!(hits.z[q]<=values[c]))values[c]=hits.z[q];
   return (_x,_y,column)=>values[column];
 }
 function domainSolid(m,key){
@@ -540,7 +533,9 @@ function domainSolid(m,key){
   }
   return root.GeoMineSolidAttributesCore.columns(shape,lattice);
 }
-function domainMask(m,selection,baseMask){
+/* Regiões e filtros trabalham com listas de células em ordem (null = a grade inteira); quem guarda e ativa
+   os blocos no modelo é B.activate. */
+function domainMask(m,selection,baseIds){
   const choices=sources(),names={};
   for(const key of ['lower','upper','solid']){
     const value=selection[key];
@@ -552,8 +547,8 @@ function domainMask(m,selection,baseMask){
   if((!selection.lower)!==(!selection.upper))throw new Error('Escolha as superfícies inferior e superior.');
   if(selection.lower&&selection.lower===selection.upper)throw new Error('Escolha duas superfícies diferentes.');
   const low=selection.lower&&domainSurface(m,selection.lower),high=selection.upper&&domainSurface(m,selection.upper);
-  const body=selection.solid&&domainSolid(m,selection.solid),mask=new Uint8Array(B.total(m)),area=m.nx*m.ny;
-  let count=0,missing=0,inverted=0,validPair=0,odd=0;
+  const body=selection.solid&&domainSolid(m,selection.solid),mask=B.cellSet(B.total(m)),base=baseIds&&B.cellSet(B.total(m),baseIds),area=m.nx*m.ny;
+  let missing=0,inverted=0,validPair=0,odd=0;
   const tol=Math.max(1e-8,m.dz*1e-8);
   for(let j=0;j<m.ny;j++)for(let i=0;i<m.nx;i++){
     const column=i+j*m.nx,x=m.ox+(i+.5)*m.dx,y=m.oy+(j+.5)*m.dy;
@@ -564,7 +559,7 @@ function domainMask(m,selection,baseMask){
     let first=Math.max(0,Math.ceil((a-m.oz-tol)/m.dz-.5));
     const last=Math.min(m.nz-1,Math.floor((b-m.oz+tol)/m.dz-.5));
     if(first>last)continue;
-    const put=(from,to)=>{for(let k=from;k<=to;k++){const id=column+area*k;if((!baseMask||baseMask[id])&&!mask[id]){mask[id]=1;count++;}}};
+    const put=(from,to)=>{for(let k=from;k<=to;k++){const id=column+area*k;if(!base||base.has(id))mask.add(id);}};
     if(!body){put(first,last);continue;}
     const end=body.start[column+1];
     if((end-body.start[column])%2){odd++;continue;}
@@ -579,9 +574,9 @@ function domainMask(m,selection,baseMask){
   if(missing)warnings.push(fmt(missing)+(missing===1?' coluna fora das superfícies ou sem cota.':' colunas fora das superfícies ou sem cota.'));
   if(inverted)warnings.push(fmt(inverted)+' colunas com superfícies invertidas foram excluídas.');
   if(odd)warnings.push(fmt(odd)+' colunas sem intervalo fechado no corpo foram excluídas.');
-  if(!count)warnings.push('Nenhum centro de bloco atende às restrições.');
-  countsByMask.set(mask,count);
-  return {mask,names,warnings};
+  const ids=mask.list();
+  if(!ids.length)warnings.push('Nenhum centro de bloco atende às restrições.');
+  return {ids,names,warnings};
 }
 const activeGradeDomains=new WeakMap();
 function thresholdNumber(raw){
@@ -648,25 +643,22 @@ function gradePredicate(m,rule){
 }
 function filterByGrade(m,rules,basis){
   if(!rules.length)return basis;
-  const predicates=rules.map(r=>gradePredicate(m,r)),n=B.total(m),mask=new Uint8Array(n);
-  let count=0;
-  for(let i=0;i<n;i++){
-    if(basis&&!basis[i])continue;
-    let pass=true;
-    for(const test of predicates)if(!test(i)){pass=false;break;}
-    if(pass){mask[i]=1;count++;}
+  // Só bloco guardado tem teor: os outros não passam em regra nenhuma.
+  const predicates=rules.map(r=>gradePredicate(m,r)),inside=basis&&B.cellSet(B.total(m),basis),ids=[];
+  for(let p=0,n=B.size(m);p<n;p++){
+    const id=B.cellAt(m,p);
+    if((!inside||inside.has(id))&&predicates.every(test=>test(p)))ids.push(id);
   }
-  countsByMask.set(mask,count);
-  return mask;
+  return Int32Array.from(ids);
 }
 function storedSpatialMask(m,domain){
-  if(!domain.lower&&!domain.upper&&!domain.solid)return B.decodeMask(domain.baseMask,B.total(m));
-  if(!domain.rules?.length||typeof domain.spatialMask!=='string')return m.mask;
-  return B.decodeMask(domain.spatialMask,B.total(m));
+  if(!domain.lower&&!domain.upper&&!domain.solid)return B.decodeCells(domain.baseMask,m);
+  if(!domain.rules?.length||typeof domain.spatialMask!=='string')return B.active(m);
+  return B.decodeCells(domain.spatialMask,m);
 }
 function rememberGradeDomain(m){
   const d=m.blockDomain;
-  if(d?.rules?.length)activeGradeDomains.set(m,{domain:d,mask:m.mask,refs:d.rules.map(r=>m.vals[r.attribute])});
+  if(d?.rules?.length)activeGradeDomains.set(m,{domain:d,ids:m.ids,mask:m.mask,refs:d.rules.map(r=>m.vals[r.attribute])});
   else activeGradeDomains.delete(m);
 }
 // Se uma estimativa substitui a coluna, teste todos os blocos elegíveis antes do filtro de teor.
@@ -674,13 +666,13 @@ function refreshGradeDomain(m){
   const d=m.blockDomain;
   if(!d?.rules?.length)return;
   const prev=activeGradeDomains.get(m);
-  if(prev?.domain===d&&prev.mask===m.mask&&d.rules.every((r,i)=>prev.refs[i]===m.vals[r.attribute]))return;
-  if(d.rules.every(r=>ruleField(m,r.attribute)))m.mask=filterByGrade(m,d.rules,storedSpatialMask(m,d));
+  if(prev?.domain===d&&prev.ids===m.ids&&prev.mask===m.mask&&d.rules.every((r,i)=>prev.refs[i]===m.vals[r.attribute]))return;
+  if(d.rules.every(r=>ruleField(m,r.attribute)))B.activate(m,filterByGrade(m,d.rules,storedSpatialMask(m,d)));
   rememberGradeDomain(m);
 }
 function estimateDomainMask(m,p){
   const d=m.blockDomain;
-  if(!d?.rules?.length)return m.mask;
+  if(!d?.rules?.length)return B.active(m);
   const produced=new Set([p.out]);
   if(p.extra){
     for(const key of ['ns','nh','dmin','davg'])produced.add(p.out+'_'+key);
@@ -688,40 +680,40 @@ function estimateDomainMask(m,p){
   }
   if(p.method==='ok'&&p.cls?.on)produced.add(p.out+'_classe');
   const other=d.rules.filter(r=>!produced.has(r.attribute));
-  if(other.length===d.rules.length||!other.every(r=>ruleField(m,r.attribute)))return m.mask;
+  if(other.length===d.rules.length||!other.every(r=>ruleField(m,r.attribute)))return B.active(m);
   return filterByGrade(m,other,storedSpatialMask(m,d));
 }
-function writeDomain(m,selection,baseMask,useSavedRegion=false){
+function writeDomain(m,selection,baseIds,useSavedRegion=false){
   const rules=normalizeGradeRules(m,selection.rules||[]);
   const spatial=Boolean(selection.lower||selection.upper||selection.solid);
   if(!spatial&&!rules.length){
-    delete m.blockDomain;m.mask=baseMask;rememberGradeDomain(m);return;
+    B.activate(m,baseIds);delete m.blockDomain;rememberGradeDomain(m);return;
   }
-  let region={mask:baseMask,names:{},warnings:[]};
+  let region={ids:baseIds,names:{},warnings:[]};
   if(spatial)region=useSavedRegion?
-    {mask:storedSpatialMask(m,m.blockDomain),names:m.blockDomain.names||{},warnings:m.blockDomain.warnings||[]}:
-    domainMask(m,selection,baseMask);
-  const mask=filterByGrade(m,rules,region.mask);
-  const saved={lower:selection.lower,upper:selection.upper,solid:selection.solid,baseMask:B.encodeMask(baseMask),
+    {ids:storedSpatialMask(m,m.blockDomain),names:m.blockDomain.names||{},warnings:m.blockDomain.warnings||[]}:
+    domainMask(m,selection,baseIds);
+  const saved={lower:selection.lower,upper:selection.upper,solid:selection.solid,baseMask:B.encodeCells(baseIds),
     names:region.names,warnings:region.warnings};
   if(rules.length){
     saved.rules=rules;
-    if(spatial)saved.spatialMask=B.encodeMask(region.mask);
+    if(spatial)saved.spatialMask=B.encodeCells(region.ids);
   }
-  m.blockDomain=saved;m.mask=mask;rememberGradeDomain(m);
+  B.activate(m,filterByGrade(m,rules,region.ids));
+  m.blockDomain=saved;rememberGradeDomain(m);
 }
 function applyDomain(L,options){
   const m=graphicModel(L),d=m.blockDomain,selection={},clean=!options||!Object.keys(options).length;
   for(const k of ['lower','upper','solid'])selection[k]=clean?'':String(options[k]??d?.[k]??'');
   selection.rules=clean?[]:Object.prototype.hasOwnProperty.call(options,'rules')?options.rules:d?.rules||[];
-  const baseMask=d?B.decodeMask(d.baseMask,B.total(m)):m.mask;
+  const baseIds=d?B.decodeCells(d.baseMask,m):B.active(m);
   const sameSpatial=d&&['lower','upper','solid'].every(k=>(d[k]||'')===selection[k]);
   let useSavedRegion=false;
   if(sameSpatial&&(selection.lower||selection.solid)&&JSON.stringify(d.rules||[])!==JSON.stringify(selection.rules)){
     const available=new Set(sources().map(o=>o.key));
     useSavedRegion=[selection.lower,selection.upper,selection.solid].some(v=>v&&!available.has(v));
   }
-  writeDomain(m,selection,baseMask,useSavedRegion);
+  writeDomain(m,selection,baseIds,useSavedRegion);
   sync(m,false);
   dirty();
   if(typeof layoutSeVisivel==='function')layoutSeVisivel();
@@ -740,7 +732,7 @@ function resolve(r){
   if(r.key[0]==='V'){const s=solids().find(s=>String(s.id)===id)||gone(),mesh=root.GeoMineSolidAttributes.restriction(s);if(!mesh)throw new Error('A geometria do sólido “'+r.name+'” não está disponível. Abra a Visão 3D ou gere o sólido novamente.');return {...r,mesh};}
   const L=(S.layers||[]).find(L=>String(L.id)===id)||gone();return {...r,polygons:polygonRings(L)};
 }
-function applyRestrictions(m,list){const r=B.restrict(m,list.map(resolve));if(!r.active)throw new Error('Nenhum bloco passaria por esta combinação; nada foi alterado.');if(m.blockDomain)writeDomain(m,m.blockDomain,r.mask);else m.mask=r.mask;m.restrictions=list;note(fmt(r.active)+' de '+fmt(B.total(m))+' blocos passam nas restrições.'+(r.notes.length?' '+r.notes.join('; ')+'.':''),r.notes.length?'warn':'ok');}
+function applyRestrictions(m,list){const r=B.restrict(m,list.map(resolve));if(!r.active)throw new Error('Nenhum bloco passaria por esta combinação; nada foi alterado.');if(m.blockDomain)writeDomain(m,m.blockDomain,r.ids);else B.activate(m,r.ids);m.restrictions=list;note(fmt(r.active)+' de '+fmt(B.total(m))+' blocos passam nas restrições.'+(r.notes.length?' '+r.notes.join('; ')+'.':''),r.notes.length?'warn':'ok');}
 function extents(){
   const out=state().composites.map(c=>['C:'+c.id,'Compósito · '+c.name,c.bounds]);
   for(const m of closedMeshes().concat(openMeshes())){const b=m.bounds;if(b)out.push(['M:'+m.id,'Malha · '+m.name,{minX:b.min[0],maxX:b.max[0],minY:b.min[1],maxY:b.max[1],minZ:b.min[2],maxZ:b.max[2]}]);}
@@ -748,18 +740,38 @@ function extents(){
   return out;
 }
 function blockForm(box,m){
-  const ex=extents(),d=ui.block||{dx:'10',dy:'10',dz:'5',mxy:'20',mz:'10'};
+  // Envolvendo um corpo fechado, o modelo guarda só os blocos de dentro dele: é o que permite blocos pequenos.
+  const ex=extents(),bodies=sources().filter(q=>q.type==='solid'&&ex.some(e=>e[0]===q.key)),d=ui.block||{dx:'10',dy:'10',dz:'5',mxy:'20',mz:'10'},volumes=new Map(),
+    first=ex.some(e=>e[0]===ui.from)?ui.from:ex[0]?.[0],within=key=>bodies.some(q=>q.key===key)?key:'',
+    keep=ui.keep!=null&&(ui.keep===''||within(ui.keep))?ui.keep:within(first);
   box.innerHTML='<h4>Novo modelo</h4>'+(ex.length?'':'<div class="note">Crie um compósito ou importe um sólido: a extensão do modelo sai deles.</div>')+field('Envolver','<select id="gmbFrom">'+ex.map(e=>option(e[0],e[1],ui.from)).join('')+'</select>')+
+    (bodies.length?field('Guardar','<select id="gmbKeep">'+option('','todos os blocos da grade',keep)+bodies.map(q=>option(q.key,'só os blocos dentro de '+q.name,keep)).join('')+'</select>'):'')+
     '<div class="params3">'+field('Bloco X (m)',input('gmbDx',d.dx))+field('Y (m)',input('gmbDy',d.dy))+field('Z (m)',input('gmbDz',d.dz))+'</div><div class="params2">'+field('Folga em X/Y (m)',input('gmbMxy',d.mxy))+field('Folga em Z (m)',input('gmbMz',d.mz))+'</div><div class="note" id="gmbInfo"></div>'+field('Nome','<input type="text" id="gmbName" maxlength="80" value="Modelo de blocos">')+'<button class="btn" id="gmbCreate"'+(ex.length?'':' disabled')+'>Criar modelo</button>'+(m?'<button class="ghost" id="gmbBack">Voltar ao modelo</button>':'');
   const read=()=>{const e=ex.find(e=>e[0]===$('gmbFrom').value),v=['Dx','Dy','Dz','Mxy','Mz'].map(k=>num($('gmb'+k).value));if(!e)throw new Error('Escolha o que o modelo deve envolver.');if(!v.every(Number.isFinite)||!v.slice(0,3).every(x=>x>0)||v[3]<0||v[4]<0)throw new Error('Informe dimensões positivas e folgas a partir de zero.');
     ui.from=e[0];ui.block={dx:$('gmbDx').value,dy:$('gmbDy').value,dz:$('gmbDz').value,mxy:$('gmbMxy').value,mz:$('gmbMz').value};const size={dx:v[0],dy:v[1],dz:v[2]};return {...size,...B.fit(e[2],size,{xy:v[3],z:v[4]}),crs:S.workCRS};};
-  const info=()=>{try{const o=read(),n=o.nx*o.ny*o.nz;$('gmbInfo').textContent=fmt(o.nx)+' × '+fmt(o.ny)+' × '+fmt(o.nz)+' = '+fmt(n)+' blocos'+(n>B.MAX?' (limite: '+fmt(B.MAX)+')':'');$('gmbInfo').dataset.kind=n>B.MAX?'warn':'';}catch(e){$('gmbInfo').textContent=ex.length?e.message:'';}};
+  const kept=()=>$('gmbKeep')?.value||'',inside=o=>{
+    const key=kept();if(!volumes.has(key)){const e=ex.find(e=>e[0]===key);volumes.set(key,B.solidVolume(resolve({key,name:e[1]}).mesh,e[2]));}
+    return volumes.get(key)/(o.dx*o.dy*o.dz);
+  };
+  const info=()=>{const box=$('gmbInfo');try{
+    const o=read(),n=o.nx*o.ny*o.nz,grid=fmt(o.nx)+' × '+fmt(o.ny)+' × '+fmt(o.nz)+' = '+fmt(n),q=kept()?inside(o):n,over=q>B.MAX;
+    box.textContent=kept()?'Grade: '+grid+'. Dentro do corpo: cerca de '+fmt(+q.toPrecision(3))+' blocos'+(over?' (limite: '+fmt(B.MAX)+')':'')+'; só eles são guardados.':
+      grid+' blocos'+(over?' (limite: '+fmt(B.MAX)+')'+(bodies.length?'. Em Guardar, escolha só os blocos dentro de um corpo, ou aumente o bloco.':''):'');
+    box.dataset.kind=over?'warn':'';
+  }catch(e){box.textContent=ex.length?e.message:'';}};
+  $('gmbFrom').addEventListener('input',()=>{if($('gmbKeep')){$('gmbKeep').value=within($('gmbFrom').value);ui.keep=null;}});
+  $('gmbKeep')?.addEventListener('input',()=>{ui.keep=kept();});
   box.querySelectorAll('input,select').forEach(e=>e.addEventListener('input',info));info();
-  $('gmbCreate').onclick=()=>attempt(()=>{const s=state(),n=B.create({...read(),id:uid('BM'),name:$('gmbName').value.trim()||'Modelo de blocos'});s.blocks.push(n);s.activeBlock=n.id;ui.newBlock=false;sync(n,true);dirty();show('blocks');note(fmt(B.total(n))+' blocos criados. Restrinja o modelo e siga para Estimativa.','ok');});
+  $('gmbCreate').onclick=()=>attempt(()=>{
+    const s=state(),body=bodies.find(q=>q.key===kept()),n=B.create({...read(),id:uid('BM'),name:$('gmbName').value.trim()||'Modelo de blocos'},!!body);
+    if(body)applyRestrictions(n,[{...body,mode:'in'}]);
+    s.blocks.push(n);s.activeBlock=n.id;ui.newBlock=false;sync(n,true);dirty();show('blocks');
+    note(body?fmt(B.activeCount(n))+' blocos dentro de “'+body.name+'”. Siga para Estimativa.':fmt(B.total(n))+' blocos criados. Restrinja o modelo e siga para Estimativa.','ok');
+  });
   if(m)$('gmbBack').onclick=()=>{ui.newBlock=false;show('blocks');};
 }
 function tabBlocks(ctl,view){
-  const s=state(),m=active();if(!m||ui.newBlock){blockForm(ctl,m);if(!m)view.innerHTML='<div class="gmm-empty"><b>Modelo de blocos</b><p>O modelo é uma grade regular alinhada ao Norte. Depois de criado, limite-o pela topografia, pela cava, pelo sólido do minério ou por um polígono; os blocos aparecem na planta, no 3D e no Layout.</p></div>';else blockView(view,m);return;}
+  const s=state(),m=active();if(!m||ui.newBlock){blockForm(ctl,m);if(!m)view.innerHTML='<div class="gmm-empty"><b>Modelo de blocos</b><p>O modelo é uma grade regular alinhada ao Norte. Envolvendo o corpo de minério, só os blocos de dentro dele são guardados, e por isso podem ser pequenos. Depois de criado, limite-o também pela topografia, pela cava ou por um polígono; os blocos aparecem na planta, no 3D e no Layout.</p></div>';else blockView(view,m);return;}
   const src=sources(),v=m.view;
   ctl.innerHTML=field('Modelo','<select id="gmbModel">'+s.blocks.map(b=>option(b.id,b.name,m.id)).join('')+'</select>')+'<div class="gmm-actions"><button class="ghost" id="gmbNew">Novo</button><button class="ghost" id="gmbRename">Renomear</button><button class="ghost" id="gmbDelete">Excluir</button></div>'+
     '<form id="gmbRenameForm" hidden>'+field('Nome do modelo','<input id="gmbRenameInput" maxlength="80" type="text" required>')+'<div class="gmm-actions"><button class="btn" id="gmbRenameSave" type="submit">Salvar nome</button><button class="ghost" id="gmbRenameCancel" type="button">Cancelar</button></div></form>'+
@@ -810,8 +822,8 @@ function tabBlocks(ctl,view){
   $('gmb3D').onclick=()=>go('3d');blockView(view,m);
 }
 function blockView(view,m){
-  const live=m.mask?m.mask.reduce((a,b)=>a+b,0):B.total(m),c=geo().blockViews.data(m),p=m.palette[m.colorBy],vol=m.dx*m.dy*m.dz;
-  view.innerHTML='<article class="gmm-card"><header><b>'+esc(m.name)+'</b><small>'+esc(m.crs||'')+'</small></header><table class="gmm-kv"><tr><td>Bloco</td><td>'+[m.dx,m.dy,m.dz].map(v=>fmt(v,v%1?2:0)).join(' × ')+' m</td></tr><tr><td>Grade</td><td>'+[m.nx,m.ny,m.nz].map(v=>fmt(v)).join(' × ')+' = '+fmt(B.total(m))+' blocos</td></tr><tr><td>Origem (canto SW, base)</td><td>'+[m.ox,m.oy,m.oz].map(v=>fmt(v,2)).join(' · ')+'</td></tr><tr><td>Ativos</td><td>'+fmt(live)+' blocos · '+fmt(live*vol)+' m³</td></tr><tr><td>À mostra</td><td>'+fmt(c.count)+' blocos</td></tr></table></article>'+
+  const live=B.activeCount(m),c=geo().blockViews.data(m),p=m.palette[m.colorBy],vol=m.dx*m.dy*m.dz;
+  view.innerHTML='<article class="gmm-card"><header><b>'+esc(m.name)+'</b><small>'+esc(m.crs||'')+'</small></header><table class="gmm-kv"><tr><td>Bloco</td><td>'+[m.dx,m.dy,m.dz].map(v=>fmt(v,v%1?2:0)).join(' × ')+' m</td></tr><tr><td>Grade</td><td>'+[m.nx,m.ny,m.nz].map(v=>fmt(v)).join(' × ')+' = '+fmt(B.total(m))+' blocos</td></tr>'+(m.ids?'<tr><td>Guardados</td><td>'+fmt(B.size(m))+' blocos'+(B.size(m)>live?' (os ativos e os que já têm teor)':'')+'</td></tr>':'')+'<tr><td>Origem (canto SW, base)</td><td>'+[m.ox,m.oy,m.oz].map(v=>fmt(v,2)).join(' · ')+'</td></tr><tr><td>Ativos</td><td>'+fmt(live)+' blocos · '+fmt(live*vol)+' m³</td></tr><tr><td>À mostra</td><td>'+fmt(c.count)+' blocos</td></tr></table></article>'+
     '<article class="gmm-card"><header><b>Atributos</b><small>'+(m.attrs.length||'nenhum')+'</small></header>'+(m.attrs.length?'<div class="gmm-scroll"><table><tr><th>Atributo</th><th>Blocos</th><th>Mínimo</th><th>Média</th><th>Máximo</th><th></th></tr>'+m.attrs.map(a=>{const r=B.range(m,a.name),d=a.dec??3;return '<tr><td>'+esc(a.name)+'</td><td>'+fmt(r.n)+'</td><td>'+fmt(r.n?r.min:NaN,d)+'</td><td>'+fmt(r.mean,d)+'</td><td>'+fmt(r.n?r.max:NaN,d)+'</td><td><button class="ghost" data-attr="'+esc(a.name)+'" aria-label="Excluir atributo '+esc(a.name)+'">✕</button></td></tr>';}).join('')+'</table></div>':'<div class="note">Os atributos nascem na aba Estimativa.</div>')+'<div class="gmm-actions"><button class="ghost" id="gmbCsv">CSV dos blocos</button>'+(m.attrs.length?'':'<button class="btn" id="gmbGoEst">Ir para Estimativa</button>')+'</div></article>'+
     (p?'<article class="gmm-card"><header><b>Cores · '+esc(m.colorBy)+'</b><small>Árvore, planta, Cava, 3D e Layout</small></header><div class="gmm-colors">'+(p.mode==='cat'?p.items.map((q,i)=>'<label><input type="color" data-color="'+i+'" value="'+q.color+'"> '+esc(q.label)+'</label>').join(''):p.colors.map((k,i)=>'<div><input type="color" data-color="'+i+'" value="'+k+'" aria-label="Cor da faixa '+(i+1)+'"> '+(i?'<input type="text" inputmode="decimal" data-break="'+i+'" value="'+String(+p.breaks[i].toPrecision(6)).replace('.',',')+'" aria-label="Início da faixa '+(i+1)+'">':'<span>'+fmt(p.breaks[0],3)+'</span>')+' <span>até '+fmt(p.breaks[i+1],3)+'</span></div>').join(''))+'</div>'+(p.mode==='num'?'<div class="gmm-actions"><button class="ghost" data-pal="quantile">Mesma quantidade</button><button class="ghost" data-pal="equal">Intervalos iguais</button></div>':'')+'</article>':'');
   const done=()=>{sync(m,false,true);dirty();blockView(view,m);};

@@ -16,13 +16,13 @@ function data(m){
   const L=(S.layers||[]).find(l=>isBlocks(l)&&l._geology.modelId===m.id);
   const base=L?.sym?.color||L?.color||B.DEFAULT,own=classes(m,L);
   const rev=(revs.get(m)||0)+'|'+base+'|'+own.map(c=>c.color+(c.vis===false?'-':'')).join();let c=cache.get(m);
-  if(!c||c.rev!==rev){
+  if(!c||c.rev!==rev||c.ids!==m.ids){
     const s=B.shown(m),q=m.palette[m.colorBy],read=B.reader(m,m.colorBy);
     if(q&&read&&own.some(c=>c.vis===false))for(let l=0;l<s.on.length;l++)if(s.on[l]&&own[B.slot(q,read(l))]?.vis===false){s.on[l]=0;s.count--;}
     const b={i0:m.nx,i1:-1,j0:m.ny,j1:-1,k0:m.nz,k1:-1};
-    for(let k=0,l=0;k<m.nz;k++)for(let j=0;j<m.ny;j++)for(let i=0;i<m.nx;i++,l++)if(s.on[l]){if(i<b.i0)b.i0=i;if(i>b.i1)b.i1=i;if(j<b.j0)b.j0=j;if(j>b.j1)b.j1=j;if(k<b.k0)b.k0=k;b.k1=k;}
+    for(let l=0,area=m.nx*m.ny;l<s.on.length;l++)if(s.on[l]){const id=B.cellAt(m,l),k=Math.floor(id/area),r=id-k*area,j=Math.floor(r/m.nx),i=r-j*m.nx;if(i<b.i0)b.i0=i;if(i>b.i1)b.i1=i;if(j<b.j0)b.j0=j;if(j>b.j1)b.j1=j;if(k<b.k0)b.k0=k;b.k1=k;}
     const p=m.palette[m.colorBy],colors=B.colorsOf(read&&p).map((k,i)=>rgb(/^#[0-9a-f]{6}$/i.test(own[i]?.color||'')?own[i].color:k)),none=rgb(/^#[0-9a-f]{6}$/i.test(base)?base:B.DEFAULT);
-    c={rev,...s,box:b,color:i=>{const v=read?read(i):NaN;return p&&Number.isFinite(v)?colors[B.slot(p,v)]||none:none;}};cache.set(m,c);
+    c={rev,ids:m.ids,...s,box:b,color:i=>{const v=read?read(i):NaN;return p&&Number.isFinite(v)?colors[B.slot(p,v)]||none:none;}};cache.set(m,c);
   }
   return c;
 }
@@ -164,25 +164,7 @@ function modelSignature3D(){
     return [L.id,m?.id,m&&(revs.get(m)||0),opacity(L),m?.colorBy,m?.view,m?.crs];
   }).map(JSON.stringify).join('|');
 }
-function shellOf(m,c){
-  if(c.shell)return c.shell;
-  const on=c.on,area=m.nx*m.ny,mask=new Uint8Array(on.length);
-  let count=0,cells=0;
-  for(let k=c.box.k0;k<=c.box.k1;k++)for(let j=c.box.j0;j<=c.box.j1;j++){
-    for(let i=c.box.i0,id=k*area+j*m.nx+i;i<=c.box.i1;i++,id++){
-      if(!on[id])continue;
-      let sides=0;
-      if(i===0||!on[id-1]){sides|=1;count++;}
-      if(i===m.nx-1||!on[id+1]){sides|=2;count++;}
-      if(j===0||!on[id-m.nx]){sides|=4;count++;}
-      if(j===m.ny-1||!on[id+m.nx]){sides|=8;count++;}
-      if(k===0||!on[id-area]){sides|=16;count++;}
-      if(k===m.nz-1||!on[id+area]){sides|=32;count++;}
-      if(sides){mask[id]=sides;cells++;}
-    }
-  }
-  return c.shell={mask,count,cells};
-}
+const shellOf=(m,c)=>c.shell||(c.shell=B.sides(m,c.on));
 function blockMaterial(T,alpha){
   return new T.MeshPhongMaterial({vertexColors:true,specular:0,shininess:0,side:T.DoubleSide,
     transparent:alpha<1,opacity:alpha,depthWrite:alpha>=1,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1});
@@ -210,7 +192,7 @@ function blockFaceMeshes(T,m,c,shell,L,ctx,order,xy){
     const tri=new Uint16Array(n*6),edge=new Uint16Array(n*8);
     for(let f=0;f<n;f++){
       while(!(shell.mask[id]&(1<<side))){if(!shell.mask[id]||++side===6){id++;side=0;}}
-      const k=Math.floor(id/nxy),i=id%m.nx,j=Math.floor(id/m.nx)%m.ny,rgb=c.color(id),o=f*4;
+      const cell=B.cellAt(m,id),k=Math.floor(cell/nxy),i=cell%m.nx,j=Math.floor(cell/m.nx)%m.ny,rgb=c.color(id),o=f*4;
       for(let q=0;q<4;q++){
         const v=FACE[side][q],p=(o+q)*3,[x,y]=xy(i+v[0],j+v[1]);
         pos[p]=x-ctx.OX;pos[p+1]=(m.oz+(k+v[2])*m.dz-ctx.zmnG)*ctx.VE;pos[p+2]=ctx.OY-y;
@@ -233,21 +215,23 @@ function blockFaceMeshes(T,m,c,shell,L,ctx,order,xy){
 // Cada instância representa uma célula da casca. O shader elimina as faces internas pela máscara.
 function instancedSurface(T,m,c,shell,L,ctx,order,xy){
   const native=!m.crs||m.crs===S.workCRS,shape=new T.InstancedBufferGeometry(),area=m.nx*m.ny;
-  const corners=[],normals=[],bits=[],index=[];
+  const block=[],normals=[],bits=[],index=[];
   for(let s=0;s<6;s++){
-    for(const v of FACE[s]){corners.push(...v);normals.push(...NORMAL[s]);bits.push(1<<s);}
+    for(const v of FACE[s]){block.push(...v);normals.push(...NORMAL[s]);bits.push(1<<s);}
     const o=4*s;index.push(o,o+1,o+2,o,o+2,o+3);
   }
-  shape.setAttribute('position',new T.Float32BufferAttribute(corners,3));
+  shape.setAttribute('position',new T.Float32BufferAttribute(block,3));
   shape.setAttribute('normal',new T.Int8BufferAttribute(normals,3,true));shape.setAttribute('sideBit',new T.Float32BufferAttribute(bits,1));
   shape.setIndex(index);
-  const n=shell.cells,ids=new Float32Array(n),masks=new Uint8Array(n),colors=new Uint8Array(3*n);
+  const n=shell.cells,ids=new Float32Array(2*n),masks=new Uint8Array(n),colors=new Uint8Array(3*n);
+  // Coluna e banco vão separados: o índice da grade inteira passaria da precisão da placa (2^24).
   // No mesmo CRS o índice basta; nas outras projeções mantenha as quatro quinas XY reais.
   const bottom=native?null:new Float32Array(n*4),top=native?null:new Float32Array(n*4);
   for(let id=0,e=0;id<shell.mask.length;id++)if(shell.mask[id]){
-    ids[e]=id;masks[e]=shell.mask[id];colors.set(c.color(id),3*e);
+    const cell=B.cellAt(m,id),bank=Math.floor(cell/area);
+    ids[2*e]=cell-bank*area;ids[2*e+1]=bank;masks[e]=shell.mask[id];colors.set(c.color(id),3*e);
     if(!native){
-      const i=id%m.nx,j=Math.floor(id/m.nx)%m.ny;
+      const i=cell%m.nx,j=Math.floor(cell/m.nx)%m.ny;
       for(const [row,dj] of [[bottom,0],[top,1]]){
         const a=xy(i,j+dj),b=xy(i+1,j+dj);
         row.set([a[0]-ctx.OX,ctx.OY-a[1],b[0]-ctx.OX,ctx.OY-b[1]],e*4);
@@ -255,7 +239,7 @@ function instancedSurface(T,m,c,shell,L,ctx,order,xy){
     }
     e++;
   }
-  shape.setAttribute('cellId',new T.InstancedBufferAttribute(ids,1));
+  shape.setAttribute('cellId',new T.InstancedBufferAttribute(ids,2));
   shape.setAttribute('openSides',new T.InstancedBufferAttribute(masks,1));
   shape.setAttribute('color',new T.InstancedBufferAttribute(colors,3,true));shape.instanceCount=n;
   if(!native){
@@ -264,16 +248,15 @@ function instancedSurface(T,m,c,shell,L,ctx,order,xy){
   const material=blockMaterial(T,opacity(L));
   material.customProgramCacheKey=()=>native?'gmBlockSurfaceLocal':'gmBlockSurfaceProjected';
   material.onBeforeCompile=shader=>{
-    shader.uniforms.gmGrid={value:new T.Vector2(m.nx,area)};
+    shader.uniforms.gmGrid={value:m.nx};
     shader.uniforms.gmOrigin={value:new T.Vector3(m.ox-ctx.OX,(m.oz-ctx.zmnG)*ctx.VE,ctx.OY-m.oy)};
     shader.uniforms.gmStep={value:new T.Vector3(m.dx,m.dz*ctx.VE,-m.dy)};
-    shader.vertexShader='attribute float cellId, openSides, sideBit;\nuniform vec2 gmGrid;\nuniform vec3 gmOrigin, gmStep;\n'+
+    shader.vertexShader='attribute vec2 cellId;\nattribute float openSides, sideBit;\nuniform float gmGrid;\nuniform vec3 gmOrigin, gmStep;\n'+
       (native?'':'attribute vec4 southCorners, northCorners;\n')+shader.vertexShader;
     shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`
-      float bank=floor(cellId/gmGrid.y);
-      float idXY=cellId-bank*gmGrid.y;
-      float j=floor(idXY/gmGrid.x);
-      float i=idXY-j*gmGrid.x;
+      float bank=cellId.y;
+      float j=floor((cellId.x+0.5)/gmGrid);
+      float i=cellId.x-j*gmGrid;
       ${native?'vec2 mapXY=gmOrigin.xz+(vec2(i,j)+position.xy)*gmStep.xz;':
         'vec4 edge=mix(southCorners,northCorners,position.y); vec2 mapXY=mix(edge.xy,edge.zw,position.x);'}
       vec3 transformed=vec3(mapXY.x,gmOrigin.y+(bank+position.z)*gmStep.y,mapXY.y);
@@ -281,9 +264,32 @@ function instancedSurface(T,m,c,shell,L,ctx,order,xy){
     `);
   };
   const mesh=blockObject(new T.Mesh(shape,material),L,m,order,'instanced');
-  // A geometria compartilhada mede só um bloco; a moldura do modelo já foi calculada na cena.
-  mesh.frustumCulled=false;
+  // A geometria compartilhada mede só um bloco: sem esta caixa, o enquadramento da câmera miraria nele.
+  const y=k=>(m.oz+k*m.dz-ctx.zmnG)*ctx.VE,box=shape.boundingBox=new T.Box3();
+  for(const p of corners(m,c.box)){const w=work(m,...p);for(const k of [c.box.k0,c.box.k1+1])box.expandByPoint(new T.Vector3(w[0]-ctx.OX,y(k),ctx.OY-w[1]));}
+  shape.boundingSphere=box.getBoundingSphere(new T.Sphere());
+  mesh.frustumCulled=false;mesh.raycast=native?blockRaycast(T,m,c,ctx,mesh):()=>{};
   return mesh;
+}
+/* Toque sobre os blocos desenhados pela placa de vídeo: segue o raio célula a célula até a primeira à mostra. */
+function blockRaycast(T,m,c,ctx,mesh){
+  const at=B.locator(m),n=[m.nx,m.nz,m.ny],from=[m.ox-ctx.OX,(m.oz-ctx.zmnG)*ctx.VE,ctx.OY-m.oy],step=[m.dx,m.dz*ctx.VE,-m.dy];
+  return (caster,hits)=>{
+    const ray=caster.ray.clone().applyMatrix4(mesh.matrixWorld.clone().invert()),o=ray.origin.toArray().map((v,a)=>(v-from[a])/step[a]),d=ray.direction.toArray().map((v,a)=>v/step[a]);
+    let t=0,end=Infinity;
+    for(let a=0;a<3;a++){if(!d[a]){if(o[a]<0||o[a]>=n[a])return;continue;}const p=-o[a]/d[a],q=(n[a]-o[a])/d[a];t=Math.max(t,Math.min(p,q));end=Math.min(end,Math.max(p,q));}
+    if(!(t<end))return;
+    const cell=o.map((v,a)=>Math.max(0,Math.min(n[a]-1,Math.floor(v+d[a]*t)))),next=cell.map((v,a)=>d[a]?(v+(d[a]>0?1:0)-o[a])/d[a]:Infinity);
+    for(;;){
+      if(c.on[at(cell[0]+cell[2]*m.nx+cell[1]*m.nx*m.ny)]){
+        const point=ray.at(t,new T.Vector3()).applyMatrix4(mesh.matrixWorld),distance=caster.ray.origin.distanceTo(point);
+        if(distance>=caster.near&&distance<=caster.far)hits.push({distance,point,object:mesh});
+        return;
+      }
+      const a=next[0]<=next[1]&&next[0]<=next[2]?0:next[1]<=next[2]?1:2;
+      t=next[a];cell[a]+=d[a]>0?1:-1;if(cell[a]<0||cell[a]>=n[a])return;next[a]+=Math.abs(1/d[a]);
+    }
+  };
 }
 function append3D(group,ctx){
   const T=root.THREE;if(!T||!group)return 0;

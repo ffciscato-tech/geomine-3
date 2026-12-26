@@ -62,12 +62,12 @@ function attributes(src){
 }
 let last=null;
 function parts(sol,src){
-  const s=shape(sol);if(!s)return null;const m=src.model,data=m||src.solid._blocos;if(last&&last.s===s&&last.data===data&&last.mask===m?.mask&&last.crs===S.workCRS)return last.part;
+  const s=shape(sol);if(!s)return null;const m=src.model,data=m||src.solid._blocos;if(last&&last.s===s&&last.data===data&&last.ids===m?.ids&&last.mask===m?.mask&&last.crs===S.workCRS)return last.part;
   let part;
   if(src.solid===sol){part={index:[],volume:[],excluded:0,open:0,solid:NaN};data.forEach((b,i)=>{part.index.push(i);part.volume.push(b.dx*b.dy*b.dz);});part.solid=part.volume.reduce((a,b)=>a+b,0);}
   else if(m){const q=moved(s,m.crs);part=K.regular(m,q,q.box);}
   else part=K.loose(data,s,s.box);
-  last={s,data,mask:m?.mask,crs:S.workCRS,part};return part;
+  last={s,data,ids:m?.ids,mask:m?.mask,crs:S.workCRS,part};return part;
 }
 /* Resumo pedido por código ou pela tela. o: {model, density, densityAttr, cutAttr, cut}. */
 function summary(sol,o={}){
@@ -123,7 +123,7 @@ function csv(sol,r,c){
 }
 /* ------------------------------------------------- restrição na MODELAGEM -- */
 const usable=s=>!!source(s)&&!carries(s);
-function restriction(sol){const s=shape(sol);if(!s)return null;return {columns(m){const q=moved(s,m.crs),C=K.columns(q,{x0:m.ox,y0:m.oy,sx:m.dx,sy:m.dy,nx:m.nx,ny:m.ny}),out=new Map();for(let c=0;c<m.nx*m.ny;c++)if(C.start[c+1]>C.start[c])out.set(c,Array.from(C.z.subarray(C.start[c],C.start[c+1])));return out;}};}
+function restriction(sol){const s=shape(sol);return s?{columns(m){const q=moved(s,m.crs);return K.columns(q,{x0:m.ox,y0:m.oy,sx:m.dx,sy:m.dy,nx:m.nx,ny:m.ny});}}:null;}
 /* ----------------------------- atributos do modelo importado no .ccmgis -- */
 /* Colunas compactas: número em Float32 ou texto por dicionário. Blocos sem atributos: null. */
 function pack(list){

@@ -110,9 +110,9 @@ const plane=c=>c.side==='cima'?c.zt:c.zb,fromTop=c=>c.side==='cima';
 function exposure(c,L){
   if(c.by==='corpo'||!c.blocks){if(!c.mesh)return null;const o=memo('viewSolid',[c.mesh,L.x0,L.y0,L.sx,L.nx,L.ny],()=>K.solidOre(c.mesh,L)),k=rgb(c.solid.color);
     return (q,z)=>{const l=o.lists[q];if(!l)return null;for(let i=0;i<l.length;i+=2)if(z>=l[i]&&z<=l[i+1])return k;return null;};}
-  const m=c.model,v=m.vals[c.attr],nxy=m.nx*m.ny,B=root.GeoMineBlockModel,cols=B.colorsOf(c.palette).map(rgb),cut=Number.isFinite(c.cutoff)?Math.fround(c.cutoff):-Infinity,
+  const m=c.model,v=m.vals[c.attr],nxy=m.nx*m.ny,B=root.GeoMineBlockModel,at=B.locator(m),cols=B.colorsOf(c.palette).map(rgb),cut=Number.isFinite(c.cutoff)?Math.fround(c.cutoff):-Infinity,
     col=memo('viewCols',[c.blocks,L.x0,L.y0,L.sx,L.nx,L.ny,c.crs],()=>oreColumns(c,L));
-  return (q,z)=>{const a=col[q];if(a<0)return null;const k=Math.floor((z-m.oz)/m.dz-1e-6);if(k<0||k>=m.nz)return null;const l=a+k*nxy,t=v[l];if(!(Math.fround(t)>=cut)||m.mask&&!m.mask[l])return null;const s=B.slot(c.palette,t);return s<0?null:cols[s];};
+  return (q,z)=>{const a=col[q];if(a<0)return null;const k=Math.floor((z-m.oz)/m.dz-1e-6);if(k<0||k>=m.nz)return null;const l=at(a+k*nxy),t=l<0?NaN:v[l];if(!(Math.fround(t)>=cut)||m.mask&&!m.mask[l])return null;const s=B.slot(c.palette,t);return s<0?null:cols[s];};
 }
 /* Linha cava × minério no reticulado da tela. */
 function oreLines(c,L,pit,ground,within){const e=exposure(c,L);return e?K.oreEdge(L,pit,ground,e,within).lines.map(smooth):[];}
@@ -151,13 +151,13 @@ function picture(f,ds,sig){
 function blockSheet(c,w){
   const m=c.model,z=plane(c),k=K.blockLevel(m,z,!fromTop(c));if(k<0)return null;
   return memo('sheet',[m,m.vals[c.attr],c.blockStyle,c.blockOpacity,c.palette,c.cutoff,k,z,c.side,w.pit,w.ground,c.crs],()=>{
-    const B=root.GeoMineBlockModel,v=m.vals[c.attr],cols=B.colorsOf(c.palette).map(rgb),img=document.createElement('canvas'),px=new Uint8ClampedArray(4*m.nx*m.ny),base=k*m.nx*m.ny,L=w.L,on=new Uint8Array(m.nx*m.ny),ground=groundOf(c);
+    const B=root.GeoMineBlockModel,v=m.vals[c.attr],cols=B.colorsOf(c.palette).map(rgb),img=document.createElement('canvas'),px=new Uint8ClampedArray(4*m.nx*m.ny),base=k*m.nx*m.ny,at=B.locator(m),L=w.L,on=new Uint8Array(m.nx*m.ny),ground=groundOf(c);
     for(let j=0,a=0;j<m.ny;j++)for(let i=0;i<m.nx;i++,a++){
-      const t=v[base+a];if(!Number.isFinite(t)||!c.blockStyle.on[base+a])continue;const s=B.slot(c.palette,t);if(s<0)continue;
+      const id=at(base+a);if(id<0)continue;const t=v[id];if(!Number.isFinite(t)||!c.blockStyle.on[id])continue;const s=B.slot(c.palette,t);if(s<0)continue;
       let x=m.ox+(i+.5)*m.dx,y=m.oy+(j+.5)*m.dy;if(c.back)[x,y]=c.back(x,y);
       const p=Math.floor((x-L.x0)/L.sx),q=Math.floor((y-L.y0)/L.sy),n=p>=0&&q>=0&&p<L.nx&&q<L.ny?p+q*L.nx:-1,g=n>=0?w.ground[n]:ground(x,y);if(g<z)continue;
       const inside=n>=0&&w.pit[n]<z,ore=!(Math.fround(t)<Math.fround(c.cutoff)),r=4*((m.ny-1-j)*m.nx+i);
-      const color=c.attr===m.colorBy?c.blockStyle.color(base+a):cols[s];
+      const color=c.attr===m.colorBy?c.blockStyle.color(id):cols[s];
       on[a]=1;px[r]=color[0];px[r+1]=color[1];px[r+2]=color[2];px[r+3]=(ore?inside?255:97:inside?70:36)*c.blockOpacity;
     }
     img.width=m.nx;img.height=m.ny;img.getContext('2d').putImageData(new ImageData(px,m.nx,m.ny),0,0);return {img,on};
@@ -172,11 +172,11 @@ function drawBlocks(f,c,w){
   const cell=Math.min(m.dx,m.dy)*f.escala;
   const label=m.planLabels&&m.planLabels.field!=='none'?
     root.GeoMineBlockLabels.painter(ctx,m,cell,1,c.blockOpacity):null;
-  const benchStart=label?K.blockLevel(m,plane(c),!fromTop(c))*m.nx*m.ny:0;
+  const benchStart=label?K.blockLevel(m,plane(c),!fromTop(c))*m.nx*m.ny:0,place=root.GeoMineBlockModel.locator(m);
   ctx.beginPath();
   for(let j=0,a=0;j<m.ny;j++)for(let i=0;i<m.nx;i++,a++){if(!s.on[a])continue;const x=ax+(bx-ax)*i/m.nx+(dx-ax)*(m.ny-1-j)/m.ny,y=ay+(dy-ay)*(m.ny-1-j)/m.ny+(by-ay)*i/m.nx,W=(bx-ax)/m.nx,H=(dy-ay)/m.ny;
     if(x>f.W||y>f.H||x+W<0||y+H<0)continue;ctx.rect(x,y,W,H);
-    if(label)label(benchStart+a,...at(m.ox+(i+.5)*m.dx,m.oy+(j+.5)*m.dy));}
+    if(label)label(place(benchStart+a),...at(m.ox+(i+.5)*m.dx,m.oy+(j+.5)*m.dy));}
   ctx.globalAlpha=1;ctx.strokeStyle='rgba(20,28,36,'+(.5*c.blockOpacity)+')';ctx.lineWidth=.7;ctx.stroke();ctx.restore();
 }
 function rings(f,list,style,closed=true){

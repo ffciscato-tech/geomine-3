@@ -1249,7 +1249,7 @@ async function build3D(){
     if(o.material){ (Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{ if(m.map)m.map.dispose(); m.dispose(); }); } }); }
   V3.scene=new THREE.Scene();
   V3.scene.background=new THREE.Color(
-    (typeof v3dCurrentBg==='function' ? v3dCurrentBg() : '') || '#0a0e14');
+    (typeof v3dCurrentBg==='function' ? v3dCurrentBg() : '') || '#ffffff');
   if(typeof solRestaura==='function')solRestaura(); /* sólidos de volta à cena nova */
   V3.scene.add(new THREE.AmbientLight(0xffffff,0.55));
   const sun=new THREE.DirectionalLight(0xffffff,0.75);
@@ -2818,20 +2818,20 @@ function mina3DAuto(force){
     }
   },80);
 }
-function v3dMapBg(){
-  const cor=getComputedStyle(document.documentElement).getPropertyValue('--map-bg').trim();
-  return cor || (document.body.classList.contains('light')?'#ffffff':'#0a0e14');
-}
+/* A cena 3D nasce branca nos dois temas: as perspectivas vão para relatório. Outra cor, só a que a
+   pessoa escolher em Aparência; fundo gravado por versões antigas ("como o mapa", preto) vira branco. */
 function v3dCurrentBg(){
   const sel=document.getElementById('v3dBg'), ci=document.getElementById('v3dBgC');
-  if(!sel || sel.value==='theme') return v3dMapBg();
-  if(sel.value==='custom') return (ci&&ci.value)||v3dMapBg();
-  return sel.value;
+  if(sel && sel.value==='custom') return (ci&&ci.value)||'#ffffff';
+  return (sel&&sel.value)||'#ffffff';
 }
 function v3dApplyCurrentBg(persist=true){
   const cor=v3dCurrentBg();
   const el=document.getElementById('v3d'); if(el) el.style.background=cor;
-  try{ if(V3.scene && window.THREE) V3.scene.background=new THREE.Color(cor); }catch(e){}
+  try{
+    if(V3.scene && window.THREE) V3.scene.background=new THREE.Color(cor);
+    if(V3._ctx) V3._ctx.bg=V3.scene.background.getHexString();   // as linhas claras ou escuras demais se afastam deste fundo
+  }catch(e){}
   const ci=document.getElementById('v3dBgC');
   const sel=document.getElementById('v3dBg');
   if(ci && (!sel || sel.value!=='custom')) ci.value=cor;
@@ -2841,9 +2841,4 @@ function v3dApplyCurrentBg(persist=true){
       if(sel.value==='custom') localStorage.setItem('ccm_v3dbg',cor);
     }catch(_){}
   }
-}
-function v3dSetBg(cor){
-  const sel=document.getElementById('v3dBg');
-  if(sel && cor==='theme') sel.value='theme';
-  v3dApplyCurrentBg(true);
 }

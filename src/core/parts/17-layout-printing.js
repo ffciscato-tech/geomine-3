@@ -4826,11 +4826,6 @@ function applyTheme(theme, bg){
     if(lb) lb.textContent=theme==='light'?'Escuro':'Claro';
     at.title=theme==='light'?'Mudar para tema escuro':'Mudar para tema claro';
   }
-  // 3D: quando configurado para acompanhar o mapa, atualiza inclusive a cena já aberta.
-  try{
-    const s3=document.getElementById('v3dBg');
-    if((!s3 || s3.value==='theme') && typeof v3dApplyCurrentBg==='function') v3dApplyCurrentBg(false);
-  }catch(e){}
   try{ localStorage.setItem('ccm_theme', JSON.stringify({theme,bg:cor})); }catch(_){}
   try{window.CCMGISCava2&&window.CCMGISCava2.syncTheme();}catch(e){}
 }

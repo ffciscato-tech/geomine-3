@@ -49,13 +49,13 @@ function regular(m,shape,box){
     [i0,i1]=clip(box.x0,box.x1,m.ox,m.dx,m.nx),[j0,j1]=clip(box.y0,box.y1,m.oy,m.dy,m.ny);
   if(i1<i0||j1<j0)return {index:[],volume:[],excluded:0,open:0,solid:NaN};
   const w=i1-i0+1,h=j1-j0+1;let per=PER;while(per>1&&w*h*per*per>MAXV)per--;
-  const C=columns(shape,{x0:m.ox+i0*m.dx,y0:m.oy+j0*m.dy,sx:m.dx/per,sy:m.dy/per,nx:w*per,ny:h*per}),cell=m.dx*m.dy/per/per,index=[],volume=[],zs=new Float64Array(m.nz);let excluded=0;
+  const C=columns(shape,{x0:m.ox+i0*m.dx,y0:m.oy+j0*m.dy,sx:m.dx/per,sy:m.dy/per,nx:w*per,ny:h*per}),cell=m.dx*m.dy/per/per,index=[],volume=[],zs=new Float64Array(m.nz),at=m.ids?root.GeoMineBlockModel.locator(m):c=>c;let excluded=0;
   for(let j=0;j<h;j++)for(let i=0;i<w;i++){
     zs.fill(0);let any=false;
     for(let v=0;v<per;v++)for(let u=0;u<per;u++){const c=i*per+u+(j*per+v)*w*per;
       for(let p=C.start[c],e=C.start[c+1];p+1<e;p+=2){const a=C.z[p],b=C.z[p+1];
         for(let k=Math.max(0,Math.floor((a-m.oz)/m.dz)),k1=Math.min(m.nz-1,Math.floor((b-m.oz)/m.dz));k<=k1;k++){const lo=m.oz+k*m.dz,d=Math.min(b,lo+m.dz)-Math.max(a,lo);if(d>0){zs[k]+=d;any=true;}}}}
-    if(any)for(let k=0;k<m.nz;k++)if(zs[k]>1e-9){const l=i+i0+(j+j0)*m.nx+k*m.nx*m.ny,q=zs[k]*cell;if(m.mask&&!m.mask[l])excluded+=q;else{index.push(l);volume.push(q);}}
+    if(any)for(let k=0;k<m.nz;k++)if(zs[k]>1e-9){const l=at(i+i0+(j+j0)*m.nx+k*m.nx*m.ny),q=zs[k]*cell;if(l<0||m.mask&&!m.mask[l])excluded+=q;else{index.push(l);volume.push(q);}}
   }
   return {index,volume,excluded,open:C.open,solid:C.volume};
 }

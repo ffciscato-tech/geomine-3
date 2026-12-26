@@ -113,16 +113,26 @@ function sample(L,f,every=1){
 }
 
 /* ------------------------------------------------------------------ minério -- */
-/* Modelo de blocos: espessura de minério (e teor × espessura) acumulada por coluna, de baixo para
-   cima. É minério o bloco com valor, dentro das restrições, com teor igual ou acima do corte. */
+/* Modelo de blocos: espessura de minério (e teor × espessura) por coluna. É minério o bloco com valor,
+   dentro das restrições, com teor igual ou acima do corte. Só o minério é guardado: os bancos de cada
+   coluna em ordem (bank) e a soma do teor até cada um (sum). */
 function blockOre(m,attr,cutoff){
-  const v=m.vals[attr],nxy=m.nx*m.ny,w=m.nz+1,H=new Float32Array(nxy*w),M=new Float32Array(nxy*w),cut=Number.isFinite(cutoff)?Math.fround(cutoff):-Infinity; // teores em 32 bits: o igual ao corte entra
+  const v=m.vals[attr],nxy=m.nx*m.ny,cut=Number.isFinite(cutoff)?Math.fround(cutoff):-Infinity, // teores em 32 bits: o igual ao corte entra
+    ore=p=>{const t=Math.fround(v[p]);return t===t&&t>=cut&&(!m.mask||m.mask[p]);},n=v?v.length:0,start=new Uint32Array(nxy+1);
   let count=0,k0=m.nz,k1=-1;
-  if(v)for(let c=0;c<nxy;c++){let h=0,g=0;for(let k=0;k<m.nz;k++){const l=c+k*nxy,t=Math.fround(v[l]);if(t===t&&t>=cut&&(!m.mask||m.mask[l])){h+=m.dz;g+=m.dz*t;count++;if(k<k0)k0=k;if(k>k1)k1=k;}H[c*w+k+1]=h;M[c*w+k+1]=g;}}
-  const at=(T,c,z)=>{const u=(z-m.oz)/m.dz;if(u<=0)return 0;if(u>=m.nz)return T[c*w+m.nz];const k=Math.floor(u),b=T[c*w+k];return b+(u-k)*(T[c*w+k+1]-b);};
+  for(let p=0;p<n;p++)if(ore(p)){start[(m.ids?m.ids[p]:p)%nxy+1]++;count++;}
+  for(let c=0;c<nxy;c++)start[c+1]+=start[c];
+  const bank=new Int32Array(count),sum=new Float64Array(count),at=start.slice(0,nxy);
+  for(let p=0;p<n;p++)if(ore(p)){const id=m.ids?m.ids[p]:p,c=id%nxy,k=(id-c)/nxy,q=at[c]++;bank[q]=k;sum[q]=(q>start[c]?sum[q-1]:0)+Math.fround(v[p]);if(k<k0)k0=k;if(k>k1)k1=k;}
+  /* até a cota z, na coluna c: bancos de minério (com a fração do banco em que z cai) e a soma dos teores */
+  const upTo=(c,z,metal)=>{
+    const u=(z-m.oz)/m.dz,a=start[c],b=start[c+1];if(u<=0||a===b)return 0;
+    const k=u>=m.nz?m.nz:Math.floor(u);let q=a,h=b;while(q<h){const w=q+h>>1;if(bank[w]<k)q=w+1;else h=w;}
+    const f=q<b&&bank[q]===k?u-k:0,s=q>a?sum[q-1]:0;return metal?s+(f?f*(sum[q]-s):0):q-a+f;
+  };
   return {type:'blocks',model:m,attr,count,zmin:count?m.oz+k0*m.dz:NaN,zmax:count?m.oz+(k1+1)*m.dz:NaN,
     column:(x,y)=>{const i=Math.floor((x-m.ox)/m.dx),j=Math.floor((y-m.oy)/m.dy);return i<0||j<0||i>=m.nx||j>=m.ny?-1:i+j*m.nx;},
-    thickness:(c,lo,hi)=>at(H,c,hi)-at(H,c,lo),metal:(c,lo,hi)=>at(M,c,hi)-at(M,c,lo)};
+    thickness:(c,lo,hi)=>m.dz*(upTo(c,hi)-upTo(c,lo)),metal:(c,lo,hi)=>m.dz*(upTo(c,hi,true)-upTo(c,lo,true))};
 }
 /* Sólido fechado: cotas em que a vertical de cada célula atravessa as faces, em pares. */
 function crossings(mesh,L){

@@ -344,7 +344,7 @@
     const m=getWorkMesh(id),b=bounds(m.vertices),center=b.min.map((v,i)=>(v+b.max[i])/2),span=Math.max(...b.max.map((v,i)=>v-b.min[i]),1);
     const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false});host.innerHTML='<h3>'+(m.source?.simplification?'Visualização simplificada':'Malha integral')+' · '+esc(m.name)+'</h3><p class="gm-mesh-hint">Arraste para girar; use a roda para aproximar. Sem exagero vertical.</p><div class="gm-mesh-preview"></div>';
     const box=host.querySelector('.gm-mesh-preview');box.appendChild(renderer.domElement);renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
-    const scene=new THREE.Scene();scene.background=new THREE.Color('#e3ebf1');scene.add(new THREE.AmbientLight(0xffffff,.7));
+    const scene=new THREE.Scene();scene.background=new THREE.Color('#ffffff');scene.add(new THREE.AmbientLight(0xffffff,.7));
     const sun=new THREE.DirectionalLight(0xffffff,.8);sun.position.set(1,2,3);scene.add(sun);
     const geo=new THREE.BufferGeometry(),pos=new Float32Array(m.vertices.length*3);
     m.vertices.forEach((p,i)=>{pos[i*3]=p[0]-center[0];pos[i*3+1]=p[2]-center[2];pos[i*3+2]=-(p[1]-center[1]);});

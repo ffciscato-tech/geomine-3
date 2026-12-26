@@ -1242,13 +1242,13 @@ window.GeoMineSectionBlocks=(()=>{
   function slice(m,data,line,met,key){
     const previous=cache.get(m);
     if(previous?.key===key&&previous.data===data)return previous.value;
-    const parts=segments(m,line,met),area=m.nx*m.ny;
+    const parts=segments(m,line,met),area=m.nx*m.ny,at=window.GeoMineBlockModel.locator(m);
     let lo=m.nz,hi=-1;
     for(const g of parts){
       columns(m,g,g.t0,g.t1,column=>{
         // A extensão só precisa examinar blocos além dos extremos já confirmados.
-        for(let k=data.box.k0;k<lo&&k<=data.box.k1;k++)if(data.on[column+k*area]){lo=k;break;}
-        for(let k=data.box.k1;k>hi&&k>=data.box.k0;k--)if(data.on[column+k*area]){hi=k;break;}
+        for(let k=data.box.k0;k<lo&&k<=data.box.k1;k++)if(data.on[at(column+k*area)]){lo=k;break;}
+        for(let k=data.box.k1;k>hi&&k>=data.box.k0;k--)if(data.on[at(column+k*area)]){hi=k;break;}
       });
     }
     const value=hi>=lo?{parts,zmin:m.oz+lo*m.dz,zmax:m.oz+(hi+1)*m.dz}:null;
@@ -1279,7 +1279,7 @@ window.GeoMineSectionBlocks=(()=>{
     for(const c of cuts||[]){
       const L=(S.layers||[]).find(l=>l.id===c.layerId&&api.isLayer(l)),m=L&&api.modelOf(L);
       if(!m||!treeNodeShown({o:L})||!(opacity(L)>0))continue;
-      const data=api.data(m),area=m.nx*m.ny,palette=m.palette[m.colorBy];
+      const data=api.data(m),area=m.nx*m.ny,palette=m.palette[m.colorBy],at=window.GeoMineBlockModel.locator(m);
       const entries=L.sym?.mode==='cat'?L.sym.cats:L.sym?.mode==='grad'?L.sym.classes:null;
       const visibleClasses=new Map(),read=window.GeoMineBlockModel.reader(m,m.colorBy);
       legends.set(c.id,visibleClasses);
@@ -1308,7 +1308,7 @@ window.GeoMineSectionBlocks=(()=>{
           }
           for(let n=0;n<rowSamples;n++){
             const lower=k0+rows*n/rowSamples,k=Math.min(k1,Math.floor(k0+rows*(n+.5)/rowSamples));
-            const idx=index+k*area,rgb=data.on[idx]?data.color(idx):null;
+            const idx=at(index+k*area),rgb=data.on[idx]?data.color(idx):null;
             if(rgb!==lastColor){
               fill(lower);lastColor=rgb;start=lower;
               if(rgb&&entries&&palette&&read&&!visibleClasses.has(rgb)){

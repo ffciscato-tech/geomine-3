@@ -335,7 +335,7 @@
     const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];for(const h of parsed.holes)for(const p of h.trace){[p.x,p.y,p.z].forEach((v,i)=>{min[i]=Math.min(min[i],v);max[i]=Math.max(max[i],v);});}
     const c=min.map((v,i)=>(v+max[i])/2),span=Math.max(...max.map((v,i)=>v-min[i]),1);
     host.innerHTML='<h3>Trajetórias 3D · sem exagero vertical</h3><p class="gm-bh-hint">Pontos laranja = bocas. Arraste para girar; roda do mouse para aproximar. A prévia não altera o projeto.</p><div class="gm-bh-3d"></div>';
-    const box=host.querySelector('.gm-bh-3d'),renderer=new THREE.WebGLRenderer({antialias:true}),scene=new THREE.Scene();scene.background=new THREE.Color('#e3ebf1');box.append(renderer.domElement);renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
+    const box=host.querySelector('.gm-bh-3d'),renderer=new THREE.WebGLRenderer({antialias:true}),scene=new THREE.Scene();scene.background=new THREE.Color('#ffffff');box.append(renderer.domElement);renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
     const positions=[],collars=[];for(const h of parsed.holes){const cv=p=>[p.x-c[0],p.z-c[2],-(p.y-c[1])];collars.push(...cv(h.trace[0]));for(let i=1;i<h.trace.length;i++)positions.push(...cv(h.trace[i-1]),...cv(h.trace[i]));}
     const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(positions),3));const mat=new THREE.LineBasicMaterial({color:'#257a71'});scene.add(new THREE.LineSegments(geo,mat));
     const cg=new THREE.BufferGeometry();cg.setAttribute('position',new THREE.BufferAttribute(new Float32Array(collars),3));const cm=new THREE.PointsMaterial({color:'#f5a524',size:7,sizeAttenuation:false});scene.add(new THREE.Points(cg,cm));

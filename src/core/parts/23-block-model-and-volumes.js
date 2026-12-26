@@ -1335,8 +1335,7 @@ function cubCenaMinima(C, VE){
   if(!wrap) return false;
   if(typeof solProtege==='function')solProtege();
   V3.scene=new THREE.Scene();
-  const bg=document.getElementById('v3dBgC');
-  V3.scene.background=new THREE.Color((bg&&bg.value)||'#0a0e14');
+  V3.scene.background=new THREE.Color(v3dCurrentBg());
   V3.scene.add(new THREE.AmbientLight(0xffffff,0.42));
   if(typeof solRestaura==='function')solRestaura();
   const sun=new THREE.DirectionalLight(0xffffff,0.62);
@@ -2331,12 +2330,12 @@ function bind3DPanel(){
   });
   const sel=document.getElementById('v3dBg'), ci=document.getElementById('v3dBgC');
   if(sel&&ci){
-    let modo='theme', custom='#0a0e14';
+    let modo='#ffffff', custom='#ffffff';
     try{
-      modo=localStorage.getItem('ccm_v3dbg_mode')||'theme';
+      modo=localStorage.getItem('ccm_v3dbg_mode')||modo;
       custom=localStorage.getItem('ccm_v3dbg')||custom;
     }catch(_){}
-    if(![...sel.options].some(o=>o.value===modo)) modo='theme';
+    if(![...sel.options].some(o=>o.value===modo)) modo='#ffffff';
     sel.value=modo;
     if(modo==='custom') ci.value=custom;
     v3dApplyCurrentBg(false);

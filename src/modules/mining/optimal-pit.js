@@ -67,8 +67,8 @@ const densidade=(a,i)=>{const v=a.value(i);return v>0?(v>100?v/1000:v):0;};
    corte é minério e o resto é estéril (sub-blocos). */
 function modelo(q){
   const m=q.src.model;
-  if(m){const teor=m.vals[q.teor.name],n=m.nx*m.ny*m.nz;let dens=null;if(q.dens){dens=new Float32Array(n);for(let i=0;i<n;i++)dens[i]=densidade(q.dens,i);}
-    return {ox:m.ox,oy:m.oy,oz:m.oz,dx:m.dx,dy:m.dy,dz:m.dz,nx:m.nx,ny:m.ny,nz:m.nz,teor,dens,mascara:m.mask||null};}
+  if(m){const teor=m.vals[q.teor.name],n=teor.length;let dens=null;if(q.dens){dens=new Float32Array(n);for(let i=0;i<n;i++)dens[i]=densidade(q.dens,i);}
+    return {ox:m.ox,oy:m.oy,oz:m.oz,dx:m.dx,dy:m.dy,dz:m.dz,nx:m.nx,ny:m.ny,nz:m.nz,teor,dens,mascara:m.mask||null,ids:m.ids||null};}
   const L=q.src.solid._blocos;if(q.src.solid.modeloBlocos?.amostrado)throw new Falta('O arquivo deste modelo é maior que o limite do 3D e só uma amostra dos blocos está no projeto; a cava sairia errada. Importe-o com um filtro (litologia, bancada ou área) ou em blocos maiores.','coModelo');
   const max=k=>{let v=0;for(const b of L)if(b[k]>v)v=b[k];return v;},dx=max('dx'),dy=max('dy'),dz=max('dz'),pai=L.find(b=>Math.abs(b.dx-dx)<1e-6*dx&&Math.abs(b.dy-dy)<1e-6*dy&&Math.abs(b.dz-dz)<1e-6*dz);
   if(!pai)throw new Falta('Não foi possível reconhecer o tamanho do bloco-pai deste modelo.','coModelo');

@@ -189,7 +189,7 @@ function abreCena(box){
   if(typeof THREE==='undefined')throw new Error('Visualizador 3D indisponível.');
   const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];for(const p of res.malha.vertices)for(let k=0;k<3;k++){if(p[k]<lo[k])lo[k]=p[k];if(p[k]>hi[k])hi[k]=p[k];}
   const c=lo.map((v,k)=>(v+hi[k])/2),span=Math.max(...hi.map((v,k)=>v-lo[k]),1),em=p=>[p[0]-c[0],p[2]-c[2],-(p[1]-c[1])],r=new THREE.WebGLRenderer({antialias:true}),descarta=[],g=x=>{descarta.push(x);return x;};
-  const sc=new THREE.Scene();sc.background=new THREE.Color(document.body.classList.contains('light')?'#e3ebf1':'#1b2733');sc.add(new THREE.AmbientLight(0xffffff,.65));const sol=new THREE.DirectionalLight(0xffffff,.75);sc.add(sol);
+  const sc=new THREE.Scene();sc.background=new THREE.Color('#ffffff');sc.add(new THREE.AmbientLight(0xffffff,.65));const sol=new THREE.DirectionalLight(0xffffff,.75);sc.add(sol);
   const G=g(new THREE.BufferGeometry()),pos=new Float32Array(res.malha.vertices.length*3),ix=new Uint32Array(res.malha.faces.length*3);res.malha.vertices.forEach((p,i)=>pos.set(em(p),i*3));res.malha.faces.forEach((f,i)=>ix.set(f,i*3));G.setAttribute('position',new THREE.BufferAttribute(pos,3));G.setIndex(new THREE.BufferAttribute(ix,1));G.computeVertexNormals();
   const mat=g(new THREE.MeshLambertMaterial({color:res.cor,side:THREE.DoubleSide,transparent:true,opacity:.5,depthWrite:false}));sc.add(new THREE.Mesh(G,mat));
   // furos: cinza fora, na cor do corpo dentro (cilindros finos, para aparecerem no iPad)

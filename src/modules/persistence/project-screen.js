@@ -64,6 +64,7 @@ function restore(d){
   else if(typeof v==='string'&&v.length<100){if(e.tagName==='SELECT'&&![...e.options].some(o=>o.value===v))continue;if(e.type==='number'&&!finite(Number(v)))continue;e.value=v;}
  }
  if(typeof v3SetVE==='function')v3SetVE(q.controls?.v3dVE??1);
+ if(typeof v3dApplyCurrentBg==='function')v3dApplyCurrentBg(false);
  if(['fig','a4','prop'].includes(q.layout?.mode))S.loMode=q.layout.mode;
  if(finite(q.layout?.zoom))S.loZoom=Math.max(.15,Math.min(10,q.layout.zoom));
  if(validMap(q.map)){
