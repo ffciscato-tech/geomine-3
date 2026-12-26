@@ -419,7 +419,6 @@ async function layoutPresentationChange(){
   try{
     const ok=await buildLayout();if(ok===false)return;
     if(S.loMode==='a4'&&typeof plateCapture==='function')plateCapture();
-    if(status)status.textContent='';
   }catch(error){
     if(error?.name==='AbortError')return;
     const text='Figura não atualizada: '+(error?.message||error);
@@ -512,7 +511,8 @@ function layoutFeaturePlotted(L,f,b){
 function layoutPlotCandidates(bounds,model=window.GeoMineLayoutLive?.model()){
   const catalog={keys:new Set(),classKeys:new Set(),features:new Map(),featureStyles:new Map(),bounds:bounds.slice()};
   for(const n of (model?.nodes||stackSync())){
-    if(n.o.visible===false)continue;const o=n.o,key=nodeKey(n.t,n.id);
+    if(n.t==='W'||n.o.visible===false)continue; // Serviços têm seu próprio laço, abaixo.
+    const o=n.o,key=nodeKey(n.t,n.id);
     if(n.t==='L'){
       if(window.GeoMineGeology?.blockViews?.isLayer(o)){
         if(!window.GeoMineGeology.blockViews.inLayout(o,bounds))continue;catalog.keys.add(key);
@@ -1020,7 +1020,7 @@ async function layoutTerrainSources(r,current,missing){
     return parts;
   }catch(e){parts.forEach(p=>p.close?.());throw e;}
 }
-function layoutTerrainGrid(parts,win,density){
+function layoutTerrainGrid(parts,win,density,preview=false){
   const base=parts[0],b=base.bounds;
   let left=Math.max(b[0],win[0]),right=Math.min(b[2],win[2]),
     bottom=Math.max(b[1],win[1]),top=Math.min(b[3],win[3]);
@@ -1029,7 +1029,8 @@ function layoutTerrainGrid(parts,win,density){
   const cell=Math.min(...present.map(p=>p.resolution));
   const spanX=right-left,spanY=top-bottom;
   // Uma figura pequena pode conservar cada célula até no zoom inicial.
-  if(cell>0&&spanX*spanY/(cell*cell)<=1500000)density=Math.max(density,1/cell);
+  if(preview)density=Math.min(density,Math.sqrt(650000/(spanX*spanY)));
+  else if(cell>0&&spanX*spanY/(cell*cell)<=1500000)density=Math.max(density,1/cell);
   const g=base.g,cy=g.csy||g.cs;
   if(parts.length===1&&!base.tin&&base.sameCRS){
     const x0=Math.max(0,Math.floor((left-g.xll)/g.cs)),x1=Math.min(g.nc,Math.ceil((right-g.xll)/g.cs));
@@ -1071,12 +1072,18 @@ async function layoutTerrainWindow(part,grid,x,y,w,h,values,stride,current){
     }
   }
 }
-async function layoutTerrainImage(r,view,win,density,key,current){
+function layoutTerrainSameKey(a,b){
+  return a.length===b.length&&a.every((v,i)=>Object.is(v,b[i]));
+}
+async function layoutTerrainImage(r,view,win,density,key,current,preview=false){
   const old=layoutTerrainViews.get(r);
-  if(old&&old.key.length===key.length&&key.every((v,i)=>Object.is(old.key[i],v)))return old.data;
-  const missing=new Set(),parts=await layoutTerrainSources(r,current,missing);
+  if(old&&layoutTerrainSameKey(old.key,key))return old.data;
+  const missing=new Set();
+  if(preview&&!profGradeValida(r.d))return {images:[]};
+  const parts=preview?[topoPrepararParte({r,mode:'base'},{grid:r.d},current,false)]:
+    await layoutTerrainSources(r,current,missing);
   try{
-    const grid=layoutTerrainGrid(parts,win,density),images=[],classes=new Set();
+    const grid=layoutTerrainGrid(parts,win,density,preview),images=[],classes=new Set();
     const warning=missing.size?'MDT em resolução de prévia. '+[...missing].join('. ')+'.':'';
     if(!grid)return {images,warning};
     const {left,top,dx,dy,w,h}=grid;
@@ -1136,7 +1143,7 @@ async function layoutTerrainImage(r,view,win,density,key,current){
     }finally{tile.width=tile.height=piece.width=piece.height=1;}
     topoCheck(current);for(const p of parts)topoCheck(p.current);
     const data={images,warning,classes:[...classes]};
-    if(!warning)layoutTerrainViews.set(r,{key,data});
+    if(!preview&&!warning)layoutTerrainViews.set(r,{key,data});
     return data;
   }finally{parts.forEach(p=>p.close?.());}
 }
@@ -1261,6 +1268,7 @@ async function buildLayout(options){
   if(imgVis){ const b=layoutOrthoBoundsWork(plotImg,crs); grow(b[0],b[1]); grow(b[2],b[3]); }
   if(!isFinite(minE)){
     if(output)throw new Error('Ligue ao menos uma camada, superfície ou ortofoto no Layout.');
+    const status=document.getElementById('loBaseStatus');if(status)status.textContent='';
     S._lastSVG=null;S._loPlotCatalog=null;S._lastSVGRevision=(S._lastSVGRevision||0)+1;window.GeoMineLayoutLive?.rendered();wrap.innerHTML='<div style="padding:40px;color:#888">Nada visível para plotar — ligue ao menos uma camada, raster ou a ortofoto.</div>'; return; }
   const padPct=clamp(gvn('loPad',4),0,30)/100;
   const spanEData=((maxE-minE)||50)*(1+padPct), spanNData=((maxN-minN)||50)*(1+padPct);
@@ -1437,6 +1445,7 @@ async function buildLayout(options){
   if(!output)S._loT={x0,y1,mmPerM,mL,mT,mapW,mapH,PW,PH}; // p/ o modo 🎯 centro
   const mapBounds=[x0,y0,x1,y1],terrainDpi=layoutDpiTarget(exporting,options.dpi),terrainWarnings=new Set();
   let terrainVisible=false;
+  const terrainReads=[];
   const candidates=layoutPlotCandidates(mapBounds,model);
   let plotCatalog={keys:new Set(),classKeys:candidates.classKeys,featureStyles:candidates.featureStyles,bounds:candidates.bounds};
   const dimEl=document.getElementById('loDims');
@@ -1887,14 +1896,29 @@ async function buildLayout(options){
         Math.min(mmPerM*terrainDpi/25.4,Math.sqrt(PLOT_MAX_CELLS/((x1-x0)*(y1-y0))));
       const key=layoutTerrainKey(r,ob,mapBounds,density);
       const read=()=>layoutTerrainImage(r,ob,mapBounds,density,key,current);
+      const saved=options.terrainReady?.get(r),cached=layoutTerrainViews.get(r);
+      const local=()=>layoutTerrainImage(r,ob,mapBounds,density,key,current,true);
       let data;
-      try{data=output?await output.asset('terrain:'+r.id,key,read):await read();}
-      catch(e){
+      try{
+        if(output)data=await output.asset('terrain:'+r.id,key,read);
+        else if(saved&&layoutTerrainSameKey(saved.key,key)){
+          if(saved.error)throw saved.error;
+          data=saved.data;
+        }else if(!exporting&&!(cached&&layoutTerrainSameKey(cached.key,key))&&
+          (topoMultirres(r)||r.d._img0||r.d._full||!topoGradeOrigem(r)||rasterRecortesPendentes.has(r))){
+          // A folha com a grade residente deve ser instalada antes de abrir o original.
+          terrainReads.push(async()=>{
+            try{return [r,{key,data:await read()}];}
+            catch(error){return [r,{key,error}];}
+          });
+          data=await local();
+        }else data=await read();
+      }catch(e){
         if(!current())return false;
-        if(e.name==='AbortError'){if(output)throw e;return false;}
+        if(output&&e.name==='AbortError')throw e;
         console.warn('MDT no Layout:',e.message);
-        const preview=profGradeValida(ob.d)&&await rasterURLPlot(ob,{preview:true,withBounds:true});
-        data={images:preview?.url?[preview]:[],warning:preview?.url?'MDT em resolução de prévia · '+r.name+'.':'MDT indisponível · '+r.name+'.'};
+        try{data=await local();}catch(previewError){data={images:[]};}
+        data={...data,warning:data.images.length?'MDT em resolução de prévia · '+r.name+'.':'MDT indisponível · '+r.name+'.'};
       }
       if(!current())return false;
       if(data.warning)terrainWarnings.add(data.warning);
@@ -2516,10 +2540,14 @@ async function buildLayout(options){
   /* Fundo incompleto na tela: a folha foi desenhada e o aviso fica no painel
      do fundo (e num toast, uma vez por mensagem). */
   const baseAviso=baseCapture&&baseCapture.aviso||'';
-  const viewStatus=document.getElementById('loBaseStatus');if(viewStatus)viewStatus.textContent=baseAviso;
+  const viewStatus=document.getElementById('loBaseStatus');
+  const setViewStatus=base=>{
+    if(viewStatus)viewStatus.textContent=[terrainReads.length?'Carregando o MDT original…':[...terrainWarnings].join(' '),base].filter(Boolean).join(' ');
+  };
+  setViewStatus(baseAviso);
   clearTimeout(S._loBaseRefreshTimer);
   if(baseRefresh){
-    if(viewStatus)viewStatus.textContent='Atualizando o fundo…';
+    setViewStatus('Atualizando o fundo…');
     S._loBaseRefreshTimer=setTimeout(()=>{
       if(!current())return;
       const b=baseRefresh;
@@ -2529,8 +2557,8 @@ async function buildLayout(options){
         const content=baseImage(capture);target.innerHTML=content;
         S._loLastBasemap={base:baseName,crs,capture};
         S._lastSVG=S._lastSVG.replace(/<g data-layout-role="basemap">[\s\S]*?<\/g>/,'<g data-layout-role="basemap">'+content+'</g>');
-        if(viewStatus)viewStatus.textContent=capture.aviso||'';
-      }).catch(error=>{if(current()&&error.name!=='AbortError'&&viewStatus)viewStatus.textContent=error.message;});
+        setViewStatus(capture.aviso||'');
+      }).catch(error=>{if(current()&&error.name!=='AbortError')setViewStatus(error.message);});
     },250);
   }
   if(exporting){
@@ -2542,6 +2570,11 @@ async function buildLayout(options){
     S._loBaseAvisoMostrado=baseAviso;
   }
   syncZoomUI();
+  if(terrainReads.length){
+    const results=await Promise.all(terrainReads.map(read=>read()));
+    if(!current()||S._view!=='layout')return false;
+    return buildLayout({...options,terrainReady:new Map(results)});
+  }
   return true;
 }
 
