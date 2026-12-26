@@ -542,7 +542,12 @@ function abreCalculadoraCampo(){
     t.value=t.value.slice(0,a)+txt+t.value.slice(b);
     t.focus(); t.selectionStart=t.selectionEnd=a+txt.length;
   };
-  $('fcListaCampos').ondblclick=$('fcListaCampos').onclick=e=>{ if(e.target.value) insere('"'+e.target.value+'"'); };
+  $('fcListaCampos').ondblclick=$('fcListaCampos').onclick=e=>{
+    const nome=e.target.value; if(!nome) return;
+    // O campo é escrito entre aspas duplas: com aspas no nome, o resto dele viraria expressão.
+    if(nome.includes('"')){ toast('O nome deste campo tem aspas duplas: renomeie o campo para usá-lo na expressão.'); return; }
+    insere('"'+nome+'"');
+  };
   $('fcListaGeo').onclick=e=>{ if(e.target.value) insere(e.target.value); };
   $('fcListaFn').onclick=e=>{ if(e.target.value) insere(e.target.value); };
   const numSync=()=>{
@@ -568,7 +573,7 @@ function abreCalculadoraCampo(){
     const fd=(L.fields||[]).find(x=>x.name===$('fcCampo').value);
     return fd?fd.type:'C';
   };
-  const testar=()=>{
+  const testar=evento=>{
     if($('fcNum').checked){
       const tipo=tipoAtual();
       const valores=fcNumera(L,{criterio:$('fcOrdem').value, campo:$('fcOrdemCampo')?$('fcOrdemCampo').value:'',
@@ -589,6 +594,9 @@ function abreCalculadoraCampo(){
     }
     if(!expr){ $('fcPrev').textContent='Escreva uma expressão (ou marque "Numerar feições automaticamente").'; return null; }
     let r;
+    if(evento?.isTrusted!==true&&window.GeoMineOperador?.emUso&&!fcSoConta(expr)){
+      $('fcPrev').textContent='Expressão recusada: pelo assistente, só campos, números, textos, operadores e as funções da lista.'; return null;
+    }
     try{ r=fcAvalia(L,expr,tipoAtual()); }
     catch(e){ $('fcPrev').innerHTML='<b style="color:#e05252">Expressão inválida:</b> '+esc(e.message); return null; }
     const amostra=r.valores.slice(0,5).map((v,i)=>`${i+1}: ${v===''?'(vazio)':esc(String(v))}`).join('\n');
@@ -598,9 +606,9 @@ function abreCalculadoraCampo(){
     return r;
   };
   $('fcTestar').onclick=testar;
-  $('fcOk').onclick=()=>{
+  $('fcOk').onclick=evento=>{
     if(typeof canEditLayer==='function'&&!canEditLayer(L,false)){canEditLayer(L,true);return;}
-    const r=testar(); if(!r) return;
+    const r=testar(evento); if(!r) return;
     let nome, tipo;
     if($('fcNovo').checked){
       nome=String($('fcNome').value||'').trim().slice(0,80);

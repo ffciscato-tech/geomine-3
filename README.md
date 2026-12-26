@@ -2681,6 +2681,83 @@ Firestore, e a sessão aberta grava um sinal a cada 25 s (plano Spark: 50 mil
 leituras e 20 mil gravações por dia). Sem a chave da conta de serviço no
 ambiente o Claude não consegue operar.
 
+## MCP para Claude (o Claude no computador de cada pessoa)
+
+Pedidos do usuário em 26/12/2026: "gere um arquivo MCP para eu compartilhar com
+o meu sócio para ele acessar via MCP no computador dele" e "já pode implementar
+para baixar direto. Quem quiser usar esse MCP já baixa o arquivo e já instala".
+O "Compartilhar com Claude" depende da chave da conta de serviço, que é de
+administrador e não pode ir para o computador de ninguém. Este caminho **não tem
+chave**: o Claude instalado no computador fala direto com o GeoMine aberto no
+navegador da mesma pessoa, com o login dela.
+
+    Claude ── MCP (stdio) ──▶ extensão ◀── WebSocket em 127.0.0.1 ── página do GeoMine
+
+**Para usar** — aba INÍCIO, grupo Integração, **MCP para Claude**:
+
+1. **Baixar MCP** entrega `GeoMine.mcpb` (vai embutido na página). Abrir o arquivo
+   mostra a tela de instalação do Claude; também dá para arrastá-lo para a janela
+   do Claude ou usar Configurações › Extensões › Configurações avançadas ›
+   Instalar extensão. O Claude já traz o Node: não se instala mais nada. No iPad o
+   arquivo sai pela folha de compartilhar, para mandar a outra pessoa.
+2. **Conectar**, com o Claude aberto. Na primeira vez o Chrome e o Edge perguntam
+   se o site pode acessar este dispositivo (Local Network Access): é preciso
+   permitir. O Safari não deixa um site falar com programas do computador, e a
+   página diz isso.
+
+Funciona no Claude para Windows e Mac. A pessoa precisa ter conta CCM para entrar
+no GeoMine. Em organizações com a lista de extensões permitidas ligada, um
+administrador precisa incluir a extensão. O Claude na web e no celular não usa
+extensões; para o ChatGPT existe o "Compartilhar com ChatGPT".
+
+**Como funciona**
+
+- `src/mcp/extensao/server/index.js` é o programa: um arquivo, sem dependências.
+  Atende só em 127.0.0.1, na primeira porta livre de 47831 a 47835 (o Claude pode
+  abrir mais de uma cópia, e a página se liga a todas), e só aceita as origens
+  `geomine-3.web.app` e `geomine-3.firebaseapp.com`. `GEOMINE_MCP_ORIGENS` libera
+  outra origem nos testes. 127.0.0.1 é comum a todas as contas do computador: o
+  programa diz de qual conta é, a página só se liga às cópias da mesma conta e, se
+  houver mais de uma no momento de conectar, pergunta qual é a da pessoa.
+- O Claude para computador abandona uma ferramenta em cerca de 4 minutos. Por isso
+  nenhum pedido passa de 225 s, e um código vai até 200 s.
+- `src/modules/integration/claude-local.js` é o painel e a ligação. A ligação tem
+  os mesmos métodos do banco (`claudeSession*`) e entra no canal de
+  `claude-share.js` por `GeoMineClaude.conectarLocal`: mesmas ações, mesmas
+  proteções e a mesma permissão para comandos por código, dada na tela. Uma
+  ligação de cada vez: conectar aqui encerra o compartilhamento com a nuvem, e
+  vice-versa.
+- A conexão só nasce do toque em Conectar. Ela acompanha a troca de projeto (é o
+  Claude da própria pessoa) e volta sozinha quando o Claude reinicia; trocar de
+  conta, desconectar ou recarregar a página a encerra. Já um **pedido** vale só para
+  o projeto em que chegou: se o projeto muda no meio, o resto dele não é feito.
+  Cancelar no Claude também para o lote e o código entre um passo e outro (em laço
+  longo, o código precisa de `gm.pausa` ou `gm.conferir`).
+- Um comando por código de cada vez, mesmo de ligações diferentes. Encerrada a
+  ligação, as perguntas do navegador voltam a ser respondidas pela pessoa.
+- A calculadora de campo monta JavaScript com o texto digitado. Pelo assistente ela
+  só aceita contas (`fcSoConta`, em `13-attribute-table.js`); sem isso serviria para
+  rodar código sem a permissão. Vale para os três canais.
+- Ferramentas: `geomine_estado`, `abrir_geomine`, `capturar`,
+  `resumo_do_projeto`, `listar_comandos`, `executar_comando`, `funcao_nativa`,
+  `listar_interface`, `acionar`, `preencher`, `tecla`, `gesto`, `rolar`, `ler`,
+  `registro`, `esperar`, `lote` e `executar_codigo`. Com mais de uma janela do
+  GeoMine conectada, a ferramenta pede o código da janela em vez de adivinhar.
+  `listar_comandos` traz os parâmetros das funções nativas.
+
+**Mudou a extensão?** Aumente `version` em `src/mcp/extensao/manifest.json` e
+`VERSAO` em `claude-local.js`, rode `python3 -I -X utf8 tools/montar_mcp.py` e
+monte a página. Quem instalou a versão anterior vê no painel o aviso para baixar
+de novo.
+
+**Testes**: `claude-local.test.cjs` (pacote em dia, programa por stdio e
+WebSocket, origens recusadas, permissão, cancelamento, queda, várias janelas) e
+`claude-local.browser.test.cjs` (página montada: baixar, abrir o pacote,
+conectar, operar, proteções, troca de projeto e de conta, Claude reiniciado; e o
+que a revisão de 26/12/2026 mostrou ser possível e não pode voltar). O
+aplicativo do Claude não roda neste ambiente: a instalação nele é a única parte
+que só se confere no computador de alguém.
+
 ## Área contribuinte no ponto (Hidro)
 
 O comando **Área Contribuinte** (faixa Hidrologia, também aberto pelo ícone de

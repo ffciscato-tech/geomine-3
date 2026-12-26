@@ -33,11 +33,18 @@
    janelas do navegador (alert, confirm, prompt) não abrem: são respondidas com
    o que veio em "dialogos" e relatadas na resposta.
    As funções nativas do conector MCP (funcoesGeoMine, no operador) também
-   chegam por aqui: "comando" com alvo "funcao:<nome>" e "parametros". */
+   chegam por aqui: "comando" com alvo "funcao:<nome>" e "parametros".
+
+   CLAUDE DESTE COMPUTADOR (26/12/2026) — o MCP instalado no computador da pessoa
+   (claude-local.js) usa este mesmo canal: "conectarLocal" recebe uma ligação com
+   os métodos do banco (claudeSession*), e os pedidos chegam por 127.0.0.1 em vez
+   do Firestore. Como quem opera é o Claude da própria pessoa, no computador dela,
+   essa sessão acompanha a troca de projeto e não vence por falta de pedidos;
+   trocar de conta, desconectar ou recarregar a página a encerra. */
 (function(root){
 'use strict';
 if(root.GeoMineClaude)return;
-const BATIDA_MS=25000,VERIFICA_MS=2500,SINAL_MS=70000,ATIVIDADE_MIN_MS=1200,INATIVIDADE_MS=60*60000;
+const BATIDA_MS=25000,VERIFICA_MS=2500,SINAL_MS=70000,ATIVIDADE_MIN_MS=1200,INATIVIDADE_MS=60*60000,TRAVA_LOCAL_MS=2*60000;
 const LIMITE_RESPOSTA=950000,TOLERANCIA_MS=30000,TOLERANCIA_SEM_RELOGIO_MS=120000,MAX_PASSOS=12,MAX_ESPERA_MS=60000;
 // Captura: lado maior da imagem, ampliação máxima de uma região e tamanho (em base64) que cabe num documento do banco.
 const CAPTURA_LADO=1568,CAPTURA_AMPLIA=3,CAPTURA_MAX=820000,CAPTURA_QUALIDADES=[.82,.68,.54,.4];
@@ -50,6 +57,8 @@ const FuncaoAssincrona=Object.getPrototypeOf(async function(){}).constructor;
 let sessao=null,box=null,pergunta=null,codigoNaMemoria=false;
 
 const provedor=()=>{const p=root.GeoMineCloudProvider;return p&&typeof p.claudeSessionStart==='function'?p:null;};
+/* De onde vêm os pedidos da sessão: o banco do GeoMine ou a ligação com o Claude deste computador. */
+const fonte=s=>s.local||provedor();
 const conta=()=>{try{return root.GeoMineCloudProvider?.user?.uid||null;}catch(_){return null;}};
 const geracao=()=>root.GeoMineSessionAutosave?.state?.generation;
 const projetoAtual=()=>S.projectId?String(S.projectId):'';
@@ -148,10 +157,13 @@ function estado(texto){
   if(campo.textContent!==texto)campo.textContent=texto;
 }
 function conectada(s){
+  if(s?.local)return sessao===s&&s.ouvindo&&s.local.ligada;
   return !!s&&sessao===s&&s.ouvindo&&navigator.onLine!==false&&Date.now()-s.sinalEm<=SINAL_MS;
 }
+const estaOperando=s=>s.emExecucao>0||performance.now()<s.atividadeAte;
 function marcas(){
-  const s=sessao,ativa=conectada(s),operando=ativa&&(s.emExecucao>0||performance.now()<s.atividadeAte);
+  if(sessao?.local)try{sessao.aoMudar();}catch(_){}
+  const s=sessao?.local?null:sessao,ativa=conectada(s),operando=ativa&&estaOperando(s);
   document.body.classList.toggle('gm-claude-ativo',ativa);
   document.body.classList.toggle('gm-claude-operando',operando);
   const descricao=operando?'Claude operando o GeoMine.':ativa?'Compartilhamento com o Claude ativo.':'Compartilhamento inativo.';
@@ -179,7 +191,7 @@ function marcas(){
 }
 
 /* ---------- sessão ---------- */
-function atual(s){return sessao===s&&projetoAtual()===s.projeto&&s.geracao===geracao()&&s.conta===conta();}
+function atual(s){return s.local?sessao===s&&s.conta===conta():sessao===s&&projetoAtual()===s.projeto&&s.geracao===geracao()&&s.conta===conta();}
 async function manterTelaAcesa(s){
   // Com a tela bloqueada o navegador suspende a página e os pedidos vencem.
   try{
@@ -197,37 +209,52 @@ function encerrar(motivo,opcoes){
   let retirada=Promise.resolve();
   if(s){
     sessao=null;fecharPergunta();
-    clearInterval(s.batida);clearInterval(s.verificacao);clearTimeout(s.timerIcone);clearTimeout(s.religar);
+    clearInterval(s.batida);clearInterval(s.verificacao);clearTimeout(s.timerIcone);clearTimeout(s.timerTrava);clearTimeout(s.religar);
     try{s.parar&&s.parar();}catch(_){}
     try{s.trava&&s.trava.release().catch(()=>{});}catch(_){}
-    if(apagar&&s.criada)try{retirada=Promise.resolve(provedor()?.claudeSessionEnd(s.id)).catch(()=>{});}catch(_){}
+    if(apagar&&s.criada)try{retirada=Promise.resolve(fonte(s)?.claudeSessionEnd(s.id)).catch(()=>{});}catch(_){}
     try{cmdLog('Claude: compartilhamento encerrado.','info');}catch(_){}
   }
   marcas();
-  if(box&&motivo)estado(motivo);
+  if(s?.local){
+    try{s.aoEncerrar(motivo);}catch(_){}
+    if(box&&!box.hidden)estado('Compartilhamento inativo.');
+  }
+  else if(box&&motivo)estado(motivo);
   // Com o painel recolhido a pessoa fica sabendo por um aviso que o controle terminou.
-  if(s&&motivo&&(!box||box.hidden)&&!(opcoes&&opcoes.calado))try{toast(motivo);}catch(_){}
+  if(s&&motivo&&!s.local&&(!box||box.hidden)&&!(opcoes&&opcoes.calado))try{toast(motivo);}catch(_){}
   return retirada;
 }
 function escutar(s){
-  const p=provedor();if(!p||sessao!==s)return;
+  const p=fonte(s);if(!p||sessao!==s)return;
   try{s.parar&&s.parar();}catch(_){}
   s.parar=p.claudeSessionWatch(s.id,lista=>receber(s,lista),erro=>{
     if(sessao!==s)return;
     s.ouvindo=false;marcas();
+    if(s.local){religar(s);return;}
     const codigo=String(erro?.code||'');
     if(/permission-denied|not-found|unauthenticated/.test(codigo)){
       encerrar('A sessão foi encerrada. Toque em Compartilhar de novo para iniciar outra.',{apagar:false});return;
     }
     estado('Sem ligação com o banco do GeoMine. Tentando de novo…');
-    clearTimeout(s.religar);s.religar=setTimeout(()=>{if(sessao===s&&atual(s))escutar(s);},5000);
+    religar(s);
   });
+}
+function religar(s){clearTimeout(s.religar);s.religar=setTimeout(()=>{if(sessao===s&&atual(s))escutar(s);},5000);}
+const mudou=s=>s.local?'A conta mudou. Toque em Conectar para ligar o Claude de novo.':'O projeto ou a conta mudou. Compartilhe o projeto aberto para iniciar outra sessão.';
+/* A sessão deste computador segue o projeto aberto: os alvos da tela recomeçam e o Claude fica sabendo do nome novo. */
+function acompanhar(s){
+  const projeto=projetoAtual(),nome=nomeDoProjeto(),carga=geracao();
+  if(projeto!==s.projeto||carga!==s.geracao)s.executar=root.GeoMineOperador.criar();
+  else if(nome===s.nome)return;
+  s.projeto=projeto;s.geracao=carga;s.nome=nome;
+  s.local.atualizar({projeto,nome});
 }
 async function bater(s){
   if(sessao!==s)return;
-  if(!atual(s)){encerrar('O projeto ou a conta mudou. Compartilhe o projeto aberto para iniciar outra sessão.');return;}
-  if(Date.now()-s.ultimoPedidoEm>INATIVIDADE_MS){encerrar('Compartilhamento encerrado depois de uma hora sem pedidos do Claude.');return;}
-  const p=provedor();if(!p)return;
+  if(!atual(s)){encerrar(mudou(s));return;}
+  if(!s.local&&Date.now()-s.ultimoPedidoEm>INATIVIDADE_MS){encerrar('Compartilhamento encerrado depois de uma hora sem pedidos do Claude.');return;}
+  const p=fonte(s);if(!p)return;
   try{
     await p.claudeSessionBeat(s.id,s.emExecucao>0);
     if(sessao!==s)return;
@@ -238,47 +265,80 @@ async function bater(s){
       encerrar('A sessão foi encerrada. Toque em Compartilhar de novo para iniciar outra.',{apagar:false});return;
     }
     marcas();
-    if(!conectada(s))estado(navigator.onLine===false?'Sem conexão com a internet.':'Sem ligação com o banco do GeoMine. Tentando de novo…');
+    if(!s.local&&!conectada(s))estado(navigator.onLine===false?'Sem conexão com a internet.':'Sem ligação com o banco do GeoMine. Tentando de novo…');
   }
 }
 function verificar(s){
   if(sessao!==s)return;
-  if(!atual(s)){encerrar('O projeto ou a conta mudou. Compartilhe o projeto aberto para iniciar outra sessão.');return;}
+  if(!atual(s)){encerrar(mudou(s));return;}
+  if(s.local)acompanhar(s);
   marcas();
-  if(navigator.onLine===false)estado('Sem conexão com a internet.');
+  if(!s.local&&navigator.onLine===false)estado('Sem conexão com a internet.');
+}
+function novaSessao(quem){
+  return {id:crypto.randomUUID(),codigo:novoCodigo(),projeto:projetoAtual(),nome:nomeDoProjeto(),conta:quem,geracao:geracao(),
+    criada:false,ouvindo:false,sinalEm:0,ultimoPedidoEm:Date.now(),emExecucao:0,atividadeAte:0,ultimaAcao:'',relogio:null,
+    fila:[],vistos:new Set(),pendentes:new Map(),drenando:false,executar:root.GeoMineOperador.criar()};
+}
+function manter(s){
+  s.criada=true;s.sinalEm=Date.now();
+  escutar(s);
+  s.batida=setInterval(()=>void bater(s),BATIDA_MS);
+  s.verificacao=setInterval(()=>verificar(s),VERIFICA_MS);
+}
+/* Claude deste computador: "local" tem os métodos do banco e as linhas abertas em 127.0.0.1 (claude-local.js).
+   A sessão só passa a valer depois que o MCP atende: procurar não derruba o compartilhamento que estiver em curso. */
+async function conectarLocal(local,avisos){
+  if(!root.GeoMineOperador?.criar)throw Error('O operador da interface não está disponível nesta versão.');
+  const s=novaSessao(conta());
+  s.local=local;s.relogio=0;s.aoMudar=avisos.aoMudar;s.aoEncerrar=avisos.aoEncerrar;
+  await local.claudeSessionStart(s.id,{codigo:s.codigo,projeto:s.projeto,nome:s.nome,aparelho:aparelho()});
+  if(s.conta!==conta()){void local.claudeSessionEnd(s.id);throw Error(mudou(s));}
+  if(sessao)encerrar(sessao.local?'Conectado em outra ligação.':'Compartilhamento encerrado: o Claude deste computador foi conectado.');
+  sessao=s;manter(s);acompanhar(s);
+  try{cmdLog('Claude: conectado a este computador pelo MCP (janela '+s.codigo+').','info');}catch(_){}
+  marcas();
 }
 async function abrir(forcar){
   painel();box.hidden=false;
   const doChatGPT=document.getElementById('gmMcpCompartilhar');if(doChatGPT)doChatGPT.hidden=true;   // um painel de cada vez
   elemento('nome').textContent=nomeDoProjeto();
-  if(sessao&&atual(sessao)&&!forcar){marcas();void manterTelaAcesa(sessao);return;}
-  if(sessao)encerrar('Reiniciando o compartilhamento…');
+  if(sessao?.local?.ligada&&!forcar){
+    marcas();
+    estado('O Claude deste computador está conectado pelo MCP. Compartilhar de novo encerra essa ligação e abre uma sessão para a conversa na nuvem.');
+    return;
+  }
+  // A ligação com o Claude deste computador só cai depois que a sessão da nuvem abrir.
+  const daqui=sessao?.local?sessao:null;
+  if(!daqui&&sessao&&atual(sessao)&&!forcar){marcas();void manterTelaAcesa(sessao);return;}
+  if(!daqui&&sessao)encerrar('Reiniciando o compartilhamento…');
   const p=provedor();
   if(!p){estado('O compartilhamento com o Claude precisa do login no site oficial do GeoMine (geomine-3.web.app).');marcas();return;}
   if(!root.GeoMineOperador?.criar){estado('O operador da interface não está disponível nesta versão.');marcas();return;}
   const quem=conta();
   if(!quem){estado('Entre com a sua conta CCM para compartilhar com o Claude.');marcas();return;}
-  const s={id:crypto.randomUUID(),codigo:novoCodigo(),projeto:projetoAtual(),nome:nomeDoProjeto(),conta:quem,geracao:geracao(),
-    criada:false,ouvindo:false,sinalEm:0,ultimoPedidoEm:Date.now(),emExecucao:0,atividadeAte:0,ultimaAcao:'',relogio:null,
-    fila:[],vistos:new Set(),pendentes:new Map(),drenando:false,executar:root.GeoMineOperador.criar()};
-  sessao=s;marcas();
+  const s=novaSessao(quem);
+  if(!daqui)sessao=s;
+  marcas();
   estado('Iniciando o compartilhamento…');
-  void manterTelaAcesa(s);                       // ainda dentro do toque
+  if(!daqui)void manterTelaAcesa(s);             // ainda dentro do toque
   const antes=Date.now();
   let criacao=null;
   try{
     criacao=await p.claudeSessionStart(s.id,{codigo:s.codigo,projeto:s.projeto,nome:s.nome,aparelho:aparelho()});
   }catch(erro){
     if(sessao===s)encerrar('Não foi possível iniciar o compartilhamento: '+(erro?.message||erro),{apagar:false});
+    else if(daqui&&(sessao===daqui||!sessao))estado('Não foi possível iniciar o compartilhamento: '+(erro?.message||erro)+(sessao?.local.ligada?'. O Claude deste computador continua conectado.':''));
     return;
   }
+  if(daqui&&(sessao===daqui||!sessao)&&s.conta===conta()){
+    if(sessao)encerrar('Desconectado: o GeoMine foi compartilhado com uma conversa na nuvem.');
+    sessao=s;void manterTelaAcesa(s);
+  }
   if(sessao!==s){try{Promise.resolve(p.claudeSessionEnd(s.id)).catch(()=>{});}catch(_){}return;}
-  s.criada=true;s.sinalEm=Date.now();
   // Quanto o relógio do servidor difere do deste aparelho (a gravação aconteceu entre "antes" e agora).
   if(criacao&&Number.isFinite(criacao.servidorMs))s.relogio=criacao.servidorMs-(antes+Date.now())/2;
-  escutar(s);
-  s.batida=setInterval(()=>void bater(s),BATIDA_MS);
-  s.verificacao=setInterval(()=>verificar(s),VERIFICA_MS);
+  manter(s);
   try{cmdLog('Claude: compartilhamento iniciado (sessão '+s.codigo+').','info');}catch(_){}
   marcas();
 }
@@ -289,7 +349,7 @@ function receber(s,lista){
   if(!s.ouvindo){s.ouvindo=true;s.sinalEm=Date.now();}
   for(const q of lista.slice().sort((a,b)=>a.n-b.n||(a.id<b.id?-1:a.id>b.id?1:0))){
     if(s.vistos.has(q.id))continue;
-    s.vistos.add(q.id);s.fila.push(q);
+    s.vistos.add(q.id);s.fila.push({...q,projeto:projetoAtual(),geracao:geracao()});
   }
   if(s.vistos.size>600)for(const id of Array.from(s.vistos).slice(0,s.vistos.size-400))if(!s.pendentes.has(id))s.vistos.delete(id);
   marcas();void drenar(s);
@@ -301,10 +361,14 @@ async function drenar(s){
     while(sessao===s&&s.fila.length)await atender(s,s.fila.shift());
   }finally{s.drenando=false;}
 }
-function iniciarAtividade(s){clearTimeout(s.timerIcone);s.emExecucao++;s.atividadeAte=performance.now()+ATIVIDADE_MIN_MS;marcas();}
+function iniciarAtividade(s){
+  // No computador a ligação dura o dia todo: a tela só fica acesa durante os pedidos e um pouco depois.
+  if(s.local){clearTimeout(s.timerTrava);void manterTelaAcesa(s);}
+  clearTimeout(s.timerIcone);s.emExecucao++;s.atividadeAte=performance.now()+ATIVIDADE_MIN_MS;marcas();}
 function finalizarAtividade(s){
   s.emExecucao--;
   if(sessao!==s||s.emExecucao)return;
+  if(s.local)s.timerTrava=setTimeout(()=>{if(!s.emExecucao)try{s.trava?.release().catch(()=>{});}catch(_){}},TRAVA_LOCAL_MS);
   const restante=s.atividadeAte-performance.now();
   if(restante>0)s.timerIcone=setTimeout(()=>{if(sessao===s)marcas();},restante+1);
   else marcas();
@@ -327,10 +391,15 @@ async function atender(s,q){
   if(!s.recolheu){
     // O painel cobre parte da tela que o Claude vai operar: sai da frente no primeiro pedido.
     s.recolheu=true;
-    if(box&&!box.hidden){
-      box.hidden=true;
-      if(!s.avisou){s.avisou=true;try{toast('Claude conectado. Toque em Compartilhar com Claude para ver o estado ou encerrar.');}catch(_){}}
+    const aberto=s.local?document.getElementById('gmMcpClaude'):box;
+    if(aberto&&!aberto.hidden){
+      aberto.hidden=true;
+      if(!s.avisou){s.avisou=true;try{toast('Claude conectado. Toque em '+(s.local?'MCP para Claude':'Compartilhar com Claude')+' para ver o estado ou encerrar.');}catch(_){}}
     }
+  }
+  if(s.local){
+    if(!s.local.pendente(q.id))return;                // o Claude desistiu antes de chegar a vez deste pedido
+    acompanhar(s);
   }
   iniciarAtividade(s);
   try{
@@ -339,7 +408,14 @@ async function atender(s,q){
     const idade=Date.now()+(s.relogio||0)-q.criadoEm;
     if(q.criadoEm>0&&q.validadeMs>0&&idade>q.validadeMs+(s.relogio==null?TOLERANCIA_SEM_RELOGIO_MS:TOLERANCIA_MS))
       throw Error('Pedido vencido: o GeoMine estava em segundo plano quando ele chegou.');
-    const conferir=()=>{if(sessao!==s||!atual(s))throw Error('Sessão encerrada.');};
+    const conferir=()=>{
+      if(sessao!==s||!atual(s))throw Error('Sessão encerrada.');
+      if(!s.local)return;
+      if(!s.local.pendente(q.id))throw Error('Pedido cancelado pelo Claude.');      // para entre os passos e dentro das esperas
+      // A ligação segue a troca de projeto; o pedido, não: foi feito olhando o projeto que estava aberto.
+      if(projetoAtual()!==q.projeto||geracao()!==q.geracao)
+        throw Error('O projeto aberto mudou durante o pedido (agora: “'+nomeDoProjeto()+'”). O resto não foi feito: confira com geomine_estado antes de repetir.');
+    };
     // Dá tempo de pintar o ícone antes de um comando síncrono ocupar a tela.
     if(!document.hidden)await pausa(32);
     conferir();
@@ -375,7 +451,7 @@ async function atender(s,q){
 }
 /* Grava as respostas que ainda não chegaram ao banco (a primeira tentativa pode cair sem rede). */
 async function reenviar(s){
-  const p=provedor();if(!p||s.reenviando)return;
+  const p=fonte(s);if(!p||s.reenviando)return;
   s.reenviando=true;
   try{
     for(const [id,resposta] of Array.from(s.pendentes)){
@@ -441,7 +517,7 @@ function estadoDaTela(){
     textoDoCarregamento:carregando()?String(document.getElementById('loadTxt')?.textContent||'').slice(0,200):null,
     aviso:aviso&&aviso.classList.contains('show')?String(aviso.textContent||'').slice(0,400):null,
     alteracoesNaoSalvas:!!root.GeoMineSessionAutosave?.state?.dirty,camadas:(S.layers?.length||0)+(S.rasters?.length||0),
-    comandosPorCodigo:codigoPermitido()};
+    comandosPorCodigo:codigoPermitido(),...(sessao?.codigoRecusado?{codigoRecusado:true}:null)};
 }
 function registro(a){
   const n=Math.max(1,Math.min(200,Math.floor(Number(a.linhas))||20));
@@ -496,6 +572,7 @@ async function esperar(a,conferir){
    O pedido traz o corpo de uma função assíncrona que recebe (gm, dados):
      gm.dados      o mesmo valor de "dados"
      gm.pausa(ms)  espera; gm.livre(ms) espera o GeoMine terminar o que está carregando
+                   (as duas lançam como gm.conferir)
      gm.conferir() lança se a sessão acabou ou o tempo do comando venceu (para laços longos)
      gm.log(...)   anotação devolvida em "notas"
      gm.estado()   o mesmo da ação "estado"; gm.resumo() o resumo do projeto
@@ -515,10 +592,13 @@ function textoSeguro(v){
   if(typeof v==='string')return v;
   try{const t=JSON.stringify(v);return t===undefined?String(v):t;}catch(_){return String(v);}
 }
+let codigoEmCurso=false;
 async function rodarCodigo(a,conferir){
   const codigo=typeof a.codigo==='string'?a.codigo:'';
   if(!codigo.trim())throw Error('Informe o código do comando.');
   const limite=Math.max(1000,Math.min(CODIGO_MAX_MS,Math.floor(Number(a.limiteMs))||CODIGO_PADRAO_MS));
+  // Um de cada vez, mesmo de sessões diferentes: dois trocariam as janelas do navegador um por cima do outro.
+  if(codigoEmCurso)throw Error('Ainda há um comando por código anterior rodando no GeoMine. Espere ele terminar e repita.');
   let funcao;
   try{funcao=new FuncaoAssincrona('gm','dados',codigo);}
   catch(erro){throw Error('Código com erro de sintaxe: '+String(erro?.message||erro).slice(0,300));}
@@ -526,6 +606,7 @@ async function rodarCodigo(a,conferir){
   const temRegistro=typeof CMD==='object'&&Array.isArray(CMD.linhas),marco=temRegistro?CMD.linhas.at(-1):null,inicio=performance.now();
   let vencido=false,relogio=0;
   const vivo=()=>{conferir();if(vencido)throw Error('Tempo do comando esgotado.');};
+  const vale=()=>{try{vivo();return true;}catch(_){return false;}};
   const anota=(tipo,mensagem,resposta)=>{
     if(dialogos.length<60)dialogos.push({tipo,texto:String(mensagem==null?'':mensagem).slice(0,400),...(resposta===undefined?null:{resposta})});
   };
@@ -533,9 +614,11 @@ async function rodarCodigo(a,conferir){
   const trocas=janelasDaPagina().map(w=>{
     const antes={w,alert:w.alert,confirm:w.confirm,prompt:w.prompt};
     try{
-      w.alert=m=>{anota('alert',m);};
-      w.confirm=m=>{const r=respostas.length?respostas.shift()===true:false;anota('confirm',m,r);return r;};
+      // Encerrada a sessão (ou trocado o projeto), quem está perguntando é a pessoa: a janela é a dela.
+      w.alert=m=>{if(!vale())return antes.alert.call(w,m);anota('alert',m);};
+      w.confirm=m=>{if(!vale())return antes.confirm.call(w,m);const r=respostas.length?respostas.shift()===true:false;anota('confirm',m,r);return r;};
       w.prompt=(m,padrao)=>{
+        if(!vale())return antes.prompt.call(w,m,padrao);
         const v=respostas.length?respostas.shift():null,r=v==null||v===false?null:v===true?String(padrao==null?'':padrao):String(v);
         anota('prompt',m,r);return r;
       };
@@ -544,11 +627,17 @@ async function rodarCodigo(a,conferir){
   });
   const aoErro=e=>{if(erros.length<20)erros.push(String(e?.message||e?.reason?.message||e?.reason||'erro').slice(0,300));};
   root.addEventListener('error',aoErro);root.addEventListener('unhandledrejection',aoErro);
-  const gm={dados:a.dados,pausa,conferir:vivo,
+  const gm={dados:a.dados,conferir:vivo,
+    pausa:async ms=>{
+      const fim=performance.now()+Math.max(0,Number(ms)||0);
+      do{vivo();await pausa(Math.min(250,Math.max(0,fim-performance.now())));}while(performance.now()<fim);
+      vivo();
+    },
     livre:async ms=>!(await esperar({ms:ms==null?30000:ms,livre:true},vivo)).carregando,
     log:(...partes)=>{if(notas.length<200)notas.push(partes.map(textoSeguro).join(' ').slice(0,600));},
     estado:estadoDaTela,resumo:()=>resumoProjetoMcp()};
   let valor,falha=null;
+  codigoEmCurso=true;
   try{
     valor=await Promise.race([Promise.resolve().then(()=>funcao.call(root,gm,a.dados)),
       new Promise((_,recusar)=>{relogio=setTimeout(()=>{
@@ -557,7 +646,7 @@ async function rodarCodigo(a,conferir){
       },limite);})]);
   }catch(erro){falha=erro||Error('falha sem mensagem');}
   finally{
-    clearTimeout(relogio);
+    codigoEmCurso=false;clearTimeout(relogio);
     root.removeEventListener('error',aoErro);root.removeEventListener('unhandledrejection',aoErro);
     for(const t of trocas)for(const k of ['alert','confirm','prompt'])try{t.w[k]=t[k];}catch(_){}
   }
@@ -749,10 +838,12 @@ async function umaAcao(s,a,conferir,capturasNoLote){
        do alcance do operador: a tecla então vai para a janela do GeoMine. Campo
        protegido que esteja visível (uma senha) continua recusando a tecla. */
     const foco=document.activeElement;
-    if(foco&&foco!==document.body&&foco.tagName!=='IFRAME'&&(!s.executar.visivel(foco)||foco.closest('#gmClaudeComando,#gmMcpComando,#gmClaudeCompartilhar,#gmMcpCompartilhar')))
+    if(foco&&foco!==document.body&&foco.tagName!=='IFRAME'&&(!s.executar.visivel(foco)||foco.closest('#gmClaudeComando,#gmMcpComando,#gmMcpClaudeComando,#gmClaudeCompartilhar,#gmMcpCompartilhar,#gmMcpClaude')))
       try{foco.blur();}catch(_){}
   }
   const resultado=await s.executar(paraOOperador(a),conferir);
+  // O Claude deste computador não tem o código à mão: recebe o que cada função nativa faz e os parâmetros dela.
+  if(a.acao==='comandos'&&s.local)resultado.funcoes=root.GeoMineOperador.funcoes;
   if(a.acao==='atualizar'){try{resultado.resumo=resumoProjetoMcp();}catch(erro){resultado.aviso=String(erro?.message||erro).slice(0,300);}}
   return resultado;
 }
@@ -765,9 +856,9 @@ function boot(){
   }
   // Um painel de compartilhamento de cada vez: abrir o do ChatGPT recolhe este.
   document.addEventListener('click',e=>{if(box&&!box.hidden&&e.target?.closest?.('#gmMcpComando'))box.hidden=true;},true);
-  root.addEventListener('offline',()=>{if(sessao){marcas();estado('Sem conexão com a internet.');}});
+  root.addEventListener('offline',()=>{if(sessao&&!sessao.local){marcas();estado('Sem conexão com a internet.');}});
   root.addEventListener('online',()=>{const s=sessao;if(s){escutar(s);void bater(s);}});
-  document.addEventListener('visibilitychange',()=>{const s=sessao;if(s&&!document.hidden){void manterTelaAcesa(s);void bater(s);}});
+  document.addEventListener('visibilitychange',()=>{const s=sessao;if(s&&!document.hidden){if(!s.local||s.emExecucao)void manterTelaAcesa(s);void bater(s);}});
   root.addEventListener('pagehide',e=>{if(sessao&&!e.persisted)encerrar('Controle encerrado.',{calado:true});});
   // A permissão dos comandos por código vale para o aparelho: outra aba pode ter ligado ou desligado.
   root.addEventListener('storage',e=>{if(e.key===CODIGO_CHAVE){codigoNaMemoria=e.newValue==='1';if(codigoNaMemoria)fecharPergunta();marcas();}});
@@ -775,8 +866,8 @@ function boot(){
 /* "ensaiar" roda um comando por código nesta página, sem sessão: é o mesmo
    executor do canal, para os testes e para ensaiar um comando numa cópia local
    (tools/ensaiar_comando.cjs) antes de mandá-lo ao aparelho da pessoa. */
-root.GeoMineClaude={abrir,encerrar:()=>encerrar('Controle encerrado neste aparelho.'),
+root.GeoMineClaude={abrir,conectarLocal,get local(){return sessao?.local||null;},encerrar:motivo=>encerrar(motivo||'Controle encerrado neste aparelho.'),
   ensaiar:a=>rodarCodigo(a&&typeof a==='object'?a:{},()=>{}).then(r=>({ok:true,...r}),erro=>({ok:false,...recusa(erro)})),
-  get state(){const s=sessao;return s?{ativa:conectada(s),codigo:s.codigo,projeto:s.projeto,operando:s.emExecucao>0,fila:s.fila.length,pendentes:s.pendentes.size,comandosPorCodigo:codigoPermitido()}:{ativa:false,comandosPorCodigo:codigoPermitido()};}};
+  get state(){const s=sessao;return s?{ativa:conectada(s),codigo:s.codigo,projeto:s.projeto,local:!!s.local,operando:estaOperando(s),fila:s.fila.length,pendentes:s.pendentes.size,comandosPorCodigo:codigoPermitido()}:{ativa:false,comandosPorCodigo:codigoPermitido()};}};
 if(document.body)boot();else document.addEventListener('DOMContentLoaded',boot,{once:true});
 })(window);

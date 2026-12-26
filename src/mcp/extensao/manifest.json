@@ -1,0 +1,111 @@
+{
+  "manifest_version": "0.3",
+  "name": "geomine-mcp",
+  "display_name": "GeoMine",
+  "version": "1.0.0",
+  "description": "Liga o Claude deste computador ao GeoMine aberto no navegador.",
+  "long_description": "Com esta extensão o Claude vê e opera o GeoMine que você deixou aberto no Chrome ou no Edge deste computador: consulta camadas, aciona comandos, gera perfis e lê resultados.\n\n**Como usar**\n\n1. Instale a extensão e deixe o Claude aberto.\n2. Entre no [GeoMine](https://geomine-3.web.app) com a sua conta CCM.\n3. Na aba INÍCIO, toque em **MCP para Claude** e em **Conectar**. Se o navegador perguntar, permita o acesso a este dispositivo.\n4. Peça ao Claude, por exemplo: *veja o projeto aberto no GeoMine e liste as camadas*.\n\nA extensão não leva senha nem chave. Ela só atende neste computador e só aceita o site oficial do GeoMine. A conexão termina quando você toca em Desconectar, recarrega a página ou fecha o Claude.",
+  "author": {
+    "name": "CCM"
+  },
+  "homepage": "https://geomine-3.web.app",
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/server/index.js"
+      ]
+    }
+  },
+  "tools": [
+    {
+      "name": "geomine_estado",
+      "description": "Estado do GeoMine"
+    },
+    {
+      "name": "abrir_geomine",
+      "description": "Abrir o GeoMine no navegador"
+    },
+    {
+      "name": "capturar",
+      "description": "Ver a tela do GeoMine"
+    },
+    {
+      "name": "resumo_do_projeto",
+      "description": "Resumo do projeto"
+    },
+    {
+      "name": "listar_comandos",
+      "description": "Listar comandos da faixa"
+    },
+    {
+      "name": "executar_comando",
+      "description": "Acionar um comando"
+    },
+    {
+      "name": "funcao_nativa",
+      "description": "Chamar uma função nativa"
+    },
+    {
+      "name": "listar_interface",
+      "description": "Listar controles da tela"
+    },
+    {
+      "name": "acionar",
+      "description": "Clicar em um controle"
+    },
+    {
+      "name": "preencher",
+      "description": "Preencher um campo"
+    },
+    {
+      "name": "tecla",
+      "description": "Apertar uma tecla"
+    },
+    {
+      "name": "gesto",
+      "description": "Clicar ou arrastar no mapa"
+    },
+    {
+      "name": "rolar",
+      "description": "Rolar um painel"
+    },
+    {
+      "name": "ler",
+      "description": "Ler um texto da tela"
+    },
+    {
+      "name": "registro",
+      "description": "Ler a caixa de comandos"
+    },
+    {
+      "name": "esperar",
+      "description": "Esperar o GeoMine"
+    },
+    {
+      "name": "lote",
+      "description": "Executar vários passos"
+    },
+    {
+      "name": "executar_codigo",
+      "description": "Executar código no GeoMine"
+    }
+  ],
+  "keywords": [
+    "gis",
+    "mineração",
+    "geomine"
+  ],
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "win32"
+    ],
+    "runtimes": {
+      "node": ">=18.0.0"
+    }
+  }
+}

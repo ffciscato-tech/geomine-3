@@ -401,6 +401,34 @@ function fcCompila(expr){
   const corpo='return function(V,$){ const {'+nomes.join(',')+'}=$; return ('+jsExpr+'); };';
   return (new Function(corpo))();
 }
+/* A expressão da pessoa vira JavaScript (fcCompila) e pode usar tudo o que ele tem.
+   A que chega por um assistente (GeoMineOperador) só pode ser conta: campos,
+   variáveis $, números, textos, operadores, as funções da lista, Math e métodos de
+   número e de texto. Sem isto a calculadora serviria para rodar código no GeoMine
+   sem a permissão de "comandos por código". */
+const FC_NOMES=new Set([...Object.keys(FC_AJUDA),'true','false','null','undefined','NaN','Infinity','Math','Number','String']);
+const FC_METODOS=new Set(('toFixed toPrecision toString toUpperCase toLowerCase trim length slice substring substr replace split join includes startsWith endsWith indexOf lastIndexOf padStart padEnd charAt '+
+  'PI E LN2 LN10 SQRT2 abs ceil floor round trunc sign min max sqrt cbrt pow exp log log10 log2 hypot sin cos tan asin acos atan atan2').split(' '));
+function fcSoConta(expr){
+  const s=String(expr);let i=0,antes='';                 // antes: último símbolo lido, sem contar espaço
+  while(i<s.length){
+    const c=s[i],resto=s.slice(i);let m;
+    if(/\s/.test(c)){i++;continue;}
+    if(m=/^'(?:[^'\\\r\n\u2028\u2029]|\\[^\r\n\u2028\u2029])*'/.exec(resto)||/^"[^"]*"/.exec(resto)||/^\$[A-Za-z_][A-Za-z0-9_]*/.exec(resto)||/^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(resto)){antes='x';i+=m[0].length;continue;}
+    if(m=/^[A-Za-z_][A-Za-z0-9_]*/.exec(resto)){
+      if(!(antes==='.'?FC_METODOS:FC_NOMES).has(m[0]))return false;
+      antes='x';i+=m[0].length;continue;
+    }
+    if(m=/^(?:[!=]==?|[<>]=?)/.exec(resto)){               // comparação; dois sinais seguidos seriam << ou >>=
+      if(antes==='<'||resto.startsWith('<!--'))return false;
+      antes='<';i+=m[0].length;continue;
+    }
+    // "/" só depois de um valor (senão abriria expressão regular), e nunca comentário; sem ++, -- nem atribuição.
+    if(c==='/'?antes!=='x'&&antes!==')'||/^\/[/*]/.test(resto):!'+-*%(),.!&|?:^'.includes(c)||resto.startsWith('++')||resto.startsWith('--'))return false;
+    antes=c;i++;
+  }
+  return true;
+}
 function fcAvalia(L, expr, tipo){
   const fn=fcCompila(expr);                 // erro de sintaxe estoura aqui
   const out=[]; let erros=0, primeiroErro='';

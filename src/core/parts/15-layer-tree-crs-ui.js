@@ -1221,7 +1221,7 @@ function syncSymPanel(){
   fieldSel.innerHTML=opts||'<option value="">(sem campos)</option>';
   document.getElementById('stLabel').innerHTML='<option value="">— nenhum —</option>'+
     (String(labelCfg(L).expr||'').trim()?'<option value="__formula__" selected>ƒx Fórmula</option>':'')+
-    allFields.map(f=>`<option value="${f.name}" ${!labelCfg(L).expr&&f.name===L.labelField?'selected':''}>${f.name}</option>`).join('');
+    allFields.map(f=>`<option value="${esc(f.name)}" ${!labelCfg(L).expr&&f.name===L.labelField?'selected':''}>${esc(f.name)}</option>`).join('');
   // visibilidade dos blocos
   document.getElementById('symSingle').style.display=s.mode==='single'?'block':'none';
   document.getElementById('symField').style.display=s.mode==='single'?'none':'block';

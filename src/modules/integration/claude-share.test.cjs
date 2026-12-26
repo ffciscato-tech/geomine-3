@@ -11,7 +11,7 @@ const semPython=spawnSync('python3',['-I','-c','import sys;sys.exit(0 if sys.ver
 
 test('o ícone entra na aba INÍCIO logo depois do "Compartilhar com ChatGPT"',()=>{
   const faixa=le('src/core/parts/10-ribbon-ui-preferences.js');
-  assert.match(faixa,/G\('Integração',\[\['compartilhar-chatgpt','Compartilhar com ChatGPT'\],\['compartilhar-claude','Compartilhar com Claude'\]\]\)/);
+  assert.match(faixa,/G\('Integração',\[\['compartilhar-chatgpt','Compartilhar com ChatGPT'\],\['compartilhar-claude','Compartilhar com Claude'\]/);
   assert.match(faixa,/comando\('inicio','compartilhar-claude',\(\)=>window\.GeoMineClaude\.abrir\(\)\)/);
   assert.match(faixa,/RIB_SVG\['compartilhar-claude'\]=/);
   const manifesto=JSON.parse(le('src/module-order.json')),modelo=le('src/index.template.html');

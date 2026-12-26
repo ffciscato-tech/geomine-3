@@ -701,7 +701,7 @@ const CATS=[
     G('Navegação',[['zoom-in','Zoom In'],['zoom-out','Zoom Out'],['zoom-total','Zoom Total'],['zoom-anterior','Voltar Vista'],['zoom-proximo','Avançar Vista'],['pan','Pan']]),
     G('Vista',[['centralizar','Centralizar'],['atualizar','Atualizar'],['tela-cheia','Tela Cheia']]),
     G('Seleção',[['selecionar','Selecionar'],['selecionar-multiplos','Seleção Múltipla'],['selecionar-poligono','Por Polígono'],['limpar-selecao','Limpar Seleção']]),
-    G('Integração',[['compartilhar-chatgpt','Compartilhar com ChatGPT'],['compartilhar-claude','Compartilhar com Claude']]),
+    G('Integração',[['compartilhar-chatgpt','Compartilhar com ChatGPT'],['compartilhar-claude','Compartilhar com Claude'],['mcp-claude','MCP para Claude']]),
   ]);
   set('gis',[
     /* A faixa antiga de Gerenciamento/Consulta ocupava quase toda a largura
@@ -1033,6 +1033,7 @@ const CATS=[
     else toast('O compartilhamento está carregando. Toque novamente em instantes.');
   });
   comando('inicio','compartilhar-claude',()=>window.GeoMineClaude.abrir());
+  comando('inicio','mcp-claude',()=>window.GeoMineMcp.abrir());
   comando('inicio','fechar',()=>{
     if(!confirm('Fechar o projeto atual? Salve antes de continuar.')) return;
     try{ window.close(); }catch(e){}
@@ -2718,6 +2719,12 @@ RIB_SVG['compartilhar-claude']='<svg xmlns="http://www.w3.org/2000/svg" viewBox=
   '<circle cx="35" cy="35" r="5.4" fill="var(--gm-claude-no,#f4f8fc)" stroke="var(--gm-claude-traco,#5f8fc9)" stroke-width="2.6"/>'+
   '<path d="M14 12.5v23M2.5 24h23M5.9 15.9l16.2 16.2M22.1 15.9 5.9 32.1" stroke="var(--gm-claude-centelha,#e8763c)" stroke-width="3.4"/>'+
   '</svg>';
+/* MCP para Claude: a tela do computador com a mesma centelha laranja. */
+RIB_SVG['mcp-claude']='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+
+  '<rect x="4" y="7" width="40" height="27" rx="3.6" fill="var(--gm-mcpc-tela,#f4f8fc)" stroke="var(--gm-mcpc-traco,#5f8fc9)" stroke-width="2.6"/>'+
+  '<path d="M24 34v7M15 41.5h18" stroke="var(--gm-mcpc-traco,#5f8fc9)" stroke-width="2.6"/>'+
+  '<path d="M24 12.2v16.6M15.7 20.5h16.6M18.1 14.6l11.8 11.8M29.9 14.6 18.1 26.4" stroke="var(--gm-claude-centelha,#e8763c)" stroke-width="2.9"/>'+
+  '</svg>';
 RIB_PNG['serie-historica']=RIB_PNG['chuva'];
 RIB_PNG['extremos-gev']=RIB_PNG['idf'];
 RIB_PNG['mde-hidrologico']=RIB_PNG['declividade-hidrica'];
@@ -2896,6 +2903,11 @@ function ribTooltipBind(el,cmd,grupo,categoria){
     if(el.id==='gmClaudeComando'){
       const dica=document.createElement('small');dica.className='gm-claude-dica';
       dica.textContent=document.getElementById('gmClaudeEstadoIcone')?.textContent||'';
+      t.appendChild(dica);
+    }
+    if(el.id==='gmMcpClaudeComando'){
+      const dica=document.createElement('small');dica.className='gm-mcpc-dica';
+      dica.textContent=document.getElementById('gmMcpClaudeEstado')?.textContent||'';
       t.appendChild(dica);
     }
     t.classList.add('on');
@@ -3176,10 +3188,10 @@ function ribbonBuild(){
     const g=document.createElement('div'); g.className='ribgrp'+(cat.id==='editor'?' ribgrp-grid':'');
     const items=document.createElement('div'); items.className='items';
     (grp.it||[]).forEach(cmd=>{
-      const compartilhar=cmd.ic==='compartilhar-chatgpt',claude=cmd.ic==='compartilhar-claude';
+      const compartilhar=cmd.ic==='compartilhar-chatgpt',claude=cmd.ic==='compartilhar-claude',mcpClaude=cmd.ic==='mcp-claude';
       const dique=cat.id==='barragens'&&cmd.ic==='dique-geotecnia';
       const salvarProjeto=cmd.ic==='salvar'||cmd.ic==='salvar-como'||cmd.ic==='salvarcomo';
-      const b=document.createElement(compartilhar||claude||dique||salvarProjeto?'button':'div'); b.className='rbtn'; b.title=cmd.nome;
+      const b=document.createElement(compartilhar||claude||mcpClaude||dique||salvarProjeto?'button':'div'); b.className='rbtn'; b.title=cmd.nome;
       if(salvarProjeto){b.type='button';b.classList.add('rbtn-salvar');}
       if(dique){
         b.type='button';b.setAttribute('aria-haspopup','dialog');b.setAttribute('aria-controls','secDique');
@@ -3187,8 +3199,9 @@ function ribbonBuild(){
       }
       if(compartilhar){b.type='button';b.id='gmMcpComando';b.setAttribute('aria-describedby',ribEstadoCompartilhamentoChatGPT().id);}
       if(claude){b.type='button';b.id='gmClaudeComando';b.setAttribute('aria-describedby','gmClaudeEstadoIcone');}
+      if(mcpClaude){b.type='button';b.id='gmMcpClaudeComando';b.setAttribute('aria-describedby','gmMcpClaudeEstado');}
       b.dataset.commandId=cmd.commandId||'';
-      if(['novo-projeto','abrir','salvar','salvar-como','salvarcomo','recuperar','exportar-mcp','compartilhar-chatgpt','compartilhar-claude'].includes(cmd.ic))b.setAttribute('data-comando-sem-fonte','');
+      if(['novo-projeto','abrir','salvar','salvar-como','salvarcomo','recuperar','exportar-mcp','compartilhar-chatgpt','compartilhar-claude','mcp-claude'].includes(cmd.ic))b.setAttribute('data-comando-sem-fonte','');
       b.setAttribute('aria-label',cmd.nome);
       b.innerHTML='<span class="ric">'+ribIcon(cmd)+'</span><span class="rib-rotulo">'+ribTextoDoRotulo(cmd.rotuloFaixa||cmd.nome)+'</span>';
       const sec=ribSecaoDoComando(cat,cmd);

@@ -1768,6 +1768,10 @@
       "slot": "asset-165",
       "kind": "style",
       "path": "styles/modules/claude-share.css",
+      "parts": [
+        "styles/modules/claude-share.css",
+        "styles/modules/claude-local.css"
+      ],
       "open_tag": "<style id=\"geomine-claude-share-style\">",
       "close_tag": "</style>"
     },
@@ -1776,6 +1780,16 @@
       "slot": "asset-166",
       "kind": "script",
       "path": "modules/integration/claude-share.js",
+      "parts": [
+        "modules/integration/claude-share.js",
+        "modules/integration/claude-local.js"
+      ],
+      "embed_binary_files": {
+        "__GEOMINE_MCPB__": {
+          "path": "mcp/GeoMine.mcpb",
+          "mime": "application/octet-stream"
+        }
+      },
       "open_tag": "<script id=\"geomine-claude-share\">",
       "close_tag": "</script>"
     },

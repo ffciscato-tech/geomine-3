@@ -1,0 +1,28 @@
+/* MCP para Claude — painel da aba INÍCIO: baixar a extensão e conectar.
+   Mesma família do painel "Compartilhar com Claude" (claude-share.css). */
+#gmMcpClaude{position:fixed;z-index:9000;top:clamp(70px,18vh,190px);right:12px;width:min(365px,calc(100vw - 24px));max-height:74vh;overflow:auto;box-sizing:border-box;background:var(--panel,#fff);color:var(--ink,#19313f);border:1px solid var(--line,#aab9c4);border-radius:9px;padding:12px;box-shadow:0 5px 22px #172e4033;font-size:14px}
+#gmMcpClaude [hidden],#gmMcpClaude[hidden]{display:none!important}
+#gmMcpClaude p{margin:8px 0;line-height:1.4}
+#gmMcpClaude .gm-claude-tit{display:flex;align-items:center;justify-content:space-between;font-size:16px;border-bottom:1px solid var(--line,#cdd8df);padding-bottom:6px;margin-bottom:7px}
+#gmMcpClaude .gm-claude-tit button{width:32px;height:32px;font-size:21px;background:transparent;color:inherit;border:0;cursor:pointer}
+#gmMcpClaude ol{margin:10px 0;padding:0 0 0 20px;line-height:1.4}
+#gmMcpClaude li{margin:0 0 12px;padding-left:2px}
+#gmMcpClaude li .tbtn{margin-top:7px}
+#gmMcpClaude .tbtn{display:inline-flex;align-items:center;min-height:36px;padding:5px 14px}
+#gmMcpClaude li>.tbtn:first-of-type{display:flex;width:max-content}
+#gmMcpClaude [data-mcpc=baixar]{background:var(--amber,#f0a030);color:#1a1206;border-color:var(--amber,#f0a030);font-weight:600}
+#gmMcpClaude [data-mcpc=estado]{padding:8px 10px;border-radius:7px;border:1px solid var(--line,#cdd8df)}
+#gmMcpClaude .gm-mcpc-contas{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+#gmMcpClaude .gm-claude-nota{font-size:12px;color:var(--ink-dim,#5b7083)}
+body.gm-mcpc-ativo{--gm-mcpc-cor:#65d9a6}
+body.light.gm-mcpc-ativo{--gm-mcpc-cor:#08734b}
+body.gm-mcpc-operando{--gm-mcpc-cor:#ffc05e}
+body.light.gm-mcpc-operando{--gm-mcpc-cor:#a25200}
+body.gm-mcpc-ativo #gmMcpClaude [data-mcpc=estado]{border-color:var(--gm-mcpc-cor)}
+#ribbon #gmMcpClaudeComando{font-family:inherit}
+#ribbon #gmMcpClaudeComando:not(:hover):not(.on){background:transparent}
+#ribbon #gmMcpClaudeComando>span:last-child{max-width:100%}
+/* Conectado, o computador do ícone toma a cor do estado; a centelha continua laranja. */
+body.gm-mcpc-ativo #ribbon #gmMcpClaudeComando{box-shadow:inset 0 -2px var(--gm-mcpc-cor);--gm-mcpc-traco:var(--gm-mcpc-cor)}
+/* Com um botão a mais na aba INÍCIO cada um perdeu 2 px: saem do espaço lateral, e os rótulos quebram como antes. */
+@media (max-width:1500px){body.alagis3 #ribbon.ribbon-fit:has(#gmMcpClaudeComando) .rbtn{padding-left:0;padding-right:0}}
