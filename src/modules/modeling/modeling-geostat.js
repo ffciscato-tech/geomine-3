@@ -1458,7 +1458,9 @@ root.GeoMineModelGeostat=function(host){
     var w = cv.width, h = cv.height, url = cv.toDataURL('image/png');
     cv.toBlob(function (blob) { if (!blob) return; blob.arrayBuffer().then(function (buf) { gsReport.items.push({ png: new Uint8Array(buf), w: w, h: h, caption: caption || '', url: url, when: new Date() }); setFileNote('Figura adicionada ao relatório (' + gsReport.items.length + '): ' + (caption || ''), 'ok'); var badge = $('gsRepBadge'); if (badge) badge.textContent = gsReport.items.length; }); }, 'image/png');
   }
-  function gsCardCaption(cv) { var card = cv.closest ? cv.closest('.gsCard') : null, t = card ? card.querySelector('b') : null, sub = $(cv.id + 'Sub'); return (t ? t.textContent : (gsState.tab || 'figura')) + (gsState.var ? ' — ' + gsState.var : '') + (sub && sub.textContent ? ' (' + sub.textContent.split('\n')[0] + ')' : ''); }
+  function gsCardCaption(cv) { var card = cv.closest ? cv.closest('.gsCard') : null, t = card ? card.querySelector('b') : null, sub = $(cv.id + 'Sub'); return gsCaptionText((t ? t.textContent : (gsState.tab || 'figura')) + (gsState.var ? ' — ' + gsState.var : '') + (sub && sub.textContent ? ' (' + sub.textContent.split('\n')[0] + ')' : '')); }
+  /* O número da etapa só vale na tela, e a fonte do PDF não tem esse sinal nem o de perpendicular. */
+  function gsCaptionText(text) { return text.replace(/^[①-⑳]\s*/, '').replace(/⟂/g, 'perpendicular'); }
   function gsReportImage(canvas,caption){
     const url=canvas.toDataURL('image/png');
     const data=atob(url.slice(url.indexOf(',')+1));

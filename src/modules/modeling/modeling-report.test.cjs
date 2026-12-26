@@ -54,9 +54,18 @@ test('a fonte do PDF tem todos os símbolos que o relatório escreve: o que falt
   const usados=new Set([...montagem.replace(/\/\*[^]*?\*\/|^\s*\/\/.*$/gm,'')].filter(c=>c.charCodeAt(0)>126));
   assert.ok(usados.has('≥'));
   for(const nome of ['regular.ttf','bold.ttf']){
-    const tem=caracteres(Buffer.from(fontes[nome],'base64')),falta=[...usados,...'≥≤≈≠→−×±°²³·–—₀₁₂₃₄₅₆₇₈₉αβγδμρσΔΣΩ√‰\u00a0'].filter(c=>!tem.has(c.codePointAt(0)));
+    const tem=caracteres(Buffer.from(fontes[nome],'base64')),falta=[...usados,...'≥≤≈≠→−×±°²³·–—₀₁₂₃₄₅₆₇₈₉αβγδμρσΔΣΩ√‰\u00a0\u2002\u2009\u200b\u0308\u0309\u0323\u02bb\u02bc'].filter(c=>!tem.has(c.codePointAt(0)));
     assert.deepEqual(falta,[],nome);
   }
+});
+
+test('legenda da figura do variograma: sem o número da etapa e sem sinal que falte na fonte',()=>{
+  const texto=Function(/  function gsCaptionText\(.*\n/.exec(fonte)[0]+';return gsCaptionText;')();
+  assert.equal(texto('② Plano semi-maior / menor (⟂ ao maior) — CaO (seção ⟂ ao eixo maior · giro (rake) 0°)'),'Plano semi-maior / menor (perpendicular ao maior) — CaO (seção perpendicular ao eixo maior · giro (rake) 0°)');
+  assert.equal(texto('Dispersão — CaO'),'Dispersão — CaO');assert.match(fonte,/return gsCaptionText\(\(t \? t\.textContent/);
+  const tem=caracteres(Buffer.from(JSON.parse(/<script id="gsPdfFonts" type="application\/json">(.*?)<\/script>/s.exec(modelo)[1])['regular.ttf'],'base64'));
+  const cartoes=[...fonte.matchAll(/gsCard\('[^']*', '([^']*)'/g)].map(m=>texto(m[1]));assert.ok(cartoes.length>=6);
+  assert.deepEqual([...new Set(cartoes.join(''))].filter(c=>!tem.has(c.codePointAt(0))),[]);
 });
 
 test('cobertura mínima: gravada em % pelo formulário e escrita como está',()=>{
@@ -69,4 +78,7 @@ test('GeoMine 2.0: aba do navegador, login e avisos dizem a mesma versão',()=>{
   assert.ok(modelo.includes('<title>'+nome[1]+'</title>'));assert.ok(le('web/gate.template.html').includes('Versão '+nome[2]+' ·'));
   for(const f of ['src/core/parts/26-project-persistence.js','src/core/parts/28-drainage-and-basin.js','src/core/parts/17-layout-printing.js','src/modules/persistence/project-file-identity.js','src/index.template.html'])
     assert.doesNotMatch(le(f),/['"`>]CCMGIS ?3\.\d/,f);
+  /* o que se escreve em papel (memorial e volume por bancada) leva um nome só */
+  for(const f of ['src/core/parts/28-drainage-and-basin.js','src/core/parts/23-block-model-and-volumes.js'])
+    assert.doesNotMatch(le(f),/(?:txt|fillText)\('[^']*CCMGIS/,f);
 });

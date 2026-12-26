@@ -6151,7 +6151,7 @@ function baciaDetalhamento(escolha){
   const D=Q.D,W=1500,H=900,cv=document.createElement('canvas'); cv.width=W;cv.height=H;
   const c=cv.getContext('2d'); c.fillStyle='#fff';c.fillRect(0,0,W,H);
   c.strokeStyle='#111';c.fillStyle='#111';c.lineWidth=1.5;c.font='16px Signika';
-  c.fillText('CCMGIS · DETALHAMENTO CONSTRUTIVO — CAIXA DE RETENÇÃO',45,38);
+  c.fillText(GEOMINE_NOME+' · DETALHAMENTO CONSTRUTIVO — CAIXA DE RETENÇÃO',45,38);
   c.font='12px Signika';c.fillStyle='#555';c.fillText(Q.L.name,45,59);
   const limites=D.limites||[], todos=limites.flat().concat(D.fundoR||[],D.arestaR||[],
     D.rampa&&D.rampa.pista?D.rampa.pista:[],...rainOpenings(D).map(e=>e.alignment?.sections?.map(r=>r.p)||[e.pos,e.fim].filter(Boolean)));
@@ -6325,7 +6325,7 @@ function baciaDetalhamento(escolha){
     'devem ser verificados pelo responsável técnico conforme as condições reais de campo.'
   ];
   obs.forEach((t,i)=>txt((i?'':'• ')+t,margem+(i>2?18:0),1574+i*24,15,cinza));
-  hline(RH-72);txt('Gerado pelo CCMGIS · relatório automático de apoio ao projeto',margem,RH-42,15,cinza);
+  hline(RH-72);txt('Gerado pelo '+GEOMINE_NOME+' · relatório automático de apoio ao projeto',margem,RH-42,15,cinza);
   txt('Página 1 de 3',RW-margem,RH-42,15,cinza,'400','right');
 
   /* Páginas 2 e 3: memorial executivo propriamente dito. O texto é montado

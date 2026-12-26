@@ -739,7 +739,7 @@ function cmdExecuta(txt){
       (r.d.resampled>1?` · reamostrado ÷${r.d.resampled}`:' · nativo'),'info'));
     return; }
   if(t==='crs'){ cmdLog('CRS de trabalho: '+S.workCRS,'info'); return; }
-  if(t==='versao'||t==='versão'){ cmdLog('CCMGIS · teto de desenho '+(RASTER_MAX_CELLS/1e6).toFixed(0)+' M células','info'); return; }
+  if(t==='versao'||t==='versão'){ cmdLog(GEOMINE_NOME+' · teto de desenho '+(RASTER_MAX_CELLS/1e6).toFixed(0)+' M células','info'); return; }
   if(t==='memoria'||t==='memória'){
     const m=(performance&&performance.memory)?performance.memory:null;
     cmdLog(m? `heap ${(m.usedJSHeapSize/1048576).toFixed(0)} MB de ${(m.jsHeapSizeLimit/1048576).toFixed(0)} MB`

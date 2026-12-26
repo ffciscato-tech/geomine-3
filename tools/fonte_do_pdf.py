@@ -31,7 +31,8 @@ from fontTools.varLib.instancer import instantiateVariableFont
 MODELO = Path(__file__).resolve().parents[1] / "src/index.template.html"
 LINHA = re.compile(r'(<script id="gsPdfFonts" type="application/json">)(.*?)(</script>)', re.S)
 GREGAS = [c for c in range(0x391, 0x3CA) if c != 0x3A2]
-FAIXAS = [(0x20, 0x17F), (0x192, 0x192), (0x218, 0x21B), (0x2C6, 0x2DD), (0x300, 0x304), (0x327, 0x328),
+FAIXAS = [(0x20, 0x17F), (0x192, 0x192), (0x218, 0x21B), (0x2BB, 0x2BC), (0x2C6, 0x2DD),
+          (0x300, 0x304), (0x308, 0x309), (0x323, 0x323), (0x327, 0x328), (0x2002, 0x200B),
           (0x2010, 0x2044), (0x2070, 0x209C), (0x20A0, 0x20BF), (0x2100, 0x215F), (0x2190, 0x21FF),
           (0x2200, 0x22FF), (0x25A0, 0x25FF), (0xFB01, 0xFB02)]
 
@@ -61,6 +62,9 @@ def monta(pasta, peso):
         if tabela.isUnicode():
             tabela.cmap.update(novos)
     opcoes = subset.Options(hinting=False, notdef_outline=True, name_IDs=["*"], glyph_names=False)
+# Os mesmos recursos da fonte anterior: algarismos de tabela (a interface também a usa depois do Relatório) e
+    # nenhuma troca de letra pelo contexto.
+    opcoes.layout_features = [r for r in opcoes.layout_features if r != "calt"] + ["tnum"]
     corte = subset.Subsetter(opcoes)
     corte.populate(unicodes=[c for a, b in FAIXAS for c in range(a, b + 1)] + GREGAS)
     corte.subset(fonte)

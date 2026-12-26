@@ -1897,7 +1897,7 @@ async function relPDF(){
     }
   }catch(e){}
   txt('RELATÓRIO DE VOLUME POR BANCADA', 15, ML, y+3, 'left', true, TINTA); y+=8;
-  txt('Cubagem entre superfícies · CCMGIS', 9, ML, y, 'left', false, CINZA); y+=6;
+  txt('Cubagem entre superfícies · '+GEOMINE_NOME, 9, ML, y, 'left', false, CINZA); y+=6;
   linha(ML,y,MR,y,0.6,AMBAR); y+=7;
 
   /* ---- identificação ---- */
@@ -2016,7 +2016,7 @@ async function relPDF(){
 
   /* ---- rodapé ---- */
   linha(ML,PH-16,MR,PH-16,0.3,'#bbb');
-  txt('CCM Engenharia · CCMGIS',7.5,ML,PH-11,'left',false,CINZA);
+  txt('CCM Engenharia · '+GEOMINE_NOME,7.5,ML,PH-11,'left',false,CINZA);
   txt('Página 1 de 1',7.5,MR,PH-11,'right',false,CINZA);
 
   const jpeg=b64ToBytes(cv.toDataURL('image/jpeg',0.94).split(',')[1]);
