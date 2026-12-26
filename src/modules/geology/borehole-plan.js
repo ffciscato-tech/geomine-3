@@ -118,10 +118,9 @@
     const points=[];
     try{for(const p of geometry.points){const w=project(L.crs,p[0],p[1]);if(!xy(w))return [];points.push([w[1],w[0]]);}}catch(_){return [];}
     const shared={...R,fill:false,dashArray:cfg.dash.join(' ')||null,lineCap:'round',lineJoin:'round',smoothFactor:0},
-      halo=lib.polyline(points,{...shared,color:'#ffffff',weight:cfg.weight+2,opacity:.85,interactive:false,className:'gm-borehole-plan-halo'}),
       line=lib.polyline(points,{...shared,color:cfg.color,weight:cfg.weight,opacity:1,className:'gm-borehole-plan-trace'});
-    halo._gmBoreholePlan='halo';line._gmBoreholePlan='trace';line._fidx=idx;
-    return [halo,line];
+    line._gmBoreholePlan='trace';line._fidx=idx;
+    return [line];
   }
   function svg(L,f,st,project,scale=1){
     const cfg=style(L,st),geometry=cfg&&plan(L,f);
@@ -129,11 +128,10 @@
     const points=[];
     try{for(const p of geometry.points){const q=project(p[0],p[1]);if(!xy(q))return '';points.push(q.slice(0,2));}}catch(_){return '';}
     const d=points.map((p,i)=>(i?'L':'M')+p.map(v=>Number(v.toFixed(6))).join(' ')).join(' '),
-      factor=.3*scale,width=cfg.weight*factor,haloWidth=(cfg.weight+2)*factor,dashValues=cfg.dash.map(v=>v*factor),dash=dashValues.join(' '),
+      factor=.3*scale,width=cfg.weight*factor,dashValues=cfg.dash.map(v=>v*factor),dash=dashValues.join(' '),
       common=`d="${d}" fill="none"${dash?' stroke-dasharray="'+dash+'"':''} stroke-linecap="round" stroke-linejoin="round"`;
-    if(![width,haloWidth,...dashValues].every(Number.isFinite))return '';
-    return `<path class="gm-borehole-plan-halo" ${common} stroke="#ffffff" stroke-width="${haloWidth}" opacity="0.85"/>`+
-      `<path class="gm-borehole-plan-trace" ${common} stroke="${xml(cfg.color)}" stroke-width="${width}"/>`;
+    if(![width,...dashValues].every(Number.isFinite))return '';
+    return `<path class="gm-borehole-plan-trace" ${common} stroke="${xml(cfg.color)}" stroke-width="${width}"/>`;
   }
   api.boreholePlan={isLayer,plan,leaflet,svg,lineStyle};
 })(typeof window!=='undefined'?window:globalThis);

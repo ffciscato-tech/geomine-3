@@ -258,8 +258,6 @@ function mount(){
  workspace.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files')){e.preventDefault();workspace.classList.add('gm-lic-dragover');}});
  workspace.addEventListener('dragleave',e=>{if(!workspace.contains(e.relatedTarget))workspace.classList.remove('gm-lic-dragover');});
  workspace.addEventListener('drop',e=>{workspace.classList.remove('gm-lic-dragover');if(!e.dataTransfer?.files.length)return;e.preventDefault();e.stopPropagation();void importFile(e.dataTransfer.files[0]);});
- const tab=document.createElement('button');tab.type='button';tab.className='a3-view-tab';tab.dataset.view='licenses';tab.textContent='Licenças';tab.title='Gestão de licenças ambientais';tab.onclick=open;
- const layout=$('a3ViewTabs')?.querySelector('[data-view="layout"]');if(layout)layout.after(tab);
  render();
 }
 function installCommand(){

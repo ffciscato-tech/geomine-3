@@ -237,10 +237,8 @@ function install(){
   alias(stats,'analises','Estatísticas');
   const calculator=alias(take('analises','Calculadora'),'janela','Calculadora');
   const ruler=alias(take('analises','Régua'),'janela','Régua');
-  /* MODELAGEM: o modelo geológico entra ao lado das funções que a aba já tinha. Os comandos da
-     Geologia repetidos aqui chamam os mesmos botões e não mudam o destino dos originais. */
   const model=(id,nome,tab,desc,aliases=[])=>({ic:'blocos',nome,desc,commandId:'modelagem:'+id,aliases,_catalogCanonical:true,sourceIds:[],act:()=>GeoMineModeling.open(tab)});
-  const fromGeo=(id,name,nome)=>{const src=source('geologia',name);return {ic:src.ic,nome:nome||src.nome,desc:src.desc,commandId:'modelagem:'+id,aliases:[...(src.aliases||[])],_catalogCanonical:true,sourceIds:[],act:btn=>src.act(btn)};};
+  const fromGeo=(id,name)=>take('geologia',name,{commandId:'modelagem:'+id});
   replace('analises',[
     group('Banco de furos',[fromGeo('furos-csv','Furos · CSV'),fromGeo('furos-surpac','Furos · String Surpac'),fromGeo('log','Log Sondagem'),
       model('compositos','Compósitos','comp','Regulariza as análises dos furos em amostras de mesmo comprimento',['Compositagem','Composite'])]),
@@ -254,6 +252,8 @@ function install(){
       model('recursos','Tonelagem e teor','res','Tonelagem, teor e metal por teor de corte e classe',['Recursos minerais','Curva tonelagem teor','Teor de corte'])]),
     group('Medição',['Medir Distância','Medir Área'].map(n=>take('analises',n)).concat([calculator,ruler]))
   ]);
+  const movedFromGeo=new Set(layouts.get('analises').flatMap(g=>g.it.flatMap(c=>c.sourceIds)));
+  replace('geologia',layouts.get('geologia').map(g=>group(g.label,g.it.filter(c=>!c.sourceIds.some(id=>movedFromGeo.has(id))))));
   // Planejadas: uma ocorrência, no domínio próprio, mantendo o aviso "em breve".
   const geo=layouts.get('geotecnia').flatMap(g=>g.it);
   const dams=original('barragens').map(g=>group(g.label,g.it.filter(c=>{

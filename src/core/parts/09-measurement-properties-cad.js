@@ -1294,6 +1294,69 @@ function lpBindPtPreview(root){
     }
   });
 }
+function vectorDisclosure(title){
+  const details=document.createElement('details'),summary=document.createElement('summary');
+  details.className='gm-vector-disclosure';summary.textContent=title;details.append(summary);
+  return details;
+}
+
+function compactVectorEditor(box,layer){
+  const row=box.querySelector('.cls');
+  if(!row)return;
+  row.classList.add('open','gm-vector-single');
+  const body=row.querySelector('.cls-b');
+  const preview=document.createElement('div');
+  preview.className='gm-vector-preview';
+  preview.innerHTML='<span>Amostra</span><span class="gm-vector-sample" aria-hidden="true"></span>';
+  body.prepend(preview);
+  const sample=preview.lastElementChild;
+  const pointPreview=row.querySelector('.ce-prev');
+  if(pointPreview){
+    const oldContainer=pointPreview.parentElement;
+    sample.append(pointPreview);oldContainer.remove();
+  }
+  const groups=[];
+  for(const [gallery,control,title] of [['.ptgal','.ce-shape','Símbolo'],['.dsgal','.ce-dash','Traço']]){
+    const grid=row.querySelector(gallery),sel=row.querySelector(control);
+    if(!grid||!sel)continue;
+    const details=vectorDisclosure(title);
+    const value=document.createElement('span');
+    details.firstChild.append(value);
+    if(sel.previousElementSibling?.matches('label.field'))sel.previousElementSibling.remove();
+    grid.before(details);details.append(grid);
+    groups.push({value,sel});
+  }
+  const palette=row.querySelector('.ce-pal').parentElement;
+  palette.hidden=true;
+  for(const button of row.querySelectorAll('.ce-color-pick')){
+    button.setAttribute('aria-expanded','false');
+    button.addEventListener('click',()=>{
+      const open=palette.hidden||row.dataset.colorTarget!==button.dataset.target;
+      palette.hidden=!open;
+      for(const b of row.querySelectorAll('.ce-color-pick'))b.setAttribute('aria-expanded',String(open&&b===button));
+      if(open)button.parentElement.parentElement.after(palette);
+    });
+  }
+  palette.addEventListener('click',e=>{
+    if(!e.target.closest('.ce-sw'))return;
+    palette.hidden=true;
+    const button=row.querySelector('.ce-color-pick[aria-expanded="true"]');
+    if(button){button.setAttribute('aria-expanded','false');button.focus({preventScroll:true});}
+  });
+  if(layer.gtype==='line'){
+    const stroke=row.querySelector('.ce-stroke');
+    stroke.previousElementSibling.textContent='Cor da linha';
+    row.querySelector('.ce-color').parentElement.hidden=true;
+  }
+  function update(){
+    for(const {value,sel} of groups)value.textContent=sel.selectedOptions[0]?.textContent||'';
+    if(pointPreview)return;
+    const style=rowStyleValues(row,layer);
+    sample.innerHTML=layer.gtype==='line'?dsAmostraSVG(style.dash,style.stroke,style.weight):swatchHTML(layer,style);
+  }
+  row.addEventListener('input',update);row.addEventListener('change',update);update();
+}
+
 function renderLpClasses(rows=null){
   const L=lpLayer; if(!L) return; const s=L.sym;
   const box=document.getElementById('lpClasses'); let html='';
@@ -1316,12 +1379,14 @@ function renderLpClasses(rows=null){
       rows.forEach(({c,i,count})=>{html+=clsEditor(i,c,GeoMineNumberFormat.category(L,c),count,L);});
     }else html+='<div class="hint">Nenhuma classe com feições que atendam ao filtro.</div>';
   } else if(s.mode==='single'){
-    html+='<label class="field">Símbolo único</label>';
     html+=clsEditor(0,{color:s.color,stroke:s.stroke,hatch:s.hatch,weight:s.weight,fill:s.fill,dash:s.dash},L.name,null,L);
   } else {
     html+='<div class="hint"><button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Gerar classes" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>Escolha o campo e toque em "Gerar / regerar classes".</span></button></div>';
   }
   box.innerHTML=html;
+  if(s.mode==='single')compactVectorEditor(box,L);
+  const arrow=box.querySelector('#lpArrowEnd')?.closest('.card');
+  if(arrow){const details=vectorDisclosure('Setas da linha');details.append(arrow);box.append(details);}
   box.querySelectorAll('.cls-h').forEach(h=>h.onclick=()=>h.parentElement.classList.toggle('open'));
   clsBindEditors(box,()=>lpLayer);
   box.querySelectorAll('.ceye').forEach(ey=>ey.addEventListener('click',e=>{
@@ -1444,6 +1509,8 @@ function openLayerProps(L){
   lpFillLabels(L);
   lpFillFilter(L);
   const holes=window.GeoMineGeology?.boreholeProperties?.isLayer(L)===true;
+  document.getElementById('lpGeometryType').textContent=holes?'Furos de sonda':({point:'Camada de pontos',line:'Camada de linhas',polygon:'Camada de polígonos'})[L.gtype]||'Camada vetorial';
+  document.getElementById('lpPointAdvanced').hidden=L.gtype!=='point';
   lpTab(holes?'holes':'sym');
   document.getElementById('lpModal').classList.add('on');
 }
@@ -1950,7 +2017,7 @@ function refreshClassInputs(L){
   const box=document.getElementById('lpClasses');
   const open=new Set([...box.querySelectorAll('.cls.open')].map(el=>el.dataset.i));
   renderLpClasses();
-  for(const row of box.querySelectorAll('.cls'))if(open.has(row.dataset.i))row.querySelector('.cls-h').click();
+  for(const row of box.querySelectorAll('.cls'))if(open.has(row.dataset.i)&&!row.classList.contains('open'))row.querySelector('.cls-h').click();
 }
 function applyLayerStyleInput(el,L,forceOpacity=false){
   if(!L||!canEditLayer(L,false))return;

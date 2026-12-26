@@ -337,7 +337,7 @@ async function surpacImportaSuperficie(dtm,str){
   const nFechadas=malhas.reduce((s,m)=>s+(m.facesFechadas||0),0)+sol.filter(m=>m.dobrada).reduce((s,m)=>s+m.faces,0);
   if(!sup.length)
     throw new Error('o arquivo traz só sólido fechado ('+surpacNum(nFechadas)+' triângulos), que não é uma superfície de terreno. '+
-      'Use Geologia ▸ Superfícies / Sólidos Surpac.');
+      'Use Modelagem ▸ Superfícies / Sólidos Surpac.');
   const crs=CRS_LABELS[S.workCRS]||S.workCRS;
   let feitas=0, locais=0;
   for(const m of sup){
@@ -363,7 +363,7 @@ async function surpacImportaSuperficie(dtm,str){
   }
   if(nFechadas){
     try{ cmdLog('Surpac '+dtm.name+': '+surpacNum(nFechadas)+' triângulo(s) de sólido fechado ficaram de fora — '+
-      'sólido não é superfície de terreno; use Geologia ▸ Superfícies / Sólidos Surpac.','avisa'); }catch(e){}
+      'sólido não é superfície de terreno; use Modelagem ▸ Superfícies / Sólidos Surpac.','avisa'); }catch(e){}
   }
   for(const a of P.warnings){ try{ cmdLog('Surpac '+dtm.name+': '+a,'info'); }catch(e){} }
   return {feitas, locais};

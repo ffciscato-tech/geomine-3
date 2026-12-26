@@ -310,7 +310,7 @@ function properties(L){
  const card=document.getElementById('lpClassificationCard'),dim=isLayer(L),modal=document.getElementById('lpModal');
  document.getElementById('gmDimLayerStyle')?.remove();
  modal.classList.toggle('gm-cad-dimensions',dim);
- const title=dim?'Propriedades da cota':'Classificação por atributo';
+ const title=dim?'Propriedades da cota':'Símbolo e classes';
  card.querySelector('.gmp-t').textContent=title;card.setAttribute('aria-label',title);
  syncPlacement(L,L&&labelCfg(L).place);
  if(!dim)return;

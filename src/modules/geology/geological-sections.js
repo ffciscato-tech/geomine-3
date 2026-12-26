@@ -92,6 +92,7 @@
     q.projectSources=Array.isArray(q.projectSources)?[...new Set(q.projectSources.map(String))]:[];
     if(q.geologyBase==null||q.geologyBase==='')q.geologyBase=null;
     q.roles=q.roles&&typeof q.roles==='object'?q.roles:{};
+    if(!Array.isArray(q.excludedCampaigns))q.excludedCampaigns=[];
     if(q.snap==null)q.snap=false;
     if(q.useField==null)q.useField=true;
     q.fieldRadius=Math.max(1,+q.fieldRadius||300);
@@ -163,6 +164,24 @@
       q.roles[String(L.id)]=canonical;return canonical;
     }
     return saved||canonical;
+  }
+  function isCampaign(layer){
+    if(!layer||!['point','line'].includes(layer.gtype))return false;
+    return !!(api.boreholeProperties?.isLayer(layer)||layer._geology?.importedBoreholes||
+      layer.features?.[0]?.boreholeTrace||['sondagem','spt'].includes(layer._geology?.kind)||
+      /SONDAGEM|SONDAGENS|FUROS?|BOREHOLE|DRILLHOLE|COLLAR/.test(norm(layer.name)));
+  }
+  function visibleCampaigns(){
+    return (S.layers||[]).filter(l=>isCampaign(l)&&l.visible!==false&&!treeGroupHidden(l));
+  }
+  function includeVisibleCampaigns(q){
+    const ids=new Set(q.layerIds);
+    for(const layer of visibleCampaigns()){
+      const id=String(layer.id);
+      if(q.excludedCampaigns?.includes(id)||(q.roles[id]&&q.roles[id]!=='hole'))continue;
+      ids.add(id);q.roles[id]='hole';
+    }
+    q.layerIds=Array.from(ids);
   }
   function sectionEvents(result){return ['contacts','faults','fractures','veins','shearzones']
     .flatMap(key=>result[key]||[]).filter(event=>event.extentType!=='mapped-surface');}
@@ -1139,15 +1158,26 @@
 
   function generate(){
     if(S.tool===TOOL&&!finishDraw())return null;
-    const q=readForm(),line=q.line&&q.line.length>1?q.line:lineFromWgs(q.lineWgs);
+    const q=readForm();
     invalidateResult();
-    if(!line||line.length<2){notify('Trace a linha A–B ou escolha uma linha existente');return null;}
-    if(!metricSectionCRS()){notify('A seção exige um CRS de trabalho projetado em metros; escolha uma projeção métrica antes de gerar.');return null;}
+    q.result=calculateSection(q,notify);
+    if(q.result){presentResult(q.result);notify('Seção geológica gerada');}
+    return q.result;
+  }
+  function presentResult(result){
+    drawSection(result);renderLineStyles(result);renderResultSummary(result);
+    const actions=document.getElementById('gsecActions');if(actions)actions.hidden=false;
+  }
+  function calculateSection(q,report){
+    const line=q.line&&q.line.length>1?q.line:lineFromWgs(q.lineWgs);
+    if(!line||line.length<2){report('Trace a linha A–B ou escolha uma linha existente');return null;}
+    if(!metricSectionCRS()){report('A seção exige um CRS de trabalho projetado em metros; escolha uma projeção métrica antes de gerar.');return null;}
+    includeVisibleCampaigns(q);
     const raster=(S.rasters||[]).find(r=>String(r.id)===String(q.rasterId)),
       selected=q.layerIds.map(id=>S.layers.find(L=>String(L.id)===String(id))).filter(L=>L&&!isMeshLayer(L)),
       holes=selected.filter(L=>layerRole(L,q)==='hole');
-    if((!raster||!raster.d)&&!q.meshIds.length&&!holes.length&&!q.rasterProfiles.length){notify('Escolha uma superfície/MDT, um raster adicional ou uma malha 3D, ou selecione sondagens com cotas próprias');return null;}
-    const met=lineMetrics(line);if(!met.total){notify('A linha da seção não possui extensão');return null;}
+    if((!raster||!raster.d)&&!q.meshIds.length&&!holes.length&&!q.rasterProfiles.length){report('Escolha uma superfície/MDT, um raster adicional ou uma malha 3D, ou selecione sondagens com cotas próprias');return null;}
+    const met=lineMetrics(line);if(!met.total){report('A linha da seção não possui extensão');return null;}
     const terrain=raster&&raster.d?raster:null,step=Math.max(.25,q.step||Math.max(.5,Math.min(terrain&&+terrain.d.cs||5,met.total/300))),
       cuts=meshSections(q.meshIds,line),meshZ=cuts.flatMap(m=>[...m.polylines.map(p=>p.points),...(m.fillPolygons||[])].flatMap(points=>points.map(v=>v[1]))),
       profile=sectionProfile(line,terrain,step),
@@ -1162,12 +1192,12 @@
     holes.forEach(L=>holeResults.push(...holeObjects(L,line,met,profile,q.corridor,terrain,holeWarnings)));
     const holeZ=holeResults.flatMap(h=>h.trace.map(p=>p.z).filter(Number.isFinite)),ownZ=meshZ.concat(holeZ,rasterProfiles.flatMap(p=>p.z.filter(Number.isFinite)));
     if(!hasTerrain&&!ownZ.length){
-      notify([...holeWarnings,...rasterProfiles.map(p=>p.sourceName+': '+p.warning),...cuts.flatMap(m=>m.warnings.map(w=>m.name+': '+w))].join(' · ')||
+      report([...holeWarnings,...rasterProfiles.map(p=>p.sourceName+': '+p.warning),...cuts.flatMap(m=>m.warnings.map(w=>m.name+': '+w))].join(' · ')||
         (q.meshIds.length?'O eixo não atravessa as malhas selecionadas.':holes.length?'Nenhuma sondagem com cota e profundidade válidas no corredor da seção.':'O eixo A–B não encontra cotas válidas no MDT'));return null;
     }
     const geologyBase=q.geologyBase==null?null:projectZ(q.geologyBase),minTerrain=profile.series[0].z.filter(Number.isFinite).reduce((a,b)=>Math.min(a,b),Infinity);
     if(geologyBase!==null&&(!Number.isFinite(geologyBase)||(hasTerrain?geologyBase>=minTerrain:ownZ.every(z=>z<=geologyBase)))){
-      notify(hasTerrain?'A cota inferior da geologia deve ser um número em metros abaixo da menor cota do terreno ('+minTerrain.toFixed(2)+' m).':'Informe uma cota inferior válida, abaixo do corte das malhas ou sondagens.');return null;
+      report(hasTerrain?'A cota inferior da geologia deve ser um número em metros abaixo da menor cota do terreno ('+minTerrain.toFixed(2)+' m).':'Informe uma cota inferior válida, abaixo do corte das malhas ou sondagens.');return null;
     }
     const polygons=selected.filter(L=>layerRole(L,q)==='lithology'&&L.gtype==='polygon'),
       lines=selected.filter(L=>L.gtype==='line'&&['contact','fault','fracture','vein','shearzone'].includes(layerRole(L,q))),
@@ -1189,16 +1219,11 @@
     const fieldMarks=[...observationObjects(observations,line,met,profile,q.corridor,'observation'),
       ...observationObjects(structures,line,met,profile,q.corridor,'attitude')];
     const projects=projectProfiles(q.projectSources,line,met,step,terrain);
-    q.line=line.map(p=>p.slice(0,3));q.result={name:q.name,line:q.line,profile,met,rasterId:terrain?terrain.id:null,
+    q.line=line.map(p=>p.slice(0,3));return {name:q.name,line:q.line,profile,met,rasterId:terrain?terrain.id:null,
       rasterName:terrain?terrain.name:'Sem MDT',hasTerrain,step:profile.actualStep,corridor:q.corridor,ve:q.ve,runs:hasTerrain?poly.runs:[],contacts,faults,fractures,veins,shearzones,holes:holeResults,holeWarnings,
       rasterProfiles,lineStyles:copy(q.lineStyles),terrainWarning:q.rasterId&&!terrain?'MDT selecionado indisponível (ID: '+q.rasterId+'); nenhuma outra fonte foi usada como terreno.':'',
       projects,meshSections:cuts,geologyBase,fieldMarks,field:{enabled:q.useField,radius:q.fieldRadius,depth:q.fieldDepth,records:fieldRecords.length,
         interpreted:events.filter(event=>event.interpretation).length},generatedAt:new Date().toISOString()};
-    drawSection(q.result);
-    renderLineStyles(q.result);
-    renderResultSummary(q.result);
-    const actions=document.getElementById('gsecActions');if(actions)actions.hidden=false;
-    notify('Seção geológica gerada');return q.result;
   }
 
   function sectionLines(result){
@@ -1234,8 +1259,29 @@
       dash:row.querySelector('.gsec-line-dash').value,visible:row.querySelector('.gsec-line-visible').checked},descriptor.fallback);
     q.result.lineStyles=copy(q.lineStyles);drawSection(q.result);renderResultSummary(q.result);
   }
-  function drawSection(result){
-    const cv=document.getElementById('gsecCanvas');if(!cv||!cv.getContext)return;
+  function sectionMargins(holes,length){
+    const positions=[];
+    let first=length,last=0;
+    for(const hole of holes){
+      const entry=hole.trace.find(p=>Number.isFinite(p.station));
+      if(!entry)continue;
+      positions.push(entry.station);
+      for(const p of hole.trace){
+        if(!Number.isFinite(p.station))continue;
+        first=Math.min(first,p.station);last=Math.max(last,p.station);
+      }
+    }
+    if(!positions.length)return {left:0,right:0};
+    positions.sort((a,b)=>a-b);
+    // Bocas na mesma estaca compartilham uma posição ao medir o espaçamento local.
+    const distinct=positions.filter((v,i)=>i===0||v-positions[i-1]>1e-6);
+    const n=distinct.length;
+    const leftGap=n>1?(distinct[1]-distinct[0])/2:length*.05;
+    const rightGap=n>1?(distinct[n-1]-distinct[n-2])/2:length*.05;
+    return {left:Math.max(0,leftGap-first),right:Math.max(0,rightGap-(length-last))};
+  }
+  function drawSection(result,cv=document.getElementById('gsecCanvas')){
+    if(!cv||!cv.getContext)return;
     const projects=result.projects||[],meshes=result.meshSections||[],ctx=cv.getContext('2d'),W=1100,mL=72,mR=24,mT=42,dist=result.profile.dist,
       topo=result.profile.series[0].z,valid=topo.filter(Number.isFinite),extra=[],
       lines=sectionLines(result),styles=new Map(lines.map(row=>[row.key,row.style])),legend=lines.filter(row=>row.style.visible),
@@ -1256,18 +1302,20 @@
     const fixedBase=Number.isFinite(result.geologyBase);
     zMin=fixedBase?result.geologyBase:zMin-Math.max(5,zr*.08);
     zMax+=Math.max(3,zr*.04);zr=Math.max(1,zMax-zMin);
-    const plotH=clamp(zr*(W-mL-mR)/(result.met.total||1),250,760),
-      H=Math.ceil(mT+plotH+mB),xScale=Math.min((W-mL-mR)/(result.met.total||1),plotH/zr),
-      yScale=xScale,plotW=result.met.total*xScale;
+    const margins=sectionMargins(result.holes,result.met.total),
+      span=result.met.total+margins.left+margins.right,
+      plotH=clamp(zr*(W-mL-mR)/(span||1),250,760),
+      H=Math.ceil(mT+plotH+mB),xScale=Math.min((W-mL-mR)/(span||1),plotH/zr),
+      yScale=xScale,plotW=span*xScale;
     // A cota escolhida é exatamente o eixo X. Se a altura mínima precisar
     // de espaço extra, acrescentá-lo no topo, nunca abaixo daquela base.
     // A altura máxima reduz AMBOS os eixos: a seção continua em escala 1:1.
     if(fixedBase)zMax=zMin+plotH/yScale;else zMin=zMax-plotH/yScale;
     zr=zMax-zMin;
-    result.renderGeometry={xScale,yScale,ve:yScale/xScale,plotW,plotH,zMin,zMax,
+    result.renderGeometry={xScale,yScale,ve:yScale/xScale,plotW,plotH,zMin,zMax,margins,
       clippedBelowBase:fixedBase&&extra.some(z=>z<zMin)};
     cv.width=W;cv.height=H;cv.style.aspectRatio=W+' / '+H;cv.style.display='block';
-    const X=s=>mL+s*xScale,Y=z=>mT+(zMax-z)*yScale,axisY=mT+plotH;
+    const X=s=>mL+(s+margins.left)*xScale,Y=z=>mT+(zMax-z)*yScale,axisY=mT+plotH;
     ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
     ctx.strokeStyle='#dce3ea';ctx.lineWidth=1;ctx.font='12px Signika,Arial,sans-serif';ctx.fillStyle='#52677a';
     const tickZ=Math.pow(10,Math.floor(Math.log10(zr/5||1))),zStep=[1,2,5,10].map(v=>v*tickZ).find(v=>zr/v<=8)||tickZ*10;
@@ -1344,7 +1392,9 @@
       });
       const p=h.trace[0];if(p&&Number.isFinite(p.z)){ctx.fillStyle='#fff';ctx.strokeStyle=h.color||'#6d28d9';ctx.lineWidth=2;
         if(!p.md){ctx.beginPath();ctx.arc(X(p.station),Y(p.z),4,0,Math.PI*2);ctx.fill();ctx.stroke();}
-        ctx.fillStyle='#3b2b55';ctx.fillText(h.label+(h.collarOnly?' · boca sem trajetória':p.md?' · trecho no corredor':''),X(p.station)+6,Y(p.z)-5);}
+        const text=h.label+(h.collarOnly?' · boca sem trajetória':p.md?' · trecho no corredor':'');
+        ctx.save();ctx.fillStyle='#3b2b55';const right=X(p.station)+6+ctx.measureText(text).width>mL+plotW;
+        ctx.textAlign=right?'right':'left';ctx.fillText(text,X(p.station)+(right?-6:6),Y(p.z)-5);ctx.restore();}
     });
     const interpreted=(p,kind)=>{
       const isFault=kind==='fault',color=isFault?'#c62828':(p.color||({vein:'#9b5ba6',fracture:'#506579',shearzone:'#da6a3a'}[kind]||'#9a5b1b')),
@@ -1393,7 +1443,7 @@
     ctx.fillStyle='#17293b';ctx.font='700 14px Signika,Arial,sans-serif';ctx.fillText(result.name||'Seção A–B',mL,mT-18);
     const ownSources=[meshes.length?'malhas 3D':'',result.holes.length?'sondagens com cotas próprias':'',(result.rasterProfiles||[]).length?'rasters adicionais':''].filter(Boolean).join(', ');
     ctx.font='12px Signika,Arial,sans-serif';ctx.fillStyle='#52677a';ctx.fillText((valid.length?'MDT: '+result.rasterName:'Sem terreno · '+ownSources)+' · corredor '+result.corridor+' m · mesma escala horizontal e vertical'+(result.field&&result.field.enabled?' · campo: '+result.field.interpreted+' projeção(ões)':''),mL+180,mT-18,W-mL-mR-180);
-    ctx.fillStyle='#17293b';ctx.font='700 15px Signika,Arial,sans-serif';ctx.fillText('A',mL-4,axisY+43);ctx.fillText('B',mL+plotW-6,axisY+43);
+    ctx.fillStyle='#17293b';ctx.font='700 15px Signika,Arial,sans-serif';ctx.fillText('A',X(0)-4,axisY+43);ctx.fillText('B',X(result.met.total)-6,axisY+43);
     ctx.strokeStyle='#17293b';ctx.lineWidth=1.5;ctx.strokeRect(mL,mT,plotW,plotH);
     legend.forEach((item,i)=>{const y=axisY+63+i*22;ctx.strokeStyle=item.style.color;ctx.lineWidth=item.style.width;ctx.setLineDash(lineDashes(item.style));ctx.beginPath();ctx.moveTo(mL,y);ctx.lineTo(mL+26,y);ctx.stroke();ctx.setLineDash([]);ctx.fillStyle='#17293b';ctx.font='12px Signika,Arial,sans-serif';ctx.fillText(item.name+(item.status||''),mL+35,y+4,W-mL-mR-35);});
   }
@@ -1424,32 +1474,78 @@
   function wgsFromLine(line){
     return (line||[]).map(p=>{try{const q=toWGS(S.workCRS,p[0],p[1]);return [q[1],q[0]];}catch(e){return null;}}).filter(Boolean);
   }
-  function clearCursorLine(){
+  let collarMarker=null;
+  function clearCollar(){
+    if(collarMarker)collarMarker.remove();
+    collarMarker=null;
+  }
+  function nearestCollar(e){
+    const ll=e.latlng,ev=e.originalEvent;
+    const touch=ev?.pointerType==='touch'||ev?.changedTouches?.length||ev?.sourceCapabilities?.firesTouchEvents;
+    const radius=touch?22:SNAP_PX,cursor=map.project(ll),bounds=map.getBounds().pad(.1);
+    let distance=radius*radius,hit=null;
+    const q=S.geology.section;
+    for(const layer of S.layers){
+      if(!['point','line'].includes(layer.gtype)||layer.visible===false||treeGroupHidden(layer))continue;
+      if(!isCampaign(layer)&&!(q.layerIds.includes(String(layer.id))&&q.roles[String(layer.id)]==='hole'))continue;
+      const cache=snapCacheOf(layer);
+      for(const ref of cache.refs){
+        const coords=ref.sourceRing;
+        // Uma trajetória em linha começa na boca. Uma feição multiponto pode reunir várias bocas.
+        const count=layer.gtype==='point'?coords.length:Math.min(coords.length,1);
+        for(let i=0;i<count;i++){
+          const lat=ref.ll[i*2],lng=ref.ll[i*2+1];
+          if(!Number.isFinite(lat)||!Number.isFinite(lng)||!bounds.contains([lat,lng]))continue;
+          const pos=map.project([lat,lng]),d=(pos.x-cursor.x)**2+(pos.y-cursor.y)**2;
+          if(d>distance||(hit&&d===distance)||!featureVisibleSafe(layer,ref.f))continue;
+          const xy=reprojectPoint(layer,coords[i]);if(!xy)continue;
+          const label=holeProp(layer,ref.f,'ID_FURO',['ID_FURO','ID_SPT','FURO','HOLEID'])??labelOf(layer,ref.f);
+          hit={ll:L2.latLng(lat,lng),xy:xy.slice(0,2),label:String(label),layer};distance=d;
+        }
+      }
+    }
+    return hit;
+  }
+  function indicateCollar(hit){
+    if(!hit){clearCollar();return;}
+    const label='Boca · '+hit.label;
+    if(!collarMarker){
+      collarMarker=L2.circleMarker(hit.ll,{pane:'alagis_desenho',interactive:false,radius:9,weight:2.5,
+        color:'#137c8b',fill:false,className:'gsec-collar-snap'}).addTo(map);
+      collarMarker.bindTooltip(esc(label),{permanent:true,interactive:false,direction:'top',className:'gsec-map-label',offset:[0,-8]});
+    }else{
+      if(!collarMarker.getLatLng().equals(hit.ll))collarMarker.setLatLng(hit.ll);
+      if(collarMarker.getTooltip().getContent()!==esc(label))collarMarker.setTooltipContent(esc(label));
+    }
+  }
+  function clearCursorLine(keepCollar=false){
+    if(keepCollar!==true)clearCollar();
     if(cursorLine&&previewLayer)previewLayer.removeLayer(cursorLine);
     cursorLine=null;
   }
-  function sectionLatLng(e,flash=false){
+  function sectionTarget(e,flash=false){
     let ll=e&&e.latlng;
     if(!ll||!Number.isFinite(ll.lat)||!Number.isFinite(ll.lng))return null;
-    // O corte pode começar/terminar em QUALQUER lugar, independente da
-    // camada ativa. O ímã global só é usado por escolha explícita da seção.
-    try{if(state().snap&&S.snapOn&&typeof snapLatLng==='function'){
-      const sn=snapLatLng(ll,null,{flash});if(sn&&sn.latlng)ll=sn.latlng;
-    }}catch(x){}
-    return ll;
+    const hit=nearestCollar(e);
+    indicateCollar(hit);
+    if(hit)return hit;
+    if(S.geology.section.snap&&S.snapOn){
+      const sn=snapLatLng(ll,null,{flash});if(sn?.snapped)ll=sn.latlng;
+    }
+    return {ll};
   }
   function onMapMove(e){
     if(S.tool!==TOOL){clearCursorLine();return;}
-    const q=state(),last=q.lineWgs[q.lineWgs.length-1],ll=sectionLatLng(e);
-    if(!last||!ll||!previewLayer){clearCursorLine();return;}
-    const points=[last,[ll.lat,ll.lng]];
+    const last=S.geology.section.lineWgs.at(-1),target=sectionTarget(e);
+    if(!last||!target||!previewLayer)return;
+    const points=[last,target.ll];
     if(cursorLine)cursorLine.setLatLngs(points);
     else cursorLine=L2.polyline(points,{pane:'alagis_desenho',interactive:false,
       color:'#7c3aed',weight:3,dashArray:'4 6',className:'gsec-rubberband'}).addTo(previewLayer);
   }
-  function redrawPreview(){
+  function redrawPreview(keepCollar=false){
     const q=state();
-    clearCursorLine();
+    clearCursorLine(keepCollar);
     try{if(previewLayer)previewLayer.clearLayers();else if(map&&typeof L2!=='undefined')previewLayer=L2.layerGroup().addTo(map);}catch(e){return;}
     const txt=document.getElementById('gsecLineInfo');
     if(txt){const m=lineMetrics(lineFromWgs(q.lineWgs));txt.textContent=q.lineWgs.length>1
@@ -1468,11 +1564,11 @@
     bindMap();
     const q=readForm();q.id=null;q.name=uniqueSectionName(q.name);q.lineWgs=[];q.line=null;invalidateResult();syncForm();renderSaved();redrawPreview();
     try{setTool(TOOL);map.getContainer().classList.add('drawing');}catch(e){S.tool=TOOL;}
-    notify('Marque A e B em qualquer posição do mapa. Use “Concluir A–B” quando terminar.');
+    notify('Aproxime o cursor da boca de um furo para encaixar ou marque um ponto livre. Use “Concluir A–B” ao terminar.');
   }
   function finishDraw(){
     const q=state();if(q.lineWgs.length<2){notify('Marque pelo menos os pontos A e B');return;}
-    q.line=lineFromWgs(q.lineWgs);
+    if(q.line?.length!==q.lineWgs.length)q.line=lineFromWgs(q.lineWgs);
     const layer=saveCurrent({automatic:true});if(!layer)return null;
     try{setTool('select');}catch(e){S.tool='select';}
     notify('Linha concluída e disponível nas camadas: '+layer.name);redrawPreview();return layer;
@@ -1491,11 +1587,16 @@
   }
   function onMapClick(e){
     if(!S||S.tool!==TOOL)return;
-    const ll=sectionLatLng(e,true);if(!ll)return;
+    const target=sectionTarget(e,true);if(!target)return;
+    const ll=target.ll;
     const q=state(),last=q.lineWgs[q.lineWgs.length-1];
     if(last&&Math.abs(last[0]-ll.lat)<1e-10&&Math.abs(last[1]-ll.lng)<1e-10)return;
-    q.line=null;invalidateResult();
-    q.lineWgs.push([ll.lat,ll.lng]);redrawPreview();
+    const xy=target.xy||lineFromWgs([[ll.lat,ll.lng]])[0];
+    if(!xy)return;
+    if(q.line?.length!==q.lineWgs.length)q.line=lineFromWgs(q.lineWgs);
+    if(target.layer)selectCollarCampaign(q,target.layer);
+    q.line.push(xy);q.lineWgs.push([ll.lat,ll.lng]);invalidateResult();redrawPreview(!!target.layer);
+    if(target.layer)indicateCollar(target);
   }
   function bindMap(){
     if(typeof map==='undefined'||!map||boundMap===map)return;
@@ -1542,18 +1643,29 @@
     const box=document.getElementById('gsecLayers');if(!box)return;const q=state();
     const layers=(S.layers||[]).filter(L=>['point','line','polygon'].includes(L.gtype)&&!isSectionLayer(L)&&!isMeshLayer(L));
     if(!q.layerSelectionSet&&layers.length){q.layerIds=layers.filter(likelyGeological).map(L=>String(L.id));q.layerSelectionSet=true;}
+    includeVisibleCampaigns(q);
     box.innerHTML=layers.length?layers.map(L=>{
       const id=String(L.id),role=layerRole(L,q),checked=q.layerIds.includes(id)?' checked':'';
       return '<div class="gsec-layer-row"><label><input type="checkbox" data-layer="'+esc(id)+'"'+checked+'><span class="gsec-swatch" style="background:'+esc(L.color||'#8393a0')+'"></span><span title="'+esc(L.name)+'">'+esc(L.name)+'</span></label><select data-role="'+esc(id)+'" aria-label="Papel geológico de '+esc(L.name)+'">'+
         '<option value="lithology"'+(role==='lithology'?' selected':'')+'>Unidades/litologia</option><option value="contact"'+(role==='contact'?' selected':'')+'>Contatos</option><option value="fault"'+(role==='fault'?' selected':'')+'>Falhas</option><option value="fracture"'+(role==='fracture'?' selected':'')+'>Fraturas</option><option value="vein"'+(role==='vein'?' selected':'')+'>Veios</option><option value="shearzone"'+(role==='shearzone'?' selected':'')+'>Zona de cisalhamento</option><option value="structure"'+(role==='structure'?' selected':'')+'>Atitude planar de campo</option><option value="observation"'+(role==='observation'?' selected':'')+'>Afloramento/observação</option><option value="hole"'+(role==='hole'?' selected':'')+'>Sondagens/furos</option><option value="ignore"'+(role==='ignore'?' selected':'')+'>Ignorar na seção</option></select></div>';
     }).join(''):'<div class="hint">Importe camadas geológicas para projetá-las na seção.</div>';
   }
+  function selectCollarCampaign(q,layer){
+    const id=String(layer.id);
+    if(!q.layerIds.includes(id))q.layerIds.push(id);
+    q.excludedCampaigns=q.excludedCampaigns.filter(key=>key!==id);
+    q.roles[id]='hole';q.layerSelectionSet=true;
+    const row=Array.from(document.querySelectorAll('#gsecLayers input[data-layer]')).find(el=>el.dataset.layer===id);
+    if(row){
+      row.checked=true;
+      row.closest('.gsec-layer-row').querySelector('select').value='hole';
+    }
+  }
   function includeBoreholeLayer(layerOrId){
     const isObject=typeof layerOrId==='object'&&layerOrId,
       L=isObject?((S.layers||[]).includes(layerOrId)?layerOrId:null):(S.layers||[]).find(layer=>String(layer.id)===String(layerOrId));
     if(!L||!['point','line'].includes(L.gtype)||roleForLayer(L)!=='hole'||isSectionLayer(L))return false;
-    const q=readForm(),key=String(L.id);
-    q.layerIds=[...new Set([...q.layerIds,key])];q.roles[key]='hole';q.layerSelectionSet=true;
+    selectCollarCampaign(readForm(),L);
     invalidateResult();renderLayerChoices();return true;
   }
   function renderSources(){
@@ -1609,7 +1721,7 @@
       ...(Object.keys(q.lineStyles).length?{LIN_EST:JSON.stringify(q.lineStyles)}:{}),
       ...(q.geologyBase!=null?{GEO_BASE:projectZ(q.geologyBase)}:{}),
       CORREDOR:+q.corridor||0,EXAG_V:1,PASSO_M:q.step||null,MDT_ID:q.rasterId==null?'':String(q.rasterId),
-      CAMADAS:(q.layerIds||[]).join(','),SEL_CAM:q.layerSelectionSet?1:0,PAPEIS:JSON.stringify(q.roles||{}),CAMPO_USO:q.useField?1:0,
+      FUROS_EXCL:JSON.stringify(q.excludedCampaigns||[]),CAMADAS:(q.layerIds||[]).join(','),SEL_CAM:q.layerSelectionSet?1:0,PAPEIS:JSON.stringify(q.roles||{}),CAMPO_USO:q.useField?1:0,
       RAIO_CAM:+q.fieldRadius||300,PROF_INT:+q.fieldDepth||150};
   }
   function sectionFields(){return [
@@ -1619,7 +1731,7 @@
     {name:'GEO_BASE',type:'N',length:18,decimal:3},
     {name:'GEOSEC_ID',type:'C',length:32},{name:'NOME',type:'C',length:80},{name:'CORREDOR',type:'N',length:12,decimal:2},
     {name:'EXAG_V',type:'N',length:8,decimal:2},{name:'PASSO_M',type:'N',length:12,decimal:2},{name:'MDT_ID',type:'C',length:24},
-    {name:'CAMADAS',type:'C',length:254},{name:'SEL_CAM',type:'N',length:1,decimal:0},{name:'PAPEIS',type:'C',length:254},{name:'CAMPO_USO',type:'N',length:1,decimal:0},
+    {name:'FUROS_EXCL',type:'C',length:254},{name:'CAMADAS',type:'C',length:254},{name:'SEL_CAM',type:'N',length:1,decimal:0},{name:'PAPEIS',type:'C',length:254},{name:'CAMPO_USO',type:'N',length:1,decimal:0},
     {name:'RAIO_CAM',type:'N',length:12,decimal:2},{name:'PROF_INT',type:'N',length:12,decimal:2}
   ];}
   function isSectionLayer(L){return !!(L&&L.gtype==='line'&&(L.features||[]).some(f=>f.props&&f.props.GEOSEC_ID));}
@@ -1659,6 +1771,11 @@
       feat.props={...(found.feature.props||{}),...props};
       for(const key of ['PROJ_SEC','MESH_SEC','GEO_BASE','RAST_PERF','LIN_EST'])if(!(key in props))delete feat.props[key];
       L.features[found.index]={...found.feature,...feat};
+      if(!q.result&&found.feature.geologicalSectionPlot){
+        const keys=sectionFields().map(f=>f.name);
+        if(keys.some(key=>feat.props[key]!==found.feature.props?.[key])||JSON.stringify(feat.geom)!==JSON.stringify(found.feature.geom))
+          delete L.features[found.index].geologicalSectionPlot;
+      }
       const known=new Set((L.fields||[]).map(f=>f.name));L.fields=[...(L.fields||[]),...sectionFields().filter(f=>!known.has(f.name))];
       if(L.features.length===1&&L.name==='Seção geológica — '+found.name)L.name='Seção geológica — '+q.name;
       try{drawLayer(L);}catch(e){}
@@ -1672,17 +1789,15 @@
     }
     if(!L)return null;
     q.id=props.GEOSEC_ID;q.line=line;q.lineWgs=wgsFromLine(line);
+    if(q.result)savePlot(L.features[found?found.index:0],q);
     /* O índice em memória também é contrato de persistência. Atualize-o
        mesmo quando o painel ainda não existe (abertura de projeto/testes). */
     savedSections();
     try{refreshUI();}catch(e){}renderSaved();syncForm();redrawPreview();
     if(!options.automatic)notify('Seção salva no projeto como camada vetorial');return L;
   }
-  function loadSaved(id){
-    if(S.tool===TOOL)try{setTool('select');}catch(e){S.tool='select';}
-    if(!id){clearLine();const q=state();q.name='A–B';syncForm();return;}
-    const x=savedSections().find(v=>v.id===String(id));if(!x)return;
-    const p=x.feature.props||{},q=state();q.id=x.id;q.name=p.NOME||x.name;q.corridor=Math.max(0,finite(p.CORREDOR)??100);q.ve=1;q.step=+p.PASSO_M||null;q.rasterId=p.MDT_ID||null;
+  function savedConfig(x){
+    const p=x.feature.props||{},q={};q.id=x.id;q.name=p.NOME||x.name;q.corridor=Math.max(0,finite(p.CORREDOR)??100);q.ve=1;q.step=+p.PASSO_M||null;q.rasterId=p.MDT_ID||null;
     q.projectSources=String(p.PROJ_SEC||'').split(',').filter(Boolean);
     try{const ids=JSON.parse(p.MESH_SEC||'[]');q.meshIds=Array.isArray(ids)?ids.map(String):[];}catch(e){q.meshIds=[];}
     try{q.rasterProfiles=rasterEntries(JSON.parse(p.RAST_PERF||'[]'));}catch(e){q.rasterProfiles=[];}
@@ -1692,7 +1807,23 @@
     q.useField=p.CAMPO_USO==null?true:+p.CAMPO_USO!==0;q.fieldRadius=+p.RAIO_CAM||300;q.fieldDepth=+p.PROF_INT||150;
     q.layerIds=String(p.CAMADAS||'').split(',').filter(Boolean);q.layerSelectionSet=p.SEL_CAM==null?Object.prototype.hasOwnProperty.call(p,'CAMADAS'):+p.SEL_CAM!==0;
     try{q.roles=JSON.parse(p.PAPEIS||'{}')||{};}catch(e){q.roles={};}
-    q.line=featureParts(x.L,x.feature)[0]||[];q.lineWgs=wgsFromLine(q.line);invalidateResult();renderSources();renderLayerChoices();syncForm();redrawPreview();notify('Seção '+q.name+' carregada');
+    q.excludedCampaigns=[];
+    if(p.FUROS_EXCL!=null){
+      try{const keys=JSON.parse(p.FUROS_EXCL);if(Array.isArray(keys))q.excludedCampaigns=keys.map(String);}catch(e){}
+    }else if(q.layerSelectionSet&&S.layers.some(l=>isCampaign(l)&&q.layerIds.includes(String(l.id)))){
+      q.excludedCampaigns=S.layers.filter(l=>isCampaign(l)&&!q.layerIds.includes(String(l.id))).map(l=>String(l.id));
+    }
+    q.line=featureParts(x.L,x.feature)[0]||[];q.lineWgs=wgsFromLine(q.line);
+    if(!q.layerSelectionSet)q.layerIds=(S.layers||[]).filter(likelyGeological).map(l=>String(l.id));
+    includeVisibleCampaigns(q);return q;
+  }
+  function loadSaved(id){
+    if(S.tool===TOOL)try{setTool('select');}catch(e){S.tool='select';}
+    if(!id){clearLine();const q=state();q.name='A–B';q.excludedCampaigns=[];
+      for(const layer of visibleCampaigns())q.roles[String(layer.id)]='hole';
+      renderLayerChoices();syncForm();return;}
+    const x=savedSections().find(v=>v.id===String(id));if(!x)return;
+    const q=Object.assign(state(),savedConfig(x));invalidateResult();renderSources();renderLayerChoices();syncForm();redrawPreview();notify('Seção '+q.name+' carregada');
   }
   function exportPNG(){
     const cv=document.getElementById('gsecCanvas'),q=state();if(!cv||cv.style.display==='none'){notify('Gere a seção primeiro');return;}
@@ -1725,11 +1856,11 @@
     '<div class="gsec-intro">Crie um corte de superfícies e sólidos 3D ou do MDT e represente unidades, contatos, falhas, fraturas, veios, zonas de cisalhamento e sondagens. Polígonos de cisalhamento mostram somente a extensão mapeada na superfície.</div>'+
     '<label class="field" for="gsecSaved">Seções salvas no projeto</label><div class="gsec-inline"><select id="gsecSaved"><option value="">— nova seção —</option></select><button class="mini" id="gsecNew">Nova</button></div>'+
     '<label class="field" for="gsecName">Nome</label><input id="gsecName" value="A–B" maxlength="80">'+
-    '<div class="gsec-card"><b>1. Linha da seção</b><div class="hint">Marque A e B livremente no mapa, inclusive sobre as camadas. Não é necessário usar vértices existentes. Você também pode incluir pontos intermediários. Ao concluir, uma camada própria é criada no grupo Geologia. Cada novo traçado mantém os anteriores; “Limpar” cancela o traçado atual sem apagar camadas já criadas.</div><div class="gsec-actions"><button class="tbtn" id="gsecDraw">✏ Traçar no mapa</button><button class="mini" id="gsecFinish">✓ Concluir A–B</button><button class="mini" id="gsecClear">× Limpar</button></div><label class="gsec-check"><input type="checkbox" id="gsecSnap"><span>Usar encaixe em vértices/linhas (ímã do mapa ligado)</span></label><div class="gsec-inline"><select id="gsecLineLayer"><option value="">— linha existente —</option></select><button class="mini" id="gsecUseLine">Usar linha</button></div><div class="hint" id="gsecLineInfo">Nenhuma linha traçada.</div></div>'+
+    '<div class="gsec-card"><b>1. Linha da seção</b><div class="hint"><strong id="gsecCollarStatus">Encaixe nas bocas dos furos ativo</strong><br>Toque ou clique perto da boca para fixar A, B ou um vértice intermediário no furo. Fora das bocas, o ponto é livre.</div><div class="gsec-actions"><button class="tbtn" id="gsecDraw">✏ Traçar no mapa</button><button class="mini" id="gsecFinish">✓ Concluir A–B</button><button class="mini" id="gsecClear">× Limpar</button></div><label class="gsec-check"><input type="checkbox" id="gsecSnap"><span>Encaixar também em outros vértices e linhas (ímã do mapa)</span></label><div class="gsec-inline"><select id="gsecLineLayer"><option value="">— linha existente —</option></select><button class="mini" id="gsecUseLine">Usar linha</button></div><div class="hint" id="gsecLineInfo">Nenhuma linha traçada.</div></div>'+
     '<div class="gsec-card"><b>2. Rasters e geometria</b><label class="field" for="gsecRaster">Terreno de referência / MDT</label><select id="gsecRaster"><option value="">— escolha o MDT —</option></select><div class="gsec-grid2"><div><label class="field">Corredor total (m)</label><input type="number" id="gsecCorridor" value="100" min="0" step="10"></div><div><label class="field">Passo máximo (m)</label><input type="number" id="gsecStep" min="0.25" step="0.25" placeholder="automático"></div></div><div class="hint">A seção usa a mesma escala horizontal e vertical. O terreno ancora a geologia e as profundidades; ocultar sua linha não muda essa referência.</div><label class="field">Rasters adicionais — marque quantos precisar</label><div id="gsecRasterProfiles" class="gsec-layers"></div><div class="hint">Escolha o papel e a unidade de cada fonte. Cotas e profundidades devem estar em metros e na mesma referência altimétrica do terreno. Profundidade deve ser positiva e será subtraída do MDT. Ortofotos RGB não contêm cotas. Os rasters geram linhas, sem inferir volumes geológicos; lacunas amostradas permanecem vazias.</div></div>'+
     '<div class="gsec-card"><b>Projetos de cava sobre o terreno</b><div class="hint">Selecione um ou mais projetos. O MDT acima continua sendo o terreno; cotas do projeto em metros. A cava é representada por linhas sobre os domínios geológicos. Em cavas vetoriais, o perfil liga os cruzamentos dos bancos/taludes ao longo do eixo, dentro dos limites disponíveis; não cria uma superfície 3D. Linhas genéricas permanecem como interseções.</div><div id="gsecProjects" class="gsec-layers"></div></div>'+
     '<div class="gsec-card"><b>Superfícies e sólidos 3D (Surpac)</b><div class="hint">Selecione as malhas para calcular suas interseções com o eixo. Sólidos fechados mostram a área atravessada pelo corte; superfícies abertas aparecem como linhas. O MDT é opcional quando uma malha está selecionada.</div><button class="mini" id="gsecImportMeshes">Importar / gerenciar DTM + STR</button><div id="gsecMeshes" class="gsec-layers"></div></div>'+
-    '<div class="gsec-card"><b>3. Camadas geológicas</b><div class="hint">Marque a camada e confirme seu papel. Sondagens com cotas próprias podem gerar seção sem MDT; trajetórias importadas conservam os desvios e a profundidade medida (MD). Atitudes planares precisam de direção, mergulho e convenção confirmada (strike RHR ou direção do mergulho). Lineação/caimento não é usada como plano.</div><label class="field" for="gsecGeologyBase">Cota inferior da geologia / eixo X (m)</label><input type="text" inputmode="decimal" id="gsecGeologyBase" placeholder="vazio: base automática do eixo X"><div class="hint">Os domínios são preenchidos até o eixo X. Informe uma cota abaixo do terreno para fixar essa base. O preenchimento é gráfico; não indica espessura medida nem comprova continuidade em profundidade.</div><div id="gsecLayers" class="gsec-layers"></div></div>'+
+    '<div class="gsec-card"><b>3. Camadas geológicas</b><div class="hint">As campanhas de sondagem visíveis entram automaticamente. Marque ou desmarque as camadas para ajustar a seção. Sondagens com cotas próprias podem gerar seção sem MDT; trajetórias importadas conservam os desvios e a profundidade medida (MD). Atitudes planares precisam de direção, mergulho e convenção confirmada (strike RHR ou direção do mergulho). Lineação/caimento não é usada como plano.</div><label class="field" for="gsecGeologyBase">Cota inferior da geologia / eixo X (m)</label><input type="text" inputmode="decimal" id="gsecGeologyBase" placeholder="vazio: base automática do eixo X"><div class="hint">Os domínios são preenchidos até o eixo X. Informe uma cota abaixo do terreno para fixar essa base. O preenchimento é gráfico; não indica espessura medida nem comprova continuidade em profundidade.</div><div id="gsecLayers" class="gsec-layers"></div></div>'+
     '<div class="gsec-card gsec-field-card"><b>4. Interpretação pelo mapeamento de campo</b><label class="gsec-check"><input type="checkbox" id="gsecUseField" checked><span>Projetar limites com atitudes de campo compatíveis</span></label><div class="gsec-grid2"><div><label class="field" for="gsecFieldRadius">Raio máximo da atitude (m)</label><input type="number" id="gsecFieldRadius" min="1" step="10" value="300"></div><div><label class="field" for="gsecFieldDepth">Profundidade da interpretação (m)</label><input type="number" id="gsecFieldDepth" min="1" step="10" value="150"></div></div><div class="hint">Falhas, fraturas e veios usam atitude própria, do mesmo tipo ou indicada por ID_ATITUDE. Acamamento próximo não define automaticamente seu mergulho. Projeções tracejadas guardam fonte/distância/confiança; marcas sem atitude permanecem superficiais.</div></div>'+
     '<button class="tbtn gsec-generate" id="gsecGenerate">Gerar seção geológica interpretativa</button><div class="gsec-card" id="gsecStyleBox" hidden><b>Editar linhas da seção</b><div class="hint">Nome, visibilidade, cor, espessura e traçado atualizam a seção e o PNG imediatamente. Não alteram as camadas de origem. Use “Salvar no projeto” para guardar estas opções na seção e depois salve o arquivo do projeto.</div><div id="gsecStyleList"></div></div><canvas id="gsecCanvas" width="1100" height="420"></canvas><div class="hout" id="gsecOut">Nenhuma seção gerada.</div><div class="gsec-actions" id="gsecActions" hidden><button class="tbtn" id="gsecSave">💾 Salvar no projeto</button><button class="mini" id="gsecPNG">⤓ PNG</button><button class="mini" id="gsecFieldCSV">⤓ Fontes e confiança (CSV)</button></div>'+
     '</div></div>';}
@@ -1740,10 +1871,18 @@
   }
   function bindPanel(sec){
     const on=(id,evt,fn)=>{const e=document.getElementById(id);if(e)e.addEventListener(evt,fn);};
-    on('gsecDraw','click',beginDraw);on('gsecFinish','click',finishDraw);on('gsecClear','click',clearLine);on('gsecUseLine','click',useExistingLine);on('gsecGenerate','click',generate);on('gsecSave','click',saveCurrent);on('gsecPNG','click',exportPNG);on('gsecFieldCSV','click',exportFieldCSV);
+    on('gsecDraw','click',beginDraw);on('gsecFinish','click',finishDraw);on('gsecClear','click',clearLine);on('gsecUseLine','click',useExistingLine);on('gsecGenerate','click',generateAndShow);on('gsecSave','click',saveCurrent);on('gsecPNG','click',exportPNG);on('gsecFieldCSV','click',exportFieldCSV);
     on('gsecSaved','change',e=>loadSaved(e.target.value));on('gsecNew','click',()=>loadSaved(''));
     on('gsecProjects','change',readForm);
-    on('gsecLayers','change',()=>{readForm();invalidateResult();});
+    on('gsecLayers','change',e=>{
+      const q=readForm(),id=e.target.dataset.layer;
+      if(id&&isCampaign(S.layers.find(layer=>String(layer.id)===id))){
+        const excluded=new Set(q.excludedCampaigns);
+        if(e.target.checked)excluded.delete(id);else excluded.add(id);
+        q.excludedCampaigns=Array.from(excluded);
+      }
+      invalidateResult();
+    });
     on('gsecMeshes','change',()=>{readForm();invalidateResult();});
     on('gsecRaster','change',()=>{readForm().terrainChoiceSet=true;renderSources();invalidateResult();});
     on('gsecRasterProfiles','change',()=>{readForm();invalidateResult();});
@@ -1759,7 +1898,7 @@
     if(!state().result)invalidateResult();
     const sec=ensurePanel();if(!sec)return;bindMap();renderSources();renderLayerChoices();renderSaved();syncForm();redrawPreview();
   }
-  function openSection(button){
+  function openSection(button,afterOpen){
     const sec=ensurePanel();if(!sec){notify('Painel de Geologia indisponível');return;}
     try{switchView('geo');}catch(e){}
     setTimeout(()=>{
@@ -1769,10 +1908,11 @@
       const anchor=button||[...document.querySelectorAll('#ribbon .rbtn')].find(b=>b.textContent.includes('Seção Geológica'))||document.getElementById('ribbon');
       if(anchor&&typeof ribbonOpen==='function')ribbonOpen(sec,anchor,'Seções geológicas');
       else sec.scrollIntoView({block:'start',behavior:'smooth'});
+      if(typeof afterOpen==='function')afterOpen();
     },0);
   }
   function snapshot(){
-    const q=state();return {version:2,activeId:q.id||null,section:{name:q.name,rasterId:q.rasterId,corridor:q.corridor,ve:q.ve,step:q.step,layerIds:q.layerIds.slice(),layerSelectionSet:!!q.layerSelectionSet,roles:{...q.roles},
+    const q=state();return {version:2,activeId:q.id||null,section:{name:q.name,rasterId:q.rasterId,corridor:q.corridor,ve:q.ve,step:q.step,layerIds:q.layerIds.slice(),layerSelectionSet:!!q.layerSelectionSet,excludedCampaigns:q.excludedCampaigns.slice(),roles:{...q.roles},
       ...(q.projectSources.length?{projectSources:q.projectSources.slice()}:{}),
       ...(q.meshIds.length?{meshIds:q.meshIds.slice()}:{}),
       ...(q.rasterProfiles.length?{rasterProfiles:copy(q.rasterProfiles)}:{}),
@@ -1783,6 +1923,7 @@
   }
   function restore(data){
     if(!data||!data.section)return false;const q=state(),d=data.section;q.id=data.activeId||null;q.name=d.name||'A–B';q.rasterId=d.rasterId??null;q.corridor=Math.max(0,finite(d.corridor)??100);q.ve=1;q.step=+d.step||null;q.layerIds=Array.isArray(d.layerIds)?d.layerIds.map(String):[];q.roles=d.roles&&typeof d.roles==='object'?{...d.roles}:{};
+    q.excludedCampaigns=Array.isArray(d.excludedCampaigns)?d.excludedCampaigns.map(String):[];
     q.layerSelectionSet=d.layerSelectionSet==null?Array.isArray(d.layerIds):!!d.layerSelectionSet;
     q.projectSources=Array.isArray(d.projectSources)?d.projectSources.map(String):[];
     q.meshIds=Array.isArray(d.meshIds)?d.meshIds.map(String):[];
@@ -1792,13 +1933,202 @@
     const saved=q.id&&savedSections().find(x=>x.id===String(q.id));q.line=saved?(featureParts(saved.L,saved.feature)[0]||null):null;q.lineWgs=q.line?wgsFromLine(q.line):[];
     invalidateResult();if(document.getElementById(PANEL_ID))refresh();return true;
   }
-  function init(){ensurePanel();bindMap();}
+  const viewEl=id=>document.getElementById(id);
+  let viewerOwner=null, temporaryPlot=null, pendingView=0, lastDisplay=null;
 
-  const sectionTest={lineMetrics,closestOnLine,segmentIntersection,pointInRings,roleForLayer,
+  function plotCaption(name,length,count){
+    return name+' · '+formatLength(length)+' · '+count+(count===1?' furo':' furos');
+  }
+  function emptyProfileNote(result){
+    if(result.holes.length)return '';
+    return result.holeWarnings.join(' ')||'Nenhum furo foi projetado. Confira as camadas de sondagem e o corredor de '+formatLength(result.corridor)+'.';
+  }
+  function savePlot(feature,q){
+    const cv=viewEl('gsecCanvas');
+    if(!q.result||!cv||cv.style.display==='none')return;
+    if(q.result.name!==q.name){q.result.name=q.name;drawSection(q.result);}
+    const png=cv.toDataURL('image/png');
+    if(!png.startsWith('data:image/png;base64,'))return;
+    feature.geologicalSectionPlot={png,plotVersion:2,length:q.result.met.total,holes:q.result.holes.length,emptyNote:emptyProfileNote(q.result)};
+  }
+  function generateAndShow(){
+    const result=generate();
+    if(!result)return;
+    const q=state(),existing=savedSections().find(x=>x.id===q.id);
+    const layer=existing?.L.locked?null:saveCurrent({automatic:true});
+    viewerOwner=S.geology;
+    if(layer){
+      temporaryPlot=null;
+      S.geology.sectionViewId=q.id;
+      window.GeoMineSessionAutosave?.markDirty?.('Seção geológica gerada');
+    }else{
+      temporaryPlot={result,q};
+      lastDisplay=null;
+    }
+    if(typeof ribbonClose==='function')ribbonClose();
+    switchView('sections');
+  }
+
+  function fitSectionWorkspace(){
+    const w=viewEl('gmSectionWorkspace');if(w.hidden)return;
+    const box=viewEl('main').getBoundingClientRect(),tabs=viewEl('a3ViewTabs').getBoundingClientRect();
+    const narrow=box.width<760;
+    if(w.dataset.narrow!==String(narrow)){
+      w.dataset.narrow=String(narrow);w.classList.toggle('gsec-narrow',narrow);
+      viewEl('gsecViewInfo').hidden=narrow;viewEl('gsecViewPanel').setAttribute('aria-expanded',String(!narrow));
+    }
+    const top=Math.max(0,Math.ceil(tabs.bottom-box.top));
+    let bottom=0;
+    for(const el of [viewEl('cmdBox'),document.querySelector('.readout')]){
+      const r=el?.getBoundingClientRect();
+      if(r?.height&&r.right>box.left&&r.left<box.right&&r.top>=box.top&&r.top<box.bottom)
+        bottom=Math.max(bottom,Math.ceil(box.bottom-r.top));
+    }
+    w.style.top=top+'px';w.style.bottom=bottom+'px';
+  }
+
+  function renderSectionTabs(strip,choices,id){
+    const old=new Map(Array.from(strip.children,b=>[b.dataset.id,b]));
+    let selected=null;
+    choices.forEach(([key,name],i)=>{
+      let button=old.get(key);old.delete(key);
+      if(!button){
+        button=document.createElement('button');button.type='button';button.className='gmg-secao-tab';
+        button.dataset.id=key;button.setAttribute('role','tab');button.setAttribute('aria-controls','gsecViewContent');
+        button.id='gsec-tab-'+encodeURIComponent(key);button.append(document.createElement('span'));
+      }
+      if(strip.children[i]!==button)strip.insertBefore(button,strip.children[i]||null);
+      if(button.firstChild.textContent!==name)button.firstChild.textContent=name;
+      button.title=name;const active=key===id;
+      button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;
+      if(active)selected=button;
+    });
+    old.forEach(button=>button.remove());
+    const panel=viewEl('gsecViewContent');
+    if(selected){
+      panel.setAttribute('aria-labelledby',selected.id);
+      const a=selected.getBoundingClientRect(),b=strip.getBoundingClientRect();
+      if(a.left<b.left)strip.scrollLeft+=a.left-b.left;
+      else if(a.right>b.right)strip.scrollLeft+=a.right-b.right;
+    }else panel.removeAttribute('aria-labelledby');
+  }
+  function sectionFacts(values){
+    for(const el of viewEl('gsecViewInfo').querySelectorAll('[data-section-field]')){
+      el.textContent=values[el.dataset.sectionField]??'—';
+    }
+  }
+
+  function showSectionWorkspace(force=false){
+    if(S._view!=='sections')return;
+    if(typeof RIB!=='undefined'&&RIB.sec===viewEl(PANEL_ID))ribbonClose();
+    fitSectionWorkspace();
+    const q=state(),items=savedSections();
+    if(viewerOwner!==S.geology){viewerOwner=S.geology;temporaryPlot=null;lastDisplay=null;}
+    const current=items.find(x=>x.id===S.geology.sectionViewId)||items.find(x=>x.id===q.id)||items[0];
+    const list=viewEl('gsecViewTabs'),image=viewEl('gsecViewImage'),canvas=viewEl('gsecViewCanvas'),
+      sheet=viewEl('gsecViewSheet'),status=viewEl('gsecViewStatus'),edit=viewEl('gsecViewEdit');
+    const choices=items.map(x=>[x.id,x.name]);
+    if(temporaryPlot)choices.unshift(['',temporaryPlot.result.name+' (prévia)']);
+    renderSectionTabs(list,choices,temporaryPlot?'':current?.id||'');
+    edit.disabled=!current&&!temporaryPlot;
+    const plot=current?.feature.geologicalSectionPlot;
+    const displayed=temporaryPlot?.result||current?.feature||null;
+    if(!force&&lastDisplay?.feature===displayed&&lastDisplay.plot===plot&&lastDisplay.name===current?.name)return;
+    lastDisplay={feature:displayed,plot,name:current?.name};
+    image.hidden=true;image.removeAttribute('src');canvas.hidden=true;sheet.hidden=true;status.hidden=false;
+    viewEl('gsecViewPNG').disabled=true;
+    sectionFacts({});
+    if(!temporaryPlot&&!current){status.textContent='Nenhuma seção neste projeto. Use Nova seção para traçar o eixo no mapa.';return;}
+    const name=temporaryPlot?.result.name||current.name;
+    const config=temporaryPlot?.q,props=current?.feature.props||{};
+    const rasterId=config?config.rasterId:props.MDT_ID;
+    const raster=(S.rasters||[]).find(r=>String(r.id)===String(rasterId));
+    const corridor=finite(config?config.corridor:props.CORREDOR);
+    const facts={name,corridor:corridor===null?null:formatLength(corridor),terrain:raster?.name||(rasterId?'Indisponível':'Sem MDT')};
+    sectionFacts(facts);
+    let caption,note=plot?.emptyNote||'',recovered=null;
+    // Projetos antigos podem conter só a imagem do terreno e uma lista de campanhas vazia.
+    // Reuse o eixo existente e preserve o perfil original se sua fonte estiver indisponível.
+    if(!temporaryPlot&&plot&&(!rasterId||raster?.d)){
+      const emptyLegacy=plot.holes===0&&props.FUROS_EXCL==null&&visibleCampaigns().length;
+      const oldFrame=plot.holes>0&&plot.plotVersion!==2;
+      if(emptyLegacy||oldFrame){
+        const cfg=savedConfig(current),available=cfg.layerIds.every(id=>S.layers.some(l=>String(l.id)===id))&&
+          cfg.rasterProfiles.every(p=>S.rasters.some(r=>String(r.id)===p.id&&r.d))&&
+          cfg.meshIds.every(id=>meshSources().some(m=>String(m.id)===id))&&
+          cfg.projectSources.every(key=>projectSourceOptions().some(p=>p.key===key));
+        const candidate=(emptyLegacy||available)?calculateSection(cfg,()=>{}):null;
+        if(candidate&&(!rasterId||candidate.hasTerrain)){
+          if(candidate.holes.length&&(emptyLegacy||candidate.holes.length===plot.holes))recovered=candidate;
+          else if(emptyLegacy)note=emptyProfileNote(candidate);
+        }
+      }
+    }
+    if(!temporaryPlot&&!recovered&&plot&&typeof plot.png==='string'&&plot.png.startsWith('data:image/png;base64,')){
+      image.src=plot.png;image.alt='Perfil da seção '+name;image.hidden=false;
+      facts.length=formatLength(plot.length);facts.holes=plot.holes;
+      caption=plotCaption(name,plot.length,plot.holes);
+    }else{
+      let detail='';
+      const result=temporaryPlot?.result||recovered||calculateSection(savedConfig(current),msg=>{detail=msg;});
+      if(!result){status.textContent=name+' · '+(detail||'Dados insuficientes para desenhar a seção.');return;}
+      note=emptyProfileNote(result);drawSection(result,canvas);canvas.hidden=false;canvas.setAttribute('aria-label','Perfil da seção '+name);
+      facts.length=formatLength(result.met.total);facts.holes=result.holes.length;
+      caption=plotCaption(name,result.met.total,result.holes.length);
+      if(temporaryPlot)caption+=' · Prévia sem gravação na camada';
+    }
+    sectionFacts(facts);sheet.hidden=false;status.hidden=!note;status.textContent=note;viewEl('gsecViewCaption').textContent=caption;
+    viewEl('gsecViewPNG').disabled=false;
+  }
+
+  function queueSectionView(){
+    if(S._view!=='sections'||pendingView)return;
+    pendingView=requestAnimationFrame(()=>{pendingView=0;showSectionWorkspace();});
+  }
+  function bindSectionWorkspace(){
+    const list=viewEl('gsecViewTabs');if(!list)return;
+    const active=()=>list.querySelector('[aria-selected="true"]');
+    list.onclick=e=>{
+      const tab=e.target.closest('[role="tab"]');if(!tab||tab===active())return;
+      temporaryPlot=null;S.geology.sectionViewId=tab.dataset.id;showSectionWorkspace(true);
+    };
+    list.addEventListener('keydown',e=>{
+      const buttons=Array.from(list.children),i=buttons.indexOf(e.target);
+      if(i<0||e.altKey||e.ctrlKey||e.metaKey)return;
+      const n=buttons.length,idx={ArrowRight:(i+1)%n,ArrowLeft:(i+n-1)%n,Home:0,End:n-1}[e.key];
+      if(idx==null)return;
+      e.preventDefault();e.stopPropagation();buttons[idx].focus({preventScroll:true});buttons[idx].click();
+    });
+    const panel=viewEl('gsecViewPanel'),info=viewEl('gsecViewInfo');
+    panel.onclick=()=>{info.hidden=!info.hidden;panel.setAttribute('aria-expanded',String(!info.hidden));};
+    viewEl('gsecViewNew').onclick=()=>openSection(null,()=>loadSaved(''));
+    viewEl('gsecViewEdit').onclick=()=>{
+      const id=active()?.dataset.id;openSection(null,()=>{
+        if(!id)return;
+        loadSaved(id);renderSaved();
+        const cfg=state();
+        cfg.result=calculateSection(cfg,()=>{});
+        if(cfg.result)presentResult(cfg.result);
+      });
+    };
+    viewEl('gsecViewPNG').onclick=async()=>{
+      const image=viewEl('gsecViewImage'),canvas=viewEl('gsecViewCanvas');
+      let blob;
+      if(!image.hidden)blob=await (await fetch(image.src)).blob();
+      else if(!canvas.hidden)blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+      if(blob)await download(blob,'secao_geologica_'+(active()?.textContent||'AB').replace(/[^a-zA-Z0-9_-]+/g,'_')+'.png');
+    };
+    const ro=new ResizeObserver(fitSectionWorkspace);
+    for(const el of [viewEl('main'),viewEl('a3ViewTabs'),viewEl('cmdBox'),document.querySelector('.readout')])if(el)ro.observe(el);
+  }
+
+  function init(){ensurePanel();bindMap();bindSectionWorkspace();}
+
+  const sectionTest={sectionMargins,lineMetrics,closestOnLine,segmentIntersection,pointInRings,roleForLayer,
     apparentDip,structuralRecords,nearestStructure,projectFieldEvent,compatibleStructure,mappedPolygonExtents,holeObjects,holeIntervals,projectHoleTrace,metricSectionCRS,
     validHoleRows,lithologyColor,tracePointAtDepth,traceSliceByDepth,importedHoleTrace,drawSection,
     projectSourceOptions,projectProfiles,projectCrossings,projectRasterSample,projectVectorParts,meshSections};
-  Object.assign(api,{openSection,refresh,generate,saveCurrent,includeBoreholeLayer,exportFieldCSV,sectionMapClick:onMapClick,sectionEndPreview:clearCursorLine,sectionSnapshot:snapshot,sectionRestore:restore,
+  Object.assign(api,{openSection,showSectionWorkspace,queueSectionView,refresh,generate,saveCurrent,includeBoreholeLayer,exportFieldCSV,sectionMapClick:onMapClick,sectionEndPreview:clearCursorLine,sectionSnapshot:snapshot,sectionRestore:restore,
     __test:sectionTest,__sectionTest:sectionTest});
   /* Em execução normal o workspace é o dono do snapshot global de Geologia
      (inclui esta seção e futuros domínios). Mantém fallbacks apenas para o

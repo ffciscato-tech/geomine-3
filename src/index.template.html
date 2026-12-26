@@ -3397,11 +3397,43 @@ Valores de PARTIDA — calibrar com ensaios do material real.</i></div>
         <button class="a3-view-tab" data-view="cava2">Cava</button>
         <button class="a3-view-tab" data-view="v3d">Visão 3D</button>
         <button class="a3-view-tab" data-view="layout">Layout</button>
+        <button type="button" class="a3-view-tab" data-view="sections" aria-controls="gmSectionWorkspace">Seções</button>
         <button type="button" class="a3-view-tab" id="stairsHomeTab" data-view="escada" aria-controls="stairsWorkspace">HIDRO</button>
         <span class="a3-open-project" id="a3OpenProjectName" title="Nenhum projeto aberto">Nenhum projeto aberto</span>
         <button class="a3-view-tab a3-view-plus" id="a3ViewPlus" title="Outras áreas de trabalho">＋</button>
       </div>
       <div id="map"></div>
+      <section id="gmSectionWorkspace" hidden aria-label="Seções geológicas">
+        <header class="gmg-top">
+          <button type="button" class="tbtn" id="gsecViewPanel" aria-controls="gsecViewInfo" aria-expanded="true" aria-label="Mostrar ou recolher propriedades" title="Mostrar ou recolher propriedades">☰</button>
+          <strong>Seções geológicas</strong>
+          <button type="button" class="tbtn" id="gsecViewPNG">Baixar perfil (PNG)</button>
+          <button type="button" class="tbtn" id="gsecViewEdit">Editar seção</button>
+        </header>
+        <div class="gmg-secoes-bar">
+          <div id="gsecViewTabs" role="tablist" aria-label="Seções geológicas do projeto"></div>
+          <button type="button" class="tbtn" id="gsecViewNew" title="Nova seção" aria-label="Nova seção">＋ Seção</button>
+        </div>
+        <div class="gmg-body" id="gsecViewContent" role="tabpanel" aria-label="Perfil geológico">
+          <aside class="gmg-side" id="gsecViewInfo" aria-label="Propriedades da seção">
+            <section class="gm-work-card gm-panel-card">
+              <div class="gm-card-heading"><span class="gm-card-step">1</span><b>Eixo da seção</b></div>
+              <dl><dt>Nome</dt><dd data-section-field="name"></dd><dt>Extensão</dt><dd data-section-field="length"></dd><dt>Largura do corredor</dt><dd data-section-field="corridor"></dd></dl>
+            </section>
+            <section class="gm-work-card gm-panel-card">
+              <div class="gm-card-heading"><span class="gm-card-step">2</span><b>Perfil geológico</b></div>
+              <dl><dt>Furos no perfil</dt><dd data-section-field="holes"></dd><dt>MDT</dt><dd data-section-field="terrain"></dd></dl>
+            </section>
+          </aside>
+          <div class="gsec-view-stage">
+            <p id="gsecViewStatus" role="status"></p>
+            <figure id="gsecViewSheet" hidden>
+              <img id="gsecViewImage" hidden alt=""><canvas id="gsecViewCanvas" hidden></canvas>
+              <figcaption id="gsecViewCaption"></figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
       <section id="stairsWorkspace" hidden aria-label="HIDRO · Escadas hidráulicas"></section>
       <section id="cava2Workspace" aria-label="Área 2D — cava e pilha"></section>
       <div id="a3Compass" aria-hidden="true">
@@ -4393,26 +4425,23 @@ DWG precisa ser convertido para DXF antes (formato fechado da Autodesk).</div>
 <div id="lpModal" class="modal-bg">
   <div class="modal gmp">
     <div class="modal-h">
-      <b id="lpName">Camada</b>
+      <div class="gm-vector-title"><b id="lpName">Camada</b><small id="lpGeometryType"></small></div>
       <div style="flex:1"></div>
-      <button type="button" class="gmp-i" data-gmp-info="lpLeitura" aria-controls="lpLeitura" aria-expanded="false" aria-label="Dados do arquivo da camada" title="Dados do arquivo da camada">i</button>
+      <button type="button" class="gmp-i" data-gmp-info="lpLeitura" aria-controls="lpLeitura" aria-expanded="false" aria-label="Nome e dados da camada" title="Nome e dados da camada">i</button>
       <button class="tbtn gmp-x" id="lpClose" aria-label="Fechar" title="Fechar">×</button>
     </div>
     <div class="gmp-info" id="lpDados">
+      <div class="gmp-leitura" id="lpLeitura" hidden>
       <div class="gmp-row">
         <label for="lpRename" title="Usado na legenda da plotagem. Nomes longos de shapefile poluem a legenda — encurte aqui.">Nome</label>
         <input type="text" id="lpRename" maxlength="60" placeholder="nome curto p/ a legenda">
         <button class="tbtn" id="lpRenameBtn">Renomear</button>
       </div>
-      <div class="gmp-leitura" id="lpLeitura" hidden>
         <span class="tag" id="lpMeta"></span>
         <div class="lp-info" id="lpInfo"></div>
       </div>
     </div>
     <div class="modal-b">
-      <!-- Ações que dependem da seleção ou do tipo da camada (continuar desenho,
-           restaurar estilo, sondagens): ficam visíveis, fora do painel do i. -->
-      <div class="gmp-acoes" id="lpAcoes"></div>
       <div class="lptabs" role="group" aria-label="Seção">
         <button class="tbtn" id="lpHoleTab" data-lpt="holes" hidden>Sondagens</button>
         <button class="tbtn on" data-lpt="sym">Simbologia</button>
@@ -4421,40 +4450,16 @@ DWG precisa ser convertido para DXF antes (formato fechado da Autodesk).</div>
       </div>
 
       <div class="lp-pane" id="lpPaneBoreholes" style="display:none"></div>
-      <div class="lp-pane" id="lpPaneSym"><div id="lpFichaBarragem" hidden></div>
-      <div class="gmp-sec"><div class="gmp-c">
-        <div class="gmp-row gm-style-row">
-          <label for="lpOpacity">Opacidade geral</label>
-          <input class="gm-style-range" id="lpOpacity" type="range" min="0" max="1" step="0.01" value="1">
-          <span id="lpOpacityV" class="gmp-val">100%</span>
-        </div>
-        <button type="button" class="tbtn" id="lpUniformOpacity">Aplicar esta opacidade a todas as feições</button>
-        <div id="lpEstiloGeral" hidden></div>
-      </div></div>
+      <div class="lp-pane" id="lpPaneSym">
       <div class="gmp-sec" id="lpClassificationCard">
-        <div class="gmp-hd"><span class="gmp-t">Classificação por atributo</span></div>
+        <div class="gmp-hd"><span class="gmp-t">Símbolo e classes</span></div>
         <div class="gmp-c">
+        <label class="field" for="lpMode">Classificação</label>
         <select id="lpMode" aria-label="Classificação por atributo">
           <option value="single">Símbolo único</option>
           <option value="grad">Graduado (por valor numérico)</option>
           <option value="cat">Valores únicos por campo</option>
         </select>
-        <div class="gmp-row" id="lpPrecision" style="margin-top:8px">
-          <label for="lpDecimals" class="grow">Casas decimais</label>
-          <select id="lpDecimals" class="gmp-curto" aria-label="Casas decimais da camada">
-            <option value="0">0</option>
-            <option value="1">1</option>
-            <option value="2" selected>2 (padrão)</option>
-            <option value="3">3</option>
-            <option value="4">4</option>
-            <option value="5">5</option>
-            <option value="6">6</option>
-            <option value="7">7</option>
-            <option value="8">8</option>
-          </select>
-          <button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Casas decimais" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>Ao mudar a precisão da camada, os rótulos passam a usar a mesma precisão. O padrão é 2 casas para categorias, legendas e atributos numéricos. Os valores completos continuam nos dados e nos cálculos.</span></button>
-        </div>
-
         <div id="lpClsOpts" style="display:none">
           <label class="field">Campo</label>
           <select id="lpField"></select>
@@ -4484,9 +4489,35 @@ DWG precisa ser convertido para DXF antes (formato fechado da Autodesk).</div>
           </div>
         </div>
         </div>
+        <div id="lpClasses"></div>
       </div>
 
-      <div class="gmp-sec" id="lpPtOrient" style="display:none">
+      <div class="gmp-sec"><div class="gmp-c">
+        <div class="gmp-row gm-style-row">
+          <label for="lpOpacity">Opacidade geral</label>
+          <input class="gm-style-range" id="lpOpacity" type="range" min="0" max="1" step="0.01" value="1">
+          <span id="lpOpacityV" class="gmp-val">100%</span>
+        </div>
+        <button type="button" class="tbtn" id="lpUniformOpacity">Aplicar esta opacidade a todas as feições</button>
+        <div class="gmp-row" id="lpPrecision" style="margin-top:8px">
+          <label for="lpDecimals" class="grow">Casas decimais</label>
+          <select id="lpDecimals" class="gmp-curto" aria-label="Casas decimais da camada">
+            <option value="0">0</option>
+            <option value="1">1</option>
+            <option value="2" selected>2 (padrão)</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="5">5</option>
+            <option value="6">6</option>
+            <option value="7">7</option>
+            <option value="8">8</option>
+          </select>
+          <button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Casas decimais" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>Ao mudar a precisão da camada, os rótulos passam a usar a mesma precisão. O padrão é 2 casas para categorias, legendas e atributos numéricos. Os valores completos continuam nos dados e nos cálculos.</span></button>
+        </div>
+        <div id="lpEstiloGeral" hidden></div>
+      </div></div>
+      <details id="lpPointAdvanced" class="gmp-sec"><summary class="gmp-hd"><span class="gmp-t">Orientação e tamanho</span></summary>
+      <div class="gm-vector-fieldgroup" id="lpPtOrient" style="display:none">
         <div class="gmp-hd"><span class="gmp-t">Orientação dos símbolos estruturais</span><span class="gmp-st"></span>
           <button type="button" class="gm-prop-info" data-help-from="lpOrientationHint" aria-label="Ajuda: Orientação dos símbolos" aria-expanded="false"><span aria-hidden="true">i</span></button></div>
         <div class="gmp-c" style="gap:0">
@@ -4499,7 +4530,7 @@ DWG precisa ser convertido para DXF antes (formato fechado da Autodesk).</div>
         <div class="hint gm-prop-note" id="lpOrientationHint">Planos usam direção e mergulho; lineações e eixos de dobra usam direção e caimento. Confira a convenção dos dados na ficha geológica.</div>
         </div>
       </div>
-      <div class="gmp-sec" id="lpPtSizeBox" style="display:none">
+      <div class="gm-vector-fieldgroup" id="lpPtSizeBox" style="display:none">
         <div class="gmp-hd"><span class="gmp-t">Tamanho geral dos ícones</span><span class="gmp-st"></span>
           <button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Tamanho dos ícones" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>Ao aplicar, todas as categorias passam a usar este tamanho. Para alterar somente uma placa, abra a categoria e marque Tamanho próprio.</span></button></div>
         <div class="gmp-c">
@@ -4515,10 +4546,8 @@ DWG precisa ser convertido para DXF antes (formato fechado da Autodesk).</div>
           <div class="gmp-txt" id="lpPtSizeInfo"></div>
         </div>
       </div>
-      <section class="gm-work-card gm-panel-card" role="group" aria-label="Símbolo e classes">
-        <div class="gm-card-heading"><span class="gm-card-step" aria-hidden="true"></span><b>Símbolo e classes</b></div>
-        <div id="lpClasses"></div>
-      </section>
+      </details>
+      <div id="lpFichaBarragem" hidden></div>
       </div><!-- /lpPaneSym -->
 
       <div class="lp-pane" id="lpPaneLbl" style="display:none">
@@ -4715,14 +4744,15 @@ DWG precisa ser convertido para DXF antes (formato fechado da Autodesk).</div>
           </div>
         </div>
       </div><!-- /lpPaneFlt -->
+      <div class="gmp-acoes" id="lpAcoes"></div>
     </div>
     <div class="gmp-f" aria-label="Ações da camada">
       <button class="tbtn gmp-p" id="lpApply" title="Aplicar à camada">Aplicar</button>
-      <button class="tbtn" id="lpAttr" title="Tabela de atributos">Tabela</button>
-      <button class="tbtn" id="lpZoom">Zoom</button>
-      <button class="tbtn" id="lpSave" title="Escolher o formato de saída da camada">Exportar</button>
+      <button type="button" class="tbtn gm-vector-action" id="lpAttr" title="Tabela de atributos" aria-label="Tabela de atributos"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11"/></svg></button>
+      <button type="button" class="tbtn gm-vector-action" id="lpZoom" title="Enquadrar camada" aria-label="Enquadrar camada"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/><circle cx="12" cy="12" r="3"/></svg></button>
+      <button type="button" class="tbtn gm-vector-action" id="lpSave" title="Exportar camada" aria-label="Exportar camada"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12v8h12v-8m-6 2V3m-4 4 4-4 4 4"/></svg></button>
       <span class="gmp-sp"></span>
-      <button class="tbtn gmp-d" id="lpDel" aria-label="Remover camada" title="Remover camada">🗑</button>
+      <button type="button" class="tbtn gm-vector-action" id="lpDel" title="Remover camada" aria-label="Remover camada"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16m-12 0V3h8v3M6 6l1 15h10l1-15m-8 4v7m4-7v7"/></svg></button>
     </div>
   </div>
 </div>
@@ -5480,6 +5510,7 @@ window.GeoMineChatGPT=GeoMineChatGPT;
 <!-- CCMGIS_MODULE:asset-080 -->
 <!-- CCMGIS_MODULE:asset-081 -->
 <!-- CCMGIS_MODULE:asset-082 -->
+<!-- CCMGIS_MODULE:asset-170 -->
 <!-- CCMGIS_MODULE:asset-083 -->
 <!-- CCMGIS_MODULE:asset-084 -->
 
@@ -5714,6 +5745,7 @@ body.light .stairs-tab-close{background:#d7e3ec;color:#385267}.stairs-tab.on .st
 
 </style>
 <!-- CCMGIS_MODULE:asset-155 -->
+<!-- CCMGIS_MODULE:asset-171 -->
 <!-- CCMGIS_MODULE:asset-156 -->
 <style id="gm-listas-tiff-e-paleta">
 #gmMissingOriginals{--alagis-command-width:min(540px,100%)}

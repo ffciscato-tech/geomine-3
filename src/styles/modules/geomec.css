@@ -27,11 +27,11 @@ body.gm-touch-ui.gm-geomec-view .gm-touch-actions{display:none!important}
 .gmg-top>.tbtn{flex:none}
 #gmGeomecWorkspace .gmg-ic{padding:5px 9px}
 .gmg-secoes-bar{display:flex;align-items:center;gap:6px;min-width:0;flex:none;padding:3px 8px;border-bottom:1px solid var(--line);background:var(--panel2)}
-#gmgSecoes{display:flex;align-items:stretch;gap:4px;max-width:100%;min-width:0;overflow-x:auto;scrollbar-width:thin;overscroll-behavior-x:contain}
-#gmGeomecWorkspace .gmg-secao-tab{display:flex;align-items:baseline;gap:6px;flex:none;max-width:min(245px,62vw);min-height:31px;padding:5px 10px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:5px 5px 2px 2px;white-space:nowrap;font-weight:600}
+:is(#gmgSecoes,#gsecViewTabs){display:flex;align-items:stretch;gap:4px;max-width:100%;min-width:0;overflow-x:auto;scrollbar-width:thin;overscroll-behavior-x:contain}
+:is(#gmGeomecWorkspace,#gmSectionWorkspace) .gmg-secao-tab{display:flex;align-items:baseline;gap:6px;flex:none;max-width:min(245px,62vw);min-height:31px;padding:5px 10px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:5px 5px 2px 2px;white-space:nowrap;font-weight:600}
 .gmg-secao-tab span{overflow:hidden;text-overflow:ellipsis}
 .gmg-secao-tab small{color:var(--ink-dim);font-variant-numeric:tabular-nums}
-#gmGeomecWorkspace .gmg-secao-tab[aria-selected="true"]{background:var(--blue,#176eac);color:white;border-color:var(--blue,#176eac)}
+:is(#gmGeomecWorkspace,#gmSectionWorkspace) .gmg-secao-tab[aria-selected="true"]{background:var(--blue,#176eac);color:white;border-color:var(--blue,#176eac)}
 .gmg-secao-tab[aria-selected="true"] small{color:inherit}
 .gmg-secao-tab:focus-visible{outline:2px solid var(--amber);outline-offset:-3px}
 .gmg-secoes-bar>[data-a="nova"]{flex:none}

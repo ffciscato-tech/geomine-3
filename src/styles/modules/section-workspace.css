@@ -1,0 +1,21 @@
+
+#gmSectionWorkspace{position:absolute;inset:30px 0 0;z-index:400;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);overflow:hidden;min-width:0}
+#gmSectionWorkspace[hidden],#gmSectionWorkspace [hidden]{display:none!important}
+body.gm-sections-view :is(#attrPanel,#a3MapNav,#a3Compass,.gm-touch-actions){display:none!important}
+body.alagis3.gm-sections-view #propDock{display:none!important}
+#gmSectionWorkspace .gmg-top{flex-wrap:wrap}
+#gmSectionWorkspace .tbtn{padding:5px 10px;min-height:30px;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
+#gmSectionWorkspace .tbtn:disabled{opacity:.5;cursor:default}
+#gsecViewEdit{margin-left:auto;background:var(--amber);border-color:var(--amber);color:#1a1206;font-weight:600}
+#gsecViewNew{flex:none}
+#gsecViewInfo{max-width:80%;box-sizing:border-box}
+#gsecViewInfo dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 10px;margin:8px 0 0;font-size:12px}
+#gsecViewInfo dt{color:var(--ink-dim)}
+#gsecViewInfo dd{margin:0;text-align:right;overflow-wrap:anywhere}
+#gmSectionWorkspace.gsec-narrow #gsecViewInfo{position:absolute;inset:0 auto 0 0;z-index:2;box-shadow:2px 2px 8px #21334328}
+#gmSectionWorkspace .gsec-view-stage{flex:1;min-width:0;min-height:0;overflow:auto;background:var(--panel2);padding:clamp(4px,1vw,14px)}
+#gmSectionWorkspace figure{margin:0 auto;max-width:1120px;background:white;border:1px solid var(--line);border-radius:4px;overflow:hidden}
+#gmSectionWorkspace :is(img,canvas){display:block;width:100%;height:auto}
+#gmSectionWorkspace figcaption{padding:7px 12px;background:var(--panel);border-top:1px solid var(--line);font-size:12px}
+#gsecViewStatus{max-width:640px;margin:24px auto;text-align:center;color:var(--ink-dim)}
+@media(pointer:coarse){#gmSectionWorkspace :is(.tbtn,.gmg-secao-tab){min-height:36px}}

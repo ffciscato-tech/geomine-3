@@ -1,0 +1,32 @@
+
+#lpModal .gm-vector-title{min-width:0;display:grid;gap:1px}
+#lpModal .gm-vector-title b{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#lpGeometryType{font-size:11px;color:var(--ink-dim);font-weight:normal}
+#lpDados:not(:has(#lpLeitura:not([hidden]))){display:none}
+#lpModal .gm-vector-disclosure,#lpModal .gm-vector-fieldgroup{margin:.35rem 0}
+#lpModal .gm-vector-disclosure>summary,#lpPointAdvanced>summary,#lpQsCtrl>summary{cursor:pointer}
+#lpModal .gm-vector-disclosure>summary{padding:6px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:5px}
+#lpModal .gm-vector-disclosure>summary span{float:right;color:var(--ink-dim);max-width:65%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#lpModal .gm-vector-single{border:0;background:transparent}
+#lpModal .gm-vector-single>.cls-h{display:none}
+#lpModal .gm-vector-single>.cls-b{display:block;border:0;padding:3px 0 0}
+#lpModal .gm-vector-single [hidden],#lpModal .gmp-sec[hidden]{display:none!important}
+#lpModal .gm-vector-preview{display:flex;align-items:center;justify-content:space-between;min-height:31px;padding:3px 8px;border:1px solid var(--line);border-radius:5px;color:var(--ink-dim);background:var(--panel);margin-bottom:5px}
+#lpModal .gm-vector-preview .ce-prev{background:none!important;border:0!important;min-height:27px!important}
+#lpModal .gm-vector-sample{display:inline-flex;align-items:center;justify-content:center;min-width:48px}
+#lpModal .gm-vector-sample .swatch{width:38px;height:18px}
+#lpModal .gm-vector-single :is(.gm-campos-empilhados,.gm-style-stack){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(110px,100%),1fr));gap:7px;align-items:end}
+#lpModal .gm-vector-single .ce-cores{display:flex;flex-wrap:wrap;gap:10px}
+#lpModal .gm-vector-single .ce-cores>div{display:flex;align-items:center;gap:6px}
+#lpModal .gm-vector-single .ce-cores .field{margin:0}
+#lpModal .gm-vector-action,#propDockContent .gm-vector-action{width:32px;min-width:32px;height:32px;min-height:32px;padding:5px!important;display:inline-grid;place-items:center;flex:none}
+#lpModal .gm-vector-action svg,#propDockContent .gm-vector-action svg{width:18px;height:18px}
+#lpModal #lpDel{color:#a44545}
+.gm-plan-options{display:flex;gap:4px}
+.gm-plan-options button{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:1;min-width:0}
+.gm-plan-options i{width:18px;border-top:2px solid currentColor}
+.gm-plan-options [data-plan-style=dashed] i{border-top-style:dashed}
+.gm-plan-options [aria-pressed=true]{color:var(--ink);background:#fce8c5;border-color:#d59329}
+#lpPaneBoreholes .gm-prop-card{margin-bottom:8px;padding:9px}
+#lpModal .gm-bhp-actions,#propDockContent .gm-bhp-actions{gap:5px}
+@media(pointer:coarse){#lpModal .gm-vector-action,#propDockContent .gm-vector-action{width:40px;height:40px}.gm-plan-options button{min-height:40px}}

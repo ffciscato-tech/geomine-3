@@ -745,6 +745,7 @@ function refreshUI(){
   }
   window.GeoMineLayoutLive?.change();
   window.GeoMineGeomec?.layersChanged?.();
+  window.GeoMineGeology?.queueSectionView?.();
   try{if(typeof profSyncSources==='function')profSyncSources();}catch(e){console.warn('fontes do perfil:',e);}
   if(typeof drenSelecaoAtual==='function')drenSelecaoAtual();
   if(typeof refreshCivilMdt==='function')refreshCivilMdt();

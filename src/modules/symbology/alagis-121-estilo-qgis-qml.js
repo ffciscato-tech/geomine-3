@@ -773,16 +773,16 @@ function qsInjetaBotao(L){
   const pane=document.getElementById('lpPaneSym'); if(!pane) return;
   let box=document.getElementById('lpQsBox');
   if(!box){
-    box=document.createElement('div');
+    box=document.createElement('details');
     box.className='gmp-sec'; box.id='lpQsCtrl';
-    box.innerHTML='<div class="gmp-hd"><span class="gmp-t">Estilo no padrão do QGIS</span><span class="gmp-st"></span>'+
+    box.innerHTML='<summary class="gmp-hd"><span class="gmp-t">Importar e exportar estilo</span><span class="gmp-st"></span>'+
       '<button type="button" class="gm-prop-info" data-prop-help="" aria-label="Ajuda: Estilo QGIS" aria-expanded="false"><span aria-hidden="true">i</span><span hidden>O mesmo arquivo que o QGIS grava em Camada › Propriedades › Estilo › Salvar. '+
-      'Traz símbolo, classes por atributo, rótulos e opacidade.</span></button></div>'+
+      'Traz símbolo, classes por atributo, rótulos e opacidade.</span></button></summary>'+
       '<div class="gmp-c"><div class="gmp-row" id="lpQsBox">'+
         '<button class="tbtn gmp-grow" type="button" id="lpQsImp">⇧ Importar .qml</button>'+
         '<button class="tbtn gmp-grow" type="button" id="lpQsExp">⇩ Exportar .qml</button>'+
       '</div></div>';
-    pane.insertBefore(box,pane.firstChild);
+    pane.append(box);
   }
   const imp=document.getElementById('lpQsImp'), exp=document.getElementById('lpQsExp');
   if(imp) imp.onclick=()=>{ qsAbrir('L'+L.id); setTimeout(()=>qsEscolheArquivo(),80); };

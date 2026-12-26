@@ -499,7 +499,7 @@ function updateScale(){
 /* Hidrologia, Geologia e Perfis também usam o mapa 2D. A categoria da faixa
    não deve bloquear seleção ou edição enquanto esse mapa está visível. */
 function mapaVista2D(v=S._view){
-  return !['layout','v3d','mina','cub','cava2','licenses','geomec','escada'].includes(v);
+  return !['layout','v3d','mina','cub','cava2','licenses','geomec','escada','sections'].includes(v);
 }
 /* Pan do mapa pela regra de setTool. Quem desliga o arraste durante um gesto
    (vértice, aresta) volta por aqui: ligá-lo direto deixava o botão esquerdo
@@ -555,6 +555,11 @@ function setTool(t){
     if(geology&&typeof geology.sectionEndPreview==='function')geology.sectionEndPreview();
   }
   S.tool=t; document.querySelectorAll('.mtool').forEach(b=>{ if(b.id==='btnSnap'||b.id==='btnVertexGuides') return; b.classList.toggle('on',b.dataset.tool===t); });
+  if(t==='geoSection'||document.body.classList.contains('gsec-drawing')){
+    document.body.classList.toggle('gsec-drawing',t==='geoSection');
+    const magnet=document.getElementById('btnSnap');
+    if(magnet)magnet.title=t==='geoSection'?'Encaixe automático nas bocas dos furos':'Opções de snap';
+  }
   if(t==='profile')profMarcaModoEixo('draw');
   if(typeof inundPointButtonUI==='function')inundPointButtonUI(t==='inund');
   if(t!=='forma' && typeof formaLimpaPrev==='function'){ formaLimpaPrev(); if(typeof FORMA==='object'){ FORMA.tipo=null; FORMA.dim=null; } if(typeof formaArrastoFim==='function') formaArrastoFim(); }

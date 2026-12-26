@@ -117,23 +117,30 @@
     const y=md=>top+(bottom-top)*md/depth;
     ctx.strokeStyle='#c6d1db';ctx.fillStyle='#fff';ctx.fillRect(left,top,bar,bottom-top);ctx.strokeRect(left,top,bar,bottom-top);
     ctx.font='11px Signika, sans-serif';ctx.textAlign='right';ctx.fillStyle='#18334c';
-    for(let i=0;i<=10;i++){const md=i*depth/10,at=y(md);ctx.fillText(md.toLocaleString('pt-BR',{maximumFractionDigits:2})+' m',left-8,at+4);ctx.beginPath();ctx.moveTo(left,at);ctx.lineTo(left+bar,at);ctx.stroke();}
+    for(let i=0;i<=4;i++){const md=depth*(i/4),at=y(md);ctx.fillText(md.toLocaleString('pt-BR',{maximumFractionDigits:2})+' m',left-8,at+4);ctx.beginPath();ctx.moveTo(left,at);ctx.lineTo(left+bar,at);ctx.stroke();}
+    const coreTracks=[['REC_PCT','Rec. %',279,'#29799a'],['RQD_PCT','RQD %',378,'#579545']],coreWidth=88;
     ctx.textAlign='left';let lastLabel=-Infinity,count=0;
     for(const row of rows||[]){const from=Number(row.DE_M),to=Number(row.ATE_M);
       if(row.DE_M==null||row.ATE_M==null||row.DE_M===''||row.ATE_M===''||!Number.isFinite(from)||!Number.isFinite(to)||from<0||to<=from||to>depth+1e-8)continue;
       const lith=String(row.LITOLOGIA||'').trim(),y1=y(from),y2=y(to);count++;
       fillLogBand(ctx,layer,lith,left+1,y1,bar-2,y2-y1);ctx.strokeStyle='#8a9dad';ctx.strokeRect(left,y1,bar,y2-y1);
-      const middle=(y1+y2)/2;if(middle-lastLabel>=24){ctx.fillStyle='#18334c';ctx.font='12px Signika, sans-serif';const label=lith||'Sem litologia informada',max=isCore?23:35;ctx.fillText(label.length>max?label.slice(0,max-1)+'…':label,left+bar+12,middle+3);ctx.font='10px Signika, sans-serif';ctx.fillText(from+'–'+to+' m',left+bar+12,middle+16);lastLabel=middle;}
-      if(isCore){for(const [key,x,c] of [['REC_PCT',365,'#29799a'],['RQD_PCT',414,'#579545']]){const v=row[key];if(v!=null&&v!==''&&Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=100){ctx.fillStyle=c;ctx.fillRect(x,y1,Number(v)*.4,Math.max(1,y2-y1));}}}
+      const middle=(y1+y2)/2;if(middle-lastLabel>=24){ctx.fillStyle='#18334c';ctx.font='12px Signika, sans-serif';const label=lith||'Sem litologia informada',max=isCore?23:35;ctx.fillText(label.length>max?label.slice(0,max-1)+'…':label,left+bar+12,middle+3,isCore?coreTracks[0][2]-left-bar-18:w-left-bar-18);ctx.font='10px Signika, sans-serif';ctx.fillText(from+'–'+to+' m',left+bar+12,middle+16);lastLabel=middle;}
+      if(isCore){for(const [key,,x,c] of coreTracks){const v=row[key];if(v!=null&&v!==''&&Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=100){ctx.fillStyle=c;ctx.fillRect(x,y1,coreWidth*Number(v)/100,Math.max(1,y2-y1));}}}
     }
-    if(isCore){ctx.font='10px Signika, sans-serif';ctx.fillStyle='#18334c';ctx.fillText('Rec. %',365,top-7);ctx.fillText('RQD %',414,top-7);}
+    if(isCore){
+      for(const [,label,x] of coreTracks){
+        ctx.font='11px sans-serif';ctx.fillStyle='#18334c';ctx.fillText(label,x,top-7);
+        ctx.strokeStyle='#aab8bf';ctx.strokeRect(x,top,coreWidth,bottom-top);
+        drawQuarterAxis(ctx,x,top,coreWidth,bottom,100);
+      }
+    }
     ctx.font='12px Signika, sans-serif';ctx.fillStyle='#18334c';ctx.fillText(count?count+' intervalo(s). Espaços sem dados ficam em branco.':'Sem intervalos. Adicione litologia / descrição na tabela.',20,h-36);
     if(feature?.boreholeSource?.depthBasis==='string-length')ctx.fillText('STR: MD calculada pelo comprimento da string original.',20,h-16);
     else ctx.fillText('A escala mostra MD, não cota ou espessura vertical.',20,h-16);
   }
   function layerActionsHTML(layer){
     if(!isLayer(layer))return '';
-    return '<div class="gm-bhp-actions"><button type="button" class="tbtn" data-bhp="props">Propriedades do furo</button><button type="button" class="tbtn" data-bhp="log">Log gráfico</button><button type="button" class="tbtn" data-bhp="core">Testemunhos</button><button type="button" class="tbtn" data-bhp="new">＋ Novo furo</button></div>';
+    return '<div class="gm-bhp-actions" role="group" aria-label="Ações do furo"><button type="button" class="tbtn gm-vector-action" data-bhp="props" title="Propriedades do furo" aria-label="Propriedades do furo"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h13v16H7zM4 8h5m-5 5h5m-5 5h5m3-10h5m-5 5h5"/></svg></button><button type="button" class="tbtn gm-vector-action" data-bhp="log" title="Log gráfico" aria-label="Log gráfico"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3v18m0-15h3m-3 5h3m-3 5h3M10 3h10v18H10zm0 6h10m-10 5h10m-10 5 5-5m0 5 5-5"/></svg></button><button type="button" class="tbtn gm-vector-action" data-bhp="core" title="Testemunhos" aria-label="Testemunhos"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m5 4 14 2v14L5 18zM5 9l14 2M5 14l14 2m-9-11v4m4 2v5"/></svg></button><button type="button" class="tbtn gm-vector-action" data-bhp="new" title="Novo furo" aria-label="Novo furo"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4v14l3 3 3-3V4zm0 3h6m5-1v8m-4-4h8"/></svg></button></div>';
   }
   function bindLayerActions(node,layer){node?.querySelectorAll('[data-bhp]').forEach(button=>button.onclick=()=>{
     const index=S.selFeat?.layer===layer?S.selFeat.idx:0,target={layer,index};
@@ -270,6 +277,31 @@
     }
   }
 
+  // A mesma escala linear que determina o comprimento das barras determina os rótulos.
+  function drawQuarterAxis(ctx,left,top,width,bottom,max){
+    ctx.save();
+    ctx.font='10px sans-serif';ctx.lineWidth=.75;
+    const step=width/4;
+    const labels=Array.from({length:5},(_,i)=>gradeText(max*(i/4)));
+    const twoRows=labels.some((label,i)=>{
+      if(i===4)return false;
+      const a=ctx.measureText(label).width,b=ctx.measureText(labels[i+1]).width;
+      return (i===0?a:a/2)+(i===3?b:b/2)+2>step;
+    });
+    for(let i=0;i<=4;i++){
+      const x=left+step*i;
+      if(i>0&&i<4){
+        ctx.strokeStyle='rgba(55,78,91,.55)';ctx.setLineDash([2,2]);
+        ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,bottom);ctx.stroke();
+      }
+      ctx.strokeStyle='#526475';ctx.setLineDash([]);
+      ctx.beginPath();ctx.moveTo(x,bottom);ctx.lineTo(x,bottom+3);ctx.stroke();
+      ctx.textAlign=i===0?'left':i===4?'right':'center';ctx.fillStyle='#354e60';
+      ctx.fillText(labels[i],x,bottom+13+(twoRows&&i%2?11:0),step*(twoRows?1.85:1.05));
+    }
+    ctx.restore();
+  }
+
   function bindGradeLog(section,layer,f,depth,records,points,choices){
     const selector=section.querySelector('[data-assay-field]'),canvas=section.querySelector('canvas');
     const saved=assayFields.get(layer),campaign=layer._geology?.traceStyle;
@@ -281,7 +313,7 @@
       const duplicate=choices.some(other=>other!==c&&other.label===c.label);
       selector.add(new Option(duplicate?c.label+' · '+c.table:c.label,String(i),false,c===preferred));
     }
-    const width=246,height=258,top=25,bottom=239,scale=(bottom-top)/depth;
+    const width=246,height=267,top=25,bottom=239,scale=(bottom-top)/depth;
     const lithX=37,lithWidth=20,gradeX=125,gradeWidth=115;
     const ratio=Math.min(3,window.devicePixelRatio||1);
     canvas.width=width*ratio;canvas.height=height*ratio;
@@ -313,11 +345,10 @@
       drawLithologyBands(ctx,layer,records,{top,scale,left:lithX,bar:lithWidth,labelWidth:gradeX-lithX-lithWidth-9});
       ctx.fillStyle='#157584';
       for(const r of samples)if(r.value!==null){
-        const w=r.value===0?1:(gradeWidth-2)*r.value/max;
-        ctx.fillRect(gradeX+1,top+r.from*scale,w,(r.to-r.from)*scale);
+        const w=Math.max(1,gradeWidth*(r.value/max));
+        ctx.fillRect(gradeX,top+r.from*scale,w,(r.to-r.from)*scale);
       }
-      ctx.fillStyle='#526475';ctx.fillText('0',gradeX,bottom+13);
-      ctx.textAlign='right';ctx.fillText(gradeText(max),gradeX+gradeWidth,bottom+13);
+      drawQuarterAxis(ctx,gradeX,top,gradeWidth,bottom,max);
       ctx.textAlign='left';
       const y=top+md*scale;ctx.strokeStyle='#b55e15';ctx.setLineDash([3,3]);
       ctx.beginPath();ctx.moveTo(lithX,y);ctx.lineTo(gradeX+gradeWidth,y);ctx.stroke();ctx.setLineDash([]);
@@ -342,7 +373,7 @@
       });
       const power=10**Math.floor(Math.log10(max||1)),step=[1,2,5,10].find(s=>s*power>=max)||10;
       max=step*power;
-      canvas.setAttribute('aria-label','Litologia e '+field.label+' na mesma escala de profundidade');
+      canvas.setAttribute('aria-label','Litologia e '+field.label+' na mesma escala de profundidade. Escala de teor: '+[0,.25,.5,.75,1].map(t=>gradeText(max*t)).join(' · '));
       paint();
     }
     selector.onchange=choose;
@@ -552,28 +583,30 @@
   }
   function rockColor(lith){return api.__sectionTest?.lithologyColor(lith)||'#66969e';}
   function addPlanLineControl(host,layer){
-    const label=document.createElement('label');
-    label.className='gm-plan-line';
-    label.textContent='Trajetória no 2D';
-    const select=document.createElement('select');
-    select.setAttribute('aria-label','Trajetória no 2D');
-    select.dataset.planLine=String(layer.id);
-    select.add(new Option('Linha tracejada','dashed'));
-    select.add(new Option('Linha contínua','solid'));
-    select.value=api.boreholePlan.lineStyle(layer);
-    select.onchange=()=>{
-      if(!S.layers.includes(layer)||api.boreholePlan.lineStyle(layer)===select.value)return;
-      layer.sym.boreholePlanLine=select.value;
-      for(const control of document.querySelectorAll('select[data-plan-line]')){
-        if(control.dataset.planLine!==select.dataset.planLine||control.value===select.value)continue;
-        control.value=select.value;
-        control.dispatchEvent(new Event('change'));
-      }
-      drawLayer(layer);
-      window.GeoMineSessionAutosave?.markDirty?.('Trajetória dos furos no 2D');
-    };
-    label.append(select);
-    host.prepend(label);
+    const card=document.createElement('section');
+    card.innerHTML=ppCardHTML('Trajetória no 2D','<div class="gm-plan-options" role="group" aria-label="Trajetória no 2D"></div>');
+    const group=card.querySelector('.gm-plan-options');
+    group.dataset.planLine=String(layer.id);
+    for(const [value,name] of [['solid','Contínua'],['dashed','Tracejada']]){
+      const button=document.createElement('button');
+      button.type='button';button.className='tbtn';button.dataset.planStyle=value;
+      button.setAttribute('aria-label','Linha '+name.toLowerCase());
+      button.title='Linha '+name.toLowerCase();
+      button.setAttribute('aria-pressed',String(api.boreholePlan.lineStyle(layer)===value));
+      const swatch=document.createElement('i');swatch.setAttribute('aria-hidden','true');
+      button.append(swatch,name);group.append(button);
+      button.onclick=()=>{
+        if(!S.layers.includes(layer)||api.boreholePlan.lineStyle(layer)===value)return;
+        layer.sym.boreholePlanLine=value;
+        for(const sibling of document.querySelectorAll('[data-plan-line]')){
+          if(sibling.dataset.planLine!==group.dataset.planLine)continue;
+          for(const b of sibling.querySelectorAll('[data-plan-style]'))b.setAttribute('aria-pressed',String(b.dataset.planStyle===value));
+        }
+        drawLayer(layer);
+        window.GeoMineSessionAutosave?.markDirty?.('Trajetória dos furos no 2D');
+      };
+    }
+    host.prepend(card.firstElementChild);
   }
   function bindCampaign(host,layer,panel){
     if(!isLayer(layer)){host.replaceChildren();return;}
@@ -581,7 +614,10 @@
     host.classList.add('gm-trace-style');
     host.innerHTML='<label>Colorir os furos em 3D por<select aria-label="Colorir os furos em 3D por" data-trace-mode></select></label>'+
       '<label data-trace-field-wrap>Teor da campanha<select aria-label="Teor da campanha" data-trace-field></select></label><label data-prop-wrap>Propriedade<select aria-label="Propriedade para classificar" data-trace-property></select></label><div data-trace-legend></div>';
-    if(panel)addPlanLineControl(host,layer);
+    if(panel){
+      host.innerHTML=ppCardHTML('Classificação dos furos em 3D',host.innerHTML);
+      addPlanLineControl(host,layer);
+    }
     const modeEl=host.querySelector('[data-trace-mode]'),fieldEl=host.querySelector('[data-trace-field]');
     for(const [value,label,on] of [['uniform','Cor da camada',true],['lith','Litologia',catalog.lithologies.length],['grade','Teor',catalog.fields.length],['property','Outra propriedade',catalog.properties.length]]){
       const o=new Option(label,value,false,value===mode);o.disabled=!on;modeEl.add(o);

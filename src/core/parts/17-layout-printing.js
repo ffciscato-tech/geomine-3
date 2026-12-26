@@ -4481,6 +4481,8 @@ function switchView(v){
   document.getElementById('layout').style.display=v==='layout'?'flex':'none';
   document.getElementById('v3d').style.display=(v==='v3d'||v==='mina'||v==='cub')?'block':'none';
   window.GeoMineHydraulicStairs?.mostrarVistaPerfil(v==='escada');
+  document.getElementById('gmSectionWorkspace').hidden=v!=='sections';
+  document.body.classList.toggle('gm-sections-view',v==='sections');
   const licenses=document.getElementById('gmLicensesWorkspace');
   document.body.classList.toggle('gm-licenses-view',v==='licenses');
   if(licenses){licenses.hidden=v!=='licenses';licenses.style.display=v==='licenses'?'flex':'none';}
@@ -4554,6 +4556,7 @@ function switchView(v){
   if(cava2Visible){requestAnimationFrame(()=>{try{window.CCMGISCava2&&window.CCMGISCava2.open();}catch(e){console.warn('Cava 2',e);}});}
   if(v==='geo'){ refreshCotPanel(); refreshEstPanel(); refreshTinClip(); }
   if(v==='hidro' && typeof hTopoRefresh==='function') hTopoRefresh();
+  if(v==='sections')window.GeoMineGeology?.showSectionWorkspace?.(true);
   if(v==='geomec'){try{window.GeoMineGeomec?.mostrou();}catch(e){console.warn('GEOMEC',e);}}
   if(hasSide && !(typeof acadOn==='function' && acadOn()) &&
      window.matchMedia('(max-width:720px)').matches)
@@ -4581,7 +4584,7 @@ document.querySelectorAll('#tabBar .tbtn').forEach(b=>{
          bidimensional, mas é aberto pela faixa Mineração e usa as mesmas
          camadas globais; clicar em 2D sempre volta ao conjunto completo. */
       const grupo3=(v==='v3d'||v==='mina'||v==='cub')?'v3d':
-        (v==='layout'?'layout':(v==='cava2'?'cava2':(v==='licenses'?'licenses':(v==='geomec'||v==='escada'?v:'map'))));
+        (v==='layout'?'layout':(v==='cava2'?'cava2':(v==='licenses'?'licenses':(v==='geomec'||v==='escada'||v==='sections'?v:'map'))));
       a3.querySelectorAll('[data-view]').forEach(b=>{
         const ativa=b.dataset.view===grupo3;b.classList.toggle('on',ativa);
         if(ativa)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
@@ -4591,7 +4594,7 @@ document.querySelectorAll('#tabBar .tbtn').forEach(b=>{
     if(vs){
       // No Layout, a barra própria já ocupa o topo. Ocultar este seletor evita
       // que 2D / 3D / Layout fique por cima dos comandos da prancha.
-      vs.style.display = (v==='layout'||v==='cava2'||v==='licenses'||v==='geomec'||v==='escada') ? 'none' : 'flex';
+      vs.style.display = (v==='layout'||v==='cava2'||v==='licenses'||v==='geomec'||v==='escada'||v==='sections') ? 'none' : 'flex';
       // 2D reúne todas as vistas que mostram o mapa; 3D cobre v3d e cubagem
       const grupo = (v==='v3d'||v==='mina'||v==='cub') ? 'v3d' : (v==='layout' ? 'layout' : 'map');
       vs.querySelectorAll('button').forEach(b=>b.classList.toggle('on', b.dataset.vw===grupo));
