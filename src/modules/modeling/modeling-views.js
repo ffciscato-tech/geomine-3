@@ -118,7 +118,7 @@ function classifiedHoleRibbon(T,line,alpha){
   const colors=new T.InstancedInterleavedBuffer(src.attributes.color.array,6,1);
   g.setAttribute('bandColor',new T.InterleavedBufferAttribute(colors,3,0));g.instanceCount=endpoints.count;
   src.computeBoundingBox();src.computeBoundingSphere();g.boundingBox=src.boundingBox.clone();g.boundingSphere=src.boundingSphere.clone();
-  const mat=new T.ShaderMaterial({side:T.DoubleSide,transparent:alpha<1,depthWrite:alpha>=1,uniforms:{size:{value:new T.Vector2(1,1)},alpha:{value:alpha}},
+  const mat=new T.ShaderMaterial({side:T.DoubleSide,transparent:true,depthTest:false,depthWrite:false,uniforms:{size:{value:new T.Vector2(1,1)},alpha:{value:alpha}},
     vertexShader:`attribute vec3 start,finish,bandColor;uniform vec2 size;varying vec3 tint;
       void main(){vec4 a=modelViewMatrix*vec4(start,1.),b=modelViewMatrix*vec4(finish,1.);
         float cut=-projectionMatrix[3][2]/(projectionMatrix[2][2]-1.);
@@ -127,14 +127,14 @@ function classifiedHoleRibbon(T,line,alpha){
         a=projectionMatrix*a;b=projectionMatrix*b;vec2 d=(b.xy/b.w-a.xy/a.w)*size;d/=max(length(d),.00001);
         vec4 p=mix(a,b,position.y);p.xy+=vec2(-d.y,d.x)*position.x*4./size*p.w;gl_Position=p;tint=bandColor;}`,
     fragmentShader:`varying vec3 tint;uniform float alpha;void main(){gl_FragColor=vec4(tint,alpha);}`});
-  const mesh=new T.Mesh(g,mat);mesh.userData={layerId:line.userData.layerId,boreholeBands:true};
+  const mesh=new T.Mesh(g,mat);mesh.renderOrder=line.renderOrder+1;mesh.userData={layerId:line.userData.layerId,boreholeBands:true};
   mesh.onBeforeRender=renderer=>renderer.getSize(mat.uniforms.size.value);mesh.raycast=()=>{};return mesh;
 }
 
 function appendHoles(group,ctx){
-  const T=root.THREE;if(!T||!group||ctx.showVectors===false)return 0;let count=0;
+  const T=root.THREE;if(!T||!group)return 0;let count=0;
   for(const L of S.layers||[]){
-    if(L.visible===false||!L.features?.some(f=>f.boreholeTrace?.length>1))continue;
+    if(!treeNodeShown({o:L})||!L.features?.some(f=>f.boreholeTrace?.length>1))continue;
     const classify=root.GeoMineGeology?.boreholeProperties?.classifiedSpans(L);
     const p=[],colors=[],palette=new Map(),holeRanges=[];
     for(const f of L.features){
@@ -158,8 +158,8 @@ function appendHoles(group,ctx){
     g.setAttribute('position',new T.Float32BufferAttribute(p,3));
     if(classify)g.setAttribute('color',new T.Float32BufferAttribute(colors,3));
     const alpha=opacity(L),o=new T.LineSegments(g,new T.LineBasicMaterial({vertexColors:!!classify,
-      color:classify?'#ffffff':/^#[0-9a-f]{6}$/i.test(c||'')?c:'#478c77',transparent:alpha<1,opacity:alpha}));
-    o.name=L.name;o.userData={layerId:L.id,boreholes:true,holeRanges};group.add(o);
+      color:classify?'#ffffff':/^#[0-9a-f]{6}$/i.test(c||'')?c:'#478c77',transparent:true,depthTest:false,depthWrite:false,opacity:alpha}));
+    o.renderOrder=998;o.name=L.name;o.userData={layerId:L.id,boreholes:true,holeRanges};group.add(o);
     if(classify)group.add(classifiedHoleRibbon(T,o,alpha));
     count++;
   }
@@ -167,7 +167,7 @@ function appendHoles(group,ctx){
 }
 /* A profundidade dos furos também entra no enquadramento da cena. */
 function holesExtent(){
-  let e=null;for(const L of S.layers||[]){if(L.visible===false)continue;for(const f of L.features||[]){if(!(f.boreholeTrace?.length>1))continue;for(const q of [f.boreholeTrace[0],f.boreholeTrace[f.boreholeTrace.length-1]]){const [x,y]=L.crs&&L.crs!==S.workCRS?reproj(L.crs,S.workCRS,q.x,q.y):[q.x,q.y];
+  let e=null;for(const L of S.layers||[]){if(!treeNodeShown({o:L}))continue;for(const f of L.features||[]){if(!(f.boreholeTrace?.length>1)||!featureVisible(L,f))continue;for(const q of [f.boreholeTrace[0],f.boreholeTrace[f.boreholeTrace.length-1]]){const [x,y]=L.crs&&L.crs!==S.workCRS?reproj(L.crs,S.workCRS,q.x,q.y):[q.x,q.y];
     e=e||{xmin:x,xmax:x,ymin:y,ymax:y,zmin:q.z,zmax:q.z,n:0,n3:0,n2:0};e.xmin=Math.min(e.xmin,x);e.xmax=Math.max(e.xmax,x);e.ymin=Math.min(e.ymin,y);e.ymax=Math.max(e.ymax,y);e.zmin=Math.min(e.zmin,q.z);e.zmax=Math.max(e.zmax,q.z);e.n++;e.n3++;}}}
   return e;
 }

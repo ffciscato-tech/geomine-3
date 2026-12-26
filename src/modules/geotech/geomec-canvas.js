@@ -393,6 +393,20 @@
       for(const p of agua){ ctx.beginPath(); ctx.rect(X(p[0])-6,Y(p[1])-6,12,12); ctx.fill(); ctx.stroke(); }
     }
 
+    if(op.boreholes?.length){
+      ctx.save();ctx.beginPath();ctx.rect(X(L.x0),0,X(L.x1)-X(L.x0),h);ctx.clip();
+      ctx.lineWidth=2;ctx.font='600 11px Signika, sans-serif';
+      ctx.textAlign='left';ctx.textBaseline='bottom';
+      for(const hole of op.boreholes){
+        const first=hole.trace[0];if(!first)continue;
+        ctx.strokeStyle=hole.color;ctx.fillStyle=hole.color;ctx.beginPath();
+        hole.trace.forEach((p,i)=>{if(!i||p.breakBefore)ctx.moveTo(X(p.x),Y(p.z));else ctx.lineTo(X(p.x),Y(p.z));});
+        ctx.stroke();
+        if(first.md===0){ctx.beginPath();ctx.arc(X(first.x),Y(first.z),3,0,Math.PI*2);ctx.fill();}
+        ctx.fillText(hole.label,X(first.x)+5,Y(first.z)-3);
+      }
+      ctx.restore();
+    }
     /* rótulos dos eixos por cima de tudo */
     ctx.fillStyle=T.painel; ctx.fillRect(0,h-18,w,18); ctx.fillRect(0,0,46,h-18);
     const rotuloEixo=(v,passo)=>{

@@ -2922,7 +2922,7 @@ function uiIconTooltipInit(root=document){
     '#layoutTopTools [title]','#a3StatusViews [title]'
   ].join(',');
   const ehIcone=el=>{
-    if(!el||el.dataset.uiTipBound||el.id==='ribHoverTip'||el.closest('#ribbon')||el.matches('.lo-compacto'))return false;
+    if(!el||el.dataset.uiTipBound||el.id==='ribHoverTip'||el.closest('#ribbon')||el.matches('.lo-compacto,.gsec-icon'))return false;
     const tx=(el.textContent||'').replace(/\s+/g,' ').trim(),aria=el.getAttribute('aria-label')||'',
       temSvg=!!el.querySelector('svg,.lo-top-ic,.ric,.ric-png,.ric-lib');
     return temSvg||!!aria||tx.length<=4||el.matches('.mtool,.xbtn,.gset,.gdel,.a3-util,[data-a3nav]');

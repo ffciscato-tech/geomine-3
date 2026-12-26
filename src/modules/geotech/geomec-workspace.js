@@ -44,7 +44,8 @@
       conferenciaPendente=false;
       if(!montado)return;
       const lista=secoesExistentes(),chave=lista.map(s=>s.id).join('|');
-      if(chave===listaRenderizada)return;
+      holeProfile=null;
+      if(chave===listaRenderizada){if(!$('gmGeomecWorkspace').hidden)desenha();return;}
       const s=sec(),mudouAtiva=secaoRenderizada!==(s?.id||''),visivel=!$('gmGeomecWorkspace').hidden;
       if(mudouAtiva){
         rodada++;GM.cancela();cancelaCalculoAgendado();emEstudo=false;vista=null;vistaManual=false;sel=null;saiDoModo();estado('','');
@@ -577,9 +578,15 @@
     const ctx=c.getContext('2d'); ctx.setTransform(d,0,0,d,0,0);
     return {ctx, w, h:hh};
   }
+  let holeProfile=null;
   function opDesenho(s=sec()){
     const active=s?.id===GM.estado().ativa&&!pendente, manual=active&&modo==='manual';
     const o={claro:claro(), mapa:ver.mapa&&!manual, fatias:ver.fatias, empuxo:ver.empuxo, legenda:ver.legenda, sel:active&&aba==='fatia'?sel:null, editaNA:active&&modo==='na', alcasCarga:true};
+    if(s?.linha?.length===2){
+      if(holeProfile?.section!==s||holeProfile.crs!==S.workCRS)holeProfile={section:s,crs:S.workCRS,
+        holes:root.GeoMineGeology?.projectVisibleBoreholes?.(s)||[]};
+      o.boreholes=holeProfile.holes;
+    }
     if(s&&s.busca.faixas==='manual'&&s.busca.entrada&&s.busca.saida) o.faixas={entrada:s.busca.entrada, saida:s.busca.saida};
     if(manual){ o.manual=true; o.manualRes=manualRes; o.manualCirc=manualCirc; }
     const ch=$('gmgChips'), cv=$('gmgCanvas');

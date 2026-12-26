@@ -517,9 +517,11 @@ function zApply(){
   try{ if(typeof syncOrthoTiles==='function') syncOrthoTiles(); }catch(e){}
   try{ if(typeof syncDemTiles==='function') syncDemTiles(); }catch(e){}
   // z-index crescente de baixo para cima da pilha; vale entre vetor e raster
-  const N=nodes.length,labelBase=Math.max(650,410+(N+1)*2+5),labelTop=labelBase+N;
+  const holeRanks=new Map();
+  for(const node of nodes)if(node.t==='L'&&window.GeoMineGeology?.boreholePlan?.isLayer(node.o))holeRanks.set(node.id,holeRanks.size);
+  const N=nodes.length,holeBase=410+(N+1)*2,labelBase=Math.max(650,holeBase+holeRanks.size+5),labelTop=labelBase+N;
   nodes.forEach((n,i)=>{
-    const z=410+(N-i)*2;                 // topo da pilha = maior z
+    const z=n.t==='L'&&holeRanks.has(n.id)?holeBase+holeRanks.size-holeRanks.get(n.id):410+(N-i)*2;                 // topo da pilha = maior z
     if(n.t==='W'){
       const pane=map.getPane(panelDaCamada('W'+n.id));
       pane.style.zIndex=z;

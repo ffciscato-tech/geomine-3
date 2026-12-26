@@ -68,7 +68,7 @@
   function createView(m,role,groupId){
     const l=addLayer({name:viewName(m,role),gtype:role==='surface'?'polygon':'line',crs:m.crs,
       color:role==='surface'?m.color:'#25333d',fields:[],features:[],
-      src:{name:[m.source?.dtmName,m.source?.strName].filter(Boolean).join(' + ')}});
+      src:{name:m.source?.format==='section-body'?'Interpretação das seções':[m.source?.dtmName,m.source?.strName].filter(Boolean).join(' + ')}});
     configureView(l,m,role);if(groupId!==undefined)l.groupId=groupId;return l;
   }
   function restoreLayers(){
@@ -115,7 +115,8 @@
           color=validColor(options.color||palette[(store().length+i)%palette.length]),b=bounds(data.vertices),
           m={id,name,color,crs:options.crs,vertices:data.vertices,faces:data.faces,
             objectId:data.objectId,trisolationId:data.trisolationId,objectText:data.objectText||'',trisolationText:data.trisolationText||'',topology:data.topology||null,
-            source:{...data.source,format:'surpac-dtm-str',dtmName:options.dtmName,strName:options.strName,importedAt:new Date().toISOString()},bounds:b};
+            source:options.sectionBody?{...data.source,format:'section-body',generatedAt:new Date().toISOString()}:
+              {...data.source,format:'surpac-dtm-str',dtmName:options.dtmName,strName:options.strName,importedAt:new Date().toISOString()},bounds:b};
         store().push(m);added.push(m);
         const requested=String(options.groupName||'').trim().slice(0,120);
         let group=requested?(S.groups||[]).find(g=>g.name===requested):null;
@@ -355,5 +356,8 @@
     const observer=new ResizeObserver(draw);observer.observe(box);draw();box.scrollIntoView({block:'nearest'});
     return ()=>{observer.disconnect();geo.dispose();mat.dispose();renderer.dispose();renderer.forceContextLoss();host.innerHTML='';};
   }
-  api.meshes={list,views,getWorkMesh,open,importFiles,rename,restoreLayers,snapshotMeshes:list,limits:{maxBytes:MAX_BYTES,maxFaces:MAX_FACES,maxVertices:MAX_VERTICES,maxTotalFaces:MAX_TOTAL_FACES},__test:{commitParsed,metricCRS,bounds,views,meshWorkerJob,validateFiles}};
+  function addSectionBody(mesh,name,color){
+    return commitParsed({meshes:[mesh]},{name,color,sectionBody:true,crs:S.workCRS,unitsConfirmed:true});
+  }
+  api.meshes={list,views,getWorkMesh,open,importFiles,addSectionBody,rename,restoreLayers,snapshotMeshes:list,limits:{maxBytes:MAX_BYTES,maxFaces:MAX_FACES,maxVertices:MAX_VERTICES,maxTotalFaces:MAX_TOTAL_FACES},__test:{commitParsed,metricCRS,bounds,views,meshWorkerJob,validateFiles}};
 })();

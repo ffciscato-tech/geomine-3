@@ -246,7 +246,7 @@ function v3LinhasSempreVisiveis(lig){
       m.transparent=lig?true:m._v3Transparent;
       m.needsUpdate=true;
     });
-    if(o&&o.isLine||o&&o.isLineSegments)o.renderOrder=lig?999:0;
+    if(o&&(o.isLine||o.isLineSegments))o.renderOrder=lig?999:o.userData?.boreholes?998:0;
   });
   return true;
 }
@@ -1906,7 +1906,8 @@ function v3BuildVectors(){
   // As superfícies não dependem do checkbox geral de vetores; cada papel
   // tem também seu próprio olho na árvore. Não amostra nem drapeia no MDT.
   window.GeoMineGeology?.meshViews?.append3D(V3.vecGroup,{...V3._ctx,showVectors:gcb('v3dVec',true)});
-  if(!gcb('v3dVec',true)){
+  const showVectors=gcb('v3dVec',true);
+  if(!showVectors&&!S.layers.some(L=>treeNodeShown({o:L})&&window.GeoMineGeology?.boreholePlan?.isLayer(L))){
     if(V3.ren&&V3.scene&&V3.cam)V3.ren.render(V3.scene,V3.cam);
     return;
   }
@@ -1921,7 +1922,8 @@ function v3BuildVectors(){
      Pior, a chave era gravada com `+L.id`, então id não-numérico nem batia. */
   const escolhidas=S.layers.filter(L=>
     ['line','polygon','point'].includes(L.gtype) && L.visible!==false&&
-      L._blasting?.role!=='nodata'&&!window.GeoMineGeology?.meshViews?.isLayer(L));
+      (showVectors||window.GeoMineGeology?.boreholePlan?.isLayer(L))&&
+    L._blasting?.role!=='nodata'&&!window.GeoMineGeology?.meshViews?.isLayer(L));
 
   // passo de densificação: ~2 células do MDT
   const eVec=v3VectorExtent();
@@ -2587,17 +2589,17 @@ function v3SurfaceMenuSync(preserveSurface){
   const hide=()=>{tip.style.display='none';atual=null;};
   const show=b=>{
     if(!b)return;const novo=b.getAttribute('title');if(novo){b.dataset.alagisTip=novo;b.removeAttribute('title');}
-    const txt=(b.matches('.lo-compacto')&&b.dataset.tooltip)||b.dataset.alagisTip||b.getAttribute('aria-label');if(!txt)return;
+    const txt=(b.matches('.lo-compacto,.gsec-icon')&&b.dataset.tooltip)||b.dataset.alagisTip||b.getAttribute('aria-label');if(!txt)return;
     atual=b;tip.textContent=txt;tip.style.display='block';tip.style.left='0px';tip.style.top='0px';
     requestAnimationFrame(()=>{if(atual!==b)return;const r=b.getBoundingClientRect(),tr=tip.getBoundingClientRect();
       let left=r.left+(r.width-tr.width)/2;left=Math.max(5,Math.min(innerWidth-tr.width-5,left));
       let top=r.top-tr.height-7;if(top<5)top=r.bottom+7;
       tip.style.left=Math.round(left)+'px';tip.style.top=Math.round(top)+'px';});
   };
-  document.addEventListener('pointerover',e=>{const b=e.target.closest&&e.target.closest(seletor);if(b&&(!b.matches('.lo-compacto')||e.pointerType==='mouse'))show(b);else if(atual?.matches('.lo-compacto'))hide();});
-  document.addEventListener('pointerdown',()=>{if(atual?.matches('.lo-compacto'))hide();},true);
+  document.addEventListener('pointerover',e=>{const b=e.target.closest&&e.target.closest(seletor);if(b&&(!b.matches('.lo-compacto,.gsec-icon')||e.pointerType==='mouse'))show(b);else if(atual?.matches('.lo-compacto,.gsec-icon'))hide();});
+  document.addEventListener('pointerdown',()=>{if(atual?.matches('.lo-compacto,.gsec-icon'))hide();},true);
   document.addEventListener('pointerout',e=>{if(atual&&(!e.relatedTarget||!atual.contains(e.relatedTarget)))hide();});
-  document.addEventListener('focusin',e=>{const b=e.target.closest&&e.target.closest(seletor);if(b&&!b.matches('.lo-compacto'))show(b);});
+  document.addEventListener('focusin',e=>{const b=e.target.closest&&e.target.closest(seletor);if(b&&!b.matches('.lo-compacto,.gsec-icon'))show(b);});
   document.addEventListener('focusout',hide);
 })();
 

@@ -504,7 +504,10 @@ function layoutFeaturePlotted(L,f,b){
     if(L.gtype==='point'&&typeof ptStyleOf==='function')margin=((ptStyleOf(L,f,st).size||14)/14)*3.4*mapSym/2/S._loT.mmPerM;
     else if(stroke)margin=Math.max(.04,Number(st.weight)*.3*mapSym)/2/S._loT.mmPerM;
   }
-  return layoutPathsIntersect(paths,L.gtype,[b[0]-margin,b[1]-margin,b[2]+margin,b[3]+margin],filled)||!!hatchVisible;
+  const frame=[b[0]-margin,b[1]-margin,b[2]+margin,b[3]+margin];
+  if(layoutPathsIntersect(paths,L.gtype,frame,filled)||hatchVisible)return true;
+  const trace=stroke&&L.gtype==='point'&&window.GeoMineGeology?.boreholePlan?.plan(L,f);
+  return !!trace&&!trace.vertical&&layoutPathsIntersect(layoutGeometryPaths(trace.points,L.crs),'line',frame,false);
 }
 function layoutPlotCandidates(bounds,model=window.GeoMineLayoutLive?.model()){
   const catalog={keys:new Set(),classKeys:new Set(),features:new Map(),featureStyles:new Map(),bounds:bounds.slice()};
@@ -1660,7 +1663,9 @@ async function buildLayout(options){
           const d=group.map(r=>r.map((c,i)=>(i?'L':'M')+sx(c[0]).toFixed(2)+' '+sy(c[1]).toFixed(2)).join(' ')+(L.gtype==='polygon'?' Z':'')).join(' ');
           let fill='none',fo=0;
           if(L.gtype==='polygon'&&st.hatch!=='none'){const hid=layoutHatch(st.hatch,col,st.hatchScale,st.hatchWeight,st.hatchAngle);fill=hid?`url(#${hid})`:col;fo=hid&&!st.absoluteFillOpacity?1:st.fill;}
-          s+=`<path d="${d}" fill="${fill}" fill-rule="evenodd" fill-opacity="${fo}" ${st.absoluteFillOpacity?'stroke-opacity="'+L.sym.opacity+'"':''} stroke="${w>0?scol:'none'}" stroke-width="${w}" ${w>0&&st.dash?`stroke-dasharray="${escalaDash(st.dash,w)}"`:''}/>`;
+          const contactCaps=st.contactHalo?'stroke-linejoin="round" stroke-linecap="round"':'';
+          if(st.contactHalo&&w>0)s+=`<path d="${d}" fill="none" stroke="${st.contactHalo}" stroke-width="${plotStrokeWidth(st.weight+2,mapSym)}" ${contactCaps} ${st.dash?'stroke-dasharray="'+escalaDash(st.dash,w)+'"':''}/>`;
+          s+=`<path d="${d}" ${contactCaps} fill="${fill}" fill-rule="evenodd" fill-opacity="${fo}" ${st.absoluteFillOpacity?'stroke-opacity="'+L.sym.opacity+'"':''} stroke="${w>0?scol:'none'}" stroke-width="${w}" ${w>0&&st.dash?`stroke-dasharray="${escalaDash(st.dash,w)}"`:''}/>`;
           const r=group[0];
           if(L.gtype==='line'&&window.GeoMineLineArrows){
             const t=GeoMineLineArrows.terminal(r);
@@ -1769,7 +1774,7 @@ async function buildLayout(options){
 
   /* Geometrias e rasters mantêm a ordem da árvore. Os rótulos são emitidos
      ao final, como no Mapa 2D, para que nenhum preenchimento cubra os nomes. */
-  let svgRotulos='';
+  let svgRotulos='',svgSondagens='';
   const stk=model?.nodes||stackSync(false,true);
   for(let si=stk.length-1; si>=0; si--){
     const nd=stk[si], ob=nd.o;
@@ -1781,7 +1786,10 @@ async function buildLayout(options){
       if(geometry||labels){
         const opacity=Number(ob.sym?.opacity??1);
         const withOpacity=fragment=>Number.isFinite(opacity)&&opacity<1?'<g opacity="'+Math.max(0,opacity)+'">'+fragment+'</g>':fragment;
-        if(geometry)svg+=polygonOpacityInSymbol(ob)?geometry:withOpacity(geometry);
+        if(geometry){
+          if(window.GeoMineGeology?.boreholePlan?.isLayer(ob))svgSondagens+=withOpacity(geometry);
+          else svg+=polygonOpacityInSymbol(ob)?geometry:withOpacity(geometry);
+        }
         if(labels)svgRotulos+=withOpacity(labels);
         plotCatalog.keys.add(nodeKey(nd.t,nd.id));
       }
@@ -1940,7 +1948,7 @@ async function buildLayout(options){
     if(nd.t==='I')svg+='</g>';
   }
 
-  svg+='<g data-geomine-map-labels="true">'+svgRotulos+'</g>';
+  svg+=svgSondagens+'<g data-geomine-map-labels="true">'+svgRotulos+'</g>';
   svg+=`</g></g>`;
 
   // A geometria da grade é independente do tamanho de seus rótulos.

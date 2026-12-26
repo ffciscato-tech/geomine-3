@@ -543,9 +543,10 @@ function divisaoDoPerfil(perfil,Q,largura,informado,anterior,adotada=null){
   return {count,origem,maxHeight:mesmoLimite?anterior.maxHeight:perfil.drop/count};
 }
 
-function drawing(result){
- const r=result,points=r.rows.filter((p,i,a)=>!i||i===a.length-1||Math.abs((p.x-a[i-1].x)*(a[i+1].y-p.y)-(p.y-a[i-1].y)*(a[i+1].x-p.x))>1e-7).map(p=>[p.x,p.y]);
- const a=route(points),half=r.width/2;
+function profileAxis(r){return r.rows.filter((p,i,a)=>!i||i===a.length-1||Math.abs((p.x-a[i-1].x)*(a[i+1].y-p.y)-(p.y-a[i-1].y)*(a[i+1].x-p.x))>1e-7).map(p=>[p.x,p.y]);
+}
+function drawing(r){
+ const a=route(profileAxis(r)),half=r.width/2;
  const crossAt=s=>{
   let i=1;while(i<a.stations.length-1&&a.stations[i]<s-1e-7)i++;
   const p=profileAt(r.rows,s),v=[a.points[i][0]-a.points[i-1][0],a.points[i][1]-a.points[i-1][1]],len=Math.hypot(...v);let n=[-v[1]/len,v[0]/len],scale=half;
@@ -567,7 +568,7 @@ function drawing(result){
  edges.forEach((geom,k)=>features.push({geom,zg:edgeZ[k],props:{TIPO:k?'Borda direita':'Borda esquerda',Q_M3S:r.Q}}));
  return features.map(f=>({...f,multi:false}));
 }
-root.GeoMineHydraulicStairsEngine=Object.freeze({G,SOURCE,freeboardDefault:BORDA_LIVRE_PADRAO,divisaoDoPerfil,cotaTopo,faixasDoCoroamento,baseNaFaixa,niveisPerfil,lerCotasAgua,ensaioGabiao,limitesGabiao,maximoQEnsaio,route,samplePlan,design,dimensionar,aplicarEstacas,esticarPiso,reporPiso,redistribuirNappe,drawing,regime,bounds,rational,profileAt,depressionDefaults,limits:{samples:MAX_SAMPLES,steps:MAX_STEPS}});
+root.GeoMineHydraulicStairsEngine=Object.freeze({G,SOURCE,freeboardDefault:BORDA_LIVRE_PADRAO,divisaoDoPerfil,cotaTopo,faixasDoCoroamento,baseNaFaixa,niveisPerfil,lerCotasAgua,ensaioGabiao,limitesGabiao,maximoQEnsaio,route,samplePlan,design,dimensionar,aplicarEstacas,esticarPiso,reporPiso,redistribuirNappe,drawing,profileAxis,regime,bounds,rational,profileAt,depressionDefaults,limits:{samples:MAX_SAMPLES,steps:MAX_STEPS}});
 })(typeof window!=='undefined'?window:globalThis);
 /* Terrain-driven stepped chute. Native drawing retains mouse, touch, pen and
    snap behavior. The result is an independent XYZ engineering line layer. */
@@ -1868,6 +1869,16 @@ function secaoInterna(r,n,yBase,secao){
   return g+'</g>';
 }
 
+let stairHoleCache=null;
+function projectStairHoles(r,layer){
+ const geology=root.GeoMineGeology,visibility=geology?.campaignVisibility?.();
+ const crs=layer.crs||S.workCRS;
+ if(stairHoleCache?.rows===r.rows&&stairHoleCache.crs===crs&&stairHoleCache.work===S.workCRS&&
+    stairHoleCache.width===r.width&&stairHoleCache.visibility===visibility)return stairHoleCache.holes;
+ const holes=geology?.projectVisibleBoreholes?.({linha:E.profileAxis(r),crs,corridor:r.width,terreno:r.rows.map(p=>[p.s,p.z])})||[];
+ stairHoleCache={rows:r.rows,work:S.workCRS,crs,width:r.width,visibility,holes};
+ return holes;
+}
 function perfilSVG(r,index=null,editar=index!==null,secao='meio',agua=niveisParaPerfil(r),detalhe=secaoExibida(r,agua,index,secao)){
  const W=760,l=61,t=25,w=676,h=222;
  const parede=agua.altura;
@@ -1895,6 +1906,17 @@ function perfilSVG(r,index=null,editar=index!==null,secao='meio',agua=niveisPara
  const aguaDesenhada=aguaNoPerfil(r,agua,X,Y);
  g+=apresentarMureta(r,X,Y,agua)+aguaDesenhada.area;
  g+='<path data-terreno d="'+terrain+'" '+tracoTerreno+'><title>Terreno natural · MDT no eixo</title></path>'+tracadoDosDegraus(r,X,Y)+aguaDesenhada.nivel;
+ const owner=camadaDoPerfil();
+ if(editar&&owner?._hydraulicStairs){
+   const traces=projectStairHoles(r,owner);
+   const clipped=traces.map(hole=>{
+     const d=hole.trace.map((p,i)=>(!i||p.breakBefore?'M':'L')+(X(p.x)-l).toFixed(2)+' '+(Y(p.z)-t).toFixed(2)).join(' ');
+     const first=hole.trace[0],x=X(first.x)-l,y=Y(first.z)-t;
+     return '<g><title>'+html(hole.label)+'</title><path fill="none" stroke="'+html(hole.color)+'" stroke-width="1.6" d="'+d+'"/>'+
+       (first.md===0?'<circle cx="'+x+'" cy="'+y+'" r="2.4" fill="'+html(hole.color)+'"/>':'')+'</g>';
+   }).join('');
+   g+='<svg data-profile-holes x="'+l+'" y="'+t+'" width="'+w+'" height="'+h+'" overflow="hidden" pointer-events="none">'+clipped+'</svg>';
+ }
  g+=cotaVerticalMureta(r,agua,detalhe,X,Y,t);
  if(editar){
    g+='<rect data-perfil-area x="'+l+'" y="'+t+'" width="'+w+'" height="'+h+'" fill="transparent"/>';
@@ -1951,7 +1973,7 @@ function sincronizarPerfil(L){
  if(!atual&&perfilUI.layerId==null)return;
  const mudou=(L?._hydraulicStairs&&L!==atual)||(!atual&&perfilUI.layerId!=null);
  if(!mudou){
-   if(atual&&perfilUI.locked!==estaBloqueada(atual))atualizarPerfil(false);
+   if(atual&&(perfilUI.locked!==estaBloqueada(atual)||stairHoleCache?.visibility!==root.GeoMineGeology?.campaignVisibility?.()))atualizarPerfil(false);
    return;
  }
  if(perfilUI.aguardando)return;

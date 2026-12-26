@@ -13553,14 +13553,15 @@ function pintaAoVivo(){
   try{return !!aoVivo({ctx,W:cv.clientWidth,H:cv.clientHeight,escala,ox,oy,previa:previaAtiva,novo:previaAtiva||contatoVelho,legenda:legendaAoVivo});}
   catch(e){console.warn("Cava: interseção ao vivo",e);return false;}finally{ctx.restore();}
 }
-function desenhaContexto(frente){
-  const primeiroPlano=!!frente, semContato=primeiroPlano&&pintaAoVivo();
+function desenhaContexto(frente,apenasFuros=false){
+  const primeiroPlano=!!frente, semContato=primeiroPlano&&!apenasFuros&&pintaAoVivo();
   ctx.save();
   /* Ordem do Mapa 2D (22/11/2026 — o MDT ligado na árvore "não aparecia aqui"): o fundo
      escolhido (satélite ou ortofoto) fica POR BAIXO das superfícies do projeto. Antes ele
      era pintado depois delas e as cobria. Só as imagens marcadas belowBasemap — as que a
      árvore põe abaixo da ortofoto usada como fundo — são pintadas antes dele. */
   const imagens=abaixo=>{
+    if(apenasFuros)return;
     for(const item of contexto){
       if(!!item.foreground!==primeiroPlano||!!item.belowBasemap!==abaixo)continue;
       const b=item.bounds,im=item._img;
@@ -13575,7 +13576,7 @@ function desenhaContexto(frente){
   imagens(false);
   ctx.globalAlpha=1;
   for(const item of contexto){
-    if(!!item.foreground!==primeiroPlano||semContato&&item.contato||fatia?.oculta?.has(item.layerId))continue;
+    if(apenasFuros&&!item.borehole||!!item.foreground!==primeiroPlano||semContato&&item.contato||fatia?.oculta?.has(item.layerId))continue;
     const cor=item.color||"#687786",lw=Math.max(0,Number.isFinite(+item.weight)?+item.weight:1),
       op=Math.max(0,Math.min(1,Number.isFinite(+item.opacity)?+item.opacity:1));
     ctx.beginPath();
@@ -13583,7 +13584,13 @@ function desenhaContexto(frente){
       if(!P||!P.length)continue;
       if(item.point){
         ctx.fillStyle=cor;ctx.globalAlpha=op;
-        for(const p of P){const [sx,sy]=W2S(p.x,p.y);ctx.beginPath();ctx.arc(sx,sy,Math.max(1.5,lw+1),0,7);ctx.fill();}
+        for(const p of P){const [sx,sy]=W2S(p.x,p.y);ctx.beginPath();ctx.arc(sx,sy,Math.max(1.5,lw+1),0,7);ctx.fill();
+          if(item.label){
+            ctx.save();ctx.font='600 11px Signika, sans-serif';ctx.textAlign='left';ctx.textBaseline='bottom';
+            ctx.fillStyle=document.body.classList.contains('ccmgis-claro')?'#182c36':'#f2f5f8';
+            String(item.label).split('\n').forEach((line,i)=>ctx.fillText(line,sx+5,sy-3+i*12));ctx.restore();
+          }
+        }
         continue;
       }
       P.forEach((p,i)=>{const [sx,sy]=W2S(p.x,p.y);i?ctx.lineTo(sx,sy):ctx.moveTo(sx,sy);});
@@ -13593,7 +13600,13 @@ function desenhaContexto(frente){
       if(item.closed&&item.fillColor&&+item.fillOpacity>0){ctx.save();ctx.globalAlpha=op*Math.min(1,+item.fillOpacity);ctx.fillStyle=item.fillColor;ctx.fill('evenodd');ctx.restore();}
       ctx.globalAlpha=op;ctx.strokeStyle=cor;ctx.lineWidth=lw;
       ctx.setLineDash(item.dash?String(item.dash).split(/[ ,]+/).map(Number).filter(Number.isFinite):[]);
-      if(lw>0)ctx.stroke();ctx.setLineDash([]);
+      if(lw>0&&item.contactHalo){
+        ctx.save();ctx.lineJoin='round';ctx.lineCap=item.dash?'butt':'round';ctx.strokeStyle=item.contactHalo;ctx.lineWidth=lw+2;ctx.stroke();
+        ctx.strokeStyle=cor;ctx.lineWidth=lw;ctx.stroke();ctx.restore();
+        if(op>0&&!legendaAoVivo.some(entry=>entry[2]===item.contactLabel))
+          legendaAoVivo.push([cor,ctx.getLineDash(),item.contactLabel,lw]);
+      }else if(lw>0)ctx.stroke();
+      ctx.setLineDash([]);
     }
   }
   ctx.restore();
@@ -13766,18 +13779,16 @@ function opacidadeNaCota(x,y,z){
   return opMdt>=.999?0:Math.min(.9,Math.max(.45,1-opMdt));
 }
 function desenhaLegendaCotaTrabalho(){
-  if(!superficieTrabalho)return;
-  const itens=[
-    ["#263746",[],"Acima / na superfície"],
-    ["rgba(0,0,0,.55)",[],"Abaixo do MDT · 55%"],...legendaAoVivo
-  ];
+  const comTerreno=superficieTrabalho&&alvos().some(k=>objs[k]?.base&&visibilidade[tipoDe(k)]?.on!==false);
+  const itens=comTerreno?[["#263746",[],"Acima / na superfície"],["rgba(0,0,0,.55)",[],"Abaixo do MDT · 55%"],...legendaAoVivo]:legendaAoVivo;
+  if(!itens.length)return;
   const w=186,h=10+17*itens.length,x=Math.max(8,cv.clientWidth-w-10);
   const seletor=$("cava2MapaLateral"),y=seletor.hidden?10:seletor.offsetTop+seletor.offsetHeight+6;
   ctx.save();ctx.fillStyle=document.body.classList.contains("ccmgis-claro")?"rgba(255,255,255,.94)":"rgba(17,28,38,.94)";
   ctx.strokeStyle=document.body.classList.contains("ccmgis-claro")?"#9fb2c0":"#3b5264";ctx.lineWidth=1;
   ctx.beginPath();ctx.roundRect(x,y,w,h,6);ctx.fill();ctx.stroke();
   ctx.font='600 10px "Signika",sans-serif';ctx.textAlign="left";ctx.textBaseline="middle";
-  itens.forEach((it,i)=>{const yy=y+13+i*17;ctx.setLineDash(it[1]);ctx.strokeStyle=it[0];ctx.lineWidth=2.5;
+  itens.forEach((it,i)=>{const yy=y+13+i*17;ctx.setLineDash(it[1]);ctx.strokeStyle=it[0];ctx.lineWidth=it[3]??2.5;
     ctx.beginPath();ctx.moveTo(x+9,yy);ctx.lineTo(x+34,yy);ctx.stroke();ctx.setLineDash([]);
     ctx.fillStyle=document.body.classList.contains("ccmgis-claro")?"#203748":"#e8f0f5";ctx.fillText(it[2],x+41,yy);});
   ctx.restore();
@@ -14210,7 +14221,8 @@ function desenhaCenaCava(){
   // desenha TODOS os limites da cadeia (cava, cava#1, cava#2, ...) e depois a pilha
   for(const k of alvos()) desenhaObjeto(k);
   // Only the intersection is foreground; reference layers keep their old order.
-  if(fatia)pintaFatia("depois");else desenhaContexto(true);
+  desenhaContexto(true,!!fatia);
+  if(fatia)pintaFatia("depois");
 
   // O limite bruto acompanha a visibilidade do objeto, inclusive no recorte.
   if(ferramenta!=="editar"){
@@ -14300,7 +14312,7 @@ function desenhaCenaCava(){
   desenhaMedicao();
   desenhaMarcaDeEncaixe();         // onde o ímã grudou (ver "ÍMÃ NA ABA CAVA")
   if(fatia)pintaFatia("legenda");
-  else if(alvos().some(k=>objs[k]?.base&&visibilidade[tipoDe(k)]?.on!==false))desenhaLegendaCotaTrabalho();
+  else desenhaLegendaCotaTrabalho();
   // dica quando vazio
   if(!objs.cava.base && !objs.pilha.base && !contexto?.length && !(desenho&&desenho.pts.length)){
     ctx.fillStyle="#8d8571"; ctx.font="14px Signika, sans-serif";

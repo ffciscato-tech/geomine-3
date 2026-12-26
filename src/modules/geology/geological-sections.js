@@ -174,6 +174,26 @@
   function visibleCampaigns(){
     return (S.layers||[]).filter(l=>isCampaign(l)&&l.visible!==false&&!treeGroupHidden(l));
   }
+  function campaignVisibility(){
+    return JSON.stringify(visibleCampaigns().map(layer=>{
+      const hidden=[];
+      layer.features.forEach((f,i)=>{if(!featureVisibleSafe(layer,f))hidden.push(i);});
+      return [layer.id,layer.features.length,hidden];
+    }));
+  }
+  function projectVisibleBoreholes(section){
+    const line=section.linha?.map(p=>reprojectPoint({crs:section.crs},p));
+    if(!line||line.length<2||!line.every(Boolean)||!metricSectionCRS())return [];
+    const met=lineMetrics(line),length=lineMetrics(section.linha).total;
+    if(!met.total||!length)return [];
+    const offset=section.recuo||0,scale=length/met.total;
+    // A seção geomecânica usa estações locais a partir do início do terreno amostrado.
+    const terrain=section.terreno||[],profile={dist:terrain.map(p=>(p[0]+offset)/scale),series:[{z:terrain.map(p=>p[1])}]};
+    const width=section.corridor??state().corridor;
+    return visibleCampaigns().flatMap(layer=>holeObjects(layer,line,met,profile,width,null,null)).map(h=>({
+      label:h.label,color:h.color,trace:h.trace.map(p=>({x:p.station*scale-offset,z:p.z,breakBefore:p.breakBefore,md:p.md}))
+    }));
+  }
   function includeVisibleCampaigns(q){
     const ids=new Set(q.layerIds);
     for(const layer of visibleCampaigns()){
@@ -1175,7 +1195,7 @@
     includeVisibleCampaigns(q);
     const raster=(S.rasters||[]).find(r=>String(r.id)===String(q.rasterId)),
       selected=q.layerIds.map(id=>S.layers.find(L=>String(L.id)===String(id))).filter(L=>L&&!isMeshLayer(L)),
-      holes=selected.filter(L=>layerRole(L,q)==='hole');
+      holes=selected.filter(L=>layerRole(L,q)==='hole'&&treeNodeShown({o:L}));
     if((!raster||!raster.d)&&!q.meshIds.length&&!holes.length&&!q.rasterProfiles.length){report('Escolha uma superfície/MDT, um raster adicional ou uma malha 3D, ou selecione sondagens com cotas próprias');return null;}
     const met=lineMetrics(line);if(!met.total){report('A linha da seção não possui extensão');return null;}
     const terrain=raster&&raster.d?raster:null,step=Math.max(.25,q.step||Math.max(.5,Math.min(terrain&&+terrain.d.cs||5,met.total/300))),
@@ -1280,13 +1300,73 @@
     const rightGap=n>1?(distinct[n-1]-distinct[n-2])/2:length*.05;
     return {left:Math.max(0,leftGap-first),right:Math.max(0,rightGap-(length-last))};
   }
-  function drawSection(result,cv=document.getElementById('gsecCanvas')){
+  // Agrupamento de exibição. Os intervalos de amostra conservam seus dados e limites.
+  function sectionLabelRuns(intervals){
+    const runs=[];
+    for(const interval of intervals){
+      const name=String(interval.lithology||'Sem litologia').trim();
+      const key=name.normalize('NFC').toLocaleLowerCase('pt-BR').replace(/\s+/g,' ');
+      const last=runs.at(-1);
+      if(last&&last.key===key&&Math.abs(last.to-interval.from)<=1e-8)last.to=interval.to;
+      else runs.push({from:interval.from,to:interval.to,name,key});
+    }
+    return runs;
+  }
+
+  function drawHoleLabels(ctx,h,X,Y,box){
+    if(!h.intervals?.length)return;
+    const bounds=L2.bounds([box.left,box.top],[box.right,box.bottom]);
+    ctx.save();ctx.font='700 10px Signika,Arial,sans-serif';ctx.lineJoin='round';ctx.lineWidth=3.5;
+    ctx.strokeStyle='rgba(255,255,255,.98)';ctx.fillStyle='#243342';ctx.textAlign='left';
+    function place(name,segments,total){
+      let distance=total/2;
+      for(const [a,b,length] of segments){
+        if(distance>length){distance-=length;continue;}
+        const t=length>0?distance/length:0;
+        const x=a.x+t*(b.x-a.x),y=a.y+t*(b.y-a.y);
+        const width=Math.min(ctx.measureText(name).width,Math.max(1,box.right-box.left-4));
+        const tx=clamp(x+8+width<=box.right?x+8:x-8-width,box.left+2,Math.max(box.left+2,box.right-width-2));
+        const ty=clamp(y+3,box.top+11,box.bottom-2);
+        if(typeof ctx.strokeText==='function')ctx.strokeText(name,tx,ty,width);
+        ctx.fillText(name,tx,ty,width);return;
+      }
+    }
+    for(const run of sectionLabelRuns(h.intervals||[])){
+      const path=traceSliceByDepth(h.trace,run.from,run.to,h.depth);
+      let previous=null,segments=[],total=0;
+      for(const point of path){
+        const p=L2.point(X(point.station),Y(point.z));
+        if(point.breakBefore||!Number.isFinite(p.x)||!Number.isFinite(p.y)){
+          place(run.name,segments,total);segments=[];total=0;previous=null;
+        }
+        if(!Number.isFinite(p.x)||!Number.isFinite(p.y))continue;
+        if(previous){
+          const clipped=L2.LineUtil.clipSegment(previous,p,bounds,false,true);
+          if(clipped){
+            const [a,b]=clipped,length=a.distanceTo(b);
+            segments.push([a,b,length]);total+=length;
+          }
+        }
+        previous=p;
+      }
+      place(run.name,segments,total);
+    }
+    ctx.restore();
+  }
+  function drawSection(result,cv=document.getElementById('gsecCanvas'),view=null){
     if(!cv||!cv.getContext)return;
     const projects=result.projects||[],meshes=result.meshSections||[],ctx=cv.getContext('2d'),W=1100,mL=72,mR=24,mT=42,dist=result.profile.dist,
       topo=result.profile.series[0].z,valid=topo.filter(Number.isFinite),extra=[],
       lines=sectionLines(result),styles=new Map(lines.map(row=>[row.key,row.style])),legend=lines.filter(row=>row.style.visible),
       mB=62+22*legend.length;
-    result.holes.forEach(h=>h.trace.forEach(p=>{if(Number.isFinite(p.z))extra.push(p.z);}));
+    let lowestHoleZ=Infinity;
+    for(const hole of result.holes){
+      for(const point of hole.trace){
+        if(!Number.isFinite(point.z))continue;
+        extra.push(point.z);lowestHoleZ=Math.min(lowestHoleZ,point.z);
+      }
+    }
+    const holeFloor=Number.isFinite(lowestHoleZ)?lowestHoleZ-10:-Infinity;
     sectionEvents(result).forEach(p=>{if(Number.isFinite(p.z))extra.push(p.z);});
     sectionEvents(result).forEach(p=>{const i=p.interpretation;if(i&&Number.isFinite(i.endZ))extra.push(i.endZ);});
     (result.fieldMarks||[]).forEach(p=>{if(Number.isFinite(p.z))extra.push(p.z);});
@@ -1294,34 +1374,39 @@
     meshes.forEach(mesh=>mesh.polylines.forEach(line=>line.points.forEach(p=>extra.push(p[1]))));
     meshes.forEach(mesh=>(mesh.fillPolygons||[]).forEach(points=>points.forEach(p=>extra.push(p[1]))));
     (result.rasterProfiles||[]).forEach(p=>p.z.forEach(z=>{if(Number.isFinite(z))extra.push(z);}));
-    if(Number.isFinite(result.geologyBase))extra.push(result.geologyBase);
     if(!valid.length&&!extra.length)return;
     let zMin=Infinity,zMax=-Infinity;
     for(const z of valid.concat(extra)){if(z<zMin)zMin=z;if(z>zMax)zMax=z;}
+    const dataMin=zMin,fixedBase=Number.isFinite(result.geologyBase);
+    if(fixedBase)zMin=Math.min(zMin,result.geologyBase);
+    zMin=Math.max(holeFloor,zMin);
     let zr=Math.max(1,zMax-zMin);
-    const fixedBase=Number.isFinite(result.geologyBase);
-    zMin=fixedBase?result.geologyBase:zMin-Math.max(5,zr*.08);
+    zMin=Math.max(holeFloor,fixedBase?result.geologyBase:zMin-Math.max(5,zr*.08));
     zMax+=Math.max(3,zr*.04);zr=Math.max(1,zMax-zMin);
     const margins=sectionMargins(result.holes,result.met.total),
       span=result.met.total+margins.left+margins.right,
       plotH=clamp(zr*(W-mL-mR)/(span||1),250,760),
       H=Math.ceil(mT+plotH+mB),xScale=Math.min((W-mL-mR)/(span||1),plotH/zr),
       yScale=xScale,plotW=span*xScale;
-    // A cota escolhida é exatamente o eixo X. Se a altura mínima precisar
-    // de espaço extra, acrescentá-lo no topo, nunca abaixo daquela base.
-    // A altura máxima reduz AMBOS os eixos: a seção continua em escala 1:1.
-    if(fixedBase)zMax=zMin+plotH/yScale;else zMin=zMax-plotH/yScale;
+    // Distribua a altura mínima do gráfico sem ampliar a folga sob os furos.
+    if(!fixedBase)zMin=Math.max(holeFloor,zMax-plotH/yScale);
+    zMax=zMin+plotH/yScale;
     zr=zMax-zMin;
-    result.renderGeometry={xScale,yScale,ve:yScale/xScale,plotW,plotH,zMin,zMax,margins,
-      clippedBelowBase:fixedBase&&extra.some(z=>z<zMin)};
-    cv.width=W;cv.height=H;cv.style.aspectRatio=W+' / '+H;cv.style.display='block';
-    const X=s=>mL+(s+margins.left)*xScale,Y=z=>mT+(zMax-z)*yScale,axisY=mT+plotH;
+    result.renderGeometry={xScale,yScale,ve:yScale/xScale,plotW,plotH,zMin,zMax,margins,leftPx:mL,topPx:mT,
+      clippedBelowBase:dataMin<zMin-1e-8};
+    const k=view?.k||1,ox=view?.ox||0,oy=view?.oy||0,density=view?.density||1;
+    cv.width=Math.round(W*density);cv.height=Math.round(H*density);cv.style.aspectRatio=W+' / '+H;cv.style.display='block';
+    if(density!==1)ctx.scale(cv.width/W,cv.height/H);
+    const X=s=>mL+((s+margins.left)*xScale-ox)*k,Y=z=>mT+((zMax-z)*yScale-oy)*k,axisY=mT+plotH;
+    const bottomZ=zMax-(oy+plotH/k)/yScale,topZ=zMax-oy/yScale;
+    const firstS=Math.max(0,ox/xScale-margins.left),lastS=Math.min(result.met.total,(ox+plotW/k)/xScale-margins.left);
     ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
     ctx.strokeStyle='#dce3ea';ctx.lineWidth=1;ctx.font='12px Signika,Arial,sans-serif';ctx.fillStyle='#52677a';
-    const tickZ=Math.pow(10,Math.floor(Math.log10(zr/5||1))),zStep=[1,2,5,10].map(v=>v*tickZ).find(v=>zr/v<=8)||tickZ*10;
-    for(let z=Math.ceil(zMin/zStep)*zStep;z<=zMax;z+=zStep){const y=Y(z);ctx.beginPath();ctx.moveTo(mL,y);ctx.lineTo(mL+plotW,y);ctx.stroke();ctx.fillText(z.toFixed(zStep<1?1:0)+' m',8,y+4);}
-    const candidates=[10,20,25,50,100,200,250,500,1000,2000,5000,10000],dStep=candidates.find(v=>result.met.total/v<=10)||result.met.total;
-    for(let d=0;d<=result.met.total+.001;d+=dStep){const x=X(d);ctx.beginPath();ctx.moveTo(x,mT);ctx.lineTo(x,axisY);ctx.stroke();ctx.fillText(d>=1000?(d/1000).toFixed(1)+' km':Math.round(d)+' m',x-14,axisY+21);}
+    const tickZ=Math.pow(10,Math.floor(Math.log10(zr/k/5||1))),zStep=[1,2,5,10].map(v=>v*tickZ).find(v=>zr/k/v<=8)||tickZ*10;
+    for(let z=Math.ceil(bottomZ/zStep)*zStep;z<=topZ+1e-8;z+=zStep){const y=Y(z);ctx.beginPath();ctx.moveTo(mL,y);ctx.lineTo(mL+plotW,y);ctx.stroke();ctx.fillText(z.toFixed(zStep<1?1:0)+' m',8,y+4);}
+    const candidates=k===1?[10,20,25,50,100,200,250,500,1000,2000,5000,10000]:[.01,.025,.05,.1,.25,.5,1,2,5,10,20,25,50,100,200,250,500,1000,2000,5000,10000],
+      dStep=candidates.find(v=>(lastS-firstS)/v<=10)||result.met.total;
+    for(let d=Math.ceil(firstS/dStep)*dStep;d<=lastS+1e-8;d+=dStep){const x=X(d);ctx.beginPath();ctx.moveTo(x,mT);ctx.lineTo(x,axisY);ctx.stroke();ctx.fillText(d>=1000?(d/1000).toFixed(1)+' km':Number(d.toFixed(dStep<1?2:0))+' m',x-14,axisY+21);}
     // Limite gráfico comum dos domínios. Não representa espessura medida.
     ctx.save();
     if(typeof ctx.rect==='function'&&typeof ctx.clip==='function'){
@@ -1376,20 +1461,13 @@
     result.holes.forEach(h=>{
       ctx.strokeStyle=h.color||'#6d28d9';ctx.lineWidth=3;ctx.beginPath();let started=false;
       h.trace.forEach(p=>{if(!Number.isFinite(p.z)){started=false;return;}const x=X(p.station),y=Y(p.z);if(!started||p.breakBefore){ctx.moveTo(x,y);started=true;}else ctx.lineTo(x,y);});ctx.stroke();
-      (h.intervals||[]).forEach((interval,index)=>{
+      (h.intervals||[]).forEach(interval=>{
         const path=traceSliceByDepth(h.trace,interval.from,interval.to,h.depth);if(path.length<2)return;
         const strokePath=()=>{ctx.beginPath();path.forEach((p,i)=>{const x=X(p.station),y=Y(p.z);if(i&&!p.breakBefore)ctx.lineTo(x,y);else ctx.moveTo(x,y);});ctx.stroke();};
         ctx.save();ctx.lineCap='butt';ctx.lineJoin='round';ctx.strokeStyle='rgba(255,255,255,.96)';ctx.lineWidth=9;strokePath();
         ctx.strokeStyle=interval.color||lithologyColor(interval.lithology);ctx.lineWidth=6;strokePath();ctx.restore();
-        const middle=tracePointAtDepth(h.trace,(interval.from+interval.to)/2,h.depth);
-        if(middle&&Number.isFinite(middle.z)){
-          const tx=X(middle.station)+(index%2?8:10),ty=Y(middle.z)+(index%2?5:-4),
-            text=String(interval.lithology||'Sem litologia');
-          ctx.save();ctx.font='700 10px Signika,Arial,sans-serif';ctx.lineJoin='round';ctx.lineWidth=3.5;
-          ctx.strokeStyle='rgba(255,255,255,.98)';if(typeof ctx.strokeText==='function')ctx.strokeText(text,tx,ty);
-          ctx.fillStyle='#243342';ctx.fillText(text,tx,ty);ctx.restore();
-        }
       });
+      drawHoleLabels(ctx,h,X,Y,{left:mL,top:mT,right:mL+plotW,bottom:axisY});
       const p=h.trace[0];if(p&&Number.isFinite(p.z)){ctx.fillStyle='#fff';ctx.strokeStyle=h.color||'#6d28d9';ctx.lineWidth=2;
         if(!p.md){ctx.beginPath();ctx.arc(X(p.station),Y(p.z),4,0,Math.PI*2);ctx.fill();ctx.stroke();}
         const text=h.label+(h.collarOnly?' · boca sem trajetória':p.md?' · trecho no corredor':'');
@@ -1443,7 +1521,7 @@
     ctx.fillStyle='#17293b';ctx.font='700 14px Signika,Arial,sans-serif';ctx.fillText(result.name||'Seção A–B',mL,mT-18);
     const ownSources=[meshes.length?'malhas 3D':'',result.holes.length?'sondagens com cotas próprias':'',(result.rasterProfiles||[]).length?'rasters adicionais':''].filter(Boolean).join(', ');
     ctx.font='12px Signika,Arial,sans-serif';ctx.fillStyle='#52677a';ctx.fillText((valid.length?'MDT: '+result.rasterName:'Sem terreno · '+ownSources)+' · corredor '+result.corridor+' m · mesma escala horizontal e vertical'+(result.field&&result.field.enabled?' · campo: '+result.field.interpreted+' projeção(ões)':''),mL+180,mT-18,W-mL-mR-180);
-    ctx.fillStyle='#17293b';ctx.font='700 15px Signika,Arial,sans-serif';ctx.fillText('A',X(0)-4,axisY+43);ctx.fillText('B',X(result.met.total)-6,axisY+43);
+    ctx.fillStyle='#17293b';ctx.font='700 15px Signika,Arial,sans-serif';if(X(0)>=mL-.01)ctx.fillText('A',X(0)-4,axisY+43);if(X(result.met.total)<=mL+plotW+.01)ctx.fillText('B',X(result.met.total)-6,axisY+43);
     ctx.strokeStyle='#17293b';ctx.lineWidth=1.5;ctx.strokeRect(mL,mT,plotW,plotH);
     legend.forEach((item,i)=>{const y=axisY+63+i*22;ctx.strokeStyle=item.style.color;ctx.lineWidth=item.style.width;ctx.setLineDash(lineDashes(item.style));ctx.beginPath();ctx.moveTo(mL,y);ctx.lineTo(mL+26,y);ctx.stroke();ctx.setLineDash([]);ctx.fillStyle='#17293b';ctx.font='12px Signika,Arial,sans-serif';ctx.fillText(item.name+(item.status||''),mL+35,y+4,W-mL-mR-35);});
   }
@@ -1456,9 +1534,9 @@
       meshes=(r.meshSections||[]).map(p=>'<br><b>'+esc(p.name)+':</b> '+p.polylines.length+' contorno(s) de interseção · '+
         (p.error?'corte indisponível':p.closedSolid?'sólido fechado; preenchimento limitado ao corte':'superfície aberta; representação por linhas')+
         (p.warnings.length?' · '+p.warnings.map(esc).join(' · '):'')).join(''),
-      base=(r.hasTerrain===false?'<br><b>Limite inferior da vista:</b> ':'<br><b>Geologia até o eixo X:</b> ')+(Number.isFinite(r.geologyBase)?r.geologyBase.toFixed(2)+' m':Number.isFinite(r.renderGeometry?.zMin)?r.renderGeometry.zMin.toFixed(2)+' m (base automática)':'base automática')+
+      base=(r.hasTerrain===false?'<br><b>Limite inferior da vista:</b> ':'<br><b>Geologia até o eixo X:</b> ')+(Number.isFinite(r.renderGeometry?.zMin)?r.renderGeometry.zMin.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+' m'+(Number.isFinite(r.geologyBase)?'':' (base automática)'):'base automática')+
         (r.hasTerrain===false?'. Malhas e sondagens recortadas na moldura, sem prolongamento até a base; nenhuma superfície de terreno foi inferida.':'. Limite gráfico do preenchimento dos domínios mapeados; não representa espessura medida nem continuidade geológica comprovada. As malhas 3D mantêm seus próprios limites.')+
-        (r.renderGeometry?.clippedBelowBase?' Há elementos abaixo dessa cota, recortados na visualização; reduza a cota inferior para mostrá-los.':'');
+        (r.renderGeometry?.clippedBelowBase?' Há elementos abaixo do limite inferior da vista.':'');
     el.innerHTML='<b>'+esc(r.name)+'</b> · '+formatLength(r.met.total)+'<br>'+esc(r.rasterName)+' · passo '+r.step.toFixed(2)+' m<br>'+units.size+' unidade(s) · '+r.contacts.length+' contato(s) · '+r.faults.length+' falha(s) · '+(r.fractures||[]).length+' fratura(s) · '+(r.veins||[]).length+' veio(s) · '+(r.shearzones||[]).length+' trecho(s) de cisalhamento · '+r.holes.length+' furo(s) · '+holeIntervalsCount+' intervalo(s) de sondagem · '+(r.fieldMarks||[]).length+' observação(ões) no corredor.'+field+
       ((r.shearzones||[]).some(zone=>zone.extentType==='mapped-surface')?'<br>Cisalhamento poligonal: extensão mapeada na superfície; espessura e continuidade em profundidade não inferidas.':'')+
       ((r.holeWarnings||[]).length?'<br><b>Sondagens:</b> '+r.holeWarnings.map(esc).join(' · '):'')+meshes+projects+base+
@@ -1526,6 +1604,13 @@
   function sectionTarget(e,flash=false){
     let ll=e&&e.latlng;
     if(!ll||!Number.isFinite(ll.lat)||!Number.isFinite(ll.lng))return null;
+    const points=S.geology.section.lineWgs,ev=e.originalEvent;
+    if(points.length>=2){
+      const start=L2.latLng(points[0]),radius=(ev?.pointerType==='touch'||ev?.changedTouches?.length||ev?.sourceCapabilities?.firesTouchEvents)?15:8;
+      if(map.project(ll).distanceTo(map.project(start))<=radius){
+        clearCollar();return {ll:start,atStart:true};
+      }
+    }
     const hit=nearestCollar(e);
     indicateCollar(hit);
     if(hit)return hit;
@@ -1564,7 +1649,7 @@
     bindMap();
     const q=readForm();q.id=null;q.name=uniqueSectionName(q.name);q.lineWgs=[];q.line=null;invalidateResult();syncForm();renderSaved();redrawPreview();
     try{setTool(TOOL);map.getContainer().classList.add('drawing');}catch(e){S.tool=TOOL;}
-    notify('Aproxime o cursor da boca de um furo para encaixar ou marque um ponto livre. Use “Concluir A–B” ao terminar.');
+    notify('Aproxime o cursor da boca de um furo para encaixar ou marque um ponto livre. Toque em A para fechar o traçado ou use “Concluir A–B” para terminar a linha aberta.');
   }
   function finishDraw(){
     const q=state();if(q.lineWgs.length<2){notify('Marque pelo menos os pontos A e B');return;}
@@ -1590,6 +1675,13 @@
     const target=sectionTarget(e,true);if(!target)return;
     const ll=target.ll;
     const q=state(),last=q.lineWgs[q.lineWgs.length-1];
+    if(target.atStart){
+      if(q.lineWgs.length<3){finishDraw();return;}
+      const wgs=q.lineWgs,xy=q.line?.length===wgs.length?q.line:lineFromWgs(wgs);
+      q.lineWgs=[...wgs,wgs[0].slice()];q.line=[...xy,xy[0].slice()];
+      if(!finishDraw()){q.lineWgs=wgs;q.line=xy;redrawPreview();}
+      return;
+    }
     if(last&&Math.abs(last[0]-ll.lat)<1e-10&&Math.abs(last[1]-ll.lng)<1e-10)return;
     const xy=target.xy||lineFromWgs([[ll.lat,ll.lng]])[0];
     if(!xy)return;
@@ -1860,7 +1952,7 @@
     '<div class="gsec-card"><b>2. Rasters e geometria</b><label class="field" for="gsecRaster">Terreno de referência / MDT</label><select id="gsecRaster"><option value="">— escolha o MDT —</option></select><div class="gsec-grid2"><div><label class="field">Corredor total (m)</label><input type="number" id="gsecCorridor" value="100" min="0" step="10"></div><div><label class="field">Passo máximo (m)</label><input type="number" id="gsecStep" min="0.25" step="0.25" placeholder="automático"></div></div><div class="hint">A seção usa a mesma escala horizontal e vertical. O terreno ancora a geologia e as profundidades; ocultar sua linha não muda essa referência.</div><label class="field">Rasters adicionais — marque quantos precisar</label><div id="gsecRasterProfiles" class="gsec-layers"></div><div class="hint">Escolha o papel e a unidade de cada fonte. Cotas e profundidades devem estar em metros e na mesma referência altimétrica do terreno. Profundidade deve ser positiva e será subtraída do MDT. Ortofotos RGB não contêm cotas. Os rasters geram linhas, sem inferir volumes geológicos; lacunas amostradas permanecem vazias.</div></div>'+
     '<div class="gsec-card"><b>Projetos de cava sobre o terreno</b><div class="hint">Selecione um ou mais projetos. O MDT acima continua sendo o terreno; cotas do projeto em metros. A cava é representada por linhas sobre os domínios geológicos. Em cavas vetoriais, o perfil liga os cruzamentos dos bancos/taludes ao longo do eixo, dentro dos limites disponíveis; não cria uma superfície 3D. Linhas genéricas permanecem como interseções.</div><div id="gsecProjects" class="gsec-layers"></div></div>'+
     '<div class="gsec-card"><b>Superfícies e sólidos 3D (Surpac)</b><div class="hint">Selecione as malhas para calcular suas interseções com o eixo. Sólidos fechados mostram a área atravessada pelo corte; superfícies abertas aparecem como linhas. O MDT é opcional quando uma malha está selecionada.</div><button class="mini" id="gsecImportMeshes">Importar / gerenciar DTM + STR</button><div id="gsecMeshes" class="gsec-layers"></div></div>'+
-    '<div class="gsec-card"><b>3. Camadas geológicas</b><div class="hint">As campanhas de sondagem visíveis entram automaticamente. Marque ou desmarque as camadas para ajustar a seção. Sondagens com cotas próprias podem gerar seção sem MDT; trajetórias importadas conservam os desvios e a profundidade medida (MD). Atitudes planares precisam de direção, mergulho e convenção confirmada (strike RHR ou direção do mergulho). Lineação/caimento não é usada como plano.</div><label class="field" for="gsecGeologyBase">Cota inferior da geologia / eixo X (m)</label><input type="text" inputmode="decimal" id="gsecGeologyBase" placeholder="vazio: base automática do eixo X"><div class="hint">Os domínios são preenchidos até o eixo X. Informe uma cota abaixo do terreno para fixar essa base. O preenchimento é gráfico; não indica espessura medida nem comprova continuidade em profundidade.</div><div id="gsecLayers" class="gsec-layers"></div></div>'+
+    '<div class="gsec-card"><b>3. Camadas geológicas</b><div class="hint">As campanhas de sondagem visíveis entram automaticamente. Marque ou desmarque as camadas para ajustar a seção. Sondagens com cotas próprias podem gerar seção sem MDT; trajetórias importadas conservam os desvios e a profundidade medida (MD). Atitudes planares precisam de direção, mergulho e convenção confirmada (strike RHR ou direção do mergulho). Lineação/caimento não é usada como plano.</div><label class="field" for="gsecGeologyBase">Cota inferior da geologia / eixo X (m)</label><input type="text" inputmode="decimal" id="gsecGeologyBase" placeholder="vazio: base automática do eixo X"><div class="hint">Os domínios são preenchidos até o eixo X. Com furos, a base do gráfico fica no máximo 10 m abaixo da menor cota de sondagem projetada na seção. Você pode informar uma base mais alta para o recorte. O preenchimento é gráfico; não indica espessura medida nem comprova continuidade em profundidade.</div><div id="gsecLayers" class="gsec-layers"></div></div>'+
     '<div class="gsec-card gsec-field-card"><b>4. Interpretação pelo mapeamento de campo</b><label class="gsec-check"><input type="checkbox" id="gsecUseField" checked><span>Projetar limites com atitudes de campo compatíveis</span></label><div class="gsec-grid2"><div><label class="field" for="gsecFieldRadius">Raio máximo da atitude (m)</label><input type="number" id="gsecFieldRadius" min="1" step="10" value="300"></div><div><label class="field" for="gsecFieldDepth">Profundidade da interpretação (m)</label><input type="number" id="gsecFieldDepth" min="1" step="10" value="150"></div></div><div class="hint">Falhas, fraturas e veios usam atitude própria, do mesmo tipo ou indicada por ID_ATITUDE. Acamamento próximo não define automaticamente seu mergulho. Projeções tracejadas guardam fonte/distância/confiança; marcas sem atitude permanecem superficiais.</div></div>'+
     '<button class="tbtn gsec-generate" id="gsecGenerate">Gerar seção geológica interpretativa</button><div class="gsec-card" id="gsecStyleBox" hidden><b>Editar linhas da seção</b><div class="hint">Nome, visibilidade, cor, espessura e traçado atualizam a seção e o PNG imediatamente. Não alteram as camadas de origem. Use “Salvar no projeto” para guardar estas opções na seção e depois salve o arquivo do projeto.</div><div id="gsecStyleList"></div></div><canvas id="gsecCanvas" width="1100" height="420"></canvas><div class="hout" id="gsecOut">Nenhuma seção gerada.</div><div class="gsec-actions" id="gsecActions" hidden><button class="tbtn" id="gsecSave">💾 Salvar no projeto</button><button class="mini" id="gsecPNG">⤓ PNG</button><button class="mini" id="gsecFieldCSV">⤓ Fontes e confiança (CSV)</button></div>'+
     '</div></div>';}
@@ -1936,6 +2028,632 @@
   const viewEl=id=>document.getElementById(id);
   let viewerOwner=null, temporaryPlot=null, pendingView=0, lastDisplay=null;
 
+  // Interpretação vetorial da seção, registrada em metros de estaca e de cota.
+  // Cada seção fornece topo e base em estacas homólogas. As bordas da malha
+  // seguem as quebras dos contornos e as mudanças de direção do eixo.
+  function loftSectionBody(entries){
+    if(entries.length<2)throw Error('Escolha contornos em pelo menos duas seções.');
+    if(!metricSectionCRS())throw Error('Escolha um CRS projetado em metros.');
+    const failFold=()=>{throw Error('Os contornos se cruzam em planta ou as seções estão fora de ordem. Confira os eixos e as correlações.');};
+    const slices=entries.map(({section,shape})=>{
+      const axis=featureParts(section.L,section.feature)[0]||[],met=lineMetrics(axis),pts=shape.points;
+      if(axis.length<2||!Array.isArray(pts)||pts.length<3||pts.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)))throw Error('Eixo ou contorno inválido em '+section.name+'.');
+      const stations=pts.map(p=>p[0]),min=Math.min(...stations),max=Math.max(...stations),width=max-min;
+      if(width<1e-6||min<-.001||max>met.total+.001)throw Error('Contorno fora do eixo em '+section.name+'.');
+      const a=pointAt(axis,met,min),b=pointAt(axis,met,max),chord=Math.hypot(b[0]-a[0],b[1]-a[1]);
+      if(chord<.001)failFold();
+      return {axis,met,pts,min,max,width,a,b,dir:[(b[0]-a[0])/chord,(b[1]-a[1])/chord],name:section.name,sectionId:section.id,shapeId:shape.id};
+    });
+    const ref=slices[0].dir;
+    const fractions=[0,1];
+    for(const s of slices){
+      const dot=s.dir[0]*ref[0]+s.dir[1]*ref[1];
+      if(Math.abs(dot)<.5)throw Error('Selecione seções transversais com direções compatíveis.');
+      s.reverse=dot<0;
+      s.offset=(ref[0]*(s.a[1]+s.b[1])-ref[1]*(s.a[0]+s.b[0]))/2;
+      for(const x of [...s.pts.map(p=>p[0]),...s.met.cum]){
+        if(x<=s.min||x>=s.max)continue;
+        const u=(x-s.min)/s.width;fractions.push(s.reverse?1-u:u);
+      }
+    }
+    slices.sort((a,b)=>a.offset-b.offset);
+    fractions.sort((a,b)=>a-b);
+    const us=fractions.filter((u,i)=>i===0||u-fractions[i-1]>1e-10);
+    if(us.length*slices.length>100000)throw Error('Divida o corpo em trechos menores para gerar a malha.');
+    function column(s,u){
+      const st=s.reverse?s.max-u*s.width:s.min+u*s.width,z=[],eps=1e-7;
+      for(let i=0;i<s.pts.length;i++){
+        const a=s.pts[i],b=s.pts[(i+1)%s.pts.length];
+        if(Math.abs(b[0]-a[0])<eps){
+          if(Math.abs(st-a[0])<=eps){
+            if(u>1e-9&&u<1-1e-9&&Math.abs(b[1]-a[1])>eps)throw Error(s.name+' tem uma borda vertical interna. Separe os ramos em contornos distintos.');
+            z.push(a[1],b[1]);
+          }
+          continue;
+        }
+        const t=(st-a[0])/(b[0]-a[0]);if(t>=-1e-8&&t<=1+1e-8)z.push(a[1]+clamp(t,0,1)*(b[1]-a[1]));
+      }
+      z.sort((a,b)=>a-b);
+      const levels=z.filter((v,i)=>!i||v-z[i-1]>1e-6);
+      if(!levels.length||levels.length>2||(levels.length===1&&u>1e-9&&u<1-1e-9))throw Error(s.name+' tem mais de um intervalo ou uma interrupção na mesma estaca. Separe os contornos.');
+      return {xy:pointAt(s.axis,s.met,st),lo:levels[0],hi:levels.at(-1)};
+    }
+    const vertices=[],faces=[],grid=slices.map(s=>{
+      for(let i=1;i<us.length;i++)column(s,(us[i-1]+us[i])/2);
+      return us.map(u=>{
+        const c=column(s,u);c.bottom=vertices.push([...c.xy,c.lo])-1;
+        c.top=c.hi===c.lo?c.bottom:vertices.push([...c.xy,c.hi])-1;return c;
+      });
+    });
+    const turn=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+    const quad=(a,b,c,d)=>{if(a!==b&&b!==c&&c!==a)faces.push([a,b,c]);if(a!==c&&c!==d&&d!==a)faces.push([a,c,d]);};
+    const end=grid.length-1,last=us.length-1;
+    for(let j=0;j<end;j++){
+      for(let i=0;i<last;i++){
+        const a=grid[j][i],b=grid[j][i+1],c=grid[j+1][i+1],d=grid[j+1][i];
+        if(turn(a.xy,b.xy,c.xy)<=1e-8||turn(a.xy,c.xy,d.xy)<=1e-8)failFold();
+        quad(a.top,b.top,c.top,d.top);quad(a.bottom,d.bottom,c.bottom,b.bottom);
+      }
+      const a=grid[j][0],b=grid[j+1][0],c=grid[j][last],d=grid[j+1][last];
+      quad(b.bottom,a.bottom,a.top,b.top);quad(c.bottom,d.bottom,d.top,c.top);
+    }
+    for(let i=0;i<last;i++){
+      const a=grid[0][i],b=grid[0][i+1],c=grid[end][i],d=grid[end][i+1];
+      quad(a.bottom,b.bottom,b.top,a.top);quad(d.bottom,c.bottom,c.top,d.top);
+    }
+    // Triângulos orientados e contorno externo simples impedem sobreposição das faixas em planta.
+    const rim=[...grid[0],...grid.slice(1).map(row=>row[last]),...grid[end].slice(0,-1).reverse(),...grid.slice(1,-1).reverse().map(row=>row[0])].map(c=>c.xy);
+    const on=(a,b,p)=>Math.abs(turn(a,b,p))<1e-8&&p.every((x,k)=>x>=Math.min(a[k],b[k])-1e-8&&x<=Math.max(a[k],b[k])+1e-8);
+    for(let i=0;i<rim.length;i++)for(let j=i+2;j<rim.length;j++){
+      if(i===0&&j===rim.length-1)continue;
+      const a=rim[i],b=rim[(i+1)%rim.length],c=rim[j],d=rim[(j+1)%rim.length];
+      if(segmentIntersection(a,b,c,d)||on(a,b,c)||on(a,b,d)||on(c,d,a)||on(c,d,b))failFold();
+    }
+    const mesh={vertices,faces,source:{sections:slices.map(s=>({sectionId:s.sectionId,contourId:s.shapeId})),method:'linear-between-sections'}};
+    const topology=GeoMineMeshSections.analyze(mesh);
+    if(!topology.closedSolid||topology.inconsistentWindingEdges)throw Error('Os contornos não formam um sólido fechado. Confira as extremidades.');
+    mesh.topology=topology;return mesh;
+  }
+
+  function focusHoles(result){
+    return result.holes.map(h=>{
+      let lo=Infinity,hi=-Infinity,bottom=Infinity,top=-Infinity;
+      for(const p of h.trace){
+        if(!Number.isFinite(p.station)||!Number.isFinite(p.z))continue;
+        lo=Math.min(lo,p.station);hi=Math.max(hi,p.station);bottom=Math.min(bottom,p.z);top=Math.max(top,p.z);
+      }
+      return {label:h.label,lo,hi,bottom,top};
+    }).filter(h=>Number.isFinite(h.lo));
+  }
+
+  // A janela opera em pixels do perfil de referência. Estaca e cota continuam
+  // sendo as coordenadas do desenho, inclusive depois de mover ou ampliar.
+  const sectionCamera=(()=>{
+    const el=id=>document.getElementById(id);
+    let key,frame,resolveResult,result,holes=[],pending=0,panMode=false,owner=null;
+    let k=1,ox=0,oy=0,panId=null,pinch=null,panStart=null,lastTap=null;
+    const contacts=new Map(),swallowed=new Set();
+    const paper=()=>el('gsecPaper');
+    function position(e){
+      const r=paper().getBoundingClientRect();
+      return [(e.clientX-r.left)*frame.width/r.width,(e.clientY-r.top)*frame.height/r.height];
+    }
+    function inverse(x,y){
+      return [frame.left+ox+(x-frame.left)/k,frame.top+oy+(y-frame.top)/k];
+    }
+    function update(){
+      // Na Cava a mão desloca a vista também no enquadramento inicial.
+      // Preserve pelo menos uma faixa do perfil acessível na janela.
+      ox=clamp(ox,-.95*frame.plotW/k,frame.plotW*(1-.05/k));
+      oy=clamp(oy,-.95*frame.plotH/k,frame.plotH*(1-.05/k));
+      paper().dataset.zoom=String(k);
+      el('gsecZoomOut').disabled=k<=.125;el('gsecZoomIn').disabled=k>=48;
+      if(!pending)pending=requestAnimationFrame(()=>{pending=0;paint();sectionSketch.paint();});
+    }
+    function move(from,to,factor){
+      const orig=inverse(...from);k=clamp(k*factor,.125,48);
+      ox=orig[0]-frame.left-(to[0]-frame.left)/k;oy=orig[1]-frame.top-(to[1]-frame.top)/k;
+      update();
+    }
+    function center(){return [frame.left+frame.plotW/2,frame.top+frame.plotH/2];}
+    function fit(){if(frame){k=1;ox=oy=0;update();}}
+    function fillPick(){
+      const pick=el('gsecHolePick');pick.replaceChildren(new Option('Escolha um furo',''));
+      holes.forEach((h,i)=>pick.add(new Option(h.label,String(i))));
+    }
+    function load(){
+      if(resolveResult){
+        const fn=resolveResult;resolveResult=null;result=fn();
+        if(result&&!holes.length){holes=focusHoles(result);fillPick();}
+      }
+    }
+    function focus(h){
+      if(!h||!frame?.scale)return;
+      const f=frame,s=f.scale;
+      k=clamp(Math.min(f.plotW/Math.max(1,(h.hi-h.lo)*s),f.plotH/Math.max(1,(h.top-h.bottom)*s))*.74,1,48);
+      ox=f.originX-f.left+(h.lo+h.hi)*s/2-f.plotW/(2*k);
+      oy=(f.zMax-(h.top+h.bottom)/2)*s-f.plotH/(2*k);update();
+    }
+    function paint(){
+      const cv=el('gsecZoomCanvas');cv.hidden=!frame||(k===1&&ox===0&&oy===0);if(cv.hidden)return;
+      load();
+      const density=clamp((paper().clientWidth||frame.width)*(window.devicePixelRatio||1)/frame.width,1,2);
+      if(result){drawSection(result,cv,{k,ox,oy,density});return;}
+      const image=el('gsecViewImage'),base=image.hidden?el('gsecViewCanvas'):image;
+      if(base===image&&!image.naturalWidth)return;
+      const f=frame;cv.width=Math.round(f.width*density);cv.height=Math.round(f.height*density);
+      const ctx=cv.getContext('2d');ctx.scale(cv.width/f.width,cv.height/f.height);
+      ctx.drawImage(base,0,0,f.width,f.height);
+      ctx.fillStyle='white';ctx.fillRect(f.left,f.top,f.plotW,f.plotH);
+      const x=Math.max(0,ox),y=Math.max(0,oy),w=Math.min(f.plotW,ox+f.plotW/k)-x,h=Math.min(f.plotH,oy+f.plotH/k)-y;
+      if(w>0&&h>0)ctx.drawImage(base,f.left+x,f.top+y,w,h,f.left+(x-ox)*k,f.top+(y-oy)*k,w*k,h*k);
+      ctx.strokeStyle='#17293b';ctx.strokeRect(f.left,f.top,f.plotW,f.plotH);
+      if(!f.scale)return;
+      // Um projeto salvo somente com o PNG também pode ser navegado.
+      ctx.fillStyle='white';ctx.fillRect(0,f.top-6,f.left-1,f.plotH+12);ctx.fillRect(0,f.top+f.plotH+1,f.width,46);
+      ctx.font='12px Signika,Arial,sans-serif';ctx.fillStyle='#52677a';
+      const format=(n,step)=>n.toLocaleString('pt-BR',{maximumFractionDigits:step<1?2:0});
+      const step=span=>{const base=10**Math.floor(Math.log10(span/6));return [1,2,5,10].map(v=>v*base).find(v=>span/v<=8);};
+      const sz=f.plotH/(k*f.scale),zTop=f.zMax-oy/f.scale,zStep=step(sz);
+      const sx=f.plotW/(k*f.scale),first=(f.left+ox-f.originX)/f.scale,xStep=step(sx);
+      for(let z=Math.ceil((zTop-sz)/zStep)*zStep;z<=zTop;z+=zStep)
+        ctx.fillText(format(z,zStep)+' m',8,f.top+(zTop-z)*f.scale*k+4);
+      for(let x=Math.ceil(Math.max(0,first)/xStep)*xStep;x<=Math.min(f.length,first+sx)+1e-8;x+=xStep)
+        ctx.fillText(format(x,xStep)+' m',f.left+(x-first)*f.scale*k-12,f.top+f.plotH+21);
+    }
+    function setHand(on){
+      panMode=!!on;
+      el('gsecHand').setAttribute('aria-pressed',String(panMode));
+      el('gsecPan').setAttribute('aria-pressed',String(panMode||!sectionSketch.drawing()));
+      paper().classList.toggle('hand',panMode);
+    }
+    function closeHoles(){el('gsecHoleMenu').hidden=true;el('gsecHoleFocus').setAttribute('aria-expanded','false');}
+    function display(id,mapping,ready,lazy,bounds,hasHoles){
+      if(owner!==S.geology||key!==id){k=1;ox=oy=0;contacts.clear();swallowed.clear();pinch=panStart=panId=lastTap=null;panMode=false;closeHoles();}
+      owner=S.geology;key=id;frame=mapping||null;resolveResult=lazy;result=ready;holes=bounds||[];
+      fillPick();
+      const fallback=()=>{
+        const img=el('gsecViewImage');
+        if(!frame&&id!=null&&img.naturalWidth&&!img.hidden)frame={width:img.naturalWidth,height:img.naturalHeight,left:0,top:0,plotW:img.naturalWidth,plotH:img.naturalHeight};
+        for(const id of ['gsecZoomIn','gsecZoomOut','gsecFit','gsecPan','gsecHand'])el(id).disabled=!frame;
+        el('gsecHoleFocus').disabled=!frame?.scale||!hasHoles;
+        el('gsecFloat').hidden=key==null;
+        if(frame)update();else el('gsecZoomCanvas').hidden=true;
+        setHand(panMode);
+      };
+      el('gsecViewImage').onload=fallback;fallback();
+    }
+    function bind(){
+      const host=paper(),on=(name,fn)=>host.addEventListener(name,fn,{capture:true,passive:false});
+      const stop=e=>{e.preventDefault();e.stopImmediatePropagation();};
+      const capture=e=>{try{host.setPointerCapture(e.pointerId);}catch(_){}};
+      const pair=()=>{const [a,b]=contacts.values();return {mid:[(a[0]+b[0])/2,(a[1]+b[1])/2],gap:Math.hypot(b[0]-a[0],b[1]-a[1])};};
+      on('wheel',e=>{
+        if(!frame||panId!==null||pinch||sectionSketch.dragging()||!Number.isFinite(e.deltaY)||!e.deltaY)return;
+        stop(e);const p=position(e),delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?host.clientHeight:1);
+        move(p,p,Math.exp(-clamp(delta,-600,600)*(e.ctrlKey?.01:Math.log(1.15)/100)));
+      });
+      on('pointerdown',e=>{
+        if(!frame)return;
+        const p=position(e);
+        if(e.pointerType==='touch'){
+          contacts.set(e.pointerId,p);
+          if(contacts.size>=2){
+            sectionSketch.abortPointer();panId=null;lastTap=null;
+            for(const id of contacts.keys()){swallowed.add(id);try{host.setPointerCapture(id);}catch(_){}}
+            pinch=pair();stop(e);return;
+          }
+        }
+        if(e.button===1||(e.button===0&&(panMode||!sectionSketch.drawing()))){
+          host.focus({preventScroll:true});panId=e.pointerId;panStart={p,client:[e.clientX,e.clientY],moved:false};
+          host.classList.add('gsec-moving');capture(e);stop(e);
+        }
+      });
+      on('pointermove',e=>{
+        if(!frame)return;
+        const p=position(e);if(contacts.has(e.pointerId))contacts.set(e.pointerId,p);
+        if(swallowed.has(e.pointerId)){
+          if(pinch&&contacts.size>=2){const next=pair();move(pinch.mid,next.mid,pinch.gap>0?next.gap/pinch.gap:1);pinch=next;}
+          stop(e);return;
+        }
+        if(e.pointerId===panId){move(panStart.p,p,1);panStart.p=p;panStart.moved||=Math.hypot(e.clientX-panStart.client[0],e.clientY-panStart.client[1])>6;stop(e);}
+      });
+      function end(e){
+        contacts.delete(e.pointerId);
+        if(swallowed.delete(e.pointerId)){pinch=contacts.size>=2?pair():null;host.classList.remove('gsec-moving');stop(e);return;}
+        if(e.pointerId!==panId){
+          if(e.pointerType==='touch'&&e.type==='pointerup'&&sectionSketch.drawing()){
+            const now=performance.now();
+            if(lastTap&&now-lastTap.t<325&&Math.hypot(e.clientX-lastTap.x,e.clientY-lastTap.y)<14){
+              lastTap=null;sectionSketch.abortPointer();sectionSketch.doubleAction();stop(e);
+            }else lastTap={x:e.clientX,y:e.clientY,t:now};
+          }
+          return;
+        }
+        if(e.pointerType==='touch'&&e.type==='pointerup'&&!panStart.moved){
+          const now=performance.now();
+          if(lastTap&&now-lastTap.t<350&&Math.hypot(e.clientX-lastTap.x,e.clientY-lastTap.y)<20){fit();lastTap=null;}
+          else lastTap={x:e.clientX,y:e.clientY,t:now};
+        }
+        panStart=null;panId=null;host.classList.remove('gsec-moving');stop(e);
+      }
+      on('pointerup',end);on('pointercancel',end);
+      on('dblclick',e=>{if(!frame)return;stop(e);if(!panMode&&sectionSketch.drawing())sectionSketch.doubleAction();else fit();});
+      el('gsecZoomIn').onclick=()=>move(center(),center(),1.5);
+      el('gsecZoomOut').onclick=()=>move(center(),center(),1/1.5);
+      el('gsecFit').onclick=fit;
+      el('gsecPan').onclick=()=>{
+        if(sectionSketch.drawing())el('gsecCancelShape').click();
+        setHand(false);host.focus({preventScroll:true});
+      };
+      el('gsecHand').onclick=()=>setHand(!panMode);
+      el('gsecHoleFocus').onclick=()=>{
+        if(!el('gsecHoleMenu').hidden){closeHoles();return;}
+        load();if(!holes.length){notify('Use a roda ou a pinça para ampliar o perfil salvo.');return;}
+        fillPick();el('gsecHoleMenu').hidden=false;el('gsecHoleFocus').setAttribute('aria-expanded','true');el('gsecHolePick').focus();
+      };
+      el('gsecHolePick').onchange=e=>{if(e.target.value!=='')focus(holes[Number(e.target.value)]);closeHoles();host.focus({preventScroll:true});};
+      document.addEventListener('keydown',e=>{
+        if(S._view!=='sections'||!frame||e.isComposing||e.altKey||e.target.closest?.('input,select,textarea,[contenteditable=true],[role=dialog],#ribbonPop'))return;
+        let action=null;
+        if(sectionSketch.drawing()){
+          if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z')action=e.shiftKey?'gsecRedoPt':'gsecUndoPt';
+          else if(e.key==='Escape')action='gsecCancelShape';
+          else if(e.key==='Enter'&&!e.target.closest?.('button'))action='gsecCommitShape';
+        }
+        if(!e.ctrlKey&&!e.metaKey&&!action&&!e.target.closest?.('[role=tablist]')){
+          if(e.key==='+'||e.key==='=')action='gsecZoomIn';else if(e.key==='-')action='gsecZoomOut';else if(e.key==='Home')action='gsecFit';
+        }
+        if(action){stop(e);el(action).click();}
+      },true);
+    }
+    return {bind,display,inverse,setHand,get active(){return {k,ox,oy};}};
+  })();
+
+  const sectionSketch=(()=>{
+    const el=id=>document.getElementById(id);
+    let owner=null,item=null,frame=null,drafts=new Map(),selected='',vertex=-1,drag=null,expanded=false;
+    const draft=()=>item&&drafts.get(item.id);
+    const shapes=()=>Array.isArray(item?.feature.geologicalSketch)?item.feature.geologicalSketch:[];
+    const editable=()=>item&&frame&&!item.L.locked&&canEditLayer(item.L,false);
+    const px=p=>[frame.originX+p[0]*frame.scale,frame.top+(frame.zMax-p[1])*frame.scale];
+    const hint=text=>{el('gsecSketchHint').textContent=text;};
+    let sourceUnits=[],closeLithology=null;
+    function syncLithology(){
+      const button=el('gsecSketchUnit'),unit=draft()?.unit||'';
+      button.value=unit;
+      button.querySelector('span').textContent=unit||'Escolher litologia';
+      button.setAttribute('aria-label',unit?'Litologia: '+unit:'Escolher litologia');
+    }
+    function openLithology(afterChoice=null,keyboard=false){
+      const target=draft(),project=S.geology;
+      if(!target||!editable()||closeLithology)return;
+      const button=el('gsecSketchUnit'),dialog=document.createElement('dialog');
+      dialog.id='gsecLithDialog';dialog.className='modal-bg on';
+      dialog.setAttribute('role','dialog');dialog.setAttribute('aria-labelledby','gsecLithTitle');
+      dialog.innerHTML='<div class="modal"><div class="modal-h"><b id="gsecLithTitle">Escolher litologia</b><span style="flex:1"></span><button type="button" class="tbtn" aria-label="Fechar">✕</button></div>'+
+        '<div class="modal-b"><label class="field" for="gsecLithSearch">Buscar ou digitar um nome</label><input type="text" id="gsecLithSearch" maxlength="100" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done">'+
+        '<div id="gsecLithChoices" role="group" aria-label="Litologias da seção"></div><p class="hint" id="gsecLithEmpty">Digite o nome da litologia ou do contato.</p></div></div>';
+      const search=dialog.querySelector('input'),list=dialog.querySelector('[role=group]'),exit=dialog.querySelector('button');
+      const fold=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLocaleLowerCase('pt-BR');
+      const names=[...new Set([...sourceUnits,...shapes().map(s=>s.unit),target.unit].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR',{numeric:true}));
+      function dismiss(){
+        window.removeEventListener('keydown',escape,true);
+        closeLithology=null;dialog.close();dialog.remove();button.setAttribute('aria-expanded','false');
+        if(button.isConnected&&button.getClientRects().length)button.focus({preventScroll:true});
+      }
+      function choose(value){
+        const valid=S.geology===project&&draft()===target&&editable()&&S._view==='sections';
+        dismiss();if(!valid)return;
+        target.unit=value;syncLithology();paint();if(afterChoice)afterChoice();
+      }
+      function row(value,isNew){
+        const opt=document.createElement('button');opt.type='button';opt.className='gm-open-source';
+        const swatch=document.createElement('i'),name=document.createElement('b'),mark=document.createElement('span');
+        swatch.className='gsec-unit-color';swatch.style.backgroundColor=lithologyColor(value);
+        name.textContent=isNew?'Usar “'+value+'”':value;
+        mark.setAttribute('aria-hidden','true');mark.textContent=isNew?'+':value===target.unit?'✓':'›';mark.className='gm-open-arrow';
+        if(!isNew)opt.setAttribute('aria-pressed',String(value===target.unit));
+        opt.append(swatch,name,mark);opt.onclick=()=>choose(value);return opt;
+      }
+      function filter(){
+        const text=search.value.trim(),key=fold(text),frag=document.createDocumentFragment();
+        for(const name of names)if(fold(name).includes(key))frag.append(row(name,false));
+        if(text&&!names.some(n=>n.toLocaleLowerCase('pt-BR')===text.toLocaleLowerCase('pt-BR')))frag.append(row(text,true));
+        dialog.querySelector('#gsecLithEmpty').hidden=!!frag.childElementCount;
+        list.replaceChildren(frag);list.scrollTop=0;
+      }
+      function escape(e){
+        if(e.key==='Escape'&&!e.isComposing){e.preventDefault();e.stopImmediatePropagation();dismiss();}
+      }
+      exit.onclick=dismiss;dialog.oncancel=e=>{e.preventDefault();dismiss();};
+      dialog.onclick=e=>{if(e.target===dialog)dismiss();};
+      search.oninput=filter;
+      dialog.addEventListener('keydown',e=>{
+        if(e.isComposing||e.altKey||e.ctrlKey||e.metaKey)return;
+        const buttons=Array.from(list.children),i=buttons.indexOf(e.target);
+        if(e.key==='Enter'&&e.target===search){
+          e.preventDefault();(buttons.find(b=>b.firstElementChild.nextElementSibling.textContent.toLocaleLowerCase('pt-BR')===search.value.trim().toLocaleLowerCase('pt-BR'))||buttons[0])?.click();
+        }else if(['ArrowDown','ArrowUp'].includes(e.key)&&buttons.length){
+          e.preventDefault();buttons[i<0?(e.key==='ArrowDown'?0:buttons.length-1):clamp(i+(e.key==='ArrowDown'?1:-1),0,buttons.length-1)].focus();
+        }
+      });
+      filter();closeLithology=dismiss;
+      (keyboard?search:exit).autofocus=true;
+      document.body.append(dialog);button.setAttribute('aria-expanded','true');dialog.showModal();
+      (keyboard?search:exit).focus({preventScroll:true});window.addEventListener('keydown',escape,true);
+    }
+    function renderPaths(ctx,editing,view=null){
+      const d=editing&&draft();
+      ctx.save();ctx.beginPath();ctx.rect(frame.left,frame.top,frame.plotW,frame.plotH);ctx.clip();
+      const scale=view?.k||1;
+      if(view&&(scale!==1||view.ox||view.oy)){ctx.translate(frame.left,frame.top);ctx.scale(scale,scale);ctx.translate(-frame.left-view.ox,-frame.top-view.oy);}
+      for(const s of [...shapes().filter(s=>!d||s.id!==d.id),...(d?[d]:[])]){
+        if(!Array.isArray(s.points)||!s.points.length)continue;
+        const pts=s.points.map(px),color=lithologyColor(s.unit);
+        ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineJoin='round';ctx.lineWidth=2.5/scale;
+        ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));
+        if((s.kind==='body'||s.closed)&&pts.length>=3)ctx.closePath();
+        if(s.kind==='body'&&pts.length>=3){ctx.globalAlpha=.23;ctx.fill();ctx.globalAlpha=1;}
+        ctx.stroke();
+        if(s===d){
+          pts.forEach((p,i)=>{ctx.beginPath();ctx.arc(...p,(!d.edit&&i===0?6:i===vertex?5.5:4.5)/scale,0,Math.PI*2);
+            ctx.fillStyle=i===vertex||(!d.edit&&i===0)?'#ffae27':'white';ctx.fill();ctx.stroke();});
+        }
+      }
+      ctx.restore();
+    }
+    function paint(){
+      const overlay=el('gsecSketchCanvas');
+      if(!frame){overlay.hidden=true;return;}
+      const d=draft();
+      overlay.hidden=!shapes().length&&!d;
+      overlay.classList.toggle('drawing',!!(expanded&&d&&editable()));
+      if(overlay.width!==frame.width||overlay.height!==frame.height){overlay.width=frame.width;overlay.height=frame.height;}
+      const ctx=overlay.getContext('2d');ctx.clearRect(0,0,overlay.width,overlay.height);renderPaths(ctx,expanded,sectionCamera.active);
+    }
+    function controls(message){
+      const d=draft(),pick=el('gsecShapePick'),current=shapes(),can=!!editable();
+      el('gsecDrawBar').hidden=!expanded;el('gsecInterpret').disabled=!item;
+      el('gsecInterpret').setAttribute('aria-expanded',String(expanded));
+      if(!current.some(s=>s.id===selected))selected=current[0]?.id||'';
+      const opts=current.map((s,i)=>new Option((s.kind==='body'?'Contorno':'Contato')+' · '+s.unit+' ('+(i+1)+')',s.id));
+      pick.replaceChildren(...(opts.length?opts:[new Option('Nenhum desenho','')]));pick.value=selected;
+      pick.disabled=!!d||!opts.length;
+      for(const id of ['gsecAddBody','gsecAddContact'])el(id).disabled=!can||!!d;
+      for(const id of ['gsecModifyShape','gsecDeleteShape'])el(id).disabled=!can||!!d||!selected;
+      el('gsecDraftTools').hidden=!d;
+      el('gsecSuggestShape').disabled=!d||d.kind!=='body'||d.edit;
+      el('gsecUndoPt').disabled=!d?.history.length;el('gsecRedoPt').disabled=!d?.redo.length;
+      el('gsecCommitShape').disabled=!d;el('gsecCancelShape').disabled=!d;el('gsecRemovePt').disabled=!d||vertex<0;
+      for(const [id,on] of [['gsecAddBody',d&&!d.edit&&d.kind==='body'],['gsecAddContact',d&&!d.edit&&d.kind==='contact'],['gsecModifyShape',d?.edit]]){
+        el(id).setAttribute('aria-pressed',String(!!on));
+      }
+      el('gsecPan').setAttribute('aria-pressed',String(!d||!expanded||el('gsecHand').getAttribute('aria-pressed')==='true'));
+      el('gsecBodyOpen').disabled=!!d||shapes().find(s=>s.id===selected)?.kind!=='body';
+      if(d||!expanded)el('gsecBodyTools').hidden=true;
+      if(d){
+        syncLithology();
+        el('gsecUndoPt').disabled=!d.history.length;el('gsecRemovePt').disabled=vertex<0;
+        el('gsecCommitShape').disabled=!can||d.points.length<(d.kind==='body'?3:2);
+      }
+      hint(message??(!item?'':!frame?'Reabra a seção com as fontes para posicionar o desenho.':!can?'Camada da seção bloqueada para edição.':
+        d?(d.edit?'Arraste um vértice ou toque no segmento para inserir um ponto.':'Marque os vértices. Toque no ponto inicial para fechar ou use Concluir.'):''));paint();
+    }
+    function display(section,mapping,names){
+      if(owner!==S.geology||section?.id!==item?.id)closeLithology?.();
+      if(owner!==S.geology){owner=S.geology;drafts=new Map();item=null;expanded=false;}
+      if(section?.id!==item?.id){el('gsecBodyTools').hidden=true;selected='';vertex=-1;drag=null;expanded=!!(section&&drafts.has(section.id));}
+      item=section;frame=mapping&&Number.isFinite(mapping.scale)&&mapping.scale>0?mapping:null;
+      sourceUnits=names||[];
+      controls();
+    }
+    function start(kind){
+      if(!editable()||draft())return;
+      const original=kind?null:shapes().find(s=>s.id===selected);
+      if(!kind&&!original)return;
+      expanded=true;sectionCamera.setHand(false);
+      const d={id:original?.id||('cont-'+crypto.randomUUID()),kind:kind||original.kind,unit:original?.unit||'',
+        points:original?original.points.map(p=>p.slice()):[],history:[],redo:[],edit:!!original,closed:!!original?.closed};
+      drafts.set(item.id,d);vertex=-1;controls();
+    }
+    function remember(d){d.redo=[];d.history.push(d.points.map(p=>p.slice()));if(d.history.length>60)d.history.shift();}
+    function validShape(d){
+      const n=d.points.length,closed=d.kind==='body',count=closed?n:n-1;
+      if(n<(closed?3:2))return false;
+      const cross=(a,b,p)=>(b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]);
+      const on=(a,b,p)=>Math.abs(cross(a,b,p))<1e-8&&p.every((v,i)=>v>=Math.min(a[i],b[i])-1e-8&&v<=Math.max(a[i],b[i])+1e-8);
+      const pts=d.points;
+      if(pts.some((p,i)=>!p.every(Number.isFinite)||pts.slice(i+1).some(q=>Math.hypot(p[0]-q[0],p[1]-q[1])<1e-6)))return false;
+      if(!closed)return true;
+      let area=0;
+      for(let i=0;i<n;i++){
+        const a=pts[i],b=pts[(i+1)%n],c=pts[(i+2)%n];area+=cross(pts[0],a,b);
+        if(on(a,b,c)||on(b,c,a))return false;
+        for(let j=i+2;j<count;j++){
+          if(i===0&&j===n-1)continue;
+          const u=pts[j],v=pts[(j+1)%n];
+          if(segmentIntersection(a,b,u,v)||on(a,b,u)||on(a,b,v)||on(u,v,a)||on(u,v,b))return false;
+        }
+      }
+      return Math.abs(area)>1e-8;
+    }
+    function store(list){
+      const current=savedSections().find(x=>x.id===item?.id);
+      if(!current||current.feature!==item.feature||!editable()){controls('A seção mudou. Reabra o perfil para editar.');return false;}
+      const before=current.feature;
+      const updated={...before,geologicalSketch:list};
+      undoPush({t:'featpart',L:current.L,idx:current.index,before});
+      current.L.features[current.index]=updated;item={...current,feature:updated};
+      window.GeoMineSessionAutosave?.markDirty?.('Interpretação da seção geológica');
+      refreshUI();return true;
+    }
+    function commit(closeContact=false){
+      const d=draft();if(!d)return;
+      const unit=d.unit.trim();
+      if(!unit){hint('Escolha a litologia ou o nome do contato.');openLithology(()=>commit(closeContact));return;}
+      if(!validShape(d)){hint('Confira os vértices. O contorno precisa ter área e lados sem cruzamento.');return;}
+      const shape={id:d.id,kind:d.kind,unit,points:d.points.map(p=>p.slice()),...(d.kind==='contact'&&(d.closed||closeContact)&&d.points.length>=3?{closed:true}:{}),source:d.source||'manual',...(d.controlHoles?{controlHoles:d.controlHoles.slice()}:{})};
+      const list=shapes().slice(),i=list.findIndex(s=>s.id===d.id);
+      if(i<0)list.push(shape);else list[i]=shape;
+      if(store(list)){drafts.delete(item.id);selected=shape.id;vertex=-1;controls('Desenho gravado na seção.');}
+    }
+    function pointer(e){
+      const r=el('gsecSketchCanvas').getBoundingClientRect();
+      const [x,y]=sectionCamera.inverse((e.clientX-r.left)*frame.width/r.width,(e.clientY-r.top)*frame.height/r.height);
+      return {p:[(x-frame.originX)/frame.scale,frame.zMax-(y-frame.top)/frame.scale],
+        radius:(e.pointerType==='touch'?14:8)*frame.width/(r.width*frame.scale*sectionCamera.active.k)};
+    }
+    function inside(p){return p[0]>=0&&p[0]<=frame.length&&p[1]>=frame.zMin&&p[1]<=frame.zMax;}
+    function distance(a,b){return Math.hypot(a[0]-b[0],a[1]-b[1]);}
+    function suggest(){
+      const d=draft();if(!d||d.kind!=='body'||!editable())return;
+      const unit=d.unit.trim().toLocaleLowerCase('pt-BR');
+      if(!unit){hint('Escolha a litologia para procurar nos intervalos dos furos.');return;}
+      const r=calculateSection(savedConfig(item),hint);if(!r)return;
+      const sorted=r.holes.slice().sort((a,b)=>a.trace[0].station-b.trace[0].station);
+      const groups=[];let group=[],ambiguous=0;
+      for(const h of sorted){
+        const beds=[];
+        for(const interval of h.intervals||[]){
+          if(interval.lithology.trim().toLocaleLowerCase('pt-BR')!==unit)continue;
+          const last=beds.at(-1);
+          if(last&&Math.abs(last.to-interval.from)<1e-8)last.to=interval.to;
+          else beds.push({from:interval.from,to:interval.to});
+        }
+        let top,bottom;
+        if(beds.length===1){
+          const b=beds[0],points=traceSliceByDepth(h.trace,b.from,b.to,h.depth);
+          if(points.length>1&&!points.slice(1).some(p=>p.breakBefore)&&Math.abs(points[0].md-b.from)<1e-6&&Math.abs(points.at(-1).md-b.to)<1e-6){
+            top=[points[0].station,points[0].z];bottom=[points.at(-1).station,points.at(-1).z];
+          }
+        }else if(beds.length>1)ambiguous++;
+        if(top&&bottom)group.push({top,bottom,id:h.label});
+        else{if(group.length>1)groups.push(group);group=[];}
+      }
+      if(group.length>1)groups.push(group);
+      if(groups.length!==1){
+        hint(groups.length>1?'Há grupos separados de furos. Desenhe um contorno para cada continuidade.':
+          ambiguous?'A litologia se repete ou faltam contatos no corredor. Correlacione os intervalos manualmente.':
+          'São necessários topo e base da unidade em pelo menos dois furos consecutivos no corredor.');return;
+      }
+      const beds=groups[0],pts=[...beds.map(b=>b.top),...beds.slice().reverse().map(b=>b.bottom)];
+      if(!validShape({...d,points:pts})){hint('Os contatos projetados se cruzam. Desenhe a correlação manualmente.');return;}
+      remember(d);d.points=pts;d.source='interval-correlation';d.controlHoles=beds.map(b=>b.id);vertex=-1;
+      controls('Proposta entre '+d.controlHoles.join(', ')+'. Confira os contatos e use Concluir para gravar.');
+    }
+    function bodyOptions(){
+      const s=shapes().find(x=>x.id===selected);
+      if(!s||s.kind!=='body'||draft())return;
+      expanded=true;controls();const panel=el('gsecBodyTools'),host=el('gsecBodySources');panel.hidden=false;host.replaceChildren();
+      el('gsecBodyName').value='Corpo · '+s.unit;
+      for(const section of savedSections()){
+        const bodies=(section.feature.geologicalSketch||[]).filter(b=>b.kind==='body'&&b.unit.trim().toLocaleLowerCase('pt-BR')===s.unit.trim().toLocaleLowerCase('pt-BR'));
+        if(!bodies.length)continue;
+        const name=document.createElement('label'),select=document.createElement('select');
+        name.textContent=section.name+' ';select.dataset.section=section.id;
+        select.add(new Option(bodies.length>1?'Escolha o contorno':'Ignorar esta seção',''));
+        for(const body of bodies){
+          const i=section.feature.geologicalSketch.indexOf(body)+1;select.add(new Option(body.unit+' ('+i+')',body.id));
+        }
+        if(section.id===item.id)select.value=selected;
+        else if(bodies.length===1)select.value=bodies[0].id;
+        name.append(select);host.append(name);
+      }
+      hint('Escolha um contorno do mesmo corpo em cada seção. O sólido termina nas seções extremas.');
+    }
+    function buildBody(){
+      const name=el('gsecBodyName').value.trim();if(!name){hint('Informe o nome do corpo.');return;}
+      const entries=[];
+      for(const select of el('gsecBodySources').querySelectorAll('select')){
+        if(!select.value)continue;
+        const sec=savedSections().find(s=>s.id===select.dataset.section);
+        const shape=sec?.feature.geologicalSketch?.find(b=>b.id===select.value&&b.kind==='body');
+        if(!shape){hint('Um dos contornos mudou. Escolha novamente as seções.');return;}
+        entries.push({section:sec,shape});
+      }
+      try{
+        const mesh=loftSectionBody(entries);
+        api.meshes.addSectionBody(mesh,name,lithologyColor(entries[0].shape.unit));
+        el('gsecBodyTools').hidden=true;
+        window.GeoMineSessionAutosave?.markDirty?.('Corpo geológico interpretado');
+        notify('Sólido '+name+' gerado com '+entries.length+' seções. Disponível na Visão 3D e no Modelo de blocos.');
+        hint('Sólido gravado · '+name+' · '+entries.length+' seções.');
+      }catch(error){hint(error.message);}
+    }
+
+    function bind(){
+      const overlay=el('gsecSketchCanvas');
+      el('gsecSuggestShape').onclick=suggest;
+      el('gsecBodyOpen').onclick=bodyOptions;el('gsecBodyBuild').onclick=buildBody;
+      el('gsecBodyCancel').onclick=()=>{el('gsecBodyTools').hidden=true;controls();};
+      el('gsecInterpret').onclick=()=>{expanded=!expanded;controls();};
+      el('gsecAddBody').onclick=()=>start('body');el('gsecAddContact').onclick=()=>start('contact');el('gsecModifyShape').onclick=()=>start();
+      el('gsecShapePick').onchange=e=>{selected=e.target.value;el('gsecBodyTools').hidden=true;controls();};
+      el('gsecSketchUnit').onclick=e=>openLithology(null,e.detail===0);
+      function history(from,to){
+        const d=draft();if(!d?.[from].length)return;
+        d[to].push(d.points.map(p=>p.slice()));d.points=d[from].pop();vertex=-1;controls();
+      }
+      el('gsecUndoPt').onclick=()=>history('history','redo');el('gsecRedoPt').onclick=()=>history('redo','history');
+      el('gsecRemovePt').onclick=()=>{const d=draft();if(d&&vertex>=0){remember(d);d.points.splice(vertex,1);vertex=-1;controls();}};
+      el('gsecCommitShape').onclick=()=>{sectionCamera.setHand(false);commit();};
+      el('gsecCancelShape').onclick=()=>{drafts.delete(item.id);vertex=-1;controls();};
+      el('gsecDeleteShape').onclick=()=>{if(selected&&store(shapes().filter(s=>s.id!==selected)))controls('Desenho excluído. Use Desfazer para restaurá-lo.');};
+      overlay.onpointerdown=e=>{
+        const d=draft();if(!d||!editable()||!e.isPrimary||e.button!==0)return;
+        const {p,radius}=pointer(e);let best=radius;vertex=-1;
+        d.points.forEach((v,i)=>{const dist=distance(p,v);if(dist<=best){best=dist;vertex=i;}});
+        el('gsecPaper').focus({preventScroll:true});drag={id:e.pointerId,start:[e.clientX,e.clientY],index:vertex,moved:false};overlay.setPointerCapture(e.pointerId);e.preventDefault();
+      };
+      overlay.onpointermove=e=>{
+        if(!drag||e.pointerId!==drag.id||drag.index<0)return;
+        if(!drag.moved&&distance(drag.start,[e.clientX,e.clientY])<3)return;
+        const d=draft(),{p}=pointer(e);if(!d||!inside(p))return;
+        if(!drag.moved){remember(d);drag.moved=true;}
+        d.points[drag.index]=p;paint();
+      };
+      overlay.onpointerup=e=>{
+        if(!drag||e.pointerId!==drag.id)return;
+        const op=drag;drag=null;const d=draft();if(!d||!editable())return;
+        const {p,radius}=pointer(e);
+        if(op.index===0&&!op.moved&&!d.edit&&d.points.length>=(d.kind==='body'?3:2)
+          &&distance(p,d.points[0])<=radius){commit(d.kind==='contact');return;}
+        if(op.index<0&&inside(p)&&distance(op.start,[e.clientX,e.clientY])<12){
+          let index=d.points.length;
+          if(d.edit){
+            let best=radius;index=-1;const n=d.points.length,count=d.kind==='body'||d.closed?n:n-1;
+            for(let i=0;i<count;i++){
+              const a=d.points[i],b=d.points[(i+1)%n],dx=b[0]-a[0],dy=b[1]-a[1],
+                t=clamp(((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy||1),0,1),dist=distance(p,[a[0]+t*dx,a[1]+t*dy]);
+              if(dist<best){best=dist;index=i+1;}
+            }
+          }
+          if(index>=0){remember(d);d.points.splice(index,0,p);vertex=index;}
+        }
+        controls();
+      };
+      overlay.onpointercancel=()=>{if(drag?.moved&&draft()?.history.length)draft().points=draft().history.pop();drag=null;controls();};
+    }
+    async function exportPlot(base){
+      if(!frame||!shapes().length)return null;
+      if(base.tagName==='IMG')await base.decode();
+      const cv=document.createElement('canvas');cv.width=frame.width;cv.height=frame.height;
+      const ctx=cv.getContext('2d');ctx.drawImage(base,0,0,cv.width,cv.height);renderPaths(ctx,false);
+      return new Promise(resolve=>cv.toBlob(resolve,'image/png'));
+    }
+    return {bind,display,exportPlot,paint,dragging:()=>!!drag,doubleAction:()=>el(draft()?.edit?'gsecRemovePt':'gsecCommitShape').click(),drawing:()=>!!(expanded&&draft()&&editable()),abortPointer:()=>{if(drag)el('gsecSketchCanvas').onpointercancel();}};
+  })();
+
+  function sketchMapping(result,cv){
+    const g=result.renderGeometry;
+    return {scale:g.xScale,zMin:g.zMin,zMax:g.zMax,length:result.met.total,
+      left:g.leftPx,top:g.topPx,originX:g.leftPx+g.margins.left*g.xScale,
+      plotW:g.plotW,plotH:g.plotH,width:cv.width,height:cv.height};
+  }
+  function sketchUnits(result){
+    return [...new Set(result.holes.flatMap(h=>(h.intervals||[]).map(i=>i.lithology)).filter(Boolean))];
+  }
   function plotCaption(name,length,count){
     return name+' · '+formatLength(length)+' · '+count+(count===1?' furo':' furos');
   }
@@ -1949,7 +2667,7 @@
     if(q.result.name!==q.name){q.result.name=q.name;drawSection(q.result);}
     const png=cv.toDataURL('image/png');
     if(!png.startsWith('data:image/png;base64,'))return;
-    feature.geologicalSectionPlot={png,plotVersion:2,length:q.result.met.total,holes:q.result.holes.length,emptyNote:emptyProfileNote(q.result)};
+    feature.geologicalSectionPlot={png,plotVersion:4,holeVisibility:campaignVisibility(),frame:sketchMapping(q.result,cv),holeBounds:focusHoles(q.result),units:sketchUnits(q.result),length:q.result.met.total,holes:q.result.holes.length,emptyNote:emptyProfileNote(q.result)};
   }
   function generateAndShow(){
     const result=generate();
@@ -1962,7 +2680,7 @@
       S.geology.sectionViewId=q.id;
       window.GeoMineSessionAutosave?.markDirty?.('Seção geológica gerada');
     }else{
-      temporaryPlot={result,q};
+      temporaryPlot={result,q,holeVisibility:campaignVisibility()};
       lastDisplay=null;
     }
     if(typeof ribbonClose==='function')ribbonClose();
@@ -2033,12 +2751,13 @@
     edit.disabled=!current&&!temporaryPlot;
     const plot=current?.feature.geologicalSectionPlot;
     const displayed=temporaryPlot?.result||current?.feature||null;
-    if(!force&&lastDisplay?.feature===displayed&&lastDisplay.plot===plot&&lastDisplay.name===current?.name)return;
-    lastDisplay={feature:displayed,plot,name:current?.name};
+    const holeVisibility=campaignVisibility();
+    if(!force&&lastDisplay?.feature===displayed&&lastDisplay.plot===plot&&lastDisplay.name===current?.name&&lastDisplay.holeVisibility===holeVisibility)return;
+    lastDisplay={feature:displayed,plot,name:current?.name,holeVisibility};
     image.hidden=true;image.removeAttribute('src');canvas.hidden=true;sheet.hidden=true;status.hidden=false;
     viewEl('gsecViewPNG').disabled=true;
     sectionFacts({});
-    if(!temporaryPlot&&!current){status.textContent='Nenhuma seção neste projeto. Use Nova seção para traçar o eixo no mapa.';return;}
+    if(!temporaryPlot&&!current){sectionSketch.display(null,null,[]);sectionCamera.display(null,null,null,null,[],false);status.textContent='Nenhuma seção neste projeto. Use Nova seção para traçar o eixo no mapa.';return;}
     const name=temporaryPlot?.result.name||current.name;
     const config=temporaryPlot?.q,props=current?.feature.props||{};
     const rasterId=config?config.rasterId:props.MDT_ID;
@@ -2046,23 +2765,33 @@
     const corridor=finite(config?config.corridor:props.CORREDOR);
     const facts={name,corridor:corridor===null?null:formatLength(corridor),terrain:raster?.name||(rasterId?'Indisponível':'Sem MDT')};
     sectionFacts(facts);
-    let caption,note=plot?.emptyNote||'',recovered=null;
+    let renderResult=null,caption,note=plot?.emptyNote||'',recovered=null,mapping=plot?.frame,units=plot?.units||[];
+    let liveError='';
     // Projetos antigos podem conter só a imagem do terreno e uma lista de campanhas vazia.
     // Reuse o eixo existente e preserve o perfil original se sua fonte estiver indisponível.
     if(!temporaryPlot&&plot&&(!rasterId||raster?.d)){
       const emptyLegacy=plot.holes===0&&props.FUROS_EXCL==null&&visibleCampaigns().length;
-      const oldFrame=plot.holes>0&&plot.plotVersion!==2;
-      if(emptyLegacy||oldFrame){
+      const oldFrame=!plot.frame||(plot.holes>0&&(plot.plotVersion||0)<4);
+      const changed=plot.holeVisibility!==holeVisibility&&(plot.holeVisibility!=null||S.layers.some(isCampaign));
+      if(emptyLegacy||oldFrame||changed){
         const cfg=savedConfig(current),available=cfg.layerIds.every(id=>S.layers.some(l=>String(l.id)===id))&&
           cfg.rasterProfiles.every(p=>S.rasters.some(r=>String(r.id)===p.id&&r.d))&&
           cfg.meshIds.every(id=>meshSources().some(m=>String(m.id)===id))&&
           cfg.projectSources.every(key=>projectSourceOptions().some(p=>p.key===key));
-        const candidate=(emptyLegacy||available)?calculateSection(cfg,()=>{}):null;
+        const candidate=(emptyLegacy||available)?calculateSection(cfg,msg=>{if(changed)liveError=msg;}):null;
         if(candidate&&(!rasterId||candidate.hasTerrain)){
-          if(candidate.holes.length&&(emptyLegacy||candidate.holes.length===plot.holes))recovered=candidate;
+          if(changed||emptyLegacy&&candidate.holes.length||oldFrame&&candidate.holes.length===plot.holes)recovered=candidate;
           else if(emptyLegacy)note=emptyProfileNote(candidate);
         }
       }
+    }
+    if(temporaryPlot&&temporaryPlot.holeVisibility!==holeVisibility){
+      const result=calculateSection(temporaryPlot.q,msg=>{liveError=msg;});
+      if(result){temporaryPlot.result=result;temporaryPlot.holeVisibility=holeVisibility;}
+    }
+    if(liveError&&!recovered){
+      sectionSketch.display(null,null,[]);sectionCamera.display(null,null,null,null,[],false);
+      status.textContent=name+' · '+liveError;return;
     }
     if(!temporaryPlot&&!recovered&&plot&&typeof plot.png==='string'&&plot.png.startsWith('data:image/png;base64,')){
       image.src=plot.png;image.alt='Perfil da seção '+name;image.hidden=false;
@@ -2071,12 +2800,24 @@
     }else{
       let detail='';
       const result=temporaryPlot?.result||recovered||calculateSection(savedConfig(current),msg=>{detail=msg;});
-      if(!result){status.textContent=name+' · '+(detail||'Dados insuficientes para desenhar a seção.');return;}
-      note=emptyProfileNote(result);drawSection(result,canvas);canvas.hidden=false;canvas.setAttribute('aria-label','Perfil da seção '+name);
+      if(!result){sectionSketch.display(null,null,[]);sectionCamera.display(null,null,null,null,[],false);status.textContent=name+' · '+(detail||'Dados insuficientes para desenhar a seção.');return;}
+      renderResult=result;note=emptyProfileNote(result);drawSection(result,canvas);canvas.hidden=false;canvas.setAttribute('aria-label','Perfil da seção '+name);
+      mapping=sketchMapping(result,canvas);units=sketchUnits(result);
       facts.length=formatLength(result.met.total);facts.holes=result.holes.length;
       caption=plotCaption(name,result.met.total,result.holes.length);
       if(temporaryPlot)caption+=' · Prévia sem gravação na camada';
     }
+    sectionSketch.display(temporaryPlot?null:current,mapping,units);
+    // Prefira o desenho vetorial na ampliação somente quando reproduz
+    // exatamente o perfil salvo. Fontes alteradas não substituem o retrato do projeto.
+    const restoreDetail=renderResult||!mapping?null:()=>{
+      const cfg=savedConfig(current);
+      const r=calculateSection(cfg,()=>{});if(!r||r.holes.length!==plot.holes)return null;
+      const probe=document.createElement('canvas');drawSection(r,probe);
+      return probe.toDataURL('image/png')===plot.png?r:null;
+    };
+    sectionCamera.display(temporaryPlot?temporaryPlot.result:current.id,mapping,renderResult,restoreDetail,
+      renderResult?focusHoles(renderResult):plot?.holeBounds,facts.holes>0);
     sectionFacts(facts);sheet.hidden=false;status.hidden=!note;status.textContent=note;viewEl('gsecViewCaption').textContent=caption;
     viewEl('gsecViewPNG').disabled=false;
   }
@@ -2113,22 +2854,23 @@
     };
     viewEl('gsecViewPNG').onclick=async()=>{
       const image=viewEl('gsecViewImage'),canvas=viewEl('gsecViewCanvas');
-      let blob;
-      if(!image.hidden)blob=await (await fetch(image.src)).blob();
-      else if(!canvas.hidden)blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+      const edited=await sectionSketch.exportPlot(image.hidden?canvas:image);
+      let blob=edited;
+      if(!blob&&!image.hidden)blob=await (await fetch(image.src)).blob();
+      else if(!blob&&!canvas.hidden)blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
       if(blob)await download(blob,'secao_geologica_'+(active()?.textContent||'AB').replace(/[^a-zA-Z0-9_-]+/g,'_')+'.png');
     };
     const ro=new ResizeObserver(fitSectionWorkspace);
     for(const el of [viewEl('main'),viewEl('a3ViewTabs'),viewEl('cmdBox'),document.querySelector('.readout')])if(el)ro.observe(el);
   }
 
-  function init(){ensurePanel();bindMap();bindSectionWorkspace();}
+  function init(){ensurePanel();bindMap();bindSectionWorkspace();sectionSketch.bind();sectionCamera.bind();}
 
   const sectionTest={sectionMargins,lineMetrics,closestOnLine,segmentIntersection,pointInRings,roleForLayer,
     apparentDip,structuralRecords,nearestStructure,projectFieldEvent,compatibleStructure,mappedPolygonExtents,holeObjects,holeIntervals,projectHoleTrace,metricSectionCRS,
     validHoleRows,lithologyColor,tracePointAtDepth,traceSliceByDepth,importedHoleTrace,drawSection,
     projectSourceOptions,projectProfiles,projectCrossings,projectRasterSample,projectVectorParts,meshSections};
-  Object.assign(api,{openSection,showSectionWorkspace,queueSectionView,refresh,generate,saveCurrent,includeBoreholeLayer,exportFieldCSV,sectionMapClick:onMapClick,sectionEndPreview:clearCursorLine,sectionSnapshot:snapshot,sectionRestore:restore,
+  Object.assign(api,{projectVisibleBoreholes,campaignVisibility,openSection,showSectionWorkspace,queueSectionView,refresh,generate,saveCurrent,includeBoreholeLayer,exportFieldCSV,sectionMapClick:onMapClick,sectionEndPreview:clearCursorLine,sectionSnapshot:snapshot,sectionRestore:restore,
     __test:sectionTest,__sectionTest:sectionTest});
   /* Em execução normal o workspace é o dono do snapshot global de Geologia
      (inclui esta seção e futuros domínios). Mantém fallbacks apenas para o

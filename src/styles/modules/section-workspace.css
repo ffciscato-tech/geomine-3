@@ -17,5 +17,45 @@ body.alagis3.gm-sections-view #propDock{display:none!important}
 #gmSectionWorkspace figure{margin:0 auto;max-width:1120px;background:white;border:1px solid var(--line);border-radius:4px;overflow:hidden}
 #gmSectionWorkspace :is(img,canvas){display:block;width:100%;height:auto}
 #gmSectionWorkspace figcaption{padding:7px 12px;background:var(--panel);border-top:1px solid var(--line);font-size:12px}
+#gsecPaper{position:relative}
+#gmSectionWorkspace .gsec-strip{display:flex;align-items:center;flex:none;gap:6px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;padding:4px 6px;background:var(--panel);border-bottom:1px solid var(--line)}
+.gsec-tools,#gsecFloat{display:flex;align-items:center;gap:3px;flex:none}
+.gsec-tools+.gsec-tools{border-left:1px solid var(--line);padding-left:6px}
+.gsec-tools:last-child{margin-left:auto}
+#gmSectionWorkspace .gsec-icon{box-sizing:border-box;display:inline-grid;place-items:center;flex:none;width:30px;height:30px;min-width:30px;min-height:30px;padding:4px;margin:0;border:1px solid var(--line);border-radius:5px;background:var(--panel);color:var(--ink);cursor:pointer}
+#gmSectionWorkspace .gsec-icon:hover:enabled{border-color:var(--blue)}
+#gmSectionWorkspace .gsec-icon:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+#gmSectionWorkspace .gsec-icon[aria-pressed=true],#gmSectionWorkspace #gsecInterpret[aria-expanded=true]{background:#1679b0;color:white}
+#gmSectionWorkspace .gsec-icon:disabled{opacity:.43;cursor:default}
+.gsec-icon svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.gsec-icon :is(.terra,.via,.accent){fill:#eeb667}.gsec-icon :is(.no,.historico,.soft){fill:#8dbdd1}.gsec-icon .lixeira{fill:#b9cfdb}
+#gsecViewContent .gsec-view-stage{position:relative}
+#gsecFloat{position:sticky;top:0;z-index:1;height:0;align-items:flex-start;pointer-events:none}
+#gmSectionWorkspace #gsecFloat .gsec-icon{pointer-events:auto;box-shadow:0 1px 4px #17324732}
+#gsecFloat:not([hidden])~#gsecViewSheet{margin-top:32px}
+#gsecPaper{touch-action:none;outline:none;cursor:grab;user-select:none;-webkit-user-select:none}
+#gsecPaper.gsec-moving,#gsecPaper.gsec-moving *{cursor:grabbing!important}
+#gmSectionWorkspace #gsecZoomCanvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#gsecHoleMenu{padding:4px 8px;background:var(--panel)}
+#gsecHoleMenu select{max-width:18em}
+@media(pointer:coarse){#gmSectionWorkspace .gsec-icon{width:34px;height:34px;min-width:34px;min-height:34px}#gsecFloat:not([hidden])~#gsecViewSheet{margin-top:36px}}
+#gmSectionWorkspace #gsecPaper.hand .drawing{cursor:grab}
+#gmSectionWorkspace .gsec-icon[aria-pressed=true]:disabled{opacity:1}
+
+#gmSectionWorkspace #gsecSketchCanvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#gmSectionWorkspace #gsecSketchCanvas.drawing{pointer-events:auto;touch-action:none;cursor:crosshair}
+#gsecDrawBar{padding:5px 10px;background:var(--panel);border-bottom:1px solid var(--line);flex:none;max-height:34%;overflow:auto}
+.gsec-sketch-row{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin:3px 0}
+.gsec-sketch-row label{display:flex;align-items:center;gap:5px;font-size:12px}
+.gsec-sketch-row :is(select,input){min-width:9em;max-width:21em}
+#gmSectionWorkspace :is(#gsecSketchUnit,#gsecBodyName){
+  font:inherit;color:var(--ink);background-color:var(--panel);
+  border:1px solid var(--line);border-radius:4px;padding:4px 7px;min-height:28px;box-sizing:border-box
+}
+#gmSectionWorkspace :is(#gsecSketchUnit,#gsecBodyName):focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+#gmSectionWorkspace :is(#gsecSketchUnit,#gsecBodyName)::placeholder{color:var(--ink-dim);opacity:1}
+
+#gsecSketchHint:empty{display:none}
+#gsecInterpret[aria-expanded="true"],#gsecCommitShape{border-color:var(--amber);font-weight:600}
 #gsecViewStatus{max-width:640px;margin:24px auto;text-align:center;color:var(--ink-dim)}
 @media(pointer:coarse){#gmSectionWorkspace :is(.tbtn,.gmg-secao-tab){min-height:36px}}

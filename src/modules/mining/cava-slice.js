@@ -35,8 +35,8 @@ function chosen(d){
   const names=model?grades(model):[],attr=names.includes(f.teor)?f.teor:names.includes(model?.colorBy)?model.colorBy:names[0]||'';
   return {ms,ss,model:attr?model:null,solid,names,attr,cutoff:num(f.corte),by:f.por==='corpo'&&solid||!attr?'corpo':'blocos',oreDensity:num(f.dMin),wasteDensity:num(f.dEst)};
 }
-function holesOf(crs,attr){
-  const layers=(S.layers||[]).filter(L=>L.visible!==false&&L.features?.some(f=>f.boreholeTrace?.length>1));if(!layers.length||!root.GeoMineModeling)return {layers,list:[],column:''};
+function holesOf(crs,attr,layers){
+  if(!layers.length||!root.GeoMineModeling)return {layers,list:[],column:''};
   const holes=root.GeoMineModeling.holesOf(layers).filter(h=>h.trace.length>1),C=root.GeoMineCompositing,conv=convert(S.workCRS,crs),key=s=>String(s).toLowerCase().replace(/[^a-z0-9]/g,''),
     tables=C.tables(holes).filter(t=>t.numeric.length).sort((a,b)=>(b.role==='assay')-(a.role==='assay')),a=key(attr),
     pick=tables.flatMap(t=>t.numeric.map(c=>({table:t.name,name:c.name})))
@@ -58,9 +58,17 @@ function prepare(d){
   for(const q of pits())for(const a of q.aneis)floor=Math.min(floor,a.z+(+d.baseZ||0));
   const ground=+(st?.mxAbs??st?.mx),top=K.topLevel(ground),bottom=Number.isFinite(floor)?K.bottomLevel(floor):K.bottomLevel(+(st?.mnAbs??st?.mn));
   const f=d.fatia||{},zt=Number.isFinite(f.zt)?f.zt:top,zb=Number.isFinite(f.zb)&&f.zb<zt?f.zb:Math.min(bottom,zt-1);
-  const layer=m&&modelLayer(m),holes=memo('holes',[d.id,crs,c.attr,...(S.layers||[]).flatMap(L=>L.features?.[0]?.boreholeTrace?[L,L.visible,L.features,L.features.length]:[])],()=>holesOf(crs,c.attr));
-  const hidden=new Set(holes.layers.map(L=>L.id));if(layer)hidden.add(layer.id);if(c.solid)for(const L of root.GeoMineGeology.meshes.views(c.solid))hidden.add(L.id);
-  return {...c,d,R,crs,mesh,blocks,holes,hidden,showBlocks:!!layer&&layer.visible!==false,showSolid:c.solid?.visible!==false,
+  const layer=m&&modelLayer(m),campaigns=[],holeKey=[crs,S.workCRS,c.attr];
+  for(const L of S.layers||[]){
+    if(!treeNodeShown({o:L})||!root.GeoMineGeology?.boreholePlan?.isLayer(L))continue;
+    const features=(L.features||[]).filter(f=>f.boreholeTrace?.length>1&&featureVisible(L,f));
+    if(!features.length)continue;
+    campaigns.push({...L,features});holeKey.push(L,L.crs,L.features);
+    for(const f of features)holeKey.push(f,f.boreholeTrace,f.boreholeTables);
+  }
+  const holes=memo('holes',holeKey,()=>holesOf(crs,c.attr,campaigns));
+  const hidden=new Set();if(layer)hidden.add(layer.id);if(c.solid)for(const L of root.GeoMineGeology.meshes.views(c.solid))hidden.add(L.id);
+  return {...c,d,R,crs,mesh,blocks,holes,hidden,contact:contactStyle(d),showBlocks:!!layer&&layer.visible!==false,showSolid:c.solid?.visible!==false,
     palette:m?(m.palette[c.attr]||(m.palette[c.attr]=B.palette(m,c.attr))):null,lo:Math.min(bottom,zb),hi:Math.max(top,zt),top,bottom,zt,zb,side:f.lado==='baixo'?'baixo':'cima',lock:!!f.juntas,
     conv:m?convert(crs,m.crs||S.workCRS):null,back:m?convert(m.crs||S.workCRS,crs):null};
 }
@@ -157,7 +165,7 @@ function rings(f,list,style,closed=true){
   if(style.halo){ctx.strokeStyle=style.halo;ctx.lineWidth=style.width+2;ctx.stroke();}
   ctx.strokeStyle=style.color;ctx.lineWidth=style.width;ctx.stroke();ctx.setLineDash([]);
 }
-const ORE='#a8431c',MEET='#12843a',ONPIT='#7a1fa2',TOP=[],BASE=[9,3,2,3],REACH=[5,3];
+const CONTACT=cava().terrainContactStyle,ORE='#a8431c',ONPIT='#7a1fa2',TOP=[],BASE=[9,3,2,3],REACH=[5,3];
 /* Limites do minério na fatia: no Topo, na Base e o máximo entre as duas cotas. Topo e Base seguem a
    mesma fonte da conta ("Contar minério por"): o corpo ou os blocos com teor acima do corte. */
 function bodyLines(c){
@@ -188,7 +196,6 @@ function holeMarks(c){
 }
 function drawHoles(f,c){
   const marks=holeMarks(c),{ctx}=f,X=p=>f.ox+(p.x??p[0])*f.escala,Y=p=>f.oy-(p.y??p[1])*f.escala;if(!marks.length)return;
-  rings(f,marks.flatMap(h=>h.lines),{color:'#22303b',width:1.3,halo:'rgba(255,255,255,.75)'},false);
   const by=new Map();for(const h of marks)for(const [k,l] of h.ore)(by.get(k)||by.set(k,[]).get(k)).push(l);
   for(const [color,l] of by)rings(f,l,{color,width:3.4,halo:'rgba(24,32,40,.8)'},false);
   const boxes=[],seen=[];
@@ -198,14 +205,15 @@ function drawHoles(f,c){
   ctx.font='600 10px "Signika",sans-serif';ctx.textAlign='left';ctx.textBaseline='middle';
   seen.sort((a,b)=>Number.isFinite(b[0].grade)-Number.isFinite(a[0].grade));
   for(const [h,x,y] of seen){
-    const text=h.id+(Number.isFinite(h.grade)?' · '+fmt(h.grade,2):''),w=ctx.measureText(text).width+7;
+    if(!Number.isFinite(h.grade))continue;
+    const text=fmt(h.grade,2),w=ctx.measureText(text).width+7;
     const spot=[[x+7,y-15],[x+7,y+3],[x-w-7,y-15],[x-w-7,y+3]].find(([a,b])=>!boxes.some(q=>a<q[2]&&a+w>q[0]&&b<q[3]&&b+13>q[1]));if(!spot)continue;
     boxes.push([spot[0],spot[1],spot[0]+w,spot[1]+13]);ctx.fillStyle='rgba(255,255,255,.88)';ctx.fillRect(spot[0],spot[1],w,13);ctx.fillStyle='#17212b';ctx.fillText(text,spot[0]+3.500,spot[1]+7);
   }
 }
 function drawLegend(f,c,w){
   const {ctx}=f,items=[],z=level(plane(c)),body=bodyLines(c),light=document.body.classList.contains('light');
-  if(view?.edge.length)items.push(['#0c0f12',3,[],'Borda da cava em '+z]);if(view?.meet.length)items.push([MEET,3,[],'Interseção cava × terreno']);
+  if(view?.edge.length)items.push(['#0c0f12',3,[],'Borda da cava em '+z]);if(view?.meet.length&&c.contact)items.push([c.contact.color,c.contact.width,c.contact.dash||[],CONTACT.label]);
   if(view?.ore.length)items.push([ONPIT,3,[],'Cava × minério']);
   if(body.top.length)items.push([ORE,3,TOP,'Minério no topo, '+level(c.zt)]);if(body.base.length)items.push([ORE,2.4,BASE,'Minério na base, '+level(c.zb)]);
   if(body.all.length)items.push([ORE,1.4,REACH,'Maior alcance do minério na fatia']);
@@ -229,7 +237,9 @@ function pinta(moment,f){
     const body=bodyLines(c);rings(f,body.all,{color:ORE,width:1.4,dash:REACH,halo:'rgba(255,255,255,.55)'});
     rings(f,body.base,{color:ORE,width:2.4,dash:BASE,halo:'rgba(255,255,255,.6)'});rings(f,body.top,{color:ORE,width:3,halo:'rgba(255,255,255,.6)'});
     for(const e of view.ore)rings(f,[e.points],{color:ONPIT,width:3,halo:'rgba(255,255,255,.75)'},e.closed);
-    for(const e of view.meet)rings(f,[e.points],{color:MEET,width:3,halo:'rgba(255,255,255,.7)'},e.closed);
+    if(c.contact){f.ctx.save();f.ctx.globalAlpha=c.contact.opacity;
+      for(const e of view.meet)rings(f,[e.points],c.contact,e.closed);
+      f.ctx.restore();}
     for(const e of view.edge)rings(f,[e.points],{color:'#0c0f12',width:3.4,halo:'rgba(255,255,255,.7)'},e.closed);
     drawHoles(f,c);
   }else drawLegend(f,c,world);
@@ -238,10 +248,17 @@ function pinta(moment,f){
 /* ------------------------------------------------- interseções ao vivo, sem a fatia -- */
 /* O que as linhas ao vivo precisam: o terreno, a aparência da Interseção no desenho e, na cava, o
    minério que está visível na árvore. Sem minério visível nada é calculado com o desenho parado. */
+function contactStyle(d){
+  const A=cava(),L=A.lineLayer(d),f={props:{ELEMENTO:'Interseção',CLASSE:'daylight',TIPO:CONTACT.label}};
+  if(A.outputRemoved?.(d,'intersection')||L&&(!treeNodeShown({o:L})||!featureVisible(L,f)))return null;
+  const s=L?featureStyle(L,f):CONTACT,opacity=Number(L?.sym?.opacity??1),width=Number(s.weight??CONTACT.weight);
+  if(!(width>0&&opacity>0))return null;
+  const dash=String(s.dash||'').split(/[ ,]+/).map(Number).filter(v=>v>0);
+  return {color:s.stroke||s.color||CONTACT.color,width,dash:dash.length?dash:undefined,opacity,halo:CONTACT.halo};
+}
 function prepareLive(d){
-  const R=raster(d),A=cava();if(!R)return null;
-  const up=d.tipo==='pilha',crs=d.crs||S.workCRS,L=A.lineLayer?.(d),like={props:{ELEMENTO:'Interseção',CLASSE:'daylight'}};let style=null;
-  if(L&&L.visible!==false&&!A.outputRemoved?.(d,'intersection')&&featureVisible(L,like)){const s=featureStyle(L,like);style={color:s.stroke||s.color||MEET,width:Number.isFinite(+s.weight)?+s.weight:1.2,dash:String(s.dash||'').split(/[ ,]+/).map(Number).filter(v=>v>0),opacity:Number.isFinite(+s.opacity)?+s.opacity:1};}
+  const R=raster(d);if(!R)return null;
+  const up=d.tipo==='pilha',crs=d.crs||S.workCRS,style=contactStyle(d);
   const c={d,R,crs,up,style,gone:(d.contatosApagados||[]).map(r=>r.geom||r.p).filter(l=>l?.length>1),by:''};
   if(!up){
     const o=chosen(d),layer=o.model&&modelLayer(o.model),blocks=!!layer&&layer.visible!==false,body=!!o.solid&&o.solid.visible!==false,by=o.by==='blocos'?blocks?'blocos':body?'corpo':'':body?'corpo':blocks?'blocos':'',m=o.model;
@@ -272,6 +289,7 @@ function paintLive(f){
   }
   for(const e of v.ore)rings(f,[e.points],{color:ONPIT,width:2.6,halo:'rgba(255,255,255,.75)'},e.closed);
   if(meet){f.ctx.globalAlpha=c.style.opacity;for(const e of v.meet)rings(f,[e.points],c.style,e.closed);f.ctx.globalAlpha=1;}
+  if(meet&&v.meet.length)f.legenda.push([c.style.color,c.style.dash||[],cava().terrainContactLabel(d.tipo),c.style.width]);
   if(v.ore.length)f.legenda.push([ONPIT,[],'Cava × minério']);
   return !!meet;
 }

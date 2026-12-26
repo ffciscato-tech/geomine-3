@@ -294,6 +294,7 @@ function rgbPointStyle(L,f,style){
 function featureStyle(L,f){
   const base=baseFeatureStyle(L,f);
   const style=window.GeoMineFeatureStyleBrush?.effective(L,f,base)||base;
+  if(window.CCMGISCava2?.isTerrainContact?.(L,f))style.contactHalo=CCMGISCava2.terrainContactStyle.halo;
   if(window.GeoMineDimensions?.isFeature(L,f))style.arrowEnd='none';
   if(polygonOpacityInSymbol(L))style.absoluteFillOpacity=true;
   return style;
@@ -2158,7 +2159,12 @@ function drawLayer(L,options){
          apenas uma condição de profundidade na cena 3D; usá-la para cortar a
          polyline 2D fazia parecer que a cava/rampa nem haviam sido geradas. */
       if(f.drenObra)layers.push(...drenProjeto.exibir2D(L,f,style));
-      const lls=featToLatLngs(L,f); const lyr=L2.polyline(lls,style); lyr._fidx=idx; layers.push(lyr);L._vertexPaths.set(f,lyr);
+      const lls=featToLatLngs(L,f);
+      if(st.contactHalo&&style.weight>0){
+        const casing=L2.polyline(lls,{...style,color:st.contactHalo,weight:style.weight+2,interactive:false});
+        casing._fidx=idx;layers.push(casing);
+      }
+      const lyr=L2.polyline(lls,style); lyr._fidx=idx; layers.push(lyr);L._vertexPaths.set(f,lyr);
       if(window.GeoMineDimensions?.isFeature(L,f))GeoMineDimensions.registerGeometry(L,f,lyr);
       if(window.GeoMineLineArrows)layers.push(...GeoMineLineArrows.leaflet(lls,st,R));
       profMarcasNoMapa(layers,L,f,idx,lls,st,R,paneRotulos);

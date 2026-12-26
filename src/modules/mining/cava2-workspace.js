@@ -775,12 +775,21 @@ function contextoDasCamadas(){
        desenhada pelo motor. Sem receita, a camada continua como referência
        para nunca abrir um canvas aparentemente vazio. */
     const editavel=temDesign&&L._cava2DesignId===atual?.id;
-    for(const f of (L.features||[])){
+    const plano=window.GeoMineGeology?.boreholePlan,sondagem=plano?.isLayer(L);
+    if(sondagem&&treeGroupHidden(L))continue;
+    for(const [idx,f] of (L.features||[]).entries()){
       if(editavel&&!cava2EhContato(f))continue;
       if(!f?.geom||(typeof featureVisible==='function'&&!featureVisible(L,f)))continue;
       let st={stroke:L.color||'#687786',color:L.color||'#687786',weight:L.weight||1,fill:L.fill||0,dash:''};
       try{if(typeof featureStyle==='function')st={...st,...featureStyle(L,f)};}catch(e){}
-      for(const P0 of caminhosDaGeometria(f.geom))if(P0?.length)candidatos.push({L,f,P0,st,
+      let label='';
+      if(sondagem){
+        const linha=plano.style(L,st),traco=linha&&plano.plan(L,f);
+        if(traco&&!traco.vertical)candidatos.push({L,f,P0:traco.points,st:{...st,stroke:linha.color,
+          weight:linha.weight,dash:linha.dash.join(' ')},borehole:true});
+        if(labelCfg(L).onMap!==false&&labelAtivo(L))label=labelText(L,f,idx)||'';
+      }
+      for(const P0 of caminhosDaGeometria(f.geom))if(P0?.length)candidatos.push({L,f,P0,st,borehole:sondagem,label,
         closed:L.gtype==='polygon',point:L.gtype==='point'});
     }
   }
@@ -792,10 +801,14 @@ function contextoDasCamadas(){
   const gruposPoligonos=new Map();
   for(const c of candidatos){
     const minimo=c.point?1:(c.closed?4:2),alvo=Math.max(minimo,Math.floor(Math.min(c.P0.length,4000)*fator)),
-      reduzido=reduzCaminhoPreservandoForma(c.P0,alvo,c.closed),P=reduzido.map(p=>pontoNoTrabalho(c.L,p));
+      reduzido=reduzCaminhoPreservandoForma(c.P0,alvo,c.closed),P=reduzido.map(p=>{
+        if(!c.borehole)return pontoNoTrabalho(c.L,p);
+        const xy=reproj(c.L.crs||S.workCRS,atual?.crs||S.workCRS,p[0],p[1]);
+        return {x:xy[0],y:xy[1]};
+      });
     if(!P.length)continue;
     if(c.closed&&gruposPoligonos.has(c.f)){gruposPoligonos.get(c.f).paths.push(P);continue;}
-    const item={paths:[P],layerId:c.L.id,foreground:feicaoIntersecaoEmPrimeiroPlano(c.L,c.f),
+    const item={paths:[P],layerId:c.L.id,borehole:!!c.borehole,label:c.label,contactHalo:c.st.contactHalo,contactLabel:c.st.contactHalo?cava2NomeContato(atual?.tipo):null,foreground:!!c.borehole||feicaoIntersecaoEmPrimeiroPlano(c.L,c.f),
       /* contato publicado deste desenho: no arrasto o motor o troca pela linha ao vivo (cava-slice.js) */
       contato:temDesign&&c.L._cava2DesignId===atual?.id&&cava2EhContato(c.f),color:c.st.stroke||c.st.color||c.L.color||'#687786',
       fillColor:c.st.color||c.st.stroke||c.L.color||'#687786',
@@ -1582,9 +1595,9 @@ function normalizaCorteMdt(feats,d,R){
 function categorias(feats,tipo){
   const defs=tipo==='pilha'?
     [['Crista','#333c48','',1.8,.35],['Pé','#8a93a0','6 4',1.1,.18],['Rampa','#2c3e70','',1.2,.28],
-      ['Interseção','#0d9488','10 4',1.8,0]]:
+      ['Interseção',CAVA2_CONTATO.color,CAVA2_CONTATO.dash,CAVA2_CONTATO.weight,0]]:
     [['Crista','#8a4b1e','',1.8,.35],['Pé','#c08a52','6 4',1.1,.18],['Rampa','#b3541e','',1.2,.32],
-      ['Interseção','#0d9488','10 4',1.8,0]];
+      ['Interseção',CAVA2_CONTATO.color,CAVA2_CONTATO.dash,CAVA2_CONTATO.weight,0]];
   return defs.map(([value,color,dash,weight,fill])=>({value,label:value,color,stroke:color,weight,dash,
     opacity:1,fill,visible:true,vis:true,count:feats.filter(f=>f.props?.ELEMENTO===value).length}));
 }
@@ -3059,6 +3072,11 @@ function feicoesPreenchimentoDoDesign(design,baseZ,meta){
    vem destas mesmas categorias (estilosDoDesenho). O que distingue as linhas é o traço:
    limite exterior grosso, crista cheia, pé tracejado e fino, rampa fina. */
 const CAVA2_PRETO='#000000';
+const CAVA2_CONTATO=Object.freeze({color:'#12843a',weight:3,dash:'',halo:'rgba(255,255,255,.7)',label:'Interseção cava × terreno'});
+function cava2NomeContato(tipo){return tipo==='pilha'?'Interseção pilha × terreno':CAVA2_CONTATO.label;}
+function cava2ContatoNoMapa(L,f){
+  return cava2EhLinhaDaCava(L)&&cava2EhContato(f);
+}
 /* cores que as versões anteriores gravavam nas camadas: ao abrir um projeto, viram preto */
 const CAVA2_CORES_ANTIGAS=new Set(['#101010','#111111','#333c48','#8a93a0','#2c3e70','#1f6fb2',
   '#8a4b1e','#c08a52','#b3541e','#d06b24']);
@@ -3066,10 +3084,10 @@ function cava2DefinicoesLinha(tipo){
   return tipo==='pilha'?
     [['Limite exterior',CAVA2_PRETO,'',2.6,0],['Crista',CAVA2_PRETO,'',1.8,.35],
       ['Pé',CAVA2_PRETO,'6 4',1.1,.18],['Rampa',CAVA2_PRETO,'',1.2,.28],['Retorno',CAVA2_PRETO,'',1.4,.36],
-      ['Interseção',CAVA2_PRETO,'',1.2,0]]:
+      ['Interseção',CAVA2_CONTATO.color,CAVA2_CONTATO.dash,CAVA2_CONTATO.weight,0]]:
     [['Limite exterior',CAVA2_PRETO,'',2.6,0],['Crista',CAVA2_PRETO,'',1.8,.35],
       ['Pé',CAVA2_PRETO,'6 4',1.1,.18],['Rampa',CAVA2_PRETO,'',1.2,.32],['Retorno',CAVA2_PRETO,'',1.4,.4],
-      ['Interseção',CAVA2_PRETO,'',1.2,0]];
+      ['Interseção',CAVA2_CONTATO.color,CAVA2_CONTATO.dash,CAVA2_CONTATO.weight,0]];
 }
 /* Camadas de linha da Cava/DCE já gravadas no projeto (Bruta, Interseção e Recortada): as cores
    antigas das categorias e dos rótulos passam a preto. Só troca cor que era padrão de versão
@@ -3087,7 +3105,18 @@ function cava2LinhasPretas(){
     let m=false;
     const troca=(o,k)=>{if(o&&antiga(o[k])){o[k]=CAVA2_PRETO;m=true;}};
     troca(L,'color');troca(L.sym,'color');troca(L.sym,'stroke');troca(L.lbl,'color');
-    for(const c of L.sym?.cats||[]){troca(c,'color');troca(c,'stroke');}
+    for(const c of L.sym?.cats||[]){
+      if(L.sym.field==='ELEMENTO'&&c.value==='Interseção'){
+        if(c.terrainContactVersion!==1){
+          const colors=[c.color,c.stroke].filter(Boolean).map(v=>String(v).toLowerCase());
+          const previous=colors.length&&colors.every(v=>['#000000','#101010','#111111','#0d9488'].includes(v));
+          if(previous&&['','10 4'].includes(String(c.dash||''))&&[1.2,1.8].includes(Number(c.weight))){
+            Object.assign(c,{color:CAVA2_CONTATO.color,stroke:CAVA2_CONTATO.color,weight:CAVA2_CONTATO.weight,dash:CAVA2_CONTATO.dash});m=true;
+          }
+          c.terrainContactVersion=1;
+        }
+      }else{troca(c,'color');troca(c,'stroke');}
+    }
     for(const c of L.sym?.classes||[]){troca(c,'color');troca(c,'stroke');}
     if(m){mudou++;try{if(typeof drawLayer==='function')drawLayer(L);}catch(_){}}
   }
@@ -3095,7 +3124,7 @@ function cava2LinhasPretas(){
 }
 function categorias(feats,tipo){
   return cava2DefinicoesLinha(tipo).map(([value,color,dash,weight,fill])=>({value,label:value,
-    color,stroke:color,weight,dash,opacity:1,fill,visible:true,vis:true,
+    color,stroke:color,weight,dash,opacity:1,fill,visible:true,vis:true,...(value==='Interseção'?{terrainContactVersion:1}:{}),
     count:(feats||[]).filter(f=>f.props?.ELEMENTO===value).length}));
 }
 function cava2MesclaVisibilidade(cats,antigas){
@@ -3486,7 +3515,7 @@ function cava2MigraIntersecao(L,legada,d){
   const de=classe(legada),para=classe(L);
   if(para&&!jaClassificadas){
     const mostrar=para.vis!==false&&de?.vis!==false&&de?.visible!==false&&(L.visible===false||legada.visible!==false);
-    if(de)Object.assign(para,de);
+    if(de){Object.assign(para,de);if(de.terrainContactVersion!==1)delete para.terrainContactVersion;}
     para.vis=mostrar;para.visible=mostrar;
   }
   cava2DefineContatos(L,contatos,legada._cava2MdtId??L._cava2MdtId);
@@ -4392,6 +4421,6 @@ window.CCMGISCava2={open:abre,close:fecha,importSelected:importaSelecionada,pres
   canDraw:()=>!!rasterDoDesenho(desenhoAtual()),
   startDrawing:iniciaDesenho,
   cutCurrent:()=>cortaMdtAtual(true),clearActiveCut:removeCorteMdt,requireWorkMdt:exigeMdt,
-  blackLines:cava2LinhasPretas,lineDefinitions:cava2DefinicoesLinha,
+  blackLines:cava2LinhasPretas,lineDefinitions:cava2DefinicoesLinha,terrainContactStyle:CAVA2_CONTATO,terrainContactLabel:cava2NomeContato,isTerrainContact:cava2ContatoNoMapa,
   _featuresFromDesign:feicoesDoDesign,_fillFeaturesFromDesign:feicoesPreenchimentoDoDesign,_intersectionFeaturesFromDesign:feicoesFechadasParaIntersecao,getFillLayer:id=>camadaPreenchimentoDoDesenho(id),getCutFillLayer:id=>camadaPreenchimentoCorteDoDesenho(id),_reduceContextPath:reduzCaminhoPreservandoForma};
 })();

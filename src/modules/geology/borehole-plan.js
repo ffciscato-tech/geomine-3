@@ -133,5 +133,5 @@
     if(![width,...dashValues].every(Number.isFinite))return '';
     return `<path class="gm-borehole-plan-trace" ${common} stroke="${xml(cfg.color)}" stroke-width="${width}"/>`;
   }
-  api.boreholePlan={isLayer,plan,leaflet,svg,lineStyle};
+  api.boreholePlan={isLayer,plan,leaflet,svg,lineStyle,style};
 })(typeof window!=='undefined'?window:globalThis);
