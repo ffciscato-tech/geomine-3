@@ -359,5 +359,5 @@
   function addSectionBody(mesh,name,color,crs){
     return commitParsed({meshes:[mesh]},{name,color,sectionBody:true,crs:crs||S.workCRS,unitsConfirmed:true});
   }
-  api.meshes={list,views,getWorkMesh,open,importFiles,addSectionBody,rename,restoreLayers,snapshotMeshes:list,limits:{maxBytes:MAX_BYTES,maxFaces:MAX_FACES,maxVertices:MAX_VERTICES,maxTotalFaces:MAX_TOTAL_FACES},__test:{commitParsed,metricCRS,bounds,views,meshWorkerJob,validateFiles}};
+  api.meshes={list,views,getWorkMesh,metricCRS,open,importFiles,addSectionBody,rename,restoreLayers,snapshotMeshes:list,limits:{maxBytes:MAX_BYTES,maxFaces:MAX_FACES,maxVertices:MAX_VERTICES,maxTotalFaces:MAX_TOTAL_FACES},__test:{commitParsed,metricCRS,bounds,views,meshWorkerJob,validateFiles}};
 })();

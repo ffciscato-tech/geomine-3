@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /* MODELAGEM › Corpo por litologia, conta (25/12/2026): cubos marchantes, corpo a partir de furos, alcance, trechos
-   sem descrição, trecho mínimo, terreno, direção sugerida e prova com furos escondidos. Dados inventados aqui.
+   sem descrição, trecho mínimo, terreno, direção sugerida e prova com furos escondidos; furos repetidos, terreno
+   incompleto, corpo maciço e campanhas grandes. Dados inventados aqui.
      node validation/implicit-body-core.test.cjs */
 'use strict';
 const assert=require('node:assert/strict'),K=require('../src/modules/modeling/implicit-body-core.js'),D=require('./modeling/campaign.cjs');
@@ -59,5 +60,41 @@ const malha=(nx,ny,p,z,prof,lito,inc=Math.PI/2,az=0)=>Array.from({length:nx*ny},
   const s=roda(K.sugere(H,{litologias:['Minério']})),o={litologias:['Minério'],...s},M=roda(K.corpo(H,o));fechado(M,'elipsoide');const real=4/3*Math.PI*170*130*38;assert.equal(M.corpos,1);perto(M.volume/real,1,.2,'volume contra o real');
   const a=roda(K.afere(H,o));assert.equal(a.furos,36);assert.ok((a.dentroCerto/a.dentro+1-a.foraErrado/a.fora)/2>.85,JSON.stringify(a));
   const W=eval(K.fonte),M2=roda(W.corpo(H,o));assert.equal(M2.faces.length,M.faces.length);assert.equal(M2.volume,M.volume);diz('elipsoide: '+(M.volume/1e6).toFixed(2)+' de '+(real/1e6).toFixed(2)+' milhões de m³; furos escondidos '+(100*a.dentroCerto/a.dentro).toFixed(0)+' % / '+(100-100*a.foraErrado/a.fora).toFixed(0)+' %');
+}
+/* Defeitos achados na revisão de 26/12/2026, cada um com o caso que o mostrava. */
+const inclinada=(x,y,z)=>Math.abs(z+100+(x-200)*.577)<9?'M':'E',nota=a=>50*(a.dentroCerto/a.dentro+1-a.foraErrado/a.fora),rng=s=>()=>{s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296;};
+{ // a mesma campanha importada duas vezes: conta uma vez, vale a primeira da lista, e a prova não acerta por ter a cópia
+  const H=malha(5,5,70,0,220,inclinada),copia=H.map((h,i)=>({...h,id:' '+h.id.toLowerCase(),trace:h.trace.map(p=>({...p,x:p.x+.2})),log:i===3?[{a:0,b:220,n:'E'}]:h.log})),o={litologias:['M']},s=roda(K.sugere(H,o)),d=roda(K.sugere([...H,...copia],o));
+  assert.deepEqual([d.azimute,d.mergulho,d.alcance],[s.azimute,s.mergulho,s.alcance]);const M=roda(K.corpo([...H,...copia],{...o,...s}));assert.equal(M.furos,25);assert.equal(M.repetidos,25);assert.ok(M.discordam>15&&M.discordam<30,'discordam '+M.discordam);assert.equal(M.volume,roda(K.corpo(H,{...o,...s})).volume);
+  assert.equal(K.preparaFuros([H[0],{...H[0],id:'OUTRO',trace:[H[0].trace[0],{x:90,y:0,z:-200,md:220}]}],o).furos.length,2,'dois furos da mesma praça são dois');
+  const r=rng(5),T={},acaso=malha(4,4,60,0,120,(x,y,z)=>T[[x,y,Math.floor(z/12)]]??=r()<.4?'M':'E'),q={...o,azimute:0,mergulho:0,giro:0,alcance:[80,80,20]};assert.deepEqual(roda(K.afere([...acaso,...acaso],q)),roda(K.afere(acaso,q)));diz('furos repetidos em duas camadas');
+}
+{ // terreno que não cobre tudo: ali vale a cota mais próxima, e o resumo sabe quanto do corpo depende dela
+  const H=malha(6,6,50,100,60,(x,y,z)=>z>70?'M':'E'),o={litologias:['M'],azimute:0,mergulho:0,giro:0,alcance:[60,60,60]},T=f=>{const z=new Float32Array(70*70).fill(100);for(let j=0;j<70;j++)for(let i=0;i<70;i++)if(f(-100+i*7,-100+j*7))z[i+j*70]=NaN;return {x0:-100,y0:-100,p:7,nx:70,ny:70,z};},V=t=>roda(K.corpo(H,{...o,terreno:t})),A=V(T(()=>false));assert.equal(A.semTerreno,0);
+  for(const [n,f] of [['metade',x=>x>125],['buraco',(x,y)=>Math.hypot(x-125,y-125)<60]]){const M=V(T(f));fechado(M,n);let z=-1;for(const v of M.vertices)z=Math.max(z,v[2]);assert.ok(z<=100.1,n+': subiu a '+z);perto(M.volume/A.volume,1,.01,n);assert.ok(M.semTerreno>.02,n+' avisa');}diz('terreno incompleto não deixa o corpo subir');
+}
+{ // poucos furos: o alcance vem da distância entre eles; com um só, pede
+  const f=(n,p)=>malha(n,1,p,0,15,(x,y,z)=>z<-3?'M':'E'),s=roda(K.sugere(f(3,10),{litologias:['M']}));assert.equal(s.poucos,3);assert.ok(s.alcance[0]>=10&&s.alcance[0]<=20,'alcance '+s.alcance);assert.throws(()=>roda(K.sugere(f(1,10),{litologias:['M']})),/um furo só/);assert.throws(()=>roda(K.sugere([{id:'A',trace:[],log:[{a:0,b:5,n:'M'}]}],{litologias:['M']})),/collar e do survey/);diz('um, dois e três furos');
+}
+{ // duas seções alinhadas na mesma coordenada: o ajuste se divide em blocos, em vez de resolver tudo de uma vez
+  const H=[];for(let s=0;s<2;s++)for(let i=0;i<40;i++)H.push(furo('S'+s+'-'+i,s*1100,i*10,0,100,0,Math.PI/2,(x,y,z)=>Math.floor((z+1000)/5)%2?'M':'E',1));const o={litologias:['M'],azimute:0,mergulho:0,giro:0,alcance:[100,100,50]},M=roda(K.modelo(K.preparaFuros(H,o).furos,o));assert.ok(M.A.n>2500&&M.R.folhas>=8,M.A.n+' amostras em '+M.R.folhas+' blocos');
+  // seções perto uma da outra: nem falha entre os blocos, nem camada partida
+  const P=[];for(let s=0;s<4;s++)for(let i=0;i<20;i++)P.push(furo('P'+s+'-'+i,s*80,i*10,0,60,0,Math.PI/2,(x,y,z)=>z<-20&&z>-32?'M':'E',1));const C=roda(K.corpo(P,{...o,alcance:[100,100,24]})),d=K.dentroDe(C);fechado(C,'seções');assert.equal(C.corpos,1);for(let x=5;x<240;x+=15){let h=0;for(let z=-60;z<0;z+=.5)if(d([x,95,z]))h+=.5;assert.ok(h>9&&h<16,'espessura '+h+' em '+x);}diz('seções de furos alinhadas · '+M.R.folhas+' blocos');
+}
+{ // célula automática nunca maior que o alcance: um tubo inteiro por furo
+  const H=malha(8,8,200,0,150,()=>'M'),M=roda(K.corpo(H,{litologias:['M'],azimute:0,mergulho:0,giro:0,alcance:[5,5,5]})),real=64*(Math.PI*25*150+4/3*Math.PI*125);assert.equal(M.corpos,64);perto(M.volume/real,1,.25,'volume dos tubos');assert.equal(M.grossa,M.resolucao>2.5,'avisa quando a memória não deixa a célula chegar à metade do alcance');
+  const P=malha(4,4,100,0,80,()=>'M'),N=roda(K.corpo(P,{litologias:['M'],azimute:0,mergulho:0,giro:0,alcance:[10,10,10]}));assert.equal(N.corpos,16);assert.equal(N.grossa,false);perto(N.volume/(16*(Math.PI*100*80+4/3*Math.PI*1000)),1,.06,'volume dos tubos');diz('alcance curto não pica o corpo · célula '+M.resolucao+' e '+N.resolucao+' m');
+}
+{ // corpo maciço: a direção sugerida não pode fatiá-lo em placas
+  for(const sd of [3,12,13]){const r=rng(sd*31+7),c=[210+(r()-.5)*40,210+(r()-.5)*40],H=Array.from({length:49},(_,i)=>furo('F'+i,(i%7)*70+(r()-.5)*12,Math.floor(i/7)*70+(r()-.5)*12,0,250,0,Math.PI/2,(x,y,z)=>Math.hypot(x-c[0],y-c[1],z+120)<95?'M':'E',1)),s=roda(K.sugere(H,{litologias:['M']})),M=roda(K.corpo(H,{litologias:['M'],...s,nosAuto:2e5}));assert.equal(M.corpos,1,'esfera '+sd+' em '+M.corpos+' pedaços, '+s.alcance);assert.ok(M.volume/(4/3*Math.PI*95**3)>.7,'esfera '+sd+': '+M.volume);}diz('corpo maciço sai inteiro');
+}
+{ // prova honesta: com litologia sorteada não há o que prever; refazendo a direção sem os furos escondidos, dá perto de 50 %
+  let comum=0,refeita=0;for(let sd=1;sd<=5;sd++){const r=rng(sd*77+3),T={},H=malha(3,2,70,0,60,(x,y,z)=>T[[x,y,Math.floor(z/15)]]??=r()<.4?'M':'E',Math.PI/2,0),o={litologias:['M']},q={...o,...roda(K.sugere(H,o))};comum+=nota(roda(K.afere(H,q)))/5;const a=roda(K.afere(H,{...q,refaz:{direcao:true,alcance:[true,true,true]}}));assert.equal(a.refeita,true);refeita+=nota(a)/5;}assert.ok(refeita<comum&&refeita<56,'refeita '+refeita);diz('litologia ao acaso: prova comum '+comum.toFixed(0)+' %, refeita '+refeita.toFixed(0)+' %');
+}
+{ // direção digitada com o alcance em branco: o alcance é o daquela direção
+  const H=malha(6,6,80,0,250,inclinada),certa=roda(K.sugere(H,{litologias:['M'],direcao:{azimute:0,mergulho:30,giro:0}})),torta=roda(K.sugere(H,{litologias:['M'],direcao:{azimute:90,mergulho:30,giro:0}}));assert.deepEqual([certa.azimute,certa.mergulho],[0,30]);assert.ok(certa.alcance[2]<=20,'fina na espessura '+certa.alcance);assert.deepEqual([torta.azimute,torta.mergulho],[90,30]);assert.ok(torta.alcance[2]>40,'direção que não serve: alcance igual '+torta.alcance);diz('alcance na direção informada '+certa.alcance.join('×')+' e '+torta.alcance.join('×'));
+}
+{ // campanha grande e picada: a procura tem teto de amostras
+  const r=rng(9),H=Array.from({length:225},(_,i)=>{let d=0;const log=Array.from({length:20},(_,k)=>{const e=1+r()*5,g={a:d,b:d+e,n:k%2?'M':'E'};d+=e;return g;});return {id:'G'+i,trace:[{x:(i%15)*50,y:Math.floor(i/15)*50,z:0,md:0},{x:(i%15)*50,y:Math.floor(i/15)*50,z:-d,md:d}],log};}),s=roda(K.sugere(H,{litologias:['M']}));assert.ok(s.amostras<=1540,'amostras '+s.amostras);diz('4.500 trechos: procura com '+s.amostras+' amostras');
 }
 console.log('corpo por litologia (conta): tudo certo');

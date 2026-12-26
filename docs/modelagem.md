@@ -14,6 +14,7 @@ geológica**, com estas etapas:
 | Compósitos | Regulariza as análises dos furos do projeto num comprimento fixo; também lê camada de pontos ou CSV |
 | Estatística, Histograma, Dispersão, Correlação | Análise exploratória, com log, filtros e declusterização |
 | Variograma | Omnidirecional ou ao longo do furo (pepita), eixos, mapas e ajuste do modelo |
+| Corpo por litologia | Gera o sólido fechado de uma litologia (ou de várias juntas) a partir dos furos |
 | Modelo de blocos | Cria a grade, aplica restrições (superfície, sólido fechado, sólido da Cubagem, polígono) e controla cores e cortes |
 | Estimativa | Krigagem ordinária, ID² ou vizinho mais próximo, com classificação |
 | Validação, Swath | Validação cruzada e comparação por fatias |
@@ -39,6 +40,37 @@ geológica**, com estas etapas:
 
 O resultado é estimativa geométrica do modelo. A declaração de recursos exige
 avaliação de pessoa qualificada.
+
+## Corpo por litologia (MODELAGEM › Modelo geológico)
+
+Pedido de 25/12/2026: "algum algoritmo tipo que o leapfrog usa para definir o corpo de minério em função dos furos
+de sonda e de uma litologia". É a primeira etapa da modelagem implícita: um corpo por vez, sem falhas nem dobras (estas
+esperam o mapeamento geológico). Conta em `modeling/implicit-body-core.js` (roda num Worker), tela em
+`modeling/implicit-body.js`.
+
+- **Conta.** Cada trecho do furo é "dentro" ou "fora" da litologia escolhida; trecho sem descrição não é nem um nem
+  outro. Cada amostra recebe a distância até o contato, medida nos eixos do corpo, e essa distância é interpolada por
+  funções de base radial. O corpo é onde ela é positiva, a no máximo um alcance de um trecho da litologia e abaixo do
+  terreno. A casca é sempre fechada.
+- **Direção.** Azimute é a direção da camada (o mergulho cai para a direita dela). Os dois são informados juntos ou
+  ficam em branco para o GeoMine procurar nos furos. A direção só entra quando melhora de verdade o acerto em furos
+  escondidos; se não, o alcance é igual para todos os lados. Direção digitada nunca é trocada: com o alcance em
+  branco, ele é procurado naquela direção.
+- **Alcance.** É a distância máxima do corpo além dos furos com a litologia, e **o volume depende dele**. Em camada
+  fina, na espessura, até o dobro da espessura dela.
+- **Furos escondidos.** Grupos de furos são tirados e o corpo é refeito para dizer se eles cairiam dentro ou fora. O
+  que veio da sugestão é procurado de novo sem esses furos; sem isso a nota sai alta demais (com litologia sorteada, a
+  prova comum dá perto de 60 % e a refeita perto de 50 %, que é o acaso). A nota pede acerto nos metros da litologia,
+  nos outros e na precisão, e não sai quando há poucos metros de uma das partes. A prova roda com o corpo já na tela:
+  dá para gravar, gerar outro ou cancelar sem esperar, e a nota entra no sólido quando ela termina.
+- **Furos repetidos.** A mesma campanha em duas camadas conta uma vez, com a descrição da camada mais nova.
+- **Terreno incompleto.** Onde o MDT não cobre, vale a cota mais próxima (borda do MDT ou boca de furo), e o resumo
+  diz quanto do corpo está nessa condição. Terreno apagado do projeto gera aviso.
+- **Projeto em graus** é recusado antes de calcular: distâncias e volumes precisam de sistema em metros.
+- **Gravação.** O sólido entra como malha fechada, igual a um importado: planta, 3D, seções, modelo de blocos, fatia
+  da Cava e cava ótima. Os parâmetros ficam em `geology.modeling.body` e a procedência em `source` da malha.
+- **Por código.** `GeoMineModeling.corpo.calcular({litologias:['…'], azimute, mergulho, giro, alcance:[a,b,c],
+  terreno})`, `.resultado()` e `.gravar()`. Um pedido recusado não altera os parâmetros guardados.
 
 ## Cava ótima (MINERAÇÃO › Cava ótima)
 
@@ -89,6 +121,8 @@ tempo. O desenho operacional é feito depois, na Cava Paramétrica.
 |---|---|
 | `modeling-compositing.js` | `GeoMineCompositing`: regularização e leitura de tabelas |
 | `modeling-geostat.js` | `GeoMineModelGeostat(host)`: estatística, variografia, krigagem, validação e relatório |
+| `implicit-body-core.js` | `GeoMineImplicitBodyCore`: corpo por litologia, direção sugerida e prova em furos escondidos; o próprio texto é a fonte do Worker |
+| `implicit-body.js` | `GeoMineImplicitBody(host)`: painel do corpo por litologia, prévia e gravação do sólido |
 | `modeling-blocks.js` | `GeoMineBlockModel`: grade, restrições, recursos, cores, faces, CSV e gravação |
 | `modeling-views.js` | Desenho na planta, na Visão 3D e no Layout; trajetória dos furos na Visão 3D |
 | `solid-attributes-core.js` | Interseção do sólido com os blocos: volume, massa, médias, classes e teor de corte |
@@ -107,6 +141,9 @@ não puder ser lido é mantido como veio do arquivo e volta a ser gravado.
 ```
 node --test validation/modeling-geostat.test.cjs validation/modeling-core.test.cjs
 NODE_PATH=$(npm root -g) node validation/modeling/browser.cjs [desktop|ipad|retrato] [claro]
+node validation/implicit-body-core.test.cjs
+NODE_PATH=$(npm root -g) node validation/implicit-body.browser.cjs [desktop|ipad|retrato] [claro] [--fotos PASTA]
+NODE_PATH=$(npm root -g) node validation/implicit-body-review.browser.cjs [ipad] [claro]
 node --test validation/solid-attributes-core.test.cjs
 NODE_PATH=$(npm root -g) node validation/solid-attributes.browser.cjs [desktop|ipad] [claro]
 node --test validation/optimal-pit-core.test.cjs
@@ -122,3 +159,7 @@ todos os pares de blocos do cone), medem o talude em todas as direções, confer
 casca fechada e percorrem a tela: campos vazios, tabela, planta, 3D, projeto, Cava
 Paramétrica, cancelar, CSV com sub-blocos e função nativa. Os preços deles são só
 de teste.
+
+Os do corpo por litologia usam corpos inventados de forma conhecida (camada fina, elipsoide, esfera, tubos) e
+comparam volume, direção, número de pedaços e casca fechada; o de revisão refaz na tela cada defeito achado em
+26/12/2026.

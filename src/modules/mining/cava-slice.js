@@ -31,7 +31,8 @@ const modelLayer=m=>{const v=root.GeoMineGeology?.blockViews;return v&&(S.layers
 function chosen(d){
   const f=d.fatia||{},ms=models(),ss=solids(),active=root.GeoMineModeling?.state?.().activeBlock;
   const model=f.blocos===''?null:ms.find(m=>m.id===f.blocos)||ms.find(m=>m.id===active)||ms[0]||null;
-  const solid=f.corpo===''?null:ss.find(m=>m.id===f.corpo)||ss.find(m=>/min[eé]r|ore|corpo|teor/i.test(m.name))||(ss.length===1?ss[0]:null);
+  // "Corpo · Solo", nome dado pelo Corpo por litologia, não diz que é minério: vale o que vem depois do ponto
+  const solid=f.corpo===''?null:ss.find(m=>m.id===f.corpo)||ss.find(m=>/min[eé]r|ore|corpo|teor/i.test(m.name.replace(/^Corpo · /,'')))||(ss.length===1?ss[0]:null);
   const names=model?grades(model):[],attr=names.includes(f.teor)?f.teor:names.includes(model?.colorBy)?model.colorBy:names[0]||'';
   return {ms,ss,model:attr?model:null,solid,names,attr,cutoff:num(f.corte),by:f.por==='corpo'&&solid||!attr?'corpo':'blocos',oreDensity:num(f.dMin),wasteDensity:num(f.dEst)};
 }
