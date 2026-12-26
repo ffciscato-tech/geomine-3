@@ -110,8 +110,12 @@ test('MCP para Claude: baixar, instalar, conectar, operar e desconectar',{skip:p
     /* o Claude reiniciou: a página volta a se ligar sozinha */
     await m.fim();await page.waitForFunction(()=>!GeoMineMcp.state.conectada,null,{timeout:10000});
     await page.click('#gmMcpClaudeComando');await ate('Tentando reconectar');
+    const painel=()=>page.textContent('#gmMcpClaude [data-mcpc=estado]'),comVersao=v=>fs.writeFileSync(path.join(pasta,'extensao/manifest.json'),JSON.stringify({...manifesto,version:v}));
+    comVersao('1.0.0');                          // instalada antes e ainda serve: sem aviso para trocar
     m2=mcp(path.join(pasta,'extensao/server/index.js'),origem);await m2.pronto;
-    await page.waitForFunction(()=>GeoMineMcp.state.conectada,null,{timeout:20000});
+    await page.waitForFunction(()=>GeoMineMcp.state.conectada,null,{timeout:20000});await ate('Conectado:');assert.doesNotMatch(await painel(),/outra versão/);
+    await m2.fim();await ate('Tentando reconectar');comVersao('0.9.0');
+    m2=mcp(path.join(pasta,'extensao/server/index.js'),origem);await m2.pronto;await ate('Conectado:');assert.match(await painel(),/Há outra versão do MCP/);
     assert.equal((await m2.usa('geomine_estado')).json.conectado,true);
 
     /* desconectar e trocar de conta encerram */

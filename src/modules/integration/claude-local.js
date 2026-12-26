@@ -20,7 +20,8 @@
 (function(root){
 'use strict';
 if(root.GeoMineMcp)return;
-const ARQUIVO='__GEOMINE_MCPB__',NOME='GeoMine.mcpb',VERSAO='1.0.0';         // VERSAO acompanha src/mcp/extensao/manifest.json
+const ARQUIVO='__GEOMINE_MCPB__',NOME='GeoMine.mcpb',VERSAO='1.0.1';         // VERSAO acompanha src/mcp/extensao/manifest.json
+const AINDA_SERVEM=['1.0.0'];                                                 // já instaladas que não precisam ser trocadas
 const PORTAS=[47831,47832,47833,47834,47835],PROTOCOLO='geomine-local.1',PERFIL='geomine-local/1',CAMINHO='/geomine';
 const PROCURA_MS=90000,OLA_MS=6000,RONDA_MS=10000,TOQUE='#mcp-claude';
 let box=null,ligacao=null,conectando=false,tentativa=0,responderConta=null;
@@ -163,7 +164,7 @@ function painel(){
     '<li data-mcpc="passo2"><b>Conecte.</b> Deixe o Claude aberto e toque em Conectar. Se o navegador perguntar, permita o acesso a este dispositivo.'+
     '<button type="button" class="tbtn" data-mcpc="conectar">Conectar</button> <button type="button" class="tbtn" data-mcpc="desconectar" hidden>Desconectar</button></li></ol>'+
     '<p role="status" aria-live="polite" data-mcpc="estado"></p><div class="gm-mcpc-contas" data-mcpc="contas" hidden></div>'+
-    '<p class="gm-claude-nota">Funciona no Claude para Windows e Mac, com o Chrome ou o Edge. O arquivo não leva senha nem chave: cada pessoa entra com a própria conta CCM.</p>';
+    '<p class="gm-claude-nota">Funciona no Claude para Windows, Mac e Linux (Ubuntu e Debian), com o Chrome ou o Edge. O arquivo não leva senha nem chave: cada pessoa entra com a própria conta CCM.</p>';
   document.body.appendChild(box);
   elemento('fechar').onclick=()=>{box.hidden=true;};
   elemento('baixar').onclick=()=>{baixar().catch(e=>{console.error(e);toast('Não foi possível baixar o arquivo: '+(e?.message||e));});};
@@ -186,7 +187,7 @@ function marcas(){
   elemento('conectar').hidden=longe||ativa();elemento('conectar').disabled=conectando;
   elemento('desconectar').hidden=!ativa()&&!conectando;
   if(sim){
-    const velha=ligacao.versoes.some(v=>v&&v!==VERSAO);
+    const velha=ligacao.versoes.some(v=>v&&v!==VERSAO&&!AINDA_SERVEM.includes(v));
     estado('Conectado: '+ligacao.clientes.join(', ')+(ligacao.conta?', na conta '+ligacao.conta+' deste computador':'')+'. Peça ao Claude, por exemplo: “veja o projeto aberto no GeoMine e liste as camadas”.'+
       (velha?' Há outra versão do MCP neste GeoMine: baixe e instale de novo.':''));
   }else if(ativa())estado('O Claude foi fechado ou reiniciado. Tentando reconectar…');

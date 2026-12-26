@@ -2705,8 +2705,11 @@ navegador da mesma pessoa, com o login dela.
    permitir. O Safari não deixa um site falar com programas do computador, e a
    página diz isso.
 
-Funciona no Claude para Windows e Mac. A pessoa precisa ter conta CCM para entrar
-no GeoMine. Em organizações com a lista de extensões permitidas ligada, um
+Funciona no Claude para Windows, Mac e Linux. O aplicativo para Linux é beta e só
+existe para Ubuntu 22.04+ e Debian 12+; a instalação do `.mcpb` nele não foi testada
+(26/12/2026). Se falhar, o Claude Code usa o mesmo programa: extrair o `.mcpb` (é um
+zip) e `claude mcp add --scope user geomine -- node /caminho/server/index.js`, com
+Node 18 ou mais novo. A pessoa precisa ter conta CCM para entrar no GeoMine. Em organizações com a lista de extensões permitidas ligada, um
 administrador precisa incluir a extensão. O Claude na web e no celular não usa
 extensões; para o ChatGPT existe o "Compartilhar com ChatGPT".
 

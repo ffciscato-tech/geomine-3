@@ -466,7 +466,8 @@ function conteudo(entrada,resposta){
   return {content:saida,...(resposta.ok?null:{isError:true})};
 }
 
-/* O endereço é fixo. No Mac o Safari não deixa o site falar com este programa: tenta o Chrome e o Edge antes. */
+/* O endereço é fixo. No Mac o Safari não deixa o site falar com este programa, e no Linux o padrão
+   costuma ser outro navegador: tenta o Chrome e o Edge antes. */
 function abrirNavegador(){
   const url=SITE+'/#mcp-claude';
   const tentar=(comando,args)=>new Promise(ok=>{
@@ -477,7 +478,7 @@ function abrirNavegador(){
   if(process.env.GEOMINE_MCP_SEM_NAVEGADOR)return Promise.resolve(true);        // testes
   if(process.platform==='win32')return tentar('rundll32.exe',['url.dll,FileProtocolHandler',url]);
   if(process.platform==='darwin')return tentar('open',['-a','Google Chrome',url]).then(ok=>ok||tentar('open',['-a','Microsoft Edge',url])).then(ok=>ok||tentar('open',[url]));
-  return tentar('xdg-open',[url]);
+  return tentar('google-chrome',[url]).then(ok=>ok||tentar('microsoft-edge',[url])).then(ok=>ok||tentar('xdg-open',[url]));
 }
 
 async function chamar(nome,a,sinal){

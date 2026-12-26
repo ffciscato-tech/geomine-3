@@ -13,6 +13,8 @@ test('o pacote embutido está em dia e a página, o programa e o manifesto combi
   if(!r.error)assert.equal(r.status,0,r.stderr);
   const manifesto=JSON.parse(le('src/mcp/extensao/manifest.json')),pagina=le('src/modules/integration/claude-local.js'),programa=le('src/mcp/extensao/server/index.js');
   assert.equal(/VERSAO='([^']+)'/.exec(pagina)[1],manifesto.version);
+  assert.deepEqual(manifesto.compatibility.platforms,['darwin','win32','linux']);
+  assert.match(pagina,/para Windows, Mac e Linux/);
   for(const nome of ['PORTAS','PROTOCOLO','PERFIL','CAMINHO']){
     const v=t=>new RegExp('\\b'+nome+"=(\\[[^\\]]+\\]|'[^']+')").exec(t)[1];
     assert.equal(v(pagina),v(programa),nome+' igual nos dois lados');
@@ -33,6 +35,17 @@ test('faixa e proteções: o comando existe e nenhum assistente o aciona',()=>{
   assert.match(modelo,/\|mcp-para-claude\/\.test\(cmd\.id\)/);
   assert.match(le('src/core/parts/15-layer-tree-crs-ui.js'),/value="\$\{esc\(f\.name\)\}" \$\{!labelCfg/,'nome de coluna não entra como HTML');
   assert.match(pagina,/box\.dataset\.gmMcpLocal='1'/);
+});
+
+test('no Linux, abrir o GeoMine procura o Chrome e o Edge antes do navegador padrão',{skip:process.platform!=='linux'},async()=>{
+  const pasta=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'gm-mcp-')),registro=path.join(pasta,'abertos.txt');
+  const navegador=nome=>fs.writeFileSync(path.join(pasta,nome),'#!/bin/sh\necho "'+nome+' $1" >> "'+registro+'"\n',{mode:0o755});
+  const m=mcp({GEOMINE_MCP_SEM_NAVEGADOR:'',PATH:pasta});
+  try{
+    await m.pronto;await m.pede('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'teste',version:'1'}});
+    for(const nome of ['xdg-open','microsoft-edge','google-chrome']){navegador(nome);const r=await m.usa('abrir_geomine');assert.match(r.content[0].text,/Abri o GeoMine/);}
+    assert.deepEqual(fs.readFileSync(registro,'utf8').trim().split('\n'),['xdg-open','microsoft-edge','google-chrome'].map(n=>n+' https://geomine-3.web.app/#mcp-claude'));
+  }finally{await m.fim();fs.rmSync(pasta,{recursive:true,force:true});}
 });
 
 /* ---------- o programa ---------- */
